@@ -11,7 +11,7 @@ import {
   IconMore,
   IconPlus,
   IconTrash,
-  SectionCard,
+  LoadingState,
   SheetOrDialog,
   useToast,
 } from '../../ui';
@@ -257,7 +257,7 @@ export const NoteTypeListView: React.FC = () => {
 
   return (
     <div className="amgi-nt-list-root" data-testid="notetype-list-view">
-      <header className="amgi-topbar amgi-nt-topbar">
+      <header className="amgi-topbar has-back">
         <div className="amgi-topbar-left">
           <button
             type="button"
@@ -270,7 +270,7 @@ export const NoteTypeListView: React.FC = () => {
           <h1 className="amgi-topbar-title">노트 유형 관리</h1>
         </div>
 
-        <div className="amgi-topbar-right">
+        <div className="amgi-topbar-right amgi-topbar-actions">
           <button
             type="button"
             className="amgi-btn amgi-btn-primary amgi-btn-sm"
@@ -290,26 +290,25 @@ export const NoteTypeListView: React.FC = () => {
             onRetry={() => void loadList()}
           />
         ) : loading && items.length === 0 ? (
-          <SectionCard>
-            <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)' }}>
-              노트 유형 목록을 불러오는 중...
-            </div>
-          </SectionCard>
+          <LoadingState label="노트 유형 목록을 불러오는 중…" />
         ) : (
-          <SectionCard title={`전체 ${items.length}개`}>
+          <>
+            <h2 className="amgi-section-label">
+              <span>노트 유형</span>
+              <span className="tabular">{items.length}개</span>
+            </h2>
+            <div className="amgi-card amgi-card-list">
             {items.map((item) => (
-              <div key={item.id} className="amgi-nt-row">
+              <div key={item.id} className="amgi-row amgi-nt-row">
                 <button
                   type="button"
                   className="amgi-nt-row-main"
                   onClick={() => navigate(`#/notetype/${item.id}`)}
                 >
-                  <div className="amgi-nt-title-line">
-                    <span className="amgi-nt-name">{item.name}</span>
-                  </div>
-                  <div className="amgi-nt-meta tabular">
+                  <span className="amgi-row-title amgi-nt-name">{item.name}</span>
+                  <span className="amgi-row-desc tabular">
                     노트 {item.useCount.toLocaleString()}개
-                  </div>
+                  </span>
                 </button>
 
                 <button
@@ -322,7 +321,8 @@ export const NoteTypeListView: React.FC = () => {
                 </button>
               </div>
             ))}
-          </SectionCard>
+            </div>
+          </>
         )}
       </div>
 
@@ -400,24 +400,18 @@ export const NoteTypeListView: React.FC = () => {
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <div className="amgi-stack">
+          <div className="amgi-seg amgi-seg-block" role="group" aria-label="만드는 방법">
             <button
               type="button"
-              className={`amgi-btn amgi-btn-sm ${
-                createSource === 'stock' ? 'amgi-btn-primary' : 'amgi-btn-secondary'
-              }`}
-              style={{ flex: 1 }}
+              aria-pressed={createSource === 'stock'}
               onClick={() => setCreateSource('stock')}
             >
               기본 프리셋에서
             </button>
             <button
               type="button"
-              className={`amgi-btn amgi-btn-sm ${
-                createSource === 'clone' ? 'amgi-btn-primary' : 'amgi-btn-secondary'
-              }`}
-              style={{ flex: 1 }}
+              aria-pressed={createSource === 'clone'}
               disabled={items.length === 0}
               onClick={() => setCreateSource('clone')}
             >
@@ -439,12 +433,10 @@ export const NoteTypeListView: React.FC = () => {
                     setNewName(p.label.split(' (')[0]);
                   }}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span className="amgi-filter-option-text">
                     <span>{p.label}</span>
-                    <span style={{ fontSize: 12, opacity: 0.8, fontWeight: 500 }}>
-                      {p.desc}
-                    </span>
-                  </div>
+                    <span className="amgi-filter-option-sub">{p.desc}</span>
+                  </span>
                 </button>
               ))}
             </div>
@@ -543,7 +535,7 @@ export const NoteTypeListView: React.FC = () => {
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           <strong>{deleteTarget?.name}</strong> 노트 유형을 삭제할까요?
         </p>
       </SheetOrDialog>

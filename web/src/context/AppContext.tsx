@@ -542,10 +542,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const bgHex =
       resolvedTheme === 'dark'
-        ? '#0B0E14'
+        ? '#131F24'
         : resolvedTheme === 'eink'
           ? '#FFFFFF'
-          : '#F4F5F7';
+          : '#FFFFFF';
     const isLight = resolvedTheme !== 'dark';
     const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (themeColorMeta) {

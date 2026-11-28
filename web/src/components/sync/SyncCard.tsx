@@ -339,7 +339,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
             <div className="amgi-sync-teaser-icon" aria-hidden="true">
               <IconSync size={20} />
             </div>
-            <div className="amgi-sync-card-head" style={{ flex: 1, minWidth: 0 }}>
+            <div className="amgi-sync-card-head amgi-sync-card-head--grow">
               <h4 className="amgi-sync-card-title">AnkiWeb 동기화</h4>
               <p className="amgi-sync-card-sub">
                 계정을 연결하면 폰·태블릿·PC·전자책의 암기 기록이 자동으로 맞춰집니다.
@@ -350,7 +350,6 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
             <button
               type="button"
               className="amgi-btn amgi-btn-primary"
-              style={{ flex: 1 }}
               onClick={() => setLoginExpanded(true)}
             >
               <IconSync size={17} />
@@ -512,7 +511,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
         {!isRunning && (
           <button
             type="button"
-            className="amgi-btn amgi-btn-primary amgi-sync-now-btn"
+            className="amgi-btn amgi-btn-primary amgi-btn-block amgi-sync-now-btn"
             onClick={() => void handleRunNormalSync()}
           >
             <IconSync size={17} />
@@ -528,7 +527,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
               {!isEink && <IconSync size={15} className="amgi-spin" />}
               <span>카드 동기화 중</span>
             </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="amgi-sync-progress-actions">
               {compact && onSuccess && (
                 <button
                   type="button"
@@ -603,7 +602,6 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
             type="button"
             className="amgi-btn amgi-btn-secondary amgi-btn-sm"
             onClick={openFullSyncDialog}
-            style={{ alignSelf: 'flex-start' }}
           >
             선택 화면 열기
           </button>
@@ -630,7 +628,6 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
             className="amgi-btn amgi-btn-secondary amgi-btn-sm"
             onClick={() => startMediaSync()}
             disabled={isRunning}
-            style={{ alignSelf: 'flex-start' }}
           >
             미디어 다시 시도
           </button>
@@ -762,7 +759,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sync-confirm-text">
           {confirmAction === 'download' &&
             '지금 기기의 상태를 먼저 안전 백업으로 저장한 뒤, AnkiWeb 서버의 최신 카드와 기록으로 이 기기를 덮어씁니다.'}
           {confirmAction === 'upload' &&

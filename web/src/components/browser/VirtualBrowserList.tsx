@@ -141,7 +141,8 @@ export function VirtualBrowserList({
   const [scrollTop, setScrollTop] = useState(0);
   const [, setRenderTick] = useState(0);
 
-  const rowHeight = isWide ? 48 : isEink ? 84 : 76;
+  // Must match the row heights in browser.css (.amgi-brow / .amgi-table-row).
+  const rowHeight = isWide ? (isEink ? 56 : 52) : isEink ? 80 : 72;
 
   // Effective columns requested from backend (must match setActiveBrowserColumns)
   const effectiveColumns = useMemo(() => {
@@ -337,7 +338,7 @@ export function VirtualBrowserList({
   }, [allColumns]);
 
   const gridTemplateColumns = useMemo(() => {
-    const parts = ['44px'];
+    const parts = ['52px'];
     for (const key of effectiveColumns) {
       parts.push(COLUMN_WIDTH_MAP[key] ?? '120px');
     }
@@ -388,7 +389,6 @@ export function VirtualBrowserList({
                 className="amgi-table-head-cell"
                 disabled={!sortable}
                 onClick={() => sortable && onSortColumn(colKey)}
-                style={{ cursor: sortable ? 'pointer' : 'default' }}
               >
                 <span>{label}</span>
                 {isSorted && (
@@ -404,10 +404,10 @@ export function VirtualBrowserList({
         // Rendered inside the (still mounted) scroller so its ResizeObserver and scroll
         // offset stay valid when results come back.
         <div className="amgi-browser-empty">
-          <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>
+          <div className="amgi-browser-empty-title">
             조건에 맞는 {isNotesMode ? '노트' : '카드'}가 없습니다
           </div>
-          <div style={{ fontSize: 13 }}>
+          <div className="amgi-browser-empty-body">
             검색어나 필터 조건을 바꾸어 다시 찾아보세요.
           </div>
         </div>
@@ -447,6 +447,7 @@ export function VirtualBrowserList({
               const dueText = cellText('cardDue');
               const ivlText = cellText('cardIvl');
 
+              const flagClass = status.flagNum > 0 ? `has-flag flag-${status.flagNum}` : '';
               return (
                 <div
                   key={id}
@@ -454,9 +455,10 @@ export function VirtualBrowserList({
                   tabIndex={0}
                   data-row-id={id}
                   data-row-index={startIdx + localIdx}
-                  className={`amgi-browser-mobile-row ${status.className} ${
+                  aria-pressed={selectionMode ? isSelected : undefined}
+                  className={`amgi-brow ${status.className} ${flagClass} ${
                     isSelected ? 'is-selected' : ''
-                  } ${isActive ? 'is-active' : ''}`.trim()}
+                  } ${isActive ? 'is-active' : ''}`.replace(/\s+/g, ' ').trim()}
                   onPointerDown={(e) => {
                     if (e.pointerType === 'mouse' && e.button !== 0) return;
                     longPressFiredRef.current = false;
@@ -493,7 +495,7 @@ export function VirtualBrowserList({
                 >
                   {selectionMode && (
                     <span
-                      className="amgi-browser-row-check-wrap"
+                      className="amgi-brow-check"
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleSelect(id, e.shiftKey);
@@ -506,55 +508,47 @@ export function VirtualBrowserList({
                       </span>
                     </span>
                   )}
-                  <div className="amgi-browser-mobile-content">
-                    {!row ? (
-                      <>
-                        <div className="amgi-skeleton-line" style={{ width: '68%' }} />
-                        <div className="amgi-skeleton-line" style={{ width: '44%', height: 11 }} />
-                      </>
-                    ) : (
-                      <>
-                        <div className="amgi-browser-line1">
-                          <span className="amgi-browser-q">{qText}</span>
-                          <span className="amgi-browser-badges">
-                            {status.flagNum > 0 && (
-                              <span className={`amgi-flag-badge amgi-flag-${status.flagNum}`}>
-                                {status.flagNum}
-                              </span>
-                            )}
-                            {status.isMarked && (
-                              <span className="amgi-state-pill marked">★</span>
-                            )}
-                            {status.isSuspended && (
-                              <span className="amgi-state-pill suspended">중지</span>
-                            )}
-                            {status.isBuried && (
-                              <span className="amgi-state-pill buried">숨김</span>
-                            )}
-                          </span>
-                        </div>
-                        <div className="amgi-browser-line2 tabular">
-                          <span className="amgi-browser-a">
-                            {aText || '—'}
-                          </span>
-                          {deckText && (
-                            <>
-                              <span className="amgi-browser-meta-dot">·</span>
-                              <span className="amgi-browser-meta-deck">{deckText}</span>
-                            </>
+                  {!row ? (
+                    <div className="amgi-brow-main">
+                      <div className="amgi-skeleton-line is-q" />
+                      <div className="amgi-skeleton-line is-a" />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="amgi-brow-main">
+                        <div className="amgi-brow-q">
+                          {status.isMarked && (
+                            <span className="amgi-brow-star" aria-label="표시됨">
+                              ★
+                            </span>
                           )}
-                          {(dueText || ivlText) && (
-                            <>
-                              <span className="amgi-browser-meta-dot">·</span>
-                              <span className="amgi-browser-meta-due">
-                                {dueText || ivlText}
-                              </span>
-                            </>
-                          )}
+                          <span className="amgi-brow-q-text">{qText}</span>
                         </div>
-                      </>
-                    )}
-                  </div>
+                        <div className="amgi-brow-a">{aText || '—'}</div>
+                      </div>
+                      <div className="amgi-brow-meta tabular">
+                        {deckText && <span className="amgi-brow-deck">{deckText}</span>}
+                        <span className="amgi-brow-state">
+                          {status.flagNum > 0 && (
+                            <span
+                              className={`amgi-flag-badge amgi-flag-${status.flagNum} amgi-brow-flagnum`}
+                            >
+                              {status.flagNum}
+                            </span>
+                          )}
+                          {status.isSuspended ? (
+                            <span className="amgi-state-pill suspended">중지</span>
+                          ) : status.isBuried ? (
+                            <span className="amgi-state-pill buried">숨김</span>
+                          ) : (
+                            (dueText || ivlText) && (
+                              <span className="amgi-brow-due">{dueText || ivlText}</span>
+                            )
+                          )}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               );
             }
@@ -567,8 +561,10 @@ export function VirtualBrowserList({
                 data-row-id={id}
                 data-row-index={startIdx + localIdx}
                 className={`amgi-table-row ${status.className} ${
-                  isSelected ? 'is-selected' : ''
-                } ${isActive ? 'is-active' : ''}`.trim()}
+                  status.flagNum > 0 ? `has-flag flag-${status.flagNum}` : ''
+                } ${isSelected ? 'is-selected' : ''} ${isActive ? 'is-active' : ''}`
+                  .replace(/\s+/g, ' ')
+                  .trim()}
                 style={{ gridTemplateColumns }}
                 onClick={(e) => onTapItem(id, e)}
               >
@@ -605,16 +601,20 @@ export function VirtualBrowserList({
                       className={`amgi-table-cell ${isNumericCol ? 'tabular' : ''}`.trim()}
                     >
                       {!row ? (
-                        <div className="amgi-skeleton-line" style={{ width: '75%' }} />
+                        <div className="amgi-skeleton-line is-cell" />
                       ) : (
                         <>
                           {cIdx === 0 && status.flagNum > 0 && (
-                            <span className={`amgi-flag-badge amgi-flag-${status.flagNum}`}>
+                            <span
+                              className={`amgi-flag-badge amgi-flag-${status.flagNum} amgi-brow-flagnum`}
+                            >
                               {status.flagNum}
                             </span>
                           )}
                           {cIdx === 0 && status.isMarked && (
-                            <span className="amgi-state-pill marked">★</span>
+                            <span className="amgi-brow-star" aria-label="표시됨">
+                              ★
+                            </span>
                           )}
                           {cIdx === 0 && status.isSuspended && (
                             <span className="amgi-state-pill suspended">중지</span>
@@ -622,7 +622,7 @@ export function VirtualBrowserList({
                           {cIdx === 0 && status.isBuried && (
                             <span className="amgi-state-pill buried">숨김</span>
                           )}
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          <span className="amgi-table-cell-text">
                             {text || (cIdx === 0 ? '(내용 없음)' : '')}
                           </span>
                         </>

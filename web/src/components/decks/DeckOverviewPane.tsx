@@ -4,21 +4,22 @@ import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
 import {
   ErrorState,
+  IconBook,
   IconCheck,
   IconDeck,
   IconDownload,
   IconEdit,
   IconFilter,
-  IconPlay,
   IconRefresh,
   IconSearch,
   IconSettings,
   IconSpark,
+  LoadingState,
   SheetOrDialog,
   Switch,
   useToast,
 } from '../../ui';
-import { DeckCategoryIcon, resolveDeckTheme } from './DeckBadge';
+import { DeckTile } from './DeckBadge';
 import './decks.css';
 
 export interface DeckOverviewPaneProps {
@@ -591,24 +592,19 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
     }
   };
 
+  const rootClass = `amgi-overview ${standalone ? 'amgi-overview-standalone' : ''}`.trim();
+
   if (loading && !deckInfo) {
     return (
-      <div
-        className={`amgi-overview ${standalone ? 'amgi-overview-standalone' : ''}`}
-      >
-        <div className="amgi-overview-card">
-          <div className="amgi-overview-name">불러오는 중...</div>
-          <p className="amgi-congrats-sub">덱 정보를 확인하고 있습니다.</p>
-        </div>
+      <div className={rootClass}>
+        <LoadingState label="덱 정보를 불러오는 중…" />
       </div>
     );
   }
 
   if (error && !deckInfo) {
     return (
-      <div
-        className={`amgi-overview ${standalone ? 'amgi-overview-standalone' : ''}`}
-      >
+      <div className={rootClass}>
         <ErrorState
           title="덱 정보를 불러오지 못했습니다"
           message={error}
@@ -624,7 +620,6 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   const parentBreadcrumb =
     nameParts.length > 1 ? nameParts.slice(0, -1).join(' › ') : null;
   const isFiltered = Boolean(deckInfo?.filtered || deckObj?.filtered);
-  const themeMeta = resolveDeckTheme(displayName);
   const newCount = deckInfo?.newCount ?? 0;
   const learnCount = deckInfo?.learnCount ?? 0;
   const reviewCount = deckInfo?.reviewCount ?? 0;
@@ -632,299 +627,252 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   const rawDescription = deckObj?.normal?.description ?? '';
   const sanitizedDescription = sanitizeDeckHtml(rawDescription);
   const filteredSearchTerm = deckObj?.filtered?.searchTerms?.[0]?.search ?? '';
-  const maturePct =
-    maturity && maturity.total > 0
-      ? Math.round((maturity.matureCount / maturity.total) * 100)
-      : 0;
+
+  const statTiles = [
+    { key: 'new', label: '새 카드', value: newCount },
+    { key: 'learn', label: '학습 중', value: learnCount },
+    { key: 'review', label: '복습', value: reviewCount },
+  ];
+
+  const maturitySegments = maturity
+    ? [
+        { key: 'new', label: '새 카드', value: maturity.newCount },
+        { key: 'learn', label: '학습 중', value: maturity.learnCount },
+        { key: 'young', label: '익히는 중', value: maturity.youngCount },
+        { key: 'mature', label: '장기 기억', value: maturity.matureCount },
+      ]
+    : [];
 
   return (
-    <div
-      className={`amgi-overview ${standalone ? 'amgi-overview-standalone' : ''}`}
-    >
-      <div className="amgi-overview-card">
-        <div className="amgi-overview-head">
-          <div className="amgi-overview-identity">
-            <span
-              className={`amgi-deck-emblem amgi-deck-emblem--lg amgi-deck-emblem--${
-                isFiltered ? 'blue' : themeMeta.tone
-              }`}
-              aria-hidden="true"
-            >
-              {isFiltered ? (
-                <IconSpark size={18} />
-              ) : (
-                <DeckCategoryIcon deckName={displayName} size={19} />
-              )}
-            </span>
-
-            <div className="amgi-overview-title-block">
-              {parentBreadcrumb && (
-                <div className="amgi-overview-breadcrumb">{parentBreadcrumb}</div>
-              )}
-              <h2 className="amgi-overview-name">{shortTitle}</h2>
-              <div className="amgi-overview-meta">
-                {isFiltered && <span className="amgi-filtered-pill">맞춤 학습 덱</span>}
-                {deckInfo && (
-                  <span className="tabular">
-                    전체 {deckInfo.totalIncludingChildren.toLocaleString()}장
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {!isFiltered && (
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-overview-settings-btn"
-              onClick={() => navigate(`#/deck-options/${deckId}`)}
-            >
-              <IconSettings size={15} />
-              <span>설정</span>
-            </button>
+    <div className={rootClass}>
+      <header className="amgi-overview-head">
+        <DeckTile name={displayName} filtered={isFiltered} large />
+        <div className="amgi-overview-title-block">
+          {parentBreadcrumb && (
+            <div className="amgi-overview-breadcrumb">{parentBreadcrumb}</div>
           )}
-        </div>
-
-        {isFiltered && filteredSearchTerm && (
-          <div className="amgi-overview-desc">
-            <strong>검색 조건:</strong> <code>{filteredSearchTerm}</code>
-          </div>
-        )}
-
-        {!isFiltered && sanitizedDescription && (
-          <div
-            className="amgi-overview-desc amgi-prose"
-            dangerouslySetInnerHTML={{ __html: sanitizedDescription }}
-          />
-        )}
-
-        <div className="amgi-overview-tiles">
-          <div className={`amgi-stat-tile amgi-stat-tile-new ${newCount === 0 ? 'is-zero' : ''}`}>
-            <span className="amgi-stat-tile-label">
-              <span className="amgi-legend-dot amgi-legend-dot--new" aria-hidden="true" />
-              <span>새 카드</span>
-            </span>
-            <span className="amgi-stat-tile-value tabular">{newCount}</span>
-          </div>
-          <div className={`amgi-stat-tile amgi-stat-tile-learn ${learnCount === 0 ? 'is-zero' : ''}`}>
-            <span className="amgi-stat-tile-label">
-              <span className="amgi-legend-dot amgi-legend-dot--learn" aria-hidden="true" />
-              <span>학습 중</span>
-            </span>
-            <span className="amgi-stat-tile-value tabular">{learnCount}</span>
-          </div>
-          <div className={`amgi-stat-tile amgi-stat-tile-review ${reviewCount === 0 ? 'is-zero' : ''}`}>
-            <span className="amgi-stat-tile-label">
-              <span className="amgi-legend-dot amgi-legend-dot--review" aria-hidden="true" />
-              <span>복습</span>
-            </span>
-            <span className="amgi-stat-tile-value tabular">{reviewCount}</span>
+          <h2 className={`amgi-overview-name ${isFiltered ? 'is-filtered' : ''}`}>{shortTitle}</h2>
+          <div className="amgi-overview-meta">
+            {isFiltered && <span className="amgi-chip amgi-overview-filtered-chip">맞춤</span>}
+            {deckInfo && (
+              <span className="tabular">
+                전체 {deckInfo.totalIncludingChildren.toLocaleString()}장
+              </span>
+            )}
           </div>
         </div>
-
-        {totalDue > 0 ? (
+        {!isFiltered && (
           <button
             type="button"
-            className="amgi-btn amgi-btn-primary amgi-overview-cta"
-            disabled={busyAction === 'study'}
-            onClick={() => void handleStartStudy()}
+            className="amgi-btn amgi-btn-icon amgi-overview-settings-btn"
+            aria-label="덱 설정"
+            title="덱 설정"
+            onClick={() => navigate(`#/deck-options/${deckId}`)}
           >
-            <IconPlay size={17} />
-            <span>
-              {busyAction === 'study'
-                ? '준비 중...'
-                : `학습 시작 · ${totalDue.toLocaleString()}장`}
-            </span>
+            <IconSettings size={24} />
           </button>
-        ) : (
-          <div className="amgi-congrats-box">
-            <div className="amgi-congrats-head">
-              <span className="amgi-congrats-check" aria-hidden="true">
-                <IconCheck size={15} />
-              </span>
-              <div className="amgi-congrats-title">
-                {isFiltered
-                  ? '현재 맞춤 학습 덱이 비어 있습니다'
-                  : '오늘 이 덱의 복습을 모두 마쳤습니다'}
-              </div>
-            </div>
-            {congrats && congrats.secsUntilNextLearn > 0 && (
-              <p className="amgi-congrats-sub">
-                다음 학습 카드가 {formatWaitKo(congrats.secsUntilNextLearn)} 뒤에 열립니다.
-              </p>
-            )}
-            {(congrats?.haveSchedBuried || congrats?.haveUserBuried) && (
-              <div className="amgi-inline-row">
-                <span className="amgi-congrats-sub">오늘 미뤄둔 카드가 있습니다.</span>
-                <button
-                  type="button"
-                  className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-                  disabled={busyAction === 'unbury'}
-                  onClick={() => void handleUnbury()}
-                >
-                  미룬 카드 다시 보기
-                </button>
-              </div>
-            )}
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary amgi-overview-cta"
-              onClick={() => (isFiltered ? void handleRebuildFiltered() : void openCustomStudy())}
-            >
-              {isFiltered ? <IconRefresh size={17} /> : <IconSpark size={17} />}
-              <span>{isFiltered ? '다시 만들기' : '맞춤 학습'}</span>
-            </button>
-          </div>
         )}
+      </header>
 
-        {maturity && maturity.total > 0 && (
-          <div className="amgi-overview-maturity" aria-label="덱 숙련도 분포">
-            <div className="amgi-overview-maturity-head">
-              <span className="amgi-overview-maturity-title">숙련도 분포</span>
-              <span className="amgi-overview-maturity-pct tabular">
-                장기 기억 {maturePct}%
-              </span>
-            </div>
-            <div className="amgi-overview-maturity-bar">
-              {maturity.newCount > 0 && (
-                <div
-                  className="amgi-overview-m-seg new"
-                  style={{ width: `${(maturity.newCount / maturity.total) * 100}%` }}
-                />
-              )}
-              {maturity.learnCount > 0 && (
-                <div
-                  className="amgi-overview-m-seg learn"
-                  style={{ width: `${(maturity.learnCount / maturity.total) * 100}%` }}
-                />
-              )}
-              {maturity.youngCount > 0 && (
-                <div
-                  className="amgi-overview-m-seg young"
-                  style={{ width: `${(maturity.youngCount / maturity.total) * 100}%` }}
-                />
-              )}
-              {maturity.matureCount > 0 && (
-                <div
-                  className="amgi-overview-m-seg mature"
-                  style={{ width: `${(maturity.matureCount / maturity.total) * 100}%` }}
-                />
-              )}
-            </div>
-            <div className="amgi-overview-maturity-legend tabular">
-              <span className="amgi-overview-maturity-item">
-                <span className="amgi-overview-m-dot new" />
-                <span>새 {maturity.newCount}</span>
-              </span>
-              <span className="amgi-overview-maturity-item">
-                <span className="amgi-overview-m-dot learn" />
-                <span>학습 {maturity.learnCount}</span>
-              </span>
-              <span className="amgi-overview-maturity-item">
-                <span className="amgi-overview-m-dot young" />
-                <span>익히는 중 {maturity.youngCount}</span>
-              </span>
-              <span className="amgi-overview-maturity-item">
-                <span className="amgi-overview-m-dot mature" />
-                <span>장기 기억 {maturity.matureCount}</span>
-              </span>
-            </div>
+      {isFiltered && filteredSearchTerm && (
+        <div className="amgi-overview-desc">
+          <strong>검색 조건</strong> <code>{filteredSearchTerm}</code>
+        </div>
+      )}
+
+      {!isFiltered && sanitizedDescription && (
+        <div
+          className="amgi-overview-desc amgi-prose"
+          dangerouslySetInnerHTML={{ __html: sanitizedDescription }}
+        />
+      )}
+
+      <div className="amgi-overview-tiles">
+        {statTiles.map((t) => (
+          <div
+            key={t.key}
+            className={`amgi-card amgi-card-flat amgi-stat-tile amgi-stat-tile--${t.key} ${
+              t.value === 0 ? 'is-zero' : ''
+            }`}
+          >
+            <span className="amgi-stat-tile-label">{t.label}</span>
+            <span className="amgi-stat-tile-value tabular">{t.value.toLocaleString()}</span>
           </div>
-        )}
+        ))}
       </div>
 
-      <div className="amgi-overview-card">
-        <div className="amgi-overview-section-title">빠른 도구</div>
-        <div className="amgi-overview-tools">
-          {isFiltered ? (
-            <>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
-                disabled={busyAction === 'rebuild'}
-                onClick={() => void handleRebuildFiltered()}
-              >
-                <IconRefresh size={16} />
-                <span>다시 만들기</span>
-              </button>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
-                disabled={busyAction === 'empty'}
-                onClick={() => void handleEmptyFiltered()}
-              >
-                <IconDeck size={16} />
-                <span>비우기</span>
-              </button>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
-                onClick={() => void openFilterConditionEditor()}
-              >
-                <IconFilter size={16} />
-                <span>조건 수정</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
-                onClick={() => void openCustomStudy()}
-              >
-                <IconSpark size={16} />
-                <span>맞춤 학습</span>
-              </button>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
-                onClick={() => navigate(`#/note/new?deck=${deckId}`)}
-              >
-                <IconEdit size={16} />
-                <span>노트 추가</span>
-              </button>
-            </>
+      {totalDue > 0 ? (
+        <button
+          type="button"
+          className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-overview-cta"
+          disabled={busyAction === 'study'}
+          onClick={() => void handleStartStudy()}
+        >
+          {busyAction === 'study' ? '준비 중…' : `학습 시작 · ${totalDue.toLocaleString()}장`}
+        </button>
+      ) : (
+        <div className="amgi-congrats-box">
+          <div className="amgi-congrats-head">
+            <span className="amgi-congrats-check" aria-hidden="true">
+              <IconCheck size={20} strokeWidth={3} />
+            </span>
+            <div className="amgi-congrats-title">
+              {isFiltered
+                ? '맞춤 학습 덱이 비어 있습니다'
+                : '오늘 이 덱의 학습을 모두 마쳤습니다'}
+            </div>
+          </div>
+          {congrats && congrats.secsUntilNextLearn > 0 && (
+            <p className="amgi-congrats-sub">
+              다음 학습 카드가 {formatWaitKo(congrats.secsUntilNextLearn)} 뒤에 열립니다.
+            </p>
           )}
+          {(congrats?.haveSchedBuried || congrats?.haveUserBuried) && (
+            <div className="amgi-congrats-row">
+              <span className="amgi-congrats-sub">오늘 미뤄둔 카드가 있습니다.</span>
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-secondary amgi-btn-sm"
+                disabled={busyAction === 'unbury'}
+                onClick={() => void handleUnbury()}
+              >
+                미룬 카드 다시 보기
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-primary amgi-btn-block"
+            onClick={() => (isFiltered ? void handleRebuildFiltered() : void openCustomStudy())}
+          >
+            {isFiltered ? <IconRefresh size={20} /> : <IconSpark size={20} />}
+            <span>{isFiltered ? '다시 만들기' : '맞춤 학습'}</span>
+          </button>
+        </div>
+      )}
 
+      {maturity && maturity.total > 0 && (
+        <>
+          <h3 className="amgi-section-label">
+            <span>숙련도</span>
+          </h3>
+          <section className="amgi-card amgi-overview-maturity" aria-label="덱 숙련도 분포">
+            <div className="amgi-overview-maturity-bar" aria-hidden="true">
+              {maturitySegments
+                .filter((seg) => seg.value > 0)
+                .map((seg) => (
+                  <div
+                    key={seg.key}
+                    className={`amgi-overview-m-seg is-${seg.key}`}
+                    style={{ flexGrow: seg.value }}
+                  />
+                ))}
+            </div>
+            <div className="amgi-overview-maturity-legend tabular">
+              {maturitySegments.map((seg) => (
+                <span key={seg.key} className="amgi-overview-maturity-item">
+                  <span className={`amgi-overview-m-dot is-${seg.key}`} aria-hidden="true" />
+                  <span className="amgi-overview-maturity-label">{seg.label}</span>
+                  <span className="amgi-overview-maturity-value">{seg.value.toLocaleString()}</span>
+                </span>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
+
+      <h3 className="amgi-section-label">
+        <span>도구</span>
+      </h3>
+      <div className="amgi-overview-tools">
+        {isFiltered ? (
+          <>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
+              disabled={busyAction === 'rebuild'}
+              onClick={() => void handleRebuildFiltered()}
+            >
+              <IconRefresh size={20} />
+              <span>다시 만들기</span>
+            </button>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
+              disabled={busyAction === 'empty'}
+              onClick={() => void handleEmptyFiltered()}
+            >
+              <IconDeck size={20} />
+              <span>비우기</span>
+            </button>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
+              onClick={() => void openFilterConditionEditor()}
+            >
+              <IconFilter size={20} />
+              <span>조건 수정</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
+              onClick={() => void openCustomStudy()}
+            >
+              <IconSpark size={20} />
+              <span>맞춤 학습</span>
+            </button>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
+              onClick={() => navigate(`#/note/new?deck=${deckId}`)}
+            >
+              <IconEdit size={20} />
+              <span>노트 추가</span>
+            </button>
+          </>
+        )}
+
+        <button
+          type="button"
+          className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
+          onClick={() =>
+            navigate(`#/browse?q=${encodeURIComponent(`deck:"${displayName}"`)}`)
+          }
+        >
+          <IconSearch size={20} />
+          <span>카드 찾아보기</span>
+        </button>
+
+        {!isFiltered && (
           <button
             type="button"
             className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
-            onClick={() =>
-              navigate(`#/browse?q=${encodeURIComponent(`deck:"${displayName}"`)}`)
-            }
+            onClick={() => {
+              setExportResult(null);
+              setExportOpen(true);
+            }}
           >
-            <IconSearch size={16} />
-            <span>카드 찾아보기</span>
+            <IconDownload size={20} />
+            <span>내보내기</span>
           </button>
+        )}
 
-          {!isFiltered && (
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
-              onClick={() => {
-                setExportResult(null);
-                setExportOpen(true);
-              }}
-            >
-              <IconDownload size={16} />
-              <span>내보내기 (.apkg)</span>
-            </button>
-          )}
-
-          {!isFiltered && (
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
-              onClick={() => {
-                setDescDraft(rawDescription);
-                setDescEditOpen(true);
-              }}
-            >
-              <IconEdit size={16} />
-              <span>설명 편집</span>
-            </button>
-          )}
-        </div>
+        {!isFiltered && (
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-secondary amgi-overview-tool-btn"
+            onClick={() => {
+              setDescDraft(rawDescription);
+              setDescEditOpen(true);
+            }}
+          >
+            <IconBook size={20} />
+            <span>설명 편집</span>
+          </button>
+        )}
       </div>
 
       {/* Deck Description Editor Modal */}

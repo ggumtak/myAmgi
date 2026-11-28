@@ -18,7 +18,7 @@ const baseProps = (size: number, strokeWidth: number, rest: SVGProps<SVGSVGEleme
   ...rest,
 });
 
-export function IconDeck({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconDeck({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <rect x="6" y="4" width="14" height="16" rx="2.5" />
@@ -29,7 +29,7 @@ export function IconDeck({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconSearch({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconSearch({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <circle cx="11" cy="11" r="7" />
@@ -38,7 +38,7 @@ export function IconSearch({ size = 20, strokeWidth = 1.9, ...rest }: IconProps)
   );
 }
 
-export function IconStats({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconStats({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M4 20V10" />
@@ -49,7 +49,7 @@ export function IconStats({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) 
   );
 }
 
-export function IconSettings({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconSettings({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <circle cx="12" cy="12" r="3" />
@@ -58,7 +58,7 @@ export function IconSettings({ size = 20, strokeWidth = 1.9, ...rest }: IconProp
   );
 }
 
-export function IconSync({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconSync({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M21 12a9 9 0 0 0-15.5-6.36L3 8" />
@@ -69,7 +69,7 @@ export function IconSync({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconPlus({ size = 20, strokeWidth = 2.0, ...rest }: IconProps) {
+export function IconPlus({ size = 20, strokeWidth = 2.4, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M12 5v14" />
@@ -78,7 +78,7 @@ export function IconPlus({ size = 20, strokeWidth = 2.0, ...rest }: IconProps) {
   );
 }
 
-export function IconChevronRight({ size = 20, strokeWidth = 2.0, ...rest }: IconProps) {
+export function IconChevronRight({ size = 20, strokeWidth = 2.4, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="m9 6 6 6-6 6" />
@@ -86,7 +86,7 @@ export function IconChevronRight({ size = 20, strokeWidth = 2.0, ...rest }: Icon
   );
 }
 
-export function IconChevronDown({ size = 20, strokeWidth = 2.0, ...rest }: IconProps) {
+export function IconChevronDown({ size = 20, strokeWidth = 2.4, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="m6 9 6 6 6-6" />
@@ -94,7 +94,7 @@ export function IconChevronDown({ size = 20, strokeWidth = 2.0, ...rest }: IconP
   );
 }
 
-export function IconArrowLeft({ size = 20, strokeWidth = 2.0, ...rest }: IconProps) {
+export function IconArrowLeft({ size = 20, strokeWidth = 2.4, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="m12 19-7-7 7-7" />
@@ -103,7 +103,7 @@ export function IconArrowLeft({ size = 20, strokeWidth = 2.0, ...rest }: IconPro
   );
 }
 
-export function IconMore({ size = 20, strokeWidth = 2.0, ...rest }: IconProps) {
+export function IconMore({ size = 20, strokeWidth = 2.4, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <circle cx="12" cy="5" r="1.2" fill="currentColor" stroke="none" />
@@ -113,7 +113,7 @@ export function IconMore({ size = 20, strokeWidth = 2.0, ...rest }: IconProps) {
   );
 }
 
-export function IconUndo({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconUndo({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M9 14 4 9l5-5" />
@@ -122,7 +122,7 @@ export function IconUndo({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconRedo({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconRedo({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="m15 14 5-5-5-5" />
@@ -131,7 +131,7 @@ export function IconRedo({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconFlag({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconFlag({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M5 21V4" />
@@ -140,7 +140,7 @@ export function IconFlag({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconStar({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconStar({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="m12 3.5 2.65 5.37 5.93.86-4.29 4.18 1.01 5.91L12 17.03l-5.3 2.79 1.01-5.91-4.29-4.18 5.93-.86L12 3.5Z" />
@@ -148,7 +148,7 @@ export function IconStar({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconEdit({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconEdit({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M12 20h9" />
@@ -157,7 +157,7 @@ export function IconEdit({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconPlay({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconPlay({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M6 4.75a1 1 0 0 1 1.52-.85l11.25 7.25a1 1 0 0 1 0 1.7L7.52 20.1A1 1 0 0 1 6 19.25V4.75Z" />
@@ -165,7 +165,7 @@ export function IconPlay({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconCheck({ size = 20, strokeWidth = 2.1, ...rest }: IconProps) {
+export function IconCheck({ size = 20, strokeWidth = 2.6, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="m5 12.5 4.5 4.5L19 7.5" />
@@ -173,7 +173,7 @@ export function IconCheck({ size = 20, strokeWidth = 2.1, ...rest }: IconProps) 
   );
 }
 
-export function IconClose({ size = 20, strokeWidth = 2.0, ...rest }: IconProps) {
+export function IconClose({ size = 20, strokeWidth = 2.4, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M18 6 6 18" />
@@ -182,7 +182,7 @@ export function IconClose({ size = 20, strokeWidth = 2.0, ...rest }: IconProps) 
   );
 }
 
-export function IconTrash({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconTrash({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M3 6h18" />
@@ -194,7 +194,7 @@ export function IconTrash({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) 
   );
 }
 
-export function IconFolder({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconFolder({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9l2 2.5h7.5A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z" />
@@ -202,7 +202,7 @@ export function IconFolder({ size = 20, strokeWidth = 1.9, ...rest }: IconProps)
   );
 }
 
-export function IconUpload({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconUpload({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M12 15V4" />
@@ -212,7 +212,7 @@ export function IconUpload({ size = 20, strokeWidth = 1.9, ...rest }: IconProps)
   );
 }
 
-export function IconDownload({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconDownload({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M12 4v11" />
@@ -222,7 +222,7 @@ export function IconDownload({ size = 20, strokeWidth = 1.9, ...rest }: IconProp
   );
 }
 
-export function IconSpark({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconSpark({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M12 3c.6 4.2 1.8 5.4 6 6-4.2.6-5.4 1.8-6 6-.6-4.2-1.8-5.4-6-6 4.2-.6 5.4-1.8 6-6Z" />
@@ -231,7 +231,7 @@ export function IconSpark({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) 
   );
 }
 
-export function IconFilter({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconFilter({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M4 6h16" />
@@ -241,7 +241,7 @@ export function IconFilter({ size = 20, strokeWidth = 1.9, ...rest }: IconProps)
   );
 }
 
-export function IconEye({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconEye({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z" />
@@ -250,7 +250,7 @@ export function IconEye({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconPin({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconPin({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M12 17v5" />
@@ -259,7 +259,7 @@ export function IconPin({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconCode({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconCode({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="m8 8-4 4 4 4" />
@@ -269,7 +269,7 @@ export function IconCode({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconImage({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconImage({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
@@ -279,7 +279,7 @@ export function IconImage({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) 
   );
 }
 
-export function IconVolume({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconVolume({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M11 5 6 9H3v6h3l5 4V5Z" />
@@ -289,7 +289,7 @@ export function IconVolume({ size = 20, strokeWidth = 1.9, ...rest }: IconProps)
   );
 }
 
-export function IconExternal({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconExternal({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M14 4h6v6" />
@@ -299,7 +299,7 @@ export function IconExternal({ size = 20, strokeWidth = 1.9, ...rest }: IconProp
   );
 }
 
-export function IconCopy({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconCopy({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <rect x="9" y="9" width="11" height="11" rx="2" />
@@ -308,7 +308,7 @@ export function IconCopy({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconRefresh({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconRefresh({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4" />
@@ -317,7 +317,7 @@ export function IconRefresh({ size = 20, strokeWidth = 1.9, ...rest }: IconProps
   );
 }
 
-export function IconShield({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconShield({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M12 3 5 6v5.5c0 4.6 3 8.2 7 9.5 4-1.3 7-4.9 7-9.5V6l-7-3Z" />
@@ -326,7 +326,7 @@ export function IconShield({ size = 20, strokeWidth = 1.9, ...rest }: IconProps)
   );
 }
 
-export function IconPen({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconPen({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
@@ -335,7 +335,7 @@ export function IconPen({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconEraser({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconEraser({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
@@ -345,7 +345,7 @@ export function IconEraser({ size = 20, strokeWidth = 1.9, ...rest }: IconProps)
   );
 }
 
-export function IconTag({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconTag({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" />
@@ -354,7 +354,7 @@ export function IconTag({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconFlame({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconFlame({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
@@ -362,7 +362,7 @@ export function IconFlame({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) 
   );
 }
 
-export function IconSidebar({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconSidebar({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -371,7 +371,7 @@ export function IconSidebar({ size = 20, strokeWidth = 1.9, ...rest }: IconProps
   );
 }
 
-export function IconKeyboard({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconKeyboard({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <rect x="2" y="5" width="20" height="14" rx="2.5" />
@@ -380,7 +380,7 @@ export function IconKeyboard({ size = 20, strokeWidth = 1.9, ...rest }: IconProp
   );
 }
 
-export function IconClock({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconClock({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <circle cx="12" cy="12" r="9" />
@@ -389,7 +389,7 @@ export function IconClock({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) 
   );
 }
 
-export function IconSun({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconSun({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <circle cx="12" cy="12" r="4" />
@@ -398,7 +398,7 @@ export function IconSun({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconMoon({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconMoon({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
@@ -406,7 +406,7 @@ export function IconMoon({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconBook({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconBook({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
@@ -414,7 +414,7 @@ export function IconBook({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconMove({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconMove({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M4 7h12M12 3l4 4-4 4" />
@@ -423,7 +423,7 @@ export function IconMove({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconSort({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconSort({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="M3 6h14M3 12h10M3 18h6" />
@@ -432,7 +432,7 @@ export function IconSort({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
   );
 }
 
-export function IconLayers({ size = 20, strokeWidth = 1.9, ...rest }: IconProps) {
+export function IconLayers({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
       <path d="m12 2 9 5-9 5-9-5 9-5Z" />
@@ -442,3 +442,24 @@ export function IconLayers({ size = 20, strokeWidth = 1.9, ...rest }: IconProps)
   );
 }
 
+
+/** Solid flame for the streak / combo chips (fill = currentColor). */
+export function IconFlameFilled({ size = 20, ...rest }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden={rest['aria-label'] ? undefined : true}
+      {...rest}
+    >
+      <path d="M12.6 1.8c.4 2.9 2 5.1 3.9 6.9 1.9 1.8 3.5 3.9 3.5 6.6A7.9 7.9 0 0 1 12 23a7.9 7.9 0 0 1-8-7.7c0-2.2.9-4 2.2-5.4.4 1.7 1.4 2.9 2.8 3.4-.6-3.6.6-8.2 3.6-11.5z" />
+      <path
+        d="M12 22c-2.2 0-3.9-1.6-3.9-3.7 0-1.8 1.2-3 2.3-4 .3 1.1 1 1.8 1.9 2 0-1.6.6-3 1.9-4.2.4 1.4 1.1 2.4 1.9 3.3.7.8 1.3 1.7 1.3 2.9C17.4 20.4 15 22 12 22z"
+        fill="#FFFFFF"
+        fillOpacity="0.35"
+      />
+    </svg>
+  );
+}

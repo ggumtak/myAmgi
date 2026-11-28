@@ -7,11 +7,13 @@ import { WhiteboardOverlay } from './WhiteboardOverlay';
 import {
   ActionMenu,
   ErrorState,
-  IconArrowLeft,
+  IconCheck,
+  IconClose,
   IconDeck,
   IconEdit,
   IconEye,
   IconFlag,
+  IconFlameFilled,
   IconKeyboard,
   IconMore,
   IconPen,
@@ -24,11 +26,11 @@ import {
   IconTrash,
   IconUndo,
   IconVolume,
+  LoadingState,
   SheetOrDialog,
   Switch,
   useToast,
 } from '../../ui';
-import { CelebrationBadge } from '../decks/DeckBadge';
 import { resolveTwoButtonMode } from '../../studyPrefs';
 import './study.css';
 
@@ -238,7 +240,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const [answering, setAnswering] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
-  const [sessionDone, setSessionDone] = useState(0);
+  // One entry per card answered in this session: true = not "again". Its length is the
+  // session's done count; the trailing run of `true` is the combo. Undo pops the last entry.
+  const [sessionAnswers, setSessionAnswers] = useState<boolean[]>([]);
+  const sessionDone = sessionAnswers.length;
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeFlag, setActiveFlag] = useState(0);
@@ -254,6 +259,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     answerCount: number;
     answerMillis: number;
   }>({ answerCount: 0, answerMillis: 0 });
+  // The backend's "studied N cards in M minutes today" sentence for the end-of-queue screen.
+  const [studiedTodayText, setStudiedTodayText] = useState<string>('');
 
   // Sub-modals / pickers
   const [flagPickerOpen, setFlagPickerOpen] = useState(false);
@@ -501,11 +508,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
         const cards = qRes.cards ?? [];
         if (cards.length === 0) {
-          const [cg, g] = await Promise.all([
+          const [cg, g, studied] = await Promise.all([
             anki.congratsInfo().catch(() => null),
             anki
               .graphs(deckObj.name ? `deck:"${deckObj.name}"` : '', 1)
               .catch(() => null),
+            anki.studiedToday().catch(() => ''),
           ]);
           if (isStale()) return;
           applyCommon();
@@ -516,6 +524,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           setActiveFlag(0);
           setIsMarked(false);
           setCongratsData(cg);
+          setStudiedTodayText(studied);
           setTodayStats({
             answerCount: g?.today?.answerCount ?? 0,
             answerMillis: g?.today?.answerMillis ?? 0,
@@ -785,7 +794,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         // The answered card may come straight back (learning step); it is a new review.
         currentCardIdRef.current = null;
         preparedCacheRef.current.delete(anki.toNumber(cid));
-        setSessionDone((c) => c + 1);
+        setSessionAnswers((prev) => [...prev, rating !== anki.Rating.AGAIN]);
         await loadQueueAndActiveCard(true, 'reset');
       } catch (err) {
         showToast(
@@ -809,7 +818,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     try {
       await anki.undo();
       preparedCacheRef.current.clear();
-      setSessionDone((c) => Math.max(0, c - 1));
+      setSessionAnswers((prev) => prev.slice(0, -1));
       showToast('방금 한 작업을 되돌렸습니다.', 'info');
       await loadQueueAndActiveCard(false);
     } catch (err) {
@@ -1383,149 +1392,171 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     : [];
 
   const intervals = prepared?.intervals ?? ['', '', '', ''];
+  const isEink = resolvedTheme === 'eink';
+
+  // Session progress = answered ÷ (answered + remaining). Kept from moving backwards while the
+  // session runs (a learning card can re-enter the counts); undo lowers it again.
+  const remainingCount = queued
+    ? (queued.newCount ?? 0) + (queued.learningCount ?? 0) + (queued.reviewCount ?? 0)
+    : 0;
+  const rawProgressPct =
+    sessionDone + remainingCount > 0
+      ? Math.round((sessionDone / (sessionDone + remainingCount)) * 100)
+      : sessionDone > 0
+        ? 100
+        : 0;
+  const progressPeakRef = useRef<{ done: number; pct: number }>({ done: 0, pct: 0 });
+  if (sessionDone < progressPeakRef.current.done) {
+    progressPeakRef.current = { done: sessionDone, pct: rawProgressPct };
+  } else if (rawProgressPct > progressPeakRef.current.pct || sessionDone > progressPeakRef.current.done) {
+    progressPeakRef.current = {
+      done: sessionDone,
+      pct: Math.max(rawProgressPct, progressPeakRef.current.pct),
+    };
+  }
+  const progressPct = Math.min(100, progressPeakRef.current.pct);
+
+  // Combo = consecutive non-"again" answers at the end of this session's history.
+  let combo = 0;
+  for (let i = sessionAnswers.length - 1; i >= 0 && sessionAnswers[i]; i--) combo++;
+
+  const queueCounts: Array<{ queue: number; label: string; name: string; value: number; tone: string }> =
+    queued
+      ? [
+          { queue: 0, label: '새', name: '새 카드', value: queued.newCount ?? 0, tone: 'new' },
+          { queue: 1, label: '학', name: '학습 중', value: queued.learningCount ?? 0, tone: 'learn' },
+          { queue: 2, label: '복', name: '복습', value: queued.reviewCount ?? 0, tone: 'review' },
+        ]
+      : [];
+  // QueuedCards.Queue: 0 new, 1 learning, 2 review.
+  const activeCountQueue: number = activeQueue;
+
+  const flagLabel = FLAG_OPTIONS.find((f) => f.flag === activeFlag)?.label ?? '깃발 없음';
+
+  const renderRateButton = (
+    rating: anki.Rating,
+    tone: 'again' | 'hard' | 'good' | 'easy',
+    label: string,
+    keyHint: string,
+    interval: string | undefined
+  ) => (
+    <button
+      type="button"
+      className={`amgi-rate-btn amgi-rate-${tone}`}
+      disabled={answering}
+      onClick={() => void handleRate(rating)}
+    >
+      <span className="amgi-rate-label">{label}</span>
+      {showIntervals && interval && <span className="amgi-rate-ivl tabular">{interval}</span>}
+      <span className="amgi-rate-key" aria-hidden="true">
+        {keyHint}
+      </span>
+    </button>
+  );
 
   return (
     <div className="amgi-study-screen">
-      {/* Calm 50px Studio Top Bar (56px E-Ink) */}
       <header className="amgi-study-topbar">
         <button
           type="button"
-          className="amgi-study-top-btn amgi-btn-icon"
-          aria-label="뒤로 가기"
+          className="amgi-btn amgi-btn-ghost amgi-btn-icon amgi-study-top-btn"
+          aria-label="학습 끝내기"
+          title="학습 끝내기"
           onClick={() => {
             stopAudio();
-            // The on-screen back button always leaves; Android back closes overlays first.
+            // The on-screen close button always leaves; Android back closes overlays first.
             goBack('#/decks', { force: true });
           }}
         >
-          <IconArrowLeft size={20} />
+          <IconClose size={24} strokeWidth={2.4} />
         </button>
 
-        <div className="amgi-study-title-group">
-          <div className="amgi-study-deck-name">{deckName}</div>
-          {queued && showRemainingCounts && (queued.cards?.length ?? 0) > 0 && (
-            <div className="amgi-study-counts tabular" aria-label="남은 카드 수">
-              <span
-                title="새 카드"
-                className={`amgi-study-q-num amgi-study-q-new ${
-                  activeQueue === 0 ? 'amgi-study-q-active' : ''
-                }`}
-              >
-                <span className="amgi-study-q-label" aria-hidden="true">새</span>
-                {queued.newCount ?? 0}
-              </span>
-              <span
-                title="학습 중"
-                className={`amgi-study-q-num amgi-study-q-learn ${
-                  activeQueue === 1 ? 'amgi-study-q-active' : ''
-                }`}
-              >
-                <span className="amgi-study-q-label" aria-hidden="true">학습</span>
-                {queued.learningCount ?? 0}
-              </span>
-              <span
-                title="복습"
-                className={`amgi-study-q-num amgi-study-q-review ${
-                  activeQueue === 2 ? 'amgi-study-q-active' : ''
-                }`}
-              >
-                <span className="amgi-study-q-label" aria-hidden="true">복습</span>
-                {queued.reviewCount ?? 0}
-              </span>
+        <div className="amgi-study-progress-slot">
+          {activeCard && queued && (
+            <div
+              className="amgi-progress amgi-study-progress"
+              role="progressbar"
+              aria-label="이번 학습 진행률"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progressPct}
+            >
+              <div className="amgi-progress-fill" style={{ width: `${progressPct}%` }} />
             </div>
           )}
         </div>
 
-        <div className="amgi-study-actions">
+        {combo >= 2 && (
+          <span
+            key={combo}
+            className="amgi-study-combo tabular"
+            aria-label={`${combo}장 연속 정답`}
+            title={`${combo}장 연속 정답`}
+          >
+            <IconFlameFilled size={22} />
+            <span>{combo}</span>
+          </span>
+        )}
+
+        <button
+          type="button"
+          className="amgi-btn amgi-btn-ghost amgi-btn-icon amgi-study-top-btn"
+          aria-label="되돌리기"
+          title="되돌리기 (Ctrl+Z)"
+          disabled={!canUndo || answering}
+          onClick={() => void handleUndo()}
+        >
+          <IconUndo size={22} strokeWidth={2.2} />
+        </button>
+
+        {activeCard && (
           <button
             type="button"
-            className="amgi-study-top-btn amgi-btn-icon"
-            aria-label="되돌리기"
-            title="되돌리기 (Ctrl+Z)"
-            disabled={!canUndo || answering}
-            onClick={() => void handleUndo()}
+            className="amgi-btn amgi-btn-ghost amgi-btn-icon amgi-study-top-btn"
+            aria-label="학습 메뉴"
+            title="학습 메뉴"
+            onClick={() => setOverflowOpen(true)}
           >
-            <IconUndo size={19} />
+            <IconMore size={22} strokeWidth={2.2} />
           </button>
-
-          {activeCard && (
-            <>
-              <button
-                type="button"
-                className={`amgi-study-top-btn amgi-btn-icon ${whiteboardOpen ? 'is-active' : ''}`}
-                aria-label={whiteboardOpen ? '필기장 끄기' : '필기장 켜기'}
-                title="필기장 (B)"
-                onClick={() => setWhiteboardOpen((v) => !v)}
-              >
-                <IconPen size={18} />
-              </button>
-
-              <button
-                type="button"
-                className={`amgi-study-top-btn amgi-btn-icon ${activeFlag > 0 ? 'has-flag' : ''}`}
-                aria-label="깃발 지정"
-                title="깃발 지정 (Ctrl+1~7)"
-                onClick={() => setFlagPickerOpen(true)}
-              >
-                {activeFlag > 0 && resolvedTheme === 'eink' ? (
-                  <span className="amgi-flag-badge">{activeFlag}</span>
-                ) : (
-                  <IconFlag
-                    size={18}
-                    style={
-                      activeFlag > 0
-                        ? { color: `var(--flag-${activeFlag})`, fill: `var(--flag-${activeFlag})` }
-                        : undefined
-                    }
-                  />
-                )}
-              </button>
-
-              <button
-                type="button"
-                className="amgi-study-top-btn amgi-btn-icon"
-                aria-label="학습 메뉴"
-                onClick={() => setOverflowOpen(true)}
-              >
-                <IconMore size={20} />
-              </button>
-            </>
-          )}
-        </div>
+        )}
       </header>
 
-      {/* Whisper-thin Session Progress Bar */}
-      {activeCard && queued && (
-        <div
-          className="amgi-study-progress-track"
-          aria-hidden="true"
-        >
-          <div
-            className="amgi-study-progress-fill"
-            style={{
-              width: `${(() => {
-                const remaining =
-                  (queued.newCount ?? 0) +
-                  (queued.learningCount ?? 0) +
-                  (queued.reviewCount ?? 0);
-                const total = sessionDone + remaining;
-                if (total <= 0) return 0;
-                return Math.min(100, Math.max(sessionDone > 0 ? 4 : 0, Math.round((sessionDone / total) * 100)));
-              })()}%`,
-            }}
-          />
+      {activeCard && !loading && !error && (
+        <div className="amgi-study-info">
+          <span className="amgi-study-deck-name">{deckName}</span>
+          {queued && showRemainingCounts && (
+            <span className="amgi-study-counts tabular" aria-label="남은 카드 수">
+              {queueCounts.map((c, i) => (
+                <React.Fragment key={c.queue}>
+                  {i > 0 && (
+                    <span className="amgi-study-count-sep" aria-hidden="true">
+                      ·
+                    </span>
+                  )}
+                  <span
+                    title={c.name}
+                    aria-label={`${c.name} ${c.value}장${activeCountQueue === c.queue ? ' (지금 카드)' : ''}`}
+                    className={`amgi-study-count amgi-study-count--${c.tone} ${
+                      activeCountQueue === c.queue ? 'is-current' : ''
+                    } ${c.value === 0 ? 'is-zero' : ''}`}
+                  >
+                    {isEink && <span className="amgi-study-count-label">{c.label}</span>}
+                    {c.value}
+                  </span>
+                </React.Fragment>
+              ))}
+            </span>
+          )}
         </div>
       )}
 
       {/* Main Content Area: Loading / Error / Congrats / Card Stage */}
       {loading ? (
-        <div className="amgi-study-loading-box">
-          <strong>카드를 불러오는 중입니다...</strong>
-          <span className="amgi-study-loading-sub">잠시만 기다려 주세요.</span>
-        </div>
+        <LoadingState fill label="카드를 불러오는 중…" />
       ) : error ? (
         <div className="amgi-study-congrats-wrap">
-          <div style={{ width: '100%', maxWidth: 480 }}>
+          <div className="amgi-study-error-box">
             <ErrorState
               title="학습 화면을 불러오지 못했습니다"
               message={error}
@@ -1538,20 +1569,22 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         </div>
       ) : !activeCard || !prepared ? (
         <div className="amgi-study-congrats-wrap">
-          <div className="amgi-study-congrats-card">
-            <CelebrationBadge size={44} />
-            <div className="amgi-study-congrats-header">
-              <h2 className="amgi-study-congrats-title">오늘 학습을 모두 마쳤습니다!</h2>
-              <div className="amgi-study-congrats-deck">{deckName}</div>
-            </div>
+          <div className="amgi-study-congrats">
+            <span className="amgi-study-congrats-check" aria-hidden="true">
+              <IconCheck size={52} strokeWidth={3.2} />
+            </span>
+            <h2 className="amgi-study-congrats-title">오늘 학습 완료!</h2>
+            <p className="amgi-study-congrats-text">
+              {studiedTodayText || `${deckName} 덱의 오늘 카드를 모두 마쳤습니다.`}
+            </p>
 
             {todayStats.answerCount > 0 && (
               <div className="amgi-study-congrats-chips tabular">
-                <span className="amgi-study-congrats-chip">
-                  오늘 <strong>{todayStats.answerCount.toLocaleString()}</strong>장 학습
+                <span className="amgi-chip amgi-chip-review">
+                  오늘 {todayStats.answerCount.toLocaleString()}장
                 </span>
-                <span className="amgi-study-congrats-chip">
-                  <strong>{formatDurationKo(todayStats.answerMillis)}</strong> 집중
+                <span className="amgi-chip amgi-chip-new">
+                  {formatDurationKo(todayStats.answerMillis)}
                 </span>
               </div>
             )}
@@ -1565,7 +1598,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             {(congratsData?.haveSchedBuried || congratsData?.haveUserBuried) && (
               <button
                 type="button"
-                className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-study-unbury-btn"
+                className="amgi-btn amgi-btn-ghost amgi-btn-sm amgi-study-unbury-btn"
                 onClick={() => {
                   void anki
                     .unburyDeck(deckId, anki.UnburyDeckMode.ALL)
@@ -1585,18 +1618,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             <div className="amgi-study-congrats-actions">
               <button
                 type="button"
-                className="amgi-btn amgi-btn-primary"
+                className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block"
                 onClick={() => navigate('#/decks')}
               >
-                <IconDeck size={18} />
-                <span>덱 목록으로</span>
+                덱 목록으로
               </button>
               <button
                 type="button"
-                className="amgi-btn amgi-btn-secondary"
+                className="amgi-btn amgi-btn-secondary amgi-btn-lg amgi-btn-block"
                 onClick={() => setCustomOpen(true)}
               >
-                <IconSpark size={18} />
+                <IconSpark size={20} />
                 <span>맞춤 학습</span>
               </button>
             </div>
@@ -1605,39 +1637,23 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       ) : (
         <>
           <main className="amgi-study-stage">
-            <div className="amgi-study-card-shell">
+            <div
+              className={`amgi-card amgi-study-card ${activeFlag > 0 ? 'has-flag' : ''}`}
+            >
               {activeFlag > 0 && (
                 <div
                   className={`amgi-study-flag-stripe amgi-study-flag-stripe-${activeFlag}`}
-                  aria-hidden="true"
-                />
+                  role="img"
+                  aria-label={`${flagLabel} 깃발`}
+                >
+                  {isEink && <span className="amgi-flag-badge">{activeFlag}</span>}
+                </div>
               )}
 
-              {(currentSideAvTags.length > 0 || isMarked || showTimer) && (
-                <div className="amgi-study-stage-overlay">
-                  <div className="amgi-study-overlay-left">
-                    {currentSideAvTags.length > 0 && (
-                      <button
-                        type="button"
-                        className={`amgi-audio-pill compact ${isAudioPlaying ? 'is-playing' : ''}`}
-                        onClick={handleReplayAudio}
-                      >
-                        <IconVolume size={15} />
-                        <span>{isAudioPlaying ? '재생 중' : '다시 듣기'}</span>
-                      </button>
-                    )}
-                  </div>
-                  <div className="amgi-study-overlay-right">
-                    {showTimer && (
-                      <span className="amgi-timer-pill tabular">{elapsedSecs}초</span>
-                    )}
-                    {isMarked && (
-                      <span className="amgi-mark-pill" aria-label="별표 표시됨">
-                        ★
-                      </span>
-                    )}
-                  </div>
-                </div>
+              {isMarked && (
+                <span className="amgi-study-mark" role="img" aria-label="별표 표시됨">
+                  <IconStar size={22} strokeWidth={2} />
+                </span>
               )}
 
               <div className="amgi-study-frame-wrap">
@@ -1676,6 +1692,26 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 />
               </div>
 
+              {(currentSideAvTags.length > 0 || showTimer) && (
+                <div className="amgi-study-card-pills">
+                  {currentSideAvTags.length > 0 && (
+                    <button
+                      type="button"
+                      className={`amgi-study-pill amgi-study-pill-audio ${isAudioPlaying ? 'is-playing' : ''}`}
+                      onClick={handleReplayAudio}
+                    >
+                      <IconVolume size={18} strokeWidth={2.2} />
+                      <span>{isAudioPlaying ? '재생 중' : '다시 듣기'}</span>
+                    </button>
+                  )}
+                  {showTimer && (
+                    <span className="amgi-study-pill amgi-study-pill-timer tabular">
+                      {elapsedSecs}초
+                    </span>
+                  )}
+                </div>
+              )}
+
               <WhiteboardOverlay
                 open={whiteboardOpen}
                 cardKey={prepared.cardId}
@@ -1685,115 +1721,31 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             </div>
           </main>
 
-          {/* Bottom Answer & Rating Dock */}
+          {/* Bottom answer bar */}
           <footer className="amgi-answer-bar">
             <div className="amgi-answer-bar-inner">
               {!showAnswer ? (
                 <button
                   type="button"
-                  className="amgi-btn amgi-btn-primary amgi-show-answer-btn"
+                  className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-show-answer-btn"
                   onClick={() => void handleShowAnswer()}
                 >
                   <span>정답 보기</span>
-                  <span className="amgi-show-answer-key" aria-hidden="true">Space</span>
+                  <span className="amgi-show-answer-key" aria-hidden="true">
+                    Space
+                  </span>
                 </button>
               ) : twoButtonMode ? (
-                <div
-                  className={`amgi-rate-grid-2 ${leftHandedMode ? 'is-left-handed' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-again"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.AGAIN)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">1</span>
-                    {showIntervals && intervals[0] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[0]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">모름</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-good"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.GOOD)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">2</span>
-                    {showIntervals && intervals[2] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[2]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">암기 완료</span>
-                    </span>
-                  </button>
+                <div className={`amgi-rate-grid-2 ${leftHandedMode ? 'is-left-handed' : ''}`}>
+                  {renderRateButton(anki.Rating.AGAIN, 'again', '모름', '1', intervals[0])}
+                  {renderRateButton(anki.Rating.GOOD, 'good', '암기 완료', '2', intervals[2])}
                 </div>
               ) : (
                 <div className="amgi-rate-grid-4">
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-again"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.AGAIN)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">1</span>
-                    {showIntervals && intervals[0] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[0]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">다시</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-hard"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.HARD)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">2</span>
-                    {showIntervals && intervals[1] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[1]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">어려움</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-good"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.GOOD)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">3</span>
-                    {showIntervals && intervals[2] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[2]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">알맞음</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-easy"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.EASY)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">4</span>
-                    {showIntervals && intervals[3] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[3]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">쉬움</span>
-                    </span>
-                  </button>
+                  {renderRateButton(anki.Rating.AGAIN, 'again', '다시', '1', intervals[0])}
+                  {renderRateButton(anki.Rating.HARD, 'hard', '어려움', '2', intervals[1])}
+                  {renderRateButton(anki.Rating.GOOD, 'good', '알맞음', '3', intervals[2])}
+                  {renderRateButton(anki.Rating.EASY, 'easy', '쉬움', '4', intervals[3])}
                 </div>
               )}
             </div>
@@ -1852,6 +1804,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           {
             id: 'edit-note',
             label: '노트 편집',
+            description: '이 카드의 노트를 고칩니다 (E)',
             icon: <IconEdit size={18} />,
             onSelect: () => {
               const nid = activeCard?.card?.noteId;
@@ -1862,6 +1815,20 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             },
           },
           {
+            id: 'flag',
+            label: activeFlag > 0 ? `깃발 · ${flagLabel}` : '깃발',
+            description: '카드에 색 깃발을 붙입니다 (Ctrl+1~7)',
+            icon: <IconFlag size={18} />,
+            onSelect: () => setFlagPickerOpen(true),
+          },
+          {
+            id: 'toggle-mark',
+            label: isMarked ? '표시 해제 (별표)' : '표시(별표)',
+            description: '노트에 별표를 붙이거나 뗍니다 (*)',
+            icon: <IconStar size={18} />,
+            onSelect: () => void handleToggleMark(),
+          },
+          {
             id: 'toggle-whiteboard',
             label: whiteboardOpen ? '필기장 끄기' : '필기장 켜기 (S펜·손글씨)',
             description: '화면 위에 직접 써보며 한자·단어를 연습합니다 (B)',
@@ -1869,10 +1836,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             onSelect: () => setWhiteboardOpen((v) => !v),
           },
           {
-            id: 'toggle-mark',
-            label: isMarked ? '표시 해제 (별표)' : '표시(별표)',
-            icon: <IconStar size={18} />,
-            onSelect: () => void handleToggleMark(),
+            id: 'replay-audio',
+            label: '오디오 다시 재생',
+            description: '지금 보이는 면의 소리를 다시 들려줍니다 (R)',
+            icon: <IconVolume size={18} />,
+            onSelect: () => handleReplayAudio(),
           },
           {
             id: 'bury-card',
@@ -1925,10 +1893,16 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             },
           },
           {
-            id: 'replay-audio',
-            label: '오디오 다시 재생',
-            icon: <IconVolume size={18} />,
-            onSelect: () => handleReplayAudio(),
+            id: 'deck-options',
+            label: '덱 설정',
+            icon: <IconSettings size={18} />,
+            onSelect: () => {
+              const targetDid = activeCard?.card?.deckId
+                ? anki.toNumber(activeCard.card.deckId)
+                : deckId;
+              stopAudio();
+              navigate(`#/deck-options/${targetDid}`);
+            },
           },
           {
             id: 'toggle-two-button',
@@ -1939,18 +1913,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             icon: <IconSettings size={18} />,
             onSelect: () => {
               void setPref('study.twoButton', !twoButtonMode);
-            },
-          },
-          {
-            id: 'deck-options',
-            label: '덱 설정',
-            icon: <IconSettings size={18} />,
-            onSelect: () => {
-              const targetDid = activeCard?.card?.deckId
-                ? anki.toNumber(activeCard.card.deckId)
-                : deckId;
-              stopAudio();
-              navigate(`#/deck-options/${targetDid}`);
             },
           },
           {
@@ -2134,7 +2096,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           이 노트(카드 <strong className="tabular">{deleteCardCount}장</strong>)를 삭제할까요?
           되돌리기(Ctrl+Z)로 복구할 수 있습니다.
         </p>

@@ -157,9 +157,9 @@ export function ChangeNotetypeDialog({
         </>
       }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="amgi-stack">
         {notice && (
-          <p className="amgi-prose" style={{ margin: 0 }}>
+          <p className="amgi-prose amgi-sheet-text">
             {notice}
           </p>
         )}
@@ -182,16 +182,16 @@ export function ChangeNotetypeDialog({
           </select>
         </label>
 
-        {loadingInfo && <div style={{ color: 'var(--text-2)' }}>연결 정보를 불러오는 중...</div>}
+        {loadingInfo && <div className="amgi-cnt-note">연결 정보를 불러오는 중...</div>}
         {infoError && (
-          <div role="alert" style={{ color: 'var(--danger, #D93025)' }}>
+          <div role="alert" className="amgi-cnt-error">
             {infoError}
           </div>
         )}
 
         {info && (
           <>
-            <div style={{ fontSize: 13, fontWeight: 700 }}>필드: 새 필드마다 가져올 기존 필드</div>
+            <div className="amgi-cnt-heading">필드: 새 필드마다 가져올 기존 필드</div>
             {info.newFieldNames.map((newName, newIdx) => (
               <label key={`f-${newIdx}`} className="form-field">
                 <span>{newName} ←</span>
@@ -215,14 +215,14 @@ export function ChangeNotetypeDialog({
               </label>
             ))}
             {lostFields.length > 0 && (
-              <div style={{ fontSize: 13, color: 'var(--text-2)' }}>
+              <div className="amgi-cnt-note">
                 내용이 사라지는 필드: {lostFields.map((i) => info.oldFieldNames[i]).join(', ')}
               </div>
             )}
 
             {templateMap.length > 0 && (
               <>
-                <div style={{ fontSize: 13, fontWeight: 700, marginTop: 4 }}>
+                <div className="amgi-cnt-heading">
                   카드: 새 카드 유형마다 이어받을 기존 카드(학습 기록 포함)
                 </div>
                 {info.newTemplateNames.map((newName, newIdx) => (
@@ -248,14 +248,14 @@ export function ChangeNotetypeDialog({
                   </label>
                 ))}
                 {lostTemplates.length > 0 && (
-                  <div style={{ fontSize: 13, color: 'var(--text-2)' }}>
+                  <div className="amgi-cnt-note">
                     삭제되는 카드: {lostTemplates.map((i) => info.oldTemplateNames[i]).join(', ')}
                   </div>
                 )}
               </>
             )}
 
-            <div style={{ fontSize: 13, color: 'var(--text-2)' }}>
+            <div className="amgi-cnt-note">
               노트 유형을 바꾸면 다음 동기화 때 전체 동기화가 필요합니다.
             </div>
           </>

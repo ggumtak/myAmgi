@@ -180,7 +180,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       maxWidth={520}
     >
       <div className="amgi-cmd-search">
-        <IconSearch size={18} style={{ color: 'var(--text-2)', flexShrink: 0 }} />
+        <IconSearch size={20} />
         <input
           type="search"
           autoFocus
@@ -204,15 +204,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       </div>
 
       {items.length === 0 ? (
-        <div
-          style={{
-            padding: '20px 8px',
-            textAlign: 'center',
-            color: 'var(--text-2)',
-            fontSize: 14,
-          }}
-        >
-          <IconDeck size={24} style={{ marginBottom: 6, opacity: 0.6 }} />
+        <div className="amgi-cmd-empty">
+          <IconDeck size={28} />
           <div>일치하는 덱이나 기능이 없습니다.</div>
         </div>
       ) : (
@@ -233,41 +226,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               onMouseEnter={() => setActiveIdx(idx)}
               onClick={() => execute(item)}
             >
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  minWidth: 0,
-                  flex: 1,
-                }}
-              >
-                <span style={{ color: 'var(--primary)', display: 'inline-flex', flexShrink: 0 }}>
-                  {item.icon}
-                </span>
-                <span
-                  style={{
-                    fontWeight: 600,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {item.label}
-                </span>
+              <span className="amgi-cmd-row-main">
+                <span className="amgi-cmd-row-icon">{item.icon}</span>
+                <span className="amgi-cmd-row-label">{item.label}</span>
               </span>
-              {item.hint && (
-                <span
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--text-2)',
-                    whiteSpace: 'nowrap',
-                    flexShrink: 0,
-                  }}
-                >
-                  {item.hint}
-                </span>
-              )}
+              {item.hint && <span className="amgi-cmd-row-hint">{item.hint}</span>}
             </button>
           ))}
         </div>

@@ -236,7 +236,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
         ref={fileInputRef}
         type="file"
         accept=".apkg,.colpkg,.csv,.tsv,.txt,.zip"
-        style={{ display: 'none' }}
+        hidden
         onChange={(e) => void handleFileChange(e)}
       />
 
@@ -480,7 +480,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           가져온 <code>.colpkg</code> 파일로 현재 기기의 모든 덱과 학습 기록을 바꿉니다.
           진행하기 전에 현재 데이터는 자동으로 안전 백업됩니다.
         </p>

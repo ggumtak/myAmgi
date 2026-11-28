@@ -11,49 +11,89 @@
     <link rel="stylesheet" href="/_anki/css/reviewer.css" />
     <link rel="stylesheet" href="/_anki/css/reviewer_extras.css" />
     <style id="amgi-base-css">
+      /*
+       * Card frame defaults (docs/UI_SPEC.md §6). Colours are the app's theme tokens, sent by the
+       * parent (CardFrame) and set inline on <html> as --amgi-*; the values below are only the
+       * light fallbacks for the first paint. Everything the deck template may style is wrapped in
+       * :where() (or is a bare element selector) so template CSS always wins.
+       */
       :root {
         --card-font-scale: 1;
         --card-line-height: 1.6;
+        --amgi-surface: #FFFFFF;
+        --amgi-surface-2: #F7F7F7;
+        --amgi-text: #3C3C3C;
+        --amgi-text-2: #777777;
+        --amgi-line: #E5E5E5;
+        --amgi-blue: #1CB0F6;
+        --amgi-blue-text: #1899D6;
+        --amgi-blue-soft: #DDF4FF;
+        --amgi-green-soft: #D7FFB8;
+        --amgi-red-soft: #FFDFE0;
+        --amgi-font: "Pretendard Variable", Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", system-ui, sans-serif;
       }
 
-      html.night-mode {
-        --canvas: #141923;
-        --canvas-elevated: #1C2333;
-        --fg: #F2F5FA;
-        --border: #252E3F;
+      /* Anki's root-vars.css palette (reviewer.css paints body.nightMode with it): follow the app */
+      :root,
+      :root.night-mode {
+        --canvas: var(--amgi-surface);
+        --canvas-elevated: var(--amgi-surface-2);
+        --fg: var(--amgi-text);
+        --border: var(--amgi-line);
       }
 
       html {
         margin: 0;
         padding: 0;
         overflow-x: clip;
-        background-color: #ffffff;
-        color: #111827;
+        background-color: var(--amgi-surface);
+        color: var(--amgi-text);
         -webkit-text-size-adjust: 100%;
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
       }
 
+      /* Flex column: short content sits in the middle (#qa has margin-block: auto), long content
+         grows the body and scrolls from the top. */
       body {
         margin: 0;
-        padding: 32px 22px 44px;
+        padding: 28px 20px 48px;
         box-sizing: border-box;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
         overflow-x: clip;
-        background-color: #ffffff;
-        color: #111827;
-        font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", system-ui, sans-serif;
-        font-size: calc(19px * var(--card-font-scale, 1));
+        background-color: var(--amgi-surface);
+        color: var(--amgi-text);
+        font-family: var(--amgi-font);
+        font-size: calc(22px * var(--card-font-scale, 1));
+        font-weight: 600;
         line-height: var(--card-line-height, 1.6);
         word-break: keep-all;
         overflow-wrap: break-word;
       }
 
-      /* Safe default whisper-thin scrollbar (Chromium/WebKit use ::-webkit-scrollbar; Firefox falls back via @supports) */
+      :where(#qa) {
+        display: flow-root;
+        max-width: 100%;
+        margin-block: auto;
+      }
+
+      :where(.card) {
+        font-family: var(--amgi-font);
+        font-size: calc(22px * var(--card-font-scale, 1));
+        line-height: var(--card-line-height, 1.6);
+        text-align: center;
+        color: inherit;
+        background-color: transparent;
+      }
+
+      /* Thin scrollbar on pointer devices (Chromium/WebKit; Firefox via @supports) */
       @supports not selector(::-webkit-scrollbar) {
         html,
         body {
           scrollbar-width: thin;
-          scrollbar-color: rgba(15, 23, 42, 0.14) transparent;
+          scrollbar-color: var(--amgi-line) transparent;
         }
       }
 
@@ -70,46 +110,37 @@
 
       html::-webkit-scrollbar-thumb,
       body::-webkit-scrollbar-thumb {
-        background: rgba(15, 23, 42, 0.14);
+        background: var(--amgi-line);
         border-radius: 999px;
       }
 
-      html::-webkit-scrollbar-thumb:hover,
-      body::-webkit-scrollbar-thumb:hover {
-        background: rgba(15, 23, 42, 0.28);
-      }
+      /* Touch & stylus: no scrollbar */
+      @media (pointer: coarse), (hover: none) {
+        html,
+        body {
+          scrollbar-width: none;
+        }
 
-      :where(#qa) {
-        display: flow-root;
-        max-width: 100%;
-      }
-
-      :where(.card) {
-        font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", system-ui, sans-serif;
-        font-size: calc(22px * var(--card-font-scale, 1));
-        line-height: var(--card-line-height, 1.6);
-        text-align: center;
-        color: inherit;
-        background-color: transparent;
+        html::-webkit-scrollbar,
+        body::-webkit-scrollbar {
+          width: 0;
+          height: 0;
+          display: none;
+        }
       }
 
       :where(img, svg, video, canvas) {
         max-width: 100%;
         height: auto;
-        border-radius: 10px;
-      }
-
-      :where(img) {
-        max-width: 100%;
-        height: auto;
+        border-radius: 12px;
       }
 
       :where(.cloze) {
         font-weight: 800;
-        color: #2f5bff;
-        background-color: rgba(47, 91, 255, 0.09);
+        color: var(--amgi-blue-text);
+        background-color: var(--amgi-blue-soft);
         padding: 1px 8px;
-        border-radius: 7px;
+        border-radius: 8px;
       }
 
       :where(.cloze-inactive) {
@@ -118,79 +149,82 @@
 
       hr:where(#answer) {
         border: 0;
-        border-top: 0;
-        height: 1px;
+        border-top: 2px dashed var(--amgi-line);
+        height: 0;
         width: 100%;
         max-width: 100%;
         opacity: 1;
-        background: linear-gradient(
-          90deg,
-          transparent 0%,
-          rgba(15, 23, 42, 0.14) 16%,
-          rgba(15, 23, 42, 0.14) 84%,
-          transparent 100%
-        );
-        margin: 26px 0;
+        background: transparent;
+        margin: 24px 0;
       }
 
       :where(input#typeans) {
         width: 100%;
         max-width: 480px;
+        min-height: 48px;
         box-sizing: border-box;
-        padding: 12px 15px;
+        padding: 10px 16px;
         font-family: inherit;
-        font-size: calc(16px * var(--card-font-scale, 1));
+        font-size: calc(17px * var(--card-font-scale, 1));
+        font-weight: 600;
         line-height: 1.5;
-        color: #111827;
-        background-color: #f8fafc;
-        border: 1.5px solid #cbd5e1;
-        border-radius: 12px;
+        color: var(--amgi-text);
+        background-color: var(--amgi-surface-2);
+        border: 2px solid var(--amgi-line);
+        border-radius: 16px;
         outline: none;
-        transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
       }
 
       :where(input#typeans:focus) {
-        border-color: #2f5bff;
-        background-color: #ffffff;
-        box-shadow: 0 0 0 3px rgba(47, 91, 255, 0.12);
+        border-color: var(--amgi-blue);
+      }
+
+      /* Typed-answer comparison: soft fills in the theme, text stays readable in dark */
+      .typeGood {
+        background: var(--amgi-green-soft);
+        color: var(--amgi-text);
+      }
+
+      .typeBad {
+        background: var(--amgi-red-soft);
+        color: var(--amgi-text);
+      }
+
+      .typeMissed {
+        background: var(--amgi-surface-2);
+        color: var(--amgi-text);
       }
 
       :where(.replay-button) {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 40px;
-        height: 40px;
-        min-width: 40px;
-        min-height: 40px;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
         padding: 0;
         margin: 6px;
         border-radius: 999px;
-        border: 1px solid rgba(15, 23, 42, 0.10);
-        background-color: #f8fafc;
-        color: #111827;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+        border: 2px solid var(--amgi-line);
+        border-bottom-width: 4px;
+        background-color: var(--amgi-surface);
+        color: var(--amgi-blue-text);
         text-decoration: none;
         cursor: pointer;
         vertical-align: middle;
         box-sizing: border-box;
-        transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
         -webkit-tap-highlight-color: transparent;
       }
 
-      :where(.replay-button:hover) {
-        background-color: rgba(47, 91, 255, 0.08);
-        border-color: rgba(47, 91, 255, 0.28);
-        color: #2f5bff;
-      }
-
       :where(.replay-button:active) {
-        transform: scale(0.94);
+        transform: translateY(2px);
+        border-bottom-width: 2px;
       }
 
       :where(.replay-button svg) {
-        width: 24px;
-        height: 24px;
+        width: 22px;
+        height: 22px;
         display: block;
       }
 
@@ -203,154 +237,10 @@
         fill: currentColor;
       }
 
-      /* Dark theme — synced cleanly to #141923 card surface for zero seam */
-      html.night-mode,
-      html.night-mode body,
-      body.nightMode {
-        background-color: #141923;
-        color: #f2f5fa;
-      }
-
-      @supports not selector(::-webkit-scrollbar) {
-        html.night-mode,
-        html.night-mode body,
-        body.nightMode {
-          scrollbar-color: rgba(242, 245, 250, 0.15) transparent;
-        }
-      }
-
-      html.night-mode::-webkit-scrollbar-thumb,
-      html.night-mode body::-webkit-scrollbar-thumb,
-      body.nightMode::-webkit-scrollbar-thumb {
-        background: rgba(242, 245, 250, 0.15);
-      }
-
-      html.night-mode::-webkit-scrollbar-thumb:hover,
-      html.night-mode body::-webkit-scrollbar-thumb:hover,
-      body.nightMode::-webkit-scrollbar-thumb:hover {
-        background: rgba(242, 245, 250, 0.30);
-      }
-
-      :where(html.night-mode .card, body.nightMode .card) {
-        background-color: #141923;
-        color: #f2f5fa;
-      }
-
-      :where(html.night-mode .cloze, body.nightMode .cloze) {
-        color: #6c9eff;
-        background-color: rgba(108, 158, 255, 0.14);
-      }
-
-      html.night-mode hr:where(#answer),
-      body.nightMode hr:where(#answer) {
-        opacity: 1;
-        background: linear-gradient(
-          90deg,
-          transparent 0%,
-          rgba(255, 255, 255, 0.16) 16%,
-          rgba(255, 255, 255, 0.16) 84%,
-          transparent 100%
-        );
-      }
-
-      :where(html.night-mode input#typeans, body.nightMode input#typeans) {
-        color: #f2f5fa;
-        background-color: #1c2333;
-        border-color: #2e3a50;
-      }
-
-      :where(html.night-mode input#typeans:focus, body.nightMode input#typeans:focus) {
-        border-color: #6c9eff;
-        background-color: #171d2b;
-        box-shadow: 0 0 0 3px rgba(108, 158, 255, 0.16);
-      }
-
-      :where(html.night-mode .replay-button, body.nightMode .replay-button) {
-        border-color: rgba(242, 245, 250, 0.14);
-        background-color: rgba(242, 245, 250, 0.06);
-        color: #f2f5fa;
-        box-shadow: none;
-      }
-
-      :where(html.night-mode .replay-button:hover, body.nightMode .replay-button:hover) {
-        background-color: rgba(108, 158, 255, 0.16);
-        border-color: rgba(108, 158, 255, 0.36);
-        color: #6c9eff;
-      }
-
-      /* Touch & stylus devices: completely hide Chromium scrollbar for distraction-free reading */
-      @media (pointer: coarse), (hover: none) {
-        html,
-        body,
-        html.night-mode,
-        html.night-mode body,
-        body.nightMode {
-          scrollbar-width: none;
-        }
-
-        html::-webkit-scrollbar,
-        body::-webkit-scrollbar,
-        html.night-mode::-webkit-scrollbar,
-        html.night-mode body::-webkit-scrollbar,
-        body.nightMode::-webkit-scrollbar {
-          width: 0;
-          height: 0;
-          display: none;
-        }
-      }
-
-      /* E-Ink theme: pure #FFFFFF bg, #000000 ink, zero transitions/animations, underlined .cloze */
-      html.eink-mode,
-      html.eink-mode body,
-      body.einkMode {
-        background-color: #ffffff;
-        color: #000000;
-        scrollbar-width: auto;
-        scrollbar-color: auto;
-      }
-
-      @supports not selector(::-webkit-scrollbar) {
-        html.eink-mode,
-        html.eink-mode body,
-        body.einkMode {
-          scrollbar-width: thin;
-          scrollbar-color: #000000 transparent;
-        }
-      }
-
-      html.eink-mode::-webkit-scrollbar,
-      html.eink-mode body::-webkit-scrollbar,
-      body.einkMode::-webkit-scrollbar {
-        width: 3px;
-        height: 3px;
-        display: block;
-      }
-
-      html.eink-mode::-webkit-scrollbar-track,
-      html.eink-mode body::-webkit-scrollbar-track,
-      body.einkMode::-webkit-scrollbar-track {
-        background: transparent;
-      }
-
-      html.eink-mode::-webkit-scrollbar-thumb,
-      html.eink-mode body::-webkit-scrollbar-thumb,
-      body.einkMode::-webkit-scrollbar-thumb {
-        background: #000000;
-        border-radius: 0;
-      }
-
-      html.eink-mode .card,
-      body.einkMode .card {
-        background-color: #ffffff !important;
-        color: #000000 !important;
-      }
-
+      /* E-ink: no motion; shapes instead of fills (colours already come from the eink tokens) */
       html.eink-mode *,
       html.eink-mode *::before,
-      html.eink-mode *::after,
-      body.einkMode *,
-      body.einkMode *::before,
-      body.einkMode *::after {
+      html.eink-mode *::after {
         transition: none !important;
         animation: none !important;
         box-shadow: none !important;
@@ -359,79 +249,64 @@
         -webkit-backdrop-filter: none !important;
       }
 
-      html.eink-mode .cloze,
-      body.einkMode .cloze {
-        color: #000000 !important;
-        background-color: transparent !important;
-        padding: 0 !important;
+      /* Pure black on white even when a deck template colours the card */
+      html.eink-mode .card {
+        background-color: var(--amgi-surface) !important;
+        color: var(--amgi-text) !important;
+      }
+
+      html.eink-mode .cloze {
+        color: var(--amgi-text) !important;
+        background-color: transparent;
+        padding: 0;
         text-decoration: underline;
         text-underline-offset: 3px;
       }
 
-      html.eink-mode .cloze-inactive,
-      body.einkMode .cloze-inactive {
+      html.eink-mode .cloze-inactive {
         opacity: 1;
-        text-decoration: underline dotted #000000;
+        text-decoration: underline dotted;
       }
 
-      html.eink-mode hr#answer,
-      body.einkMode hr#answer {
-        border: none;
-        border-top: 2px solid #000000;
-        background: transparent;
-        height: 0;
-        max-width: 100%;
-        margin: 20px 0;
+      html.eink-mode hr:where(#answer) {
+        border-top-style: solid;
       }
 
-      html.eink-mode input#typeans,
-      body.einkMode input#typeans {
-        background-color: #ffffff;
-        color: #000000;
-        border: 2px solid #000000;
-        border-radius: 4px;
-      }
-
-      html.eink-mode .replay-button,
-      body.einkMode .replay-button {
-        background-color: #ffffff;
-        color: #000000;
-        border: 2px solid #000000;
-        transform: none !important;
-      }
-
-      html.eink-mode a,
-      body.einkMode a {
-        color: #000000;
+      html.eink-mode a {
         text-decoration: underline;
       }
 
-      html.eink-mode .typeGood,
-      body.einkMode .typeGood {
-        background-color: #ffffff !important;
-        color: #000000 !important;
-        border: 2px solid #000000;
+      html.eink-mode .typeGood {
+        border: 2px solid;
         padding: 0 3px;
-        font-weight: 700;
+        font-weight: 800;
       }
 
-      html.eink-mode .typeBad,
-      body.einkMode .typeBad {
-        background-color: #000000 !important;
-        color: #ffffff !important;
+      html.eink-mode .typeBad {
+        background-color: var(--amgi-text);
+        color: var(--amgi-surface);
         padding: 0 3px;
-        font-weight: 700;
+        font-weight: 800;
         text-decoration: line-through;
       }
 
-      html.eink-mode .typeMissed,
-      body.einkMode .typeMissed {
-        background-color: #ffffff !important;
-        color: #000000 !important;
-        border-bottom: 2px dashed #000000;
+      html.eink-mode .typeMissed {
+        border-bottom: 2px dashed;
         padding: 0 2px;
       }
+
+      html.eink-mode ::-webkit-scrollbar {
+        width: 3px;
+        height: 3px;
+        display: block;
+      }
+
+      html.eink-mode ::-webkit-scrollbar-thumb {
+        background: var(--amgi-text);
+        border-radius: 0;
+      }
     </style>
+    <style id="amgi-font-css"></style>
     <style id="amgi-card-css"></style>
   </head>
   <body class="card">
@@ -531,6 +406,26 @@
           }
         }
 
+        // Theme tokens from the app (CardFrame reads them from the parent's :root).
+        var COLOR_KEY = /^[a-z0-9-]{1,32}$/;
+        function applyColors(colors) {
+          if (!colors || typeof colors !== 'object') return;
+          var rootStyle = document.documentElement.style;
+          for (var key in colors) {
+            if (!Object.prototype.hasOwnProperty.call(colors, key) || !COLOR_KEY.test(key)) continue;
+            var value = colors[key];
+            if (typeof value !== 'string' || !value || /[;{}<]/.test(value)) continue;
+            rootStyle.setProperty('--amgi-' + key, value);
+          }
+        }
+
+        // The app's bundled font faces (Pretendard), so cards use the same type as the UI.
+        function applyFontFaces(css) {
+          if (typeof css !== 'string' || !css) return;
+          var el = document.getElementById('amgi-font-css');
+          if (el && el.textContent !== css) el.textContent = css;
+        }
+
         function applyFontScale(fontScale) {
           var num = Number(fontScale);
           if (!Number.isFinite(num) || num <= 0) num = 1;
@@ -547,6 +442,9 @@
           document.documentElement.style.setProperty('--card-line-height', String(num));
         }
 
+        var STOCK_CARD_RULE =
+          /\.card\s*\{\s*font-family:\s*arial;\s*font-size:\s*20px;\s*(?:line-height:\s*1\.5;\s*)?text-align:\s*center;\s*color:\s*black;\s*background-color:\s*white;?\s*\}/i;
+
         function injectCardCss(css) {
           var el = document.getElementById('amgi-card-css');
           if (!el) {
@@ -555,6 +453,10 @@
             document.head.appendChild(el);
           }
           var next = typeof css === 'string' ? css : '';
+          // Anki's stock note-type CSS (arial 20px, black on white) is a default, not a
+          // design choice: let the app's card defaults (theme colours, font, the font-size
+          // preference) apply instead. Any other template CSS is kept as written.
+          next = next.replace(STOCK_CARD_RULE, '/* stock Anki .card defaults: app theme applies */');
           if (el.textContent !== next) {
             el.textContent = next;
           }
@@ -853,6 +755,8 @@
           if (typeof msg.hanjaEnabled === 'boolean') {
             state.hanjaEnabled = msg.hanjaEnabled;
           }
+          applyColors(msg.colors);
+          applyFontFaces(msg.fontFaces);
           if (msg.theme !== undefined) {
             applyTheme(msg.theme);
           } else {
@@ -917,7 +821,11 @@
               handleRender(msg);
               break;
             case 'setTheme':
+              applyColors(msg.colors);
               applyTheme(msg.theme);
+              break;
+            case 'setFontFaces':
+              applyFontFaces(msg.css);
               break;
             case 'setFontScale':
               applyFontScale(msg.fontScale);

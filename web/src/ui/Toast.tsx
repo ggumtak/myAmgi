@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { IconCheck, IconClose } from './Icons';
+import { IconCheck, IconClose, IconShield, IconSpark } from './Icons';
 
 export type ToastKind = 'info' | 'success' | 'error';
 
@@ -70,16 +70,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={toast.id}
             role="status"
-            className={`amgi-toast ${
-              toast.kind === 'success'
-                ? 'amgi-toast-success'
-                : toast.kind === 'error'
-                  ? 'amgi-toast-error'
-                  : ''
-            }`.trim()}
+            className={`amgi-toast amgi-toast-${toast.kind}`}
           >
-            {toast.kind === 'success' && <IconCheck size={18} />}
-            <span style={{ flex: 1 }}>{toast.message}</span>
+            <span className="amgi-toast-icon" aria-hidden="true">
+              {toast.kind === 'success' ? (
+                <IconCheck size={20} />
+              ) : toast.kind === 'error' ? (
+                <IconShield size={20} />
+              ) : (
+                <IconSpark size={20} />
+              )}
+            </span>
+            <span className="amgi-toast-message">{toast.message}</span>
             {toast.action && (
               <button
                 type="button"
@@ -101,7 +103,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               onClick={() => dismiss(toast.id)}
               aria-label="알림 닫기"
             >
-              <IconClose size={16} />
+              <IconClose size={18} />
             </button>
           </div>
         ))}

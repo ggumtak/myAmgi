@@ -18,6 +18,7 @@ import {
   IconDownload,
   IconRefresh,
   IconSpark,
+  LoadingState,
   SectionCard,
   SettingRow,
   SheetOrDialog,
@@ -779,10 +780,7 @@ export const SettingsView: React.FC = () => {
   if (loading) {
     return (
       <div className="amgi-settings-page">
-        <div className="amgi-settings-loading">
-          {!isEinkTheme && <div className="spinner" aria-hidden="true" />}
-          <span>설정을 불러오는 중...</span>
-        </div>
+        <LoadingState label="설정을 불러오는 중…" className="amgi-settings-loading" />
       </div>
     );
   }
@@ -812,97 +810,8 @@ export const SettingsView: React.FC = () => {
         <SyncCard />
       </SectionCard>
 
-      {/* 화면 및 글자 */}
-      <SectionCard title="화면 및 글자">
-        <div className="amgi-theme-picker-wrap">
-          <div className="amgi-theme-picker-head">
-            <span className="amgi-theme-picker-title">화면 테마</span>
-            <span className="amgi-theme-picker-desc">
-              {THEME_OPTIONS.find((o) => o.value === prefTheme)?.desc}
-            </span>
-          </div>
-          <div className="amgi-theme-cards" role="radiogroup" aria-label="화면 테마 선택">
-            {(
-              [
-                { value: 'auto' as PrefTheme, label: '자동' },
-                { value: 'light' as PrefTheme, label: '밝음' },
-                { value: 'dark' as PrefTheme, label: '어둠' },
-                { value: 'eink' as PrefTheme, label: '흑백' },
-              ] as const
-            ).map((opt) => {
-              const selected = prefTheme === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  className={`amgi-theme-card ${selected ? 'active' : ''}`}
-                  onClick={() => void setPref('theme', opt.value)}
-                >
-                  <span
-                    className={`amgi-theme-swatch amgi-theme-swatch--${opt.value}`}
-                    aria-hidden="true"
-                  >
-                    <span className="amgi-theme-swatch-bar" />
-                    <span className="amgi-theme-swatch-line" />
-                  </span>
-                  <span className="amgi-theme-card-label">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <SettingRow
-          label="카드 글자 크기"
-          description={`학습할 때 카드 본문 글씨 크기를 조절합니다 (현재 ${fontScalePct}%)`}
-          control={
-            <div className="amgi-scale-stepper">
-              <button
-                type="button"
-                className="amgi-scale-btn"
-                aria-label="글자 크기 작게"
-                disabled={fontScaleIdx <= 0}
-                onClick={() =>
-                  void setPref('study.fontScale', FONT_SCALES[fontScaleIdx - 1])
-                }
-                data-compact="true"
-              >
-                -
-              </button>
-              <span className="amgi-scale-val">{fontScalePct}%</span>
-              <button
-                type="button"
-                className="amgi-scale-btn"
-                aria-label="글자 크기 크게"
-                disabled={fontScaleIdx >= FONT_SCALES.length - 1}
-                onClick={() =>
-                  void setPref('study.fontScale', FONT_SCALES[fontScaleIdx + 1])
-                }
-                data-compact="true"
-              >
-                +
-              </button>
-            </div>
-          }
-        />
-        <SettingRow
-          label="카드 줄 간격"
-          description="문장이나 예문이 긴 카드가 눈에 편하게 들어오도록 조절합니다"
-          onClick={() => setLineHeightMenuOpen(true)}
-          control={
-            <span className="amgi-setting-value-trigger">
-              <span className="amgi-setting-value-text">
-                {getLineHeightLabel(prefs['study.lineHeight'])}
-              </span>
-              <IconChevronRight size={18} />
-            </span>
-          }
-        />
-      </SectionCard>
-
-      {/* 학습 설정 */}
-      <SectionCard title="학습 설정">
+      {/* 학습 */}
+      <SectionCard title="학습">
         <SettingRow
           label="2버튼 학습 모드"
           description="켜면 '모름'과 '암기 완료' 2개 버튼만으로 빠르게 학습합니다"
@@ -964,6 +873,20 @@ export const SettingsView: React.FC = () => {
           }
         />
         <SettingRow
+          label="답변 시 오디오 즉시 중단"
+          description="정답 버튼을 누르면 재생 중인 카드 음성을 바로 멈춥니다"
+          htmlFor="pref-anki-interrupt-audio"
+          control={
+            <Switch
+              id="pref-anki-interrupt-audio"
+              checked={interruptAudio}
+              onChange={(next) =>
+                void updateAnkiReviewingPref({ interruptAudioWhenAnswering: next })
+              }
+            />
+          }
+        />
+        <SettingRow
           label="한자 바로보기 연결"
           description="카드 속 한자를 누르면 한자 사전으로 바로 이동합니다"
           htmlFor="pref-study-hanjatap"
@@ -975,41 +898,6 @@ export const SettingsView: React.FC = () => {
             />
           }
         />
-      </SectionCard>
-
-      {/* Anki 설정 그대로 가져오기 & 공식 환경설정 */}
-      <SectionCard title="Anki 설정 그대로 가져오기">
-        <input
-          ref={colpkgInputRef}
-          type="file"
-          accept=".colpkg"
-          style={{ display: 'none' }}
-          onChange={(e) => void handlePickColpkgFile(e)}
-        />
-        <div className="amgi-anki-import-box">
-          <p className="amgi-sheet-note">
-            AnkiWeb 동기화 또는 PC Anki의 <strong>.colpkg</strong> 백업을 불러오면 모든 덱 옵션(FSRS·학습 단계·일일 한도)과 스케줄링 설정이 그대로 적용됩니다.
-          </p>
-          <div className="amgi-anki-import-actions">
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              onClick={() => void handleApplyAnkiDefaults()}
-            >
-              <IconSpark size={16} />
-              <span>Anki 기본 4버튼 적용</span>
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary"
-              disabled={colpkgBusy}
-              onClick={() => colpkgInputRef.current?.click()}
-            >
-              <IconDownload size={16} />
-              <span>{colpkgBusy ? '불러오는 중...' : '.colpkg 설정 통째로 가져오기'}</span>
-            </button>
-          </div>
-        </div>
         <SettingRow
           label="버튼 위 복습 간격"
           description="답변 버튼 위에 '1일', '4일' 같은 다음 복습 날짜를 표시합니다"
@@ -1092,57 +980,106 @@ export const SettingsView: React.FC = () => {
             />
           }
         />
+      </SectionCard>
+
+      {/* 화면 */}
+      <SectionCard title="화면">
+        <div className="amgi-theme-picker-wrap">
+          <div className="amgi-theme-picker-head">
+            <span className="amgi-theme-picker-title">화면 테마</span>
+            <span className="amgi-theme-picker-desc">
+              {THEME_OPTIONS.find((o) => o.value === prefTheme)?.desc}
+            </span>
+          </div>
+          <div className="amgi-theme-cards" role="radiogroup" aria-label="화면 테마 선택">
+            {(
+              [
+                { value: 'auto' as PrefTheme, label: '자동' },
+                { value: 'light' as PrefTheme, label: '밝음' },
+                { value: 'dark' as PrefTheme, label: '어둠' },
+                { value: 'eink' as PrefTheme, label: '흑백' },
+              ] as const
+            ).map((opt) => {
+              const selected = prefTheme === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`amgi-card amgi-card-flat amgi-theme-card ${selected ? 'active' : ''}`}
+                  onClick={() => void setPref('theme', opt.value)}
+                >
+                  <span
+                    className={`amgi-theme-swatch amgi-theme-swatch--${opt.value}`}
+                    aria-hidden="true"
+                  >
+                    <span className="amgi-theme-swatch-line" />
+                    <span className="amgi-theme-swatch-line is-short" />
+                    <span className="amgi-theme-swatch-bar" />
+                  </span>
+                  <span className="amgi-theme-card-label">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <SettingRow
-          label="답변 시 오디오 즉시 중단"
-          description="정답 버튼을 누르면 재생 중인 카드 음성을 바로 멈춥니다"
-          htmlFor="pref-anki-interrupt-audio"
+          label="카드 글자 크기"
+          description={`학습할 때 카드 본문 글씨 크기를 조절합니다 (현재 ${fontScalePct}%)`}
           control={
-            <Switch
-              id="pref-anki-interrupt-audio"
-              checked={interruptAudio}
-              onChange={(next) =>
-                void updateAnkiReviewingPref({ interruptAudioWhenAnswering: next })
-              }
-            />
+            <div className="amgi-scale-stepper">
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-btn-secondary amgi-scale-btn"
+                aria-label="글자 크기 작게"
+                disabled={fontScaleIdx <= 0}
+                onClick={() =>
+                  void setPref('study.fontScale', FONT_SCALES[fontScaleIdx - 1])
+                }
+                data-compact="true"
+              >
+                −
+              </button>
+              <span className="amgi-scale-val">{fontScalePct}%</span>
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-btn-secondary amgi-scale-btn"
+                aria-label="글자 크기 크게"
+                disabled={fontScaleIdx >= FONT_SCALES.length - 1}
+                onClick={() =>
+                  void setPref('study.fontScale', FONT_SCALES[fontScaleIdx + 1])
+                }
+                data-compact="true"
+              >
+                +
+              </button>
+            </div>
           }
         />
         <SettingRow
-          label="붙여넣기 시 서식 제거"
-          description="노트 편집기에 텍스트를 붙여넣을 때 폰트·색상 서식을 지우고 순수 글자만 넣습니다"
-          htmlFor="pref-anki-strip-paste"
+          label="카드 줄 간격"
+          description="문장이나 예문이 긴 카드가 눈에 편하게 들어오도록 조절합니다"
+          onClick={() => setLineHeightMenuOpen(true)}
           control={
-            <Switch
-              id="pref-anki-strip-paste"
-              checked={pasteStrips}
-              onChange={(next) =>
-                void updateAnkiEditingPref({ pasteStripsFormatting: next })
-              }
-            />
-          }
-        />
-        <SettingRow
-          label="현재 덱으로 새 노트 추가"
-          description="새 노트를 추가할 때 노트 유형 기본 덱 대신 현재 보고 있는 덱을 선택합니다"
-          htmlFor="pref-anki-add-current"
-          control={
-            <Switch
-              id="pref-anki-add-current"
-              checked={addToCurrentDeck}
-              onChange={(next) =>
-                void updateAnkiEditingPref({ addingDefaultsToCurrentDeck: next })
-              }
-            />
+            <span className="amgi-setting-value-trigger">
+              <span className="amgi-setting-value-text">
+                {getLineHeightLabel(prefs['study.lineHeight'])}
+              </span>
+              <IconChevronRight size={18} />
+            </span>
           }
         />
       </SectionCard>
 
-      {/* 백업 및 데이터 정리 */}
-      <SectionCard title="백업 및 데이터 정리">
-        <SettingRow
-          label="태그 관리"
-          description="모든 태그의 이름을 바꾸거나 사용하지 않는 태그를 정리합니다"
-          onClick={() => setTagManagerOpen(true)}
-          control={<IconChevronRight size={18} />}
+      {/* 백업 */}
+      <SectionCard title="백업">
+        <input
+          ref={colpkgInputRef}
+          type="file"
+          accept=".colpkg"
+          hidden
+          onChange={(e) => void handlePickColpkgFile(e)}
         />
         <SettingRow
           label="지금 백업 만들기"
@@ -1183,6 +1120,29 @@ export const SettingsView: React.FC = () => {
           }
         />
         <SettingRow
+          label=".colpkg로 설정 통째로 가져오기"
+          description="PC Anki의 .colpkg 백업을 불러오면 모든 덱 옵션(FSRS·학습 단계·일일 한도)과 스케줄링 설정이 그대로 적용됩니다"
+          onClick={() => colpkgInputRef.current?.click()}
+          disabled={colpkgBusy}
+          control={
+            colpkgBusy ? (
+              <span className="amgi-setting-pill">불러오는 중</span>
+            ) : (
+              <IconDownload size={20} />
+            )
+          }
+        />
+      </SectionCard>
+
+      {/* 도구 */}
+      <SectionCard title="도구">
+        <SettingRow
+          label="태그 관리"
+          description="모든 태그의 이름을 바꾸거나 사용하지 않는 태그를 정리합니다"
+          onClick={() => setTagManagerOpen(true)}
+          control={<IconChevronRight size={18} />}
+        />
+        <SettingRow
           label="학습 데이터 점검"
           description="카드 기록에 오류가 없는지 검사하고 불필요한 공간을 줄입니다"
           onClick={() => void handleCheckDatabase()}
@@ -1207,10 +1167,63 @@ export const SettingsView: React.FC = () => {
           onClick={handleOpenEmptyCards}
           control={<IconChevronRight size={18} />}
         />
+        <SettingRow
+          label="Anki 기본 4버튼 적용"
+          description="모든 덱 옵션을 Anki 기본값(4버튼 학습)으로 되돌립니다"
+          onClick={() => void handleApplyAnkiDefaults()}
+          control={<IconSpark size={20} />}
+        />
+        <SettingRow
+          label="붙여넣기 시 서식 제거"
+          description="노트 편집기에 텍스트를 붙여넣을 때 폰트·색상 서식을 지우고 순수 글자만 넣습니다"
+          htmlFor="pref-anki-strip-paste"
+          control={
+            <Switch
+              id="pref-anki-strip-paste"
+              checked={pasteStrips}
+              onChange={(next) =>
+                void updateAnkiEditingPref({ pasteStripsFormatting: next })
+              }
+            />
+          }
+        />
+        <SettingRow
+          label="현재 덱으로 새 노트 추가"
+          description="새 노트를 추가할 때 노트 유형 기본 덱 대신 현재 보고 있는 덱을 선택합니다"
+          htmlFor="pref-anki-add-current"
+          control={
+            <Switch
+              id="pref-anki-add-current"
+              checked={addToCurrentDeck}
+              onChange={(next) =>
+                void updateAnkiEditingPref({ addingDefaultsToCurrentDeck: next })
+              }
+            />
+          }
+        />
       </SectionCard>
 
-      {/* 앱 정보 및 업데이트 */}
-      <SectionCard title="앱 정보 및 업데이트">
+      {/* 정보 */}
+      <SectionCard title="정보">
+        <div className="amgi-setting-row amgi-info-row">
+          <span className="amgi-setting-label">앱 버전</span>
+          <span className="amgi-info-value">
+            {appVersionLabel}
+            {info?.build ? ` (빌드 ${info.build})` : ''}
+          </span>
+        </div>
+        <div className="amgi-setting-row amgi-info-row">
+          <span className="amgi-setting-label">화면 버전</span>
+          <span className="amgi-info-value">{uiVersionLabel}</span>
+        </div>
+        <div className="amgi-setting-row amgi-info-row">
+          <span className="amgi-setting-label">학습 엔진</span>
+          <span className="amgi-info-value">{engineVersionLabel}</span>
+        </div>
+        <div className="amgi-setting-row amgi-info-row">
+          <span className="amgi-setting-label">마지막 동기화</span>
+          <span className="amgi-info-value">{formatSyncTime(syncStatus?.lastSync)}</span>
+        </div>
         <SettingRow
           label="업데이트 확인"
           description={
@@ -1322,7 +1335,7 @@ export const SettingsView: React.FC = () => {
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           선택한 <strong>{colpkgPending?.name}</strong> 파일의 모든 덱, 카드, 덱 옵션(FSRS 포함),
           Anki 환경설정을 이 기기에 그대로 적용합니다. 진행 전 현재 상태가 자동 백업됩니다.
         </p>
@@ -1397,13 +1410,14 @@ export const SettingsView: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="amgi-sheet-stack">
+          <div className="amgi-stack">
             <div className="amgi-rollover-grid">
               {Array.from({ length: 24 }, (_, h) => (
                 <button
                   key={h}
                   type="button"
-                  className={`amgi-rollover-btn ${rolloverHour === h ? 'active' : ''}`}
+                  className={`amgi-chip amgi-rollover-btn ${rolloverHour === h ? 'is-active' : ''}`}
+                  aria-pressed={rolloverHour === h}
                   onClick={() => {
                     setRolloverSheetOpen(false);
                     void updateRolloverHour(h);
@@ -1435,15 +1449,15 @@ export const SettingsView: React.FC = () => {
           </button>
         }
       >
-        <div className="amgi-sheet-stack">
+        <div className="amgi-stack">
           {backups.length === 0 ? (
             <p className="amgi-sheet-note">
               아직 저장된 백업이 없습니다. '지금 백업 만들기'를 눌러 첫 백업을 만들어 보세요.
             </p>
           ) : (
-            <div className="amgi-backup-list">
+            <div className="amgi-card amgi-card-list amgi-backup-list">
               {backups.map((entry) => (
-                <div key={entry.name} className="amgi-backup-row">
+                <div key={entry.name} className="amgi-row amgi-backup-row">
                   <div className="amgi-backup-meta">
                     <span className="amgi-backup-date">{formatBackupDate(entry.time)}</span>
                     <span className="amgi-backup-size">{formatSize(entry.size)}</span>
@@ -1489,7 +1503,7 @@ export const SettingsView: React.FC = () => {
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           지금 기기의 카드 상태는 안전 백업으로 먼저 저장한 뒤, 선택한 시점(
           <strong>{restoreTarget ? formatBackupDate(restoreTarget.time) : ''}</strong>)으로
           바꿉니다.
@@ -1512,11 +1526,11 @@ export const SettingsView: React.FC = () => {
         }
       >
         {dbProblems && dbProblems.length === 0 ? (
-          <p className="amgi-prose" style={{ margin: 0 }}>
+          <p className="amgi-prose amgi-sheet-text">
             모든 카드와 학습 기록이 정상입니다. (불필요한 공간도 함께 정리했어요)
           </p>
         ) : (
-          <div className="amgi-sheet-stack">
+          <div className="amgi-stack">
             <p className="amgi-sheet-note">다음 항목을 확인하고 복구했습니다:</p>
             <ul className="amgi-file-sample-list">
               {(dbProblems ?? []).map((p, idx) => (
@@ -1548,15 +1562,15 @@ export const SettingsView: React.FC = () => {
         {mediaLoading ? (
           <p className="amgi-sheet-note">사진과 음성 파일을 확인하는 중...</p>
         ) : mediaResult ? (
-          <div className="amgi-sheet-stack">
+          <div className="amgi-stack">
             <div className="amgi-stat-pair-grid">
-              <div className="amgi-stat-pair-box">
+              <div className="amgi-card amgi-card-flat amgi-stat-pair-box">
                 <span className="amgi-stat-pair-label">카드에 없는 누락 파일</span>
                 <span className="amgi-stat-pair-val">
                   {(mediaResult.missing ?? []).length}개
                 </span>
               </div>
-              <div className="amgi-stat-pair-box">
+              <div className="amgi-card amgi-card-flat amgi-stat-pair-box">
                 <span className="amgi-stat-pair-label">사용하지 않는 파일</span>
                 <span className="amgi-stat-pair-val">
                   {(mediaResult.unused ?? []).length}개
@@ -1594,7 +1608,7 @@ export const SettingsView: React.FC = () => {
             )}
 
             {mediaResult.haveTrash && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="amgi-stack">
                 <button
                   type="button"
                   className="amgi-btn amgi-btn-secondary"
@@ -1637,7 +1651,7 @@ export const SettingsView: React.FC = () => {
         {emptyLoading ? (
           <p className="amgi-sheet-note">비어 있는 카드가 있는지 찾는 중...</p>
         ) : emptyReport ? (
-          <div className="amgi-sheet-stack">
+          <div className="amgi-stack">
             <EmptyCardsSummary plan={emptyPlan} />
             {emptyCardIds.length > 0 && (
               <>
@@ -1686,8 +1700,8 @@ export const SettingsView: React.FC = () => {
           </>
         }
       >
-        <div className="amgi-sheet-stack">
-          <p className="amgi-prose" style={{ margin: 0 }}>
+        <div className="amgi-stack">
+          <p className="amgi-prose amgi-sheet-text">
             {updateMessage || `현재 버전 ${appVersionLabel}을 사용 중입니다.`}
           </p>
           {updateStatus?.notes && (
@@ -1711,35 +1725,35 @@ export const SettingsView: React.FC = () => {
           </button>
         }
       >
-        <div className="amgi-info-kv-list">
-          <div className="amgi-info-kv-row">
+        <div className="amgi-card amgi-card-list amgi-info-kv-list">
+          <div className="amgi-row amgi-info-kv-row">
             <span className="amgi-info-kv-key">앱 버전</span>
             <span className="amgi-info-kv-val">
               {appVersionLabel}
               {info?.build ? ` (${info.build})` : ''}
             </span>
           </div>
-          <div className="amgi-info-kv-row">
+          <div className="amgi-row amgi-info-kv-row">
             <span className="amgi-info-kv-key">버전 구분</span>
             <span className="amgi-info-kv-val">{flavorLabel}</span>
           </div>
-          <div className="amgi-info-kv-row">
+          <div className="amgi-row amgi-info-kv-row">
             <span className="amgi-info-kv-key">화면 버전</span>
             <span className="amgi-info-kv-val">{uiVersionLabel}</span>
           </div>
-          <div className="amgi-info-kv-row">
+          <div className="amgi-row amgi-info-kv-row">
             <span className="amgi-info-kv-key">학습 엔진</span>
             <span className="amgi-info-kv-val">{engineVersionLabel}</span>
           </div>
-          <div className="amgi-info-kv-row">
+          <div className="amgi-row amgi-info-kv-row">
             <span className="amgi-info-kv-key">기기</span>
             <span className="amgi-info-kv-val">{info?.device || '—'}</span>
           </div>
-          <div className="amgi-info-kv-row">
+          <div className="amgi-row amgi-info-kv-row">
             <span className="amgi-info-kv-key">마지막 동기화</span>
             <span className="amgi-info-kv-val">{formatSyncTime(syncStatus?.lastSync)}</span>
           </div>
-          <div className="amgi-info-kv-row">
+          <div className="amgi-row amgi-info-kv-row">
             <span className="amgi-info-kv-key">보관 파일 크기</span>
             <span className="amgi-info-kv-val">
               {collectionStatus ? formatSize(collectionStatus.size) : '—'}

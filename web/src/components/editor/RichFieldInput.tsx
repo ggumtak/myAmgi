@@ -518,7 +518,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
     };
 
     return (
-      <div className={`amgi-field-card ${focused ? 'is-focused' : ''}`}>
+      <div className={`amgi-card amgi-card-flat amgi-field-card ${focused ? 'is-focused' : ''}`}>
         <div className="amgi-field-header">
           <span className="amgi-field-name">
             {index + 1}. {label}
@@ -527,24 +527,24 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             {showPin && onTogglePin && (
               <button
                 type="button"
-                className={`amgi-field-icon-btn ${pinned ? 'active' : ''}`}
+                className="amgi-chip amgi-field-chip"
                 aria-pressed={pinned}
                 aria-label={`${label} 값 고정`}
                 title="추가 후에도 입력값 유지"
                 onClick={onTogglePin}
               >
-                <IconPin size={15} />
+                <IconPin size={14} />
                 <span>고정</span>
               </button>
             )}
             <button
               type="button"
-              className={`amgi-field-icon-btn ${htmlMode ? 'active' : ''}`}
+              className="amgi-chip amgi-field-chip"
               aria-pressed={htmlMode}
               aria-label={`${label} HTML 소스 보기`}
               onClick={onToggleHtmlMode}
             >
-              <IconCode size={15} />
+              <IconCode size={14} />
               <span>HTML</span>
             </button>
           </div>

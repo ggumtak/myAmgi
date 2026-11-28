@@ -15,19 +15,24 @@ interface Stroke {
   eraser: boolean;
 }
 
-const LIGHT_COLORS = [
-  { id: 'ink', label: '검정', hex: '#0F172A' },
-  { id: 'blue', label: '파랑', hex: '#2563EB' },
-  { id: 'red', label: '빨강', hex: '#DC2626' },
-  { id: 'green', label: '초록', hex: '#059669' },
-];
+/** Pen colours are the app's theme tokens, resolved when the palette is built. */
+const PEN_TOKENS = [
+  { id: 'ink', label: '기본', token: '--text' },
+  { id: 'blue', label: '파랑', token: '--blue' },
+  { id: 'red', label: '빨강', token: '--red' },
+  { id: 'green', label: '초록', token: '--green' },
+] as const;
 
-const DARK_COLORS = [
-  { id: 'ink', label: '흰색', hex: '#F1F5F9' },
-  { id: 'blue', label: '파랑', hex: '#58A6FF' },
-  { id: 'red', label: '빨강', hex: '#FF7B72' },
-  { id: 'green', label: '초록', hex: '#3FB950' },
-];
+/** The e-ink theme's ink colour (`--text`), refreshed whenever the overlay renders in e-ink. */
+let einkInk = '';
+
+function readToken(name: string): string {
+  try {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  } catch {
+    return '';
+  }
+}
 
 const WIDTH_PRESETS = [
   { id: 'thin', label: '얇게', px: 2.5 },
@@ -44,8 +49,10 @@ function applyStrokeStyle(ctx: CanvasRenderingContext2D, s: Stroke, isEink: bool
     ctx.fillStyle = 'rgba(0,0,0,1)';
   } else {
     ctx.globalCompositeOperation = 'source-over';
-    ctx.strokeStyle = isEink ? '#000000' : s.color;
-    ctx.fillStyle = isEink ? '#000000' : s.color;
+    // E-ink draws every stroke in its single ink colour, even ones drawn before the switch.
+    const color = isEink && einkInk ? einkInk : s.color;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
   }
 }
 
@@ -92,11 +99,13 @@ export const WhiteboardOverlay: React.FC<WhiteboardOverlayProps> = ({
   onClose,
 }) => {
   const isEink = theme === 'eink';
-  const palette = isEink
-    ? [{ id: 'ink', label: '검정', hex: '#000000' }]
-    : theme === 'dark'
-      ? DARK_COLORS
-      : LIGHT_COLORS;
+  if (isEink) einkInk = readToken('--text');
+  // E-ink tokens are all black, so it gets the one ink pen.
+  const palette = (isEink ? PEN_TOKENS.slice(0, 1) : PEN_TOKENS).map((p) => ({
+    id: p.id,
+    label: p.label,
+    hex: readToken(p.token) || 'currentColor',
+  }));
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
@@ -108,7 +117,7 @@ export const WhiteboardOverlay: React.FC<WhiteboardOverlayProps> = ({
   const [eraserMode, setEraserMode] = useState(false);
   const [strokeCount, setStrokeCount] = useState(0);
 
-  const currentColor = palette[Math.min(colorIdx, palette.length - 1)]?.hex ?? '#0F172A';
+  const currentColor = palette[Math.min(colorIdx, palette.length - 1)]?.hex ?? readToken('--text');
   const currentWidth = WIDTH_PRESETS[widthIdx]?.px ?? 4.5;
 
   /** Sizes the canvas to its box and returns a context in CSS pixels. */

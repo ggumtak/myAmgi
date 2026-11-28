@@ -459,7 +459,7 @@ export const ChunkedCodeEditor = forwardRef<
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <div className="amgi-chunked-actions">
             {totalChars <= FULL_VIEW_LIMIT && isLargeDoc && (
               <button
                 type="button"
@@ -492,7 +492,7 @@ export const ChunkedCodeEditor = forwardRef<
             >
               ◀ 이전
             </button>
-            <span className="tabular" style={{ fontSize: 13, fontWeight: 700, minWidth: 68, textAlign: 'center' }}>
+            <span className="tabular amgi-chunked-pos">
               {activeChunk + 1} / {chunkCount}
             </span>
             <button
@@ -519,8 +519,7 @@ export const ChunkedCodeEditor = forwardRef<
         <div className="amgi-chunked-row">
           <input
             type="search"
-            className="amgi-input"
-            style={{ flex: 1, minWidth: 130, minHeight: 44 }}
+            className="amgi-input amgi-chunked-search"
             placeholder="전체 코드 검색 (Enter: 이동)"
             spellCheck={false}
             autoCapitalize="off"
@@ -546,10 +545,7 @@ export const ChunkedCodeEditor = forwardRef<
               }
             }}
           />
-          <span
-            className="tabular"
-            style={{ fontSize: 12, color: 'var(--text-2)', minWidth: 52, textAlign: 'center' }}
-          >
+          <span className="tabular amgi-chunked-count">
             {matches.length > 0 ? `${matchIndex + 1} / ${matches.length}` : '0 / 0'}
           </span>
           <button
@@ -574,8 +570,7 @@ export const ChunkedCodeEditor = forwardRef<
           <input
             type="number"
             min={1}
-            className="amgi-input tabular"
-            style={{ width: 92, minHeight: 44 }}
+            className="amgi-input tabular amgi-chunked-line"
             placeholder="줄 번호"
             aria-label="줄 번호 이동"
             value={lineJumpInput}

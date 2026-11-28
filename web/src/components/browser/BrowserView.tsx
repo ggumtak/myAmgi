@@ -10,6 +10,7 @@ import * as anki from '../../anki';
 import ankiProto from '../../anki/generated';
 import { useApp } from '../../context/AppContext';
 import {
+  BP_SPLIT,
   ErrorState,
   IconCheck,
   IconClose,
@@ -17,7 +18,9 @@ import {
   IconPlus,
   IconSearch,
   IconSidebar,
+  IconSort,
   SheetOrDialog,
+  useMinWidth,
   useToast,
 } from '../../ui';
 import { BatchActionBar } from './BatchActionBar';
@@ -39,27 +42,6 @@ import './browser.css';
 
 const BROWSER_TABLE_SHOW_NOTES_MODE = 0;
 
-function useIsWide(breakpoint = 900): boolean {
-  const [isWide, setIsWide] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= breakpoint : false
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mq = window.matchMedia(`(min-width: ${breakpoint}px)`);
-    const update = () => setIsWide(mq.matches);
-    update();
-    if (typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', update);
-      return () => mq.removeEventListener('change', update);
-    }
-    mq.addListener(update);
-    return () => mq.removeListener(update);
-  }, [breakpoint]);
-  return isWide;
-}
-
 export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery }) => {
   const {
     prefs,
@@ -72,8 +54,8 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
   } = useApp();
   const { showToast } = useToast();
 
-  const isWide = useIsWide(900);
-  const isSidebarWide = useIsWide(1100);
+  const isWide = useMinWidth(BP_SPLIT);
+  const isSidebarWide = isWide;
   const isEink = resolvedTheme === 'eink';
 
   // Chip state is the source of truth for the structured part of the search; the search box
@@ -453,6 +435,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
     filters.states.length > 0 ||
     filters.flag !== undefined ||
     filters.tags.length > 0 ||
+    Boolean(filters.notetype) ||
     filters.addedToday;
 
   const allSelected = ids.length > 0 && selectedIds.size === ids.length;
@@ -465,13 +448,11 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
       <div className="amgi-browser-header">
         {/* Row 1: Search + Cards/Notes Toggle + Actions */}
         <div className="amgi-browser-search-row">
-          <div className="amgi-browser-search-wrap">
-            <span className="amgi-browser-search-icon">
-              <IconSearch size={17} />
-            </span>
+          <label className="amgi-search">
+            <IconSearch size={20} />
             <input
               type="search"
-              className={`amgi-browser-search-input ${queryText ? 'has-clear' : ''}`.trim()}
+              className="amgi-input"
               placeholder={isWide ? '검색어 또는 조건 입력 (예: deck:일본어)' : '카드·태그 검색'}
               value={queryText}
               onChange={(e) => handleManualQueryChange(e.target.value)}
@@ -485,92 +466,92 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
             {queryText && (
               <button
                 type="button"
-                className="amgi-browser-search-clear"
+                className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-search-clear"
                 aria-label="검색어 지우기"
                 onClick={handleClearText}
               >
-                <IconClose size={16} />
+                <IconClose size={18} />
+              </button>
+            )}
+          </label>
+
+          <div className="amgi-browser-search-tools">
+            <div className="amgi-seg" role="group" aria-label="보기 단위 전환">
+              <button
+                type="button"
+                className={`amgi-seg-item ${!isNotesMode ? 'is-active' : ''}`.trim()}
+                aria-pressed={!isNotesMode}
+                onClick={() => void handleToggleMode(false)}
+              >
+                카드
+              </button>
+              <button
+                type="button"
+                className={`amgi-seg-item ${isNotesMode ? 'is-active' : ''}`.trim()}
+                aria-pressed={isNotesMode}
+                onClick={() => void handleToggleMode(true)}
+              >
+                노트
+              </button>
+            </div>
+
+            {isWide ? (
+              <>
+                {isSidebarWide && (
+                  <button
+                    type="button"
+                    className="amgi-chip amgi-browser-tool-chip"
+                    aria-pressed={showSidebar}
+                    aria-label="탐색 사이드바 전환"
+                    onClick={() => setShowSidebar((v) => !v)}
+                  >
+                    <IconSidebar size={16} />
+                    <span>탐색</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="amgi-chip amgi-browser-tool-chip"
+                  onClick={() => setColumnsSheetOpen(true)}
+                >
+                  열 설정
+                </button>
+                <button
+                  type="button"
+                  className="amgi-chip amgi-browser-tool-chip"
+                  aria-pressed={showWidePreview}
+                  onClick={() => setShowWidePreview((v) => !v)}
+                >
+                  <IconEye size={16} />
+                  <span>미리보기</span>
+                </button>
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-primary amgi-btn-sm"
+                  onClick={() => navigate('#/note/new')}
+                >
+                  <IconPlus size={16} />
+                  <span>새 노트</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-ghost amgi-btn-sm amgi-browser-select-btn"
+                aria-pressed={selectionMode}
+                onClick={() => {
+                  if (selectionMode) {
+                    setSelectionMode(false);
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectionMode(true);
+                  }
+                }}
+              >
+                {selectionMode ? '완료' : '선택'}
               </button>
             )}
           </div>
-
-          <div
-            className="amgi-browser-mode-toggle"
-            role="group"
-            aria-label="보기 단위 전환"
-          >
-            <button
-              type="button"
-              className={`amgi-browser-mode-btn ${!isNotesMode ? 'active' : ''}`}
-              aria-pressed={!isNotesMode}
-              onClick={() => void handleToggleMode(false)}
-            >
-              카드
-            </button>
-            <button
-              type="button"
-              className={`amgi-browser-mode-btn ${isNotesMode ? 'active' : ''}`}
-              aria-pressed={isNotesMode}
-              onClick={() => void handleToggleMode(true)}
-            >
-              노트
-            </button>
-          </div>
-
-          {isWide ? (
-            <>
-              {isSidebarWide && (
-                <button
-                  type="button"
-                  className={`amgi-browser-compact-btn ${showSidebar ? 'active' : ''}`}
-                  aria-label="탐색 사이드바 전환"
-                  onClick={() => setShowSidebar((v) => !v)}
-                >
-                  <IconSidebar size={16} />
-                  <span>탐색</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="amgi-browser-compact-btn"
-                onClick={() => setColumnsSheetOpen(true)}
-              >
-                열 설정
-              </button>
-              <button
-                type="button"
-                className={`amgi-browser-compact-btn ${showWidePreview ? 'active' : ''}`}
-                onClick={() => setShowWidePreview((v) => !v)}
-              >
-                <IconEye size={16} />
-                <span>{showWidePreview ? '미리보기' : '미리보기 켜기'}</span>
-              </button>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-primary amgi-btn-sm"
-                onClick={() => navigate('#/note/new')}
-              >
-                <IconPlus size={16} />
-                <span>새 노트</span>
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className={`amgi-browser-compact-btn ${selectionMode ? 'active' : ''}`}
-              aria-pressed={selectionMode}
-              onClick={() => {
-                if (selectionMode) {
-                  setSelectionMode(false);
-                  setSelectedIds(new Set());
-                } else {
-                  setSelectionMode(true);
-                }
-              }}
-            >
-              <span>{selectionMode ? '완료' : '선택'}</span>
-            </button>
-          )}
         </div>
 
         {/* Row 2: 1-Tap Korean Filter Strip */}
@@ -582,17 +563,17 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
         />
 
         {/* Row 3: Count + Select All + Sort */}
-        <div className="amgi-browser-status-strip">
-          <div className="amgi-browser-status-left">
-            <span className="tabular" style={{ fontWeight: 700, color: 'var(--text)' }}>
+        <div className="amgi-browser-resultbar">
+          <div className="amgi-browser-resultbar-left">
+            <span className="amgi-browser-count tabular" aria-live="polite">
               {loadingSearch
-                ? '검색 중...'
-                : `검색 결과 ${ids.length.toLocaleString()}${isNotesMode ? '개' : '장'}`}
+                ? '검색 중…'
+                : `${ids.length.toLocaleString()}${isNotesMode ? '개' : '장'}`}
             </span>
             {(selectionMode || isWide) && ids.length > 0 && (
               <button
                 type="button"
-                className="amgi-browser-sort-btn"
+                className="amgi-btn amgi-btn-ghost amgi-btn-sm amgi-browser-bar-btn"
                 onClick={() => {
                   if (allSelected) {
                     setSelectedIds(new Set());
@@ -602,23 +583,24 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
                   }
                 }}
               >
-                <span>{allSelected ? '모두 해제' : '모두 선택'}</span>
+                {allSelected ? '모두 해제' : '모두 선택'}
               </button>
             )}
           </div>
 
           <button
             type="button"
-            className="amgi-browser-sort-btn"
+            className="amgi-btn amgi-btn-ghost amgi-btn-sm amgi-browser-bar-btn"
             onClick={() => setSortSheetOpen(true)}
           >
-            <span>정렬: {activeSortLabel}</span>
+            <IconSort size={16} />
+            <span>{activeSortLabel}</span>
           </button>
         </div>
       </div>
 
       {searchError ? (
-        <div style={{ padding: 16 }}>
+        <div className="amgi-browser-error">
           <ErrorState
             title="검색을 불러오지 못했습니다"
             message={searchError}

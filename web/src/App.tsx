@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from './anki';
 import { AppProvider, useApp } from './context/AppContext';
 import { host, signalUiReady } from './host';
@@ -8,6 +8,7 @@ import {
   IconArrowLeft,
   IconClose,
   IconDeck,
+  IconFlameFilled,
   IconMore,
   IconPlus,
   IconRefresh,
@@ -22,6 +23,10 @@ import {
   SheetOrDialog,
   ToastProvider,
   useToast,
+  BP_RAIL,
+  BP_SPLIT,
+  useHomeStreak,
+  useMediaWidth,
 } from './ui';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
@@ -149,18 +154,6 @@ function parseHashRoute(rawHash: string): ParsedRoute {
   return { kind: 'decks' };
 }
 
-function useWindowWidth(): number {
-  const [width, setWidth] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1024
-  );
-  useEffect(() => {
-    const onResize = () => setWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  return width;
-}
-
 function AppShell() {
   const {
     prefs,
@@ -189,7 +182,9 @@ function AppShell() {
   const [hash, setHash] = useState(() =>
     typeof window !== 'undefined' ? window.location.hash || '#/decks' : '#/decks'
   );
-  const windowWidth = useWindowWidth();
+  const windowWidth = useMediaWidth();
+  const homeStreak = useHomeStreak();
+  const mainRef = useRef<HTMLElement>(null);
 
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
@@ -231,7 +226,7 @@ function AppShell() {
   }, [closeAddSheet, closeSyncSheet]);
 
   const route = useMemo(() => parseHashRoute(hash), [hash]);
-  const isWideSplit = windowWidth >= 1024;
+  const isWideSplit = windowWidth >= BP_SPLIT;
   const isStudy = route.kind === 'study';
 
   const handleGlobalUndo = useCallback(async () => {
@@ -339,7 +334,14 @@ function AppShell() {
   const showNavChrome = activeTab !== null;
   const isDecksRoot =
     route.kind === 'decks' || (route.kind === 'deck' && isWideSplit);
-  const showFab = isDecksRoot && windowWidth < 840;
+  const showFab = isDecksRoot && windowWidth < BP_RAIL;
+
+  // <main> is the scroll container: start a different screen at the top. Selecting a
+  // deck in the ≥1024px split keeps the same screen (and its scroll position).
+  const screenKey = isDecksRoot ? 'decks' : route.kind;
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [screenKey]);
 
   const topbarMeta = useMemo(() => {
     switch (route.kind) {
@@ -475,6 +477,13 @@ function AppShell() {
         onSelect: () => void handleGlobalUndo(),
       },
       {
+        id: 'quick-switcher',
+        label: '빠른 이동',
+        description: '덱, 화면, 명령을 검색해 바로 이동 (Ctrl+K)',
+        icon: <IconSearch size={18} />,
+        onSelect: () => setCommandOpen(true),
+      },
+      {
         id: 'notetypes',
         label: '노트 유형 관리',
         description: '필드, 카드 템플릿 및 스타일 편집',
@@ -573,7 +582,7 @@ function AppShell() {
   }
 
   const navTabs: Array<{ id: RootTab; label: string; hash: string; icon: typeof IconDeck }> = [
-    { id: 'decks', label: '덱', hash: '#/decks', icon: IconDeck },
+    { id: 'decks', label: '학습', hash: '#/decks', icon: IconDeck },
     { id: 'browse', label: '찾아보기', hash: '#/browse', icon: IconSearch },
     { id: 'stats', label: '통계', hash: '#/stats', icon: IconStats },
     { id: 'settings', label: '설정', hash: '#/settings', icon: IconSettings },
@@ -616,38 +625,50 @@ function AppShell() {
   const emptyCardTotal = emptyCardsPlan.cardIds.length;
 
   return (
-    <div className="amgi-shell" data-theme={resolvedTheme}>
+    <div
+      className={[
+        'amgi-shell',
+        showTopBar ? 'has-topbar' : '',
+        showNavChrome ? 'has-bottomnav' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      data-theme={resolvedTheme}
+    >
       {showTopBar && (
-        <header className="amgi-topbar">
+        <header className={`amgi-topbar ${topbarMeta.showBack ? 'has-back' : ''}`.trim()}>
           <div className="amgi-topbar-left">
-            {topbarMeta.showBack ? (
+            {topbarMeta.showBack && (
               <button
                 type="button"
                 className="amgi-btn amgi-btn-ghost amgi-btn-icon"
                 aria-label="뒤로 가기"
                 onClick={() => goBack('#/decks')}
               >
-                <IconArrowLeft size={20} />
+                <IconArrowLeft size={24} />
               </button>
-            ) : isDecksRoot ? (
-              <span className="amgi-brand-mark" aria-hidden="true">
-                <IconDeck size={15} />
-              </span>
-            ) : null}
-            <h1 className="amgi-topbar-title">{topbarMeta.title}</h1>
+            )}
+            {isDecksRoot ? (
+              <h1 className="amgi-wordmark">myAmgi</h1>
+            ) : (
+              <h1 className="amgi-topbar-title">{topbarMeta.title}</h1>
+            )}
           </div>
 
           <div className="amgi-topbar-right">
-            {isDecksRoot && (
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-ghost amgi-btn-icon"
-                aria-label="빠른 이동"
-                title="빠른 이동 (Ctrl+K)"
-                onClick={() => setCommandOpen(true)}
+            {isDecksRoot && homeStreak.days > 0 && (
+              <span
+                className="amgi-streak"
+                role="img"
+                aria-label={`연속 학습 ${homeStreak.days}${homeStreak.capped ? '일 이상' : '일'}`}
+                title="연속 학습일"
               >
-                <IconSearch size={19} />
-              </button>
+                <IconFlameFilled size={22} />
+                <span aria-hidden="true">
+                  {homeStreak.days}
+                  {homeStreak.capped ? '+' : ''}
+                </span>
+              </span>
             )}
 
             <button
@@ -656,9 +677,10 @@ function AppShell() {
                 isMediaOnlyBar ? 'is-media-syncing' : ''
               }`.trim()}
               aria-label={syncAriaLabel}
+              title={syncAriaLabel}
               onClick={() => void handleSyncPress()}
             >
-              <IconSync size={19} />
+              <IconSync size={24} />
               <span className="amgi-sync-chip">동기화 중</span>
               {!isCollectionSyncing && isMediaSyncing && (
                 <span className="amgi-sync-dot is-media" aria-hidden="true" />
@@ -689,7 +711,7 @@ function AppShell() {
                 aria-label="더보기 메뉴"
                 onClick={() => setOverflowOpen(true)}
               >
-                <IconMore size={20} />
+                <IconMore size={24} />
               </button>
             )}
           </div>
@@ -712,7 +734,7 @@ function AppShell() {
               <span className="amgi-bg-sync-indicator" aria-hidden="true">
                 {isCollectionSyncing ? (
                   <IconSync
-                    size={14}
+                    size={16}
                     className={resolvedTheme === 'eink' ? undefined : 'amgi-spin'}
                   />
                 ) : (
@@ -749,7 +771,7 @@ function AppShell() {
                   title="숨기기"
                   data-compact="true"
                 >
-                  <IconClose size={14} />
+                  <IconClose size={18} />
                 </button>
               )}
             </div>
@@ -762,12 +784,12 @@ function AppShell() {
           <nav className="amgi-rail" aria-label="기본 탐색">
             <button
               type="button"
-              className="amgi-rail-cta"
+              className="amgi-btn amgi-btn-blue amgi-rail-cta"
               onClick={openAddSheet}
               aria-label="추가"
+              title="추가"
             >
-              <IconPlus size={20} />
-              <span>추가</span>
+              <IconPlus size={28} strokeWidth={3} />
             </button>
 
             {navTabs.map((tab) => {
@@ -781,7 +803,9 @@ function AppShell() {
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => navigate(tab.hash)}
                 >
-                  <Icon size={20} />
+                  <span className="amgi-nav-icon" aria-hidden="true">
+                    <Icon size={24} />
+                  </span>
                   <span>{tab.label}</span>
                 </button>
               );
@@ -789,17 +813,20 @@ function AppShell() {
           </nav>
         )}
 
-        {fullWidthContainer ? (
-          <main style={{ flex: 1, minWidth: 0, width: '100%' }}>
-            {renderRouteContent()}
-          </main>
-        ) : (
-          <main
-            className={`amgi-main ${showFab ? 'amgi-main--with-fab' : ''}`.trim()}
+        <main ref={mainRef} className="amgi-main">
+          <div
+            className={[
+              'amgi-main-inner',
+              fullWidthContainer ? 'amgi-main-inner--full' : '',
+              !fullWidthContainer && isDecksRoot && isWideSplit ? 'amgi-main-inner--wide' : '',
+              showFab ? 'amgi-main-inner--with-fab' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
           >
             {renderRouteContent()}
-          </main>
-        )}
+          </div>
+        </main>
       </div>
 
       {showNavChrome && (
@@ -815,7 +842,9 @@ function AppShell() {
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => navigate(tab.hash)}
               >
-                <Icon size={20} />
+                <span className="amgi-nav-icon" aria-hidden="true">
+                  <Icon size={24} />
+                </span>
                 <span>{tab.label}</span>
               </button>
             );
@@ -829,9 +858,9 @@ function AppShell() {
           className={`amgi-fab ${prefs['study.leftHanded'] === true ? 'amgi-fab--left' : ''}`.trim()}
           onClick={openAddSheet}
           aria-label="추가"
+          title="추가"
         >
-          <IconPlus size={18} />
-          <span>추가</span>
+          <IconPlus size={30} strokeWidth={3} />
         </button>
       )}
 
@@ -872,7 +901,7 @@ function AppShell() {
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="amgi-stack">
           <EmptyCardsSummary plan={emptyCardsPlan} />
           {emptyCardTotal > 0 && emptyCardsReport?.report && (
             <pre className="amgi-error-detail">{emptyCardsReport.report}</pre>

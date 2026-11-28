@@ -5,14 +5,14 @@ import { useApp } from '../../context/AppContext';
 import {
   ActionMenu,
   type ActionMenuItem,
+  EmptyState,
   ErrorState,
   IconCheck,
-  IconChevronRight,
+  IconChevronDown,
   IconClose,
   IconDeck,
   IconDownload,
   IconEdit,
-  IconFlame,
   IconFolder,
   IconMore,
   IconMove,
@@ -23,16 +23,15 @@ import {
   IconSpark,
   IconTrash,
   IconUpload,
+  LoadingState,
+  Ring,
   SheetOrDialog,
   Switch,
+  deckToneClass,
+  setHomeStreak,
   useToast,
 } from '../../ui';
-import {
-  DailyProgressRing,
-  DeckCategoryIcon,
-  getPersonalGreeting,
-  resolveDeckTheme,
-} from './DeckBadge';
+import { DeckTile } from './DeckBadge';
 import { DeckOverviewPane } from './DeckOverviewPane';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
 import './decks.css';
@@ -164,15 +163,9 @@ function setCollapsedInTree(
   return changed ? ({ ...node, children: nextChildren } as anki.DeckTreeNode) : node;
 }
 
-function formatDurationKo(millis: number): string {
-  const totalSecs = Math.max(0, Math.round(millis / 1000));
-  if (totalSecs < 60) return `${totalSecs}초`;
-  const mins = Math.floor(totalSecs / 60);
-  const secs = totalSecs % 60;
-  if (mins < 60) return secs > 0 ? `${mins}분 ${secs}초` : `${mins}분`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hours}시간 ${remMins}분` : `${hours}시간`;
+/** Child row indent: 16px per level below the root, capped so names keep room at 360px. */
+function childIndentPx(depth: number): number {
+  return 16 + Math.min(Math.max(depth - 1, 0), 3) * 16;
 }
 
 export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckId }) => {
@@ -193,18 +186,12 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const [treeRoot, setTreeRoot] = useState<anki.DeckTreeNode | null>(null);
   const [todayStats, setTodayStats] = useState<{
     answerCount: number;
-    answerMillis: number;
-    streakDays: number;
-    /** The streak reaches the end of the fetched window, so it may be longer. */
-    streakCapped: boolean;
+    /** The backend's "studied N cards in M minutes today" sentence. */
+    studiedText: string;
   }>({
     answerCount: 0,
-    answerMillis: 0,
-    streakDays: 0,
-    streakCapped: false,
+    studiedText: '',
   });
-  // Decks answered in today (for the "완료" badge); null until known.
-  const [studiedTodayIds, setStudiedTodayIds] = useState<Set<number> | null>(null);
   const [deckFilterQuery, setDeckFilterQuery] = useState('');
   const [selectedDeckId, setSelectedDeckId] = useState<number | null>(
     initialSelectedDeckId ?? null
@@ -331,21 +318,19 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             cursor--;
           }
           const answerCount = g.today?.answerCount ?? 0;
-          setTodayStats({
-            answerCount,
-            answerMillis: g.today?.answerMillis ?? 0,
-            streakDays: streak,
-            streakCapped: cursor < oldest,
-          });
+          // The streak chip lives in the shell's top bar.
+          setHomeStreak(streak, { capped: cursor < oldest });
+          setTodayStats((prev) => ({ ...prev, answerCount }));
           if (answerCount > 0) {
-            const ids = flattenDeckTree(tree, 0, '', [], true).map((r) => r.deckId);
             void anki
-              .decksStudiedToday(ids)
-              .then((set) => setStudiedTodayIds(set))
-              .catch(() => setStudiedTodayIds(null));
+              .studiedToday()
+              .then((text) => setTodayStats((prev) => ({ ...prev, studiedText: text })))
+              .catch(() => undefined);
           } else {
-            setStudiedTodayIds(new Set());
+            setTodayStats((prev) => ({ ...prev, studiedText: '' }));
           }
+        } else if (wantStats && !g) {
+          setHomeStreak(0);
         }
       } catch (err) {
         if (gen !== loadGenRef.current) return;
@@ -946,287 +931,272 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     );
   }, [allRows, deckFilterQuery]);
 
-  const anyHasChildren = useMemo(() => rows.some((r) => r.hasChildren), [rows]);
+  const dueTotals = useMemo(
+    () =>
+      topLevelNodes.reduce(
+        (acc, n) => ({
+          newCount: acc.newCount + (n.newCount ?? 0),
+          learnCount: acc.learnCount + (n.learnCount ?? 0),
+          reviewCount: acc.reviewCount + (n.reviewCount ?? 0),
+        }),
+        { newCount: 0, learnCount: 0, reviewCount: 0 }
+      ),
+    [topLevelNodes]
+  );
 
-  // Compact, Serene Today Focus Header Card
-  const renderSummaryCard = () => {
-    const todayTotalGoal = todayStats.answerCount + totalDue;
-    // Nothing due and nothing studied: there is no goal, so no "100%".
-    const progressPct =
-      todayTotalGoal > 0
-        ? Math.min(100, Math.round((todayStats.answerCount / todayTotalGoal) * 100))
-        : null;
-    const allDone = totalDue === 0 && todayStats.answerCount > 0;
-    const greeting = getPersonalGreeting(totalDue, todayStats.answerCount);
+  const startStudy = (deckIdToStudy: number) => {
+    void anki.setCurrentDeck(deckIdToStudy).finally(() => {
+      navigate(`#/study/${deckIdToStudy}`);
+    });
+  };
 
-    let statSummary: string;
-    if (totalDue > 0) {
-      statSummary =
-        todayStats.answerCount > 0
-          ? `남은 ${totalDue.toLocaleString()}장 · 오늘 ${todayStats.answerCount.toLocaleString()}장 완료`
-          : `남은 ${totalDue.toLocaleString()}장`;
-    } else if (todayStats.answerCount > 0) {
-      statSummary = `오늘 ${todayStats.answerCount.toLocaleString()}장 완료 · ${formatDurationKo(todayStats.answerMillis)}`;
+  // Home blocks 1–2: today's goal card and the big start button.
+  const renderGoal = () => {
+    const done = todayStats.answerCount;
+    const goal = done + totalDue;
+    const allDone = totalDue === 0 && done > 0;
+    const restDay = totalDue === 0 && done === 0;
+
+    let title: string;
+    let body: React.ReactNode;
+    if (allDone) {
+      title = '오늘 학습 완료!';
+      body = todayStats.studiedText || `오늘 ${done.toLocaleString()}장을 학습했습니다.`;
+    } else if (restDay) {
+      title = '오늘은 쉬는 날';
+      body = totalCardsAll > 0 ? '오늘 학습할 카드가 없습니다.' : '덱을 가져오거나 노트를 추가해 시작해 보세요.';
     } else {
-      statSummary = '새 카드를 추가하거나 덱을 가져와 시작해 보세요';
+      title = '오늘의 목표';
+      body = `${done.toLocaleString()} / ${goal.toLocaleString()}장 · ${totalDue.toLocaleString()}장 남음`;
     }
 
     return (
-      <section className="amgi-summary-card" aria-label="오늘의 학습 요약">
-        <div className="amgi-summary-lead">
-          <DailyProgressRing pct={progressPct} done={allDone} size={48} />
-
-          <div className="amgi-summary-body">
-            <div className="amgi-summary-title-row">
-              <span className="amgi-summary-primary">{greeting}</span>
-              {todayStats.streakDays > 0 && (
-                <span
-                  className="amgi-streak-pill"
-                  title={
-                    todayStats.streakCapped
-                      ? `${todayStats.streakDays}일 이상 연속 학습`
-                      : `${todayStats.streakDays}일 연속 학습`
-                  }
-                >
-                  <IconFlame size={11} />
-                  <span>
-                    {todayStats.streakDays}일{todayStats.streakCapped ? '+' : ''}
-                  </span>
-                </span>
-              )}
-            </div>
-            <div className="amgi-summary-secondary tabular">{statSummary}</div>
+      <>
+        <section className="amgi-card amgi-home-goal" aria-label="오늘의 목표">
+          <Ring
+            value={goal > 0 ? done / goal : 0}
+            done={allDone}
+            hideLabel={restDay}
+            aria-label={restDay ? '오늘 학습할 카드 없음' : `오늘 목표 ${Math.round(goal > 0 ? (done / goal) * 100 : 0)}%`}
+          />
+          <div className="amgi-home-goal-body">
+            <h2 className="amgi-home-goal-title">{title}</h2>
+            <p className="amgi-home-goal-sub tabular">{body}</p>
+            {totalDue > 0 && (
+              <div className="amgi-home-goal-chips tabular" aria-label="남은 카드">
+                <span className="amgi-chip amgi-chip-new">새 {dueTotals.newCount.toLocaleString()}</span>
+                <span className="amgi-chip amgi-chip-learn">학습 {dueTotals.learnCount.toLocaleString()}</span>
+                <span className="amgi-chip amgi-chip-review">복습 {dueTotals.reviewCount.toLocaleString()}</span>
+              </div>
+            )}
           </div>
-        </div>
+        </section>
 
-        <div className="amgi-summary-actions">
-          {firstDueDeck ? (
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary amgi-summary-play-btn"
-              onClick={() => {
-                void anki.setCurrentDeck(firstDueDeck.deckId).finally(() => {
-                  navigate(`#/study/${firstDueDeck.deckId}`);
-                });
-              }}
-            >
-              <IconPlay size={15} />
-              <span>학습 시작</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-summary-play-btn"
-              onClick={() => openAddSheet()}
-            >
-              <IconEdit size={15} />
-              <span>노트 추가</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="amgi-summary-refresh-btn"
-            onClick={() => void loadDecks('user')}
-            aria-label="카운트 새로고침"
-            title="카운트 새로고침"
-          >
-            <IconRefresh size={16} />
-          </button>
-        </div>
-      </section>
+        <button
+          type="button"
+          className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-home-start"
+          disabled={!firstDueDeck}
+          onClick={() => {
+            if (firstDueDeck) startStudy(firstDueDeck.deckId);
+          }}
+        >
+          학습 시작
+        </button>
+      </>
     );
   };
 
-  const renderDeckRow = (
-    row: FlatDeckRow,
-    mode: 'root' | 'child' | 'search',
-    showChevronSlot: boolean
-  ) => {
-    const isSelected = isWide && selectedDeckId === row.deckId;
+  /** Coloured `새 15 · 학습 1 · 복습 5` (zero counts muted). */
+  const renderCountsText = (row: FlatDeckRow) => (
+    <span
+      className="amgi-deck-counts tabular"
+      aria-label={`새 카드 ${row.newCount}장, 학습 중 ${row.learnCount}장, 복습 ${row.reviewCount}장`}
+    >
+      <span className={`amgi-deck-count amgi-deck-count--new ${row.newCount === 0 ? 'is-zero' : ''}`}>
+        새 {row.newCount}
+      </span>
+      <span className="amgi-deck-count-sep" aria-hidden="true">·</span>
+      <span className={`amgi-deck-count amgi-deck-count--learn ${row.learnCount === 0 ? 'is-zero' : ''}`}>
+        학습 {row.learnCount}
+      </span>
+      <span className="amgi-deck-count-sep" aria-hidden="true">·</span>
+      <span className={`amgi-deck-count amgi-deck-count--review ${row.reviewCount === 0 ? 'is-zero' : ''}`}>
+        복습 {row.reviewCount}
+      </span>
+    </span>
+  );
+
+  /** Tap / keyboard / long-press / context-menu handlers shared by every deck target. */
+  const deckTargetHandlers = (row: FlatDeckRow) => ({
+    role: 'button' as const,
+    tabIndex: 0,
+    'data-deck-id': row.deckId,
+    onClick: () => {
+      if (longPressFiredRef.current) {
+        longPressFiredRef.current = false;
+        return;
+      }
+      void handleRowTap(row);
+    },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        void handleRowTap(row);
+      }
+    },
+    onTouchStart: () => startLongPress(row),
+    onTouchMove: cancelLongPress,
+    onTouchEnd: cancelLongPress,
+    onTouchCancel: cancelLongPress,
+    onContextMenu: (e: React.MouseEvent) => {
+      e.preventDefault();
+      setMenuDeck(row);
+    },
+  });
+
+  const renderMoreButton = (row: FlatDeckRow, small = false) => (
+    <button
+      type="button"
+      className={`amgi-btn amgi-btn-icon ${small ? 'amgi-btn-sm' : ''} amgi-deck-more-btn`}
+      aria-label={`${row.shortName} 덱 메뉴`}
+      onClick={(e) => {
+        e.stopPropagation();
+        setMenuDeck(row);
+      }}
+    >
+      <IconMore size={20} />
+    </button>
+  );
+
+  const renderChevron = (row: FlatDeckRow, small = false) => (
+    <button
+      type="button"
+      className={`amgi-btn amgi-btn-icon amgi-btn-sm amgi-deck-chevron ${
+        !row.collapsed ? 'is-expanded' : ''
+      } ${small ? 'is-small' : ''}`}
+      aria-label={row.collapsed ? `${row.shortName} 펼치기` : `${row.shortName} 접기`}
+      aria-expanded={!row.collapsed}
+      onClick={(e) => void handleToggleCollapse(e, row)}
+    >
+      <IconChevronDown size={small ? 18 : 22} />
+    </button>
+  );
+
+  // A root deck: one chunky card; its expanded children are rows inside the same card.
+  const renderDeckCard = (group: DeckGroup) => {
+    const row = group.root;
     const rowDue = row.newCount + row.learnCount + row.reviewCount;
-    const themeMeta = resolveDeckTheme(row.fullName);
-    const breadcrumb = mode === 'search' ? getParentBreadcrumb(row.fullName) : null;
-
-    let rowVariantClass = 'amgi-deck-row--root';
-    let indentStyle: React.CSSProperties | undefined;
-    if (mode === 'search') {
-      rowVariantClass = 'amgi-deck-row--search';
-    } else if (mode === 'child') {
-      const clampedDepth = Math.min(Math.max(row.depth - 1, 0), 3);
-      const indentPx = 20 + clampedDepth * 16;
-      indentStyle = { '--deck-indent': `${indentPx}px` } as React.CSSProperties;
-      rowVariantClass =
-        row.depth === 1
-          ? 'amgi-deck-row--child amgi-deck-row--d1'
-          : row.depth === 2
-            ? 'amgi-deck-row--child amgi-deck-row--d2'
-            : 'amgi-deck-row--child amgi-deck-row--deep';
-    }
-
-    // "완료" only for a deck with cards that was actually studied today; an empty deck or
-    // one with nothing scheduled today gets a muted dash.
-    const doneToday =
-      rowDue === 0 && row.totalIncludingChildren > 0 && Boolean(studiedTodayIds?.has(row.deckId));
-    const countsAria =
-      rowDue > 0
-        ? `새 카드 ${row.newCount}장, 학습 중 ${row.learnCount}장, 복습 ${row.reviewCount}장`
-        : doneToday
-          ? '오늘 학습 완료'
-          : row.totalIncludingChildren === 0
-            ? '카드 없음'
-            : '오늘 학습할 카드 없음';
+    const isSelected = isWide && selectedDeckId === row.deckId;
+    const hasVisibleChildren = group.descendants.length > 0;
 
     return (
       <div
         key={row.deckId}
         role="listitem"
-        tabIndex={0}
-        data-deck-id={row.deckId}
-        className={`amgi-deck-row ${rowVariantClass} ${isSelected ? 'is-selected' : ''}`}
-        style={indentStyle}
-        onClick={() => {
-          if (longPressFiredRef.current) {
-            longPressFiredRef.current = false;
-            return;
-          }
-          void handleRowTap(row);
-        }}
-        onKeyDown={(e) => {
-          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-            e.preventDefault();
-            void handleRowTap(row);
-          }
-        }}
-        onTouchStart={() => startLongPress(row)}
-        onTouchMove={cancelLongPress}
-        onTouchEnd={cancelLongPress}
-        onTouchCancel={cancelLongPress}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setMenuDeck(row);
-        }}
+        className={`amgi-card amgi-deck-card ${deckToneClass(row.fullName)} ${
+          hasVisibleChildren ? 'has-children' : 'amgi-card-pressable'
+        } ${isSelected ? 'is-selected' : ''} ${row.filtered ? 'is-filtered' : ''}`}
       >
-        <div className="amgi-deck-row-left">
-          {mode === 'root' && (
-            <span
-              className={`amgi-deck-emblem amgi-deck-emblem--${
-                row.filtered ? 'blue' : themeMeta.tone
-              }`}
-              aria-hidden="true"
-            >
-              {row.filtered ? (
-                <IconSpark size={15} />
-              ) : (
-                <DeckCategoryIcon deckName={row.fullName} size={16} />
-              )}
+        <div
+          className="amgi-deck-card-main"
+          aria-current={isSelected ? 'true' : undefined}
+          aria-label={`${row.shortName}, 오늘 ${rowDue}장`}
+          {...deckTargetHandlers(row)}
+        >
+          <div className="amgi-deck-card-top">
+            <DeckTile name={row.fullName} filtered={row.filtered} />
+            <span className="amgi-deck-name-wrap">
+              <span className="amgi-deck-name">{row.shortName}</span>
+              {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
             </span>
-          )}
-
-          {mode === 'child' && row.depth >= 2 && (
-            <span
-              className={`amgi-deck-depth-dot ${row.depth >= 3 ? 'is-deep' : ''}`}
-              aria-hidden="true"
-            />
-          )}
-
-          <div className="amgi-deck-row-text">
-            {breadcrumb && <span className="amgi-deck-breadcrumb">{breadcrumb}</span>}
-            <div className="amgi-deck-title-wrap">
+            {row.totalIncludingChildren > 0 || rowDue > 0 ? (
               <span
-                className={`amgi-deck-title ${
-                  row.filtered ? 'amgi-deck-title-filtered' : ''
-                }`}
+                className={`amgi-deck-due tabular ${rowDue === 0 ? 'is-zero' : ''}`}
+                aria-hidden="true"
               >
-                {row.shortName}
+                {rowDue > 0 ? rowDue.toLocaleString() : <IconCheck size={18} strokeWidth={3} />}
               </span>
-              {row.filtered && <span className="amgi-filtered-pill">맞춤</span>}
-            </div>
+            ) : null}
+            {renderMoreButton(row)}
           </div>
-        </div>
 
-        <div className="amgi-deck-row-right">
-          <div className="amgi-deck-counts tabular" aria-label={countsAria}>
-            {rowDue === 0 ? (
-              doneToday ? (
-                <span className="amgi-deck-done-badge">
-                  <IconCheck size={11} />
-                  <span>완료</span>
-                </span>
-              ) : (
-                <span className="amgi-deck-none-dash" aria-hidden="true">
-                  –
-                </span>
-              )
+          <div className="amgi-deck-card-meta">
+            {renderCountsText(row)}
+            {row.hasChildren && !isFiltering ? (
+              renderChevron(row)
             ) : (
-              <>
-                <span
-                  className={`amgi-deck-count amgi-deck-count--new ${
-                    row.newCount === 0 ? 'is-zero' : ''
-                  }`}
-                >
-                  {row.newCount}
-                </span>
-                <span
-                  className={`amgi-deck-count amgi-deck-count--learn ${
-                    row.learnCount === 0 ? 'is-zero' : ''
-                  }`}
-                >
-                  {row.learnCount}
-                </span>
-                <span
-                  className={`amgi-deck-count amgi-deck-count--review ${
-                    row.reviewCount === 0 ? 'is-zero' : ''
-                  }`}
-                >
-                  {row.reviewCount}
-                </span>
-              </>
+              <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
             )}
           </div>
-
-          <div className="amgi-deck-actions">
-            {showChevronSlot &&
-              (row.hasChildren ? (
-                <button
-                  type="button"
-                  className={`amgi-deck-chevron ${!row.collapsed ? 'is-expanded' : ''}`}
-                  aria-label={
-                    row.collapsed ? `${row.shortName} 펼치기` : `${row.shortName} 접기`
-                  }
-                  aria-expanded={!row.collapsed}
-                  onClick={(e) => void handleToggleCollapse(e, row)}
-                >
-                  <IconChevronRight size={16} />
-                </button>
-              ) : (
-                <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
-              ))}
-
-            <button
-              type="button"
-              className="amgi-deck-more-btn"
-              aria-label={`${row.shortName} 덱 메뉴`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setMenuDeck(row);
-              }}
-            >
-              <IconMore size={17} />
-            </button>
-          </div>
         </div>
+
+        {hasVisibleChildren && (
+          <div className="amgi-deck-children" role="group" aria-label={`${row.shortName} 하위 덱`}>
+            {group.descendants.map((child) => renderChildRow(child, 'child'))}
+          </div>
+        )}
       </div>
     );
   };
 
-  const renderDeckTreeCard = () => {
+  // A subdeck row inside its root's card, or a search result row.
+  const renderChildRow = (row: FlatDeckRow, mode: 'child' | 'search') => {
+    const isSelected = isWide && selectedDeckId === row.deckId;
+    const breadcrumb = mode === 'search' ? getParentBreadcrumb(row.fullName) : null;
+    const indentStyle =
+      mode === 'child'
+        ? ({ '--deck-indent': `${childIndentPx(row.depth)}px` } as React.CSSProperties)
+        : undefined;
+
+    return (
+      <div
+        key={row.deckId}
+        className={`amgi-deck-row amgi-deck-row--${mode} ${isSelected ? 'is-selected' : ''} ${
+          row.filtered ? 'is-filtered' : ''
+        }`}
+        style={indentStyle}
+        aria-current={isSelected ? 'true' : undefined}
+        {...deckTargetHandlers(row)}
+      >
+        {mode === 'search' && <DeckTile name={row.fullName} filtered={row.filtered} small />}
+        <span className="amgi-deck-row-text">
+          {breadcrumb && <span className="amgi-deck-breadcrumb">{breadcrumb}</span>}
+          <span className="amgi-deck-row-name-wrap">
+            <span className="amgi-deck-row-name">{row.shortName}</span>
+            {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
+          </span>
+        </span>
+        <span
+          className="amgi-deck-row-counts tabular"
+          aria-label={`새 카드 ${row.newCount}장, 학습 중 ${row.learnCount}장, 복습 ${row.reviewCount}장`}
+        >
+          <span className={`amgi-deck-count amgi-deck-count--new ${row.newCount === 0 ? 'is-zero' : ''}`}>
+            <span className="amgi-deck-count-label">새</span>
+            {row.newCount}
+          </span>
+          <span className={`amgi-deck-count amgi-deck-count--learn ${row.learnCount === 0 ? 'is-zero' : ''}`}>
+            <span className="amgi-deck-count-label">학</span>
+            {row.learnCount}
+          </span>
+          <span className={`amgi-deck-count amgi-deck-count--review ${row.reviewCount === 0 ? 'is-zero' : ''}`}>
+            <span className="amgi-deck-count-label">복</span>
+            {row.reviewCount}
+          </span>
+        </span>
+        {mode === 'child' && row.hasChildren ? (
+          renderChevron(row, true)
+        ) : mode === 'child' ? (
+          <span className="amgi-deck-chevron-spacer is-small" aria-hidden="true" />
+        ) : null}
+        {renderMoreButton(row, true)}
+      </div>
+    );
+  };
+
+  // Home blocks 3–5: "내 덱" label, optional search, the deck cards / empty / loading states.
+  const renderDeckSection = () => {
     if (loading && rows.length === 0) {
-      return (
-        <div className="amgi-empty-card">
-          <div className="amgi-empty-title">덱을 불러오는 중입니다...</div>
-          <p className="amgi-empty-desc">잠시만 기다려 주세요.</p>
-        </div>
-      );
+      return <LoadingState label="덱을 불러오는 중…" />;
     }
 
     if (error && rows.length === 0) {
@@ -1241,149 +1211,94 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
     if (rows.length === 0) {
       return (
-        <div className="amgi-empty-card">
-          <div className="amgi-empty-icon-wrap" aria-hidden="true">
-            <IconDeck size={32} />
-          </div>
-          <h2 className="amgi-empty-title">아직 덱이 없습니다</h2>
-          <p className="amgi-empty-desc">
-            가지고 있는 Anki 파일(.apkg · .colpkg)을 불러오거나 새 덱을 만들어 시작해 보세요.
-          </p>
-          <div className="amgi-empty-actions">
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <IconUpload size={18} />
-              <span>파일 가져오기</span>
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary"
-              onClick={() => {
-                setEmptyDeckName('');
-                setEmptyCreateOpen(true);
-              }}
-            >
-              <IconFolder size={18} />
-              <span>새 덱 만들기</span>
-            </button>
-          </div>
-        </div>
+        <EmptyState
+          className="amgi-home-empty"
+          icon={<IconDeck size={36} />}
+          title="아직 덱이 없어요"
+          body="가지고 있는 Anki 파일(.apkg · .colpkg)을 가져오거나 새 덱을 만들어 시작해 보세요."
+          actions={
+            <>
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <IconUpload size={20} />
+                <span>가져오기</span>
+              </button>
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-secondary amgi-btn-lg amgi-btn-block"
+                onClick={() => {
+                  setEmptyDeckName('');
+                  setEmptyCreateOpen(true);
+                }}
+              >
+                <IconFolder size={20} />
+                <span>덱 만들기</span>
+              </button>
+            </>
+          }
+        />
       );
     }
 
     const onlyEmptyDefault =
       rows.length === 1 && rows[0].deckId === 1 && totalCardsAll === 0;
-    const showChevronSlot = !isFiltering && anyHasChildren;
     const deckCountDisplay = isFiltering ? filteredRows.length : allRows.length;
 
     return (
       <>
+        <h2 className="amgi-section-label amgi-home-section-label">
+          <span>{isFiltering ? '검색 결과' : '내 덱'}</span>
+          <span className="tabular">덱 {deckCountDisplay.toLocaleString()}개</span>
+        </h2>
+
         {allRows.length >= 6 && (
-          <div className="amgi-deck-filter-bar">
-            <div className="amgi-deck-filter-input-wrap">
-              <span className="amgi-deck-filter-icon" aria-hidden="true">
-                <IconSearch size={15} />
-              </span>
-              <input
-                type="search"
-                className="amgi-deck-filter-input"
-                value={deckFilterQuery}
-                onChange={(e) => setDeckFilterQuery(e.target.value)}
-                placeholder="암기장 이름으로 빠르게 찾기..."
-                aria-label="덱 필터"
-              />
-              {isFiltering && (
-                <button
-                  type="button"
-                  className="amgi-deck-filter-clear"
-                  onClick={() => setDeckFilterQuery('')}
-                  aria-label="검색어 지우기"
-                >
-                  <IconClose size={14} />
-                </button>
-              )}
-            </div>
-          </div>
+          <label className="amgi-search amgi-deck-search">
+            <IconSearch size={20} />
+            <input
+              type="search"
+              className="amgi-input"
+              value={deckFilterQuery}
+              onChange={(e) => setDeckFilterQuery(e.target.value)}
+              placeholder="덱 이름으로 찾기"
+              aria-label="덱 필터"
+            />
+            {isFiltering && (
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-search-clear"
+                onClick={() => setDeckFilterQuery('')}
+                aria-label="검색어 지우기"
+              >
+                <IconClose size={18} />
+              </button>
+            )}
+          </label>
         )}
 
-        <div className={`amgi-deck-list-shell ${showChevronSlot ? 'has-chevrons' : ''}`}>
-          <div className="amgi-deck-list-header">
-            <div className="amgi-deck-section-left">
-              <h2 className="amgi-deck-section-title">
-                {isFiltering ? '검색 결과' : '내 암기장'}
-              </h2>
-              <span className="amgi-deck-section-count tabular">
-                {!isFiltering && allRows.length > deckGroups.length
-                  ? `총 ${deckCountDisplay}개`
-                  : `${deckCountDisplay}개`}
-              </span>
-            </div>
-
-            <div className="amgi-deck-legend-cols" aria-hidden="true">
-              <span className="amgi-deck-legend-col">
-                <span className="amgi-legend-dot amgi-legend-dot--new" />
-                <span>새</span>
-              </span>
-              <span className="amgi-deck-legend-col">
-                <span className="amgi-legend-dot amgi-legend-dot--learn" />
-                <span>학습</span>
-              </span>
-              <span className="amgi-deck-legend-col">
-                <span className="amgi-legend-dot amgi-legend-dot--review" />
-                <span>복습</span>
-              </span>
-            </div>
-          </div>
-
-          <div className="amgi-deck-groups" role="list" aria-label="덱 목록">
-            {isFiltering ? (
-              filteredRows.length === 0 ? (
-                <div className="amgi-deck-empty-search">
-                  검색 조건과 일치하는 덱이 없습니다.
-                </div>
-              ) : (
-                <div className="amgi-deck-group amgi-deck-group--search" role="presentation">
-                  {filteredRows.map((row) => renderDeckRow(row, 'search', false))}
-                </div>
-              )
+        <div className="amgi-deck-list" role="list" aria-label="덱 목록">
+          {isFiltering ? (
+            filteredRows.length === 0 ? (
+              <p className="amgi-deck-empty-search">검색 조건과 일치하는 덱이 없습니다.</p>
             ) : (
-              deckGroups.map((group) => {
-                const hasVisibleChildren = group.descendants.length > 0;
-                return (
-                  <div
-                    key={group.root.deckId}
-                    role="presentation"
-                    className={`amgi-deck-group ${hasVisibleChildren ? 'is-expanded' : ''}`}
-                  >
-                    {renderDeckRow(group.root, 'root', showChevronSlot)}
-                    {hasVisibleChildren && (
-                      <div
-                        className="amgi-deck-children"
-                        role="group"
-                        aria-label={`${group.root.shortName} 하위 덱`}
-                      >
-                        {group.descendants.map((child) =>
-                          renderDeckRow(child, 'child', showChevronSlot)
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
+              <div role="listitem" className="amgi-card amgi-deck-card amgi-deck-card--search">
+                {filteredRows.map((row) => renderChildRow(row, 'search'))}
+              </div>
+            )
+          ) : (
+            deckGroups.map((group) => renderDeckCard(group))
+          )}
         </div>
 
         {onlyEmptyDefault && (
-          <div className="amgi-onboarding-banner">
-            <div className="amgi-summary-primary">처음 시작하시나요?</div>
-            <p className="amgi-empty-desc" style={{ maxWidth: 'none', textAlign: 'left' }}>
-              기존 Anki 덱 파일(.apkg · .colpkg)을 불러오거나 새 노트를 직접 추가해 학습을 시작해 보세요.
+          <div className="amgi-card amgi-onboarding-card">
+            <h3 className="amgi-onboarding-title">처음 시작하시나요?</h3>
+            <p className="amgi-onboarding-body">
+              기존 Anki 덱 파일(.apkg · .colpkg)을 가져오거나 새 노트를 직접 추가해 학습을 시작해 보세요.
             </p>
-            <div className="amgi-inline-row">
+            <div className="amgi-onboarding-actions">
               <button
                 type="button"
                 className="amgi-btn amgi-btn-secondary amgi-btn-sm"
@@ -1394,7 +1309,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
               </button>
               <button
                 type="button"
-                className="amgi-btn amgi-btn-primary amgi-btn-sm"
+                className="amgi-btn amgi-btn-blue amgi-btn-sm"
                 onClick={() => openAddSheet()}
               >
                 <IconEdit size={16} />
@@ -1407,9 +1322,16 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     );
   };
 
+  const renderHomeColumn = () => (
+    <>
+      {rows.length > 0 && renderGoal()}
+      {renderDeckSection()}
+    </>
+  );
+
   return (
     <div
-      className="amgi-decks-page"
+      className={`amgi-decks-page ${isWide ? 'is-split' : ''}`}
       onTouchStart={(e) => {
         // In the split layout the list scrolls inside .amgi-deck-split-left, not the page.
         if (e.touches.length === 1 && isScrolledToTop(e.target)) {
@@ -1444,18 +1366,18 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         ref={fileInputRef}
         type="file"
         accept=".apkg,.colpkg,.csv,.tsv,.txt,.zip"
-        style={{ display: 'none' }}
+        hidden
         onChange={(e) => void handleEmptyImportFile(e)}
       />
 
       {(pullDistance > 24 || refreshing) && (
-        <div className="amgi-ptr-banner">
-          <IconRefresh size={16} />
+        <div className="amgi-ptr-banner" role="status">
+          <IconRefresh size={18} className={refreshing ? 'amgi-spin' : undefined} />
           <span>
             {refreshing
               ? resolvedTheme === 'eink'
                 ? '목록 새로고침 중'
-                : '카운트를 새로고침하는 중...'
+                : '카운트를 새로고침하는 중…'
               : pullDistance >= 56
                 ? '손을 놓으면 새로고침합니다'
                 : '당겨서 새로고침'}
@@ -1465,30 +1387,21 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
       {isWide ? (
         <div className="amgi-deck-split">
-          <div className="amgi-deck-split-left">
-            {renderSummaryCard()}
-            {renderDeckTreeCard()}
-          </div>
+          <div className="amgi-deck-split-left">{renderHomeColumn()}</div>
           <div className="amgi-deck-split-right">
             {selectedDeckId ? (
               <DeckOverviewPane deckId={selectedDeckId} />
             ) : (
-              <div className="amgi-empty-card">
-                <h2 className="amgi-empty-title">덱을 선택해 주세요</h2>
-                <p className="amgi-empty-desc">
-                  왼쪽 목록에서 덱을 고르면 요약과 빠른 학습 도구가 표시됩니다.
-                </p>
-              </div>
+              <EmptyState
+                title="덱을 선택해 주세요"
+                body="왼쪽 목록에서 덱을 고르면 요약과 학습 도구가 표시됩니다."
+              />
             )}
           </div>
         </div>
       ) : (
-        <>
-          {renderSummaryCard()}
-          {renderDeckTreeCard()}
-        </>
+        renderHomeColumn()
       )}
-
       <ImportProgressSheet state={fileImport.progress} />
 
       {/* Deck Row ActionMenu */}
@@ -1701,7 +1614,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         }
       >
         {deleteTarget?.filtered ? (
-          <p className="amgi-prose" style={{ margin: 0 }}>
+          <p className="amgi-prose amgi-sheet-text">
             &apos;{deleteTarget.fullName}&apos; 맞춤 학습 덱을 삭제합니다. 이 덱의 카드{' '}
             <strong className="tabular">
               {deleteTarget.totalIncludingChildren.toLocaleString()}장
@@ -1709,7 +1622,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             은 삭제되지 않고 원래 덱으로 돌아갑니다.
           </p>
         ) : (
-          <p className="amgi-prose" style={{ margin: 0 }}>
+          <p className="amgi-prose amgi-sheet-text">
             &apos;{deleteTarget?.fullName}&apos; 덱과 포함된 카드{' '}
             <strong className="tabular">
               {(deleteTarget?.totalIncludingChildren ?? 0).toLocaleString()}장
@@ -1749,7 +1662,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         }
       >
         {customLoading ? (
-          <p className="amgi-empty-desc" style={{ textAlign: 'left' }}>
+          <p className="amgi-field-hint">
             선택지를 불러오는 중입니다...
           </p>
         ) : (
@@ -2054,7 +1967,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           가져온 <code>.colpkg</code> 파일로 현재 기기의 모든 덱과 학습 기록을 바꿉니다.
           진행하기 전에 현재 데이터는 자동으로 안전 백업됩니다.
         </p>

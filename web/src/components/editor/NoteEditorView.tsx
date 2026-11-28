@@ -3,6 +3,7 @@ import * as anki from '../../anki';
 import type { AnkiTypes } from '../../anki/generated';
 import { useApp } from '../../context/AppContext';
 import {
+  BP_SPLIT,
   ErrorState,
   IconArrowLeft,
   IconCheck,
@@ -10,7 +11,9 @@ import {
   IconEye,
   IconImage,
   IconVolume,
+  LoadingState,
   SheetOrDialog,
+  useMinWidth,
   useToast,
 } from '../../ui';
 import { ChangeNotetypeDialog } from '../notetypes/ChangeNotetypeDialog';
@@ -43,33 +46,12 @@ function extractClozeNumsFallback(fields: string[]): number[] {
   return Array.from(nums).sort((a, b) => a - b);
 }
 
-function useIsWide(breakpoint = 900): boolean {
-  const [isWide, setIsWide] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= breakpoint : false
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mq = window.matchMedia(`(min-width: ${breakpoint}px)`);
-    const update = () => setIsWide(mq.matches);
-    update();
-    if (typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', update);
-      return () => mq.removeEventListener('change', update);
-    }
-    mq.addListener(update);
-    return () => mq.removeListener(update);
-  }, [breakpoint]);
-  return isWide;
-}
-
 export const NoteEditorView: React.FC<{
   noteId?: number;
   defaultDeckId?: number;
 }> = ({ noteId, defaultDeckId }) => {
   const isAddMode = noteId === undefined || noteId === 0;
-  const isWide = useIsWide(900);
+  const isWide = useMinWidth(BP_SPLIT);
   const {
     prefs,
     setPref,
@@ -674,16 +656,14 @@ export const NoteEditorView: React.FC<{
   if (loading) {
     return (
       <div className="amgi-editor-root">
-        <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>
-          편집기를 불러오는 중...
-        </div>
+        <LoadingState fill label="편집기를 불러오는 중…" />
       </div>
     );
   }
 
   if (loadError || !notetype) {
     return (
-      <div className="amgi-editor-root" style={{ padding: 16 }}>
+      <div className="amgi-editor-root is-padded">
         <ErrorState
           title="편집기를 열 수 없습니다"
           message={loadError ?? '노트 유형 정보를 찾지 못했습니다.'}
@@ -694,14 +674,14 @@ export const NoteEditorView: React.FC<{
   }
 
   const previewBody = (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div className="amgi-preview-content">
       <div className="amgi-editor-preview-bar">
-        <div className="amgi-preview-side-tabs" role="tablist" aria-label="앞뒷면 전환">
+        <div className="amgi-seg" role="tablist" aria-label="앞뒷면 전환">
           <button
             type="button"
             role="tab"
             aria-selected={previewSide === 'question'}
-            className={`amgi-preview-side-btn ${previewSide === 'question' ? 'active' : ''}`}
+            className={`amgi-seg-item ${previewSide === 'question' ? 'is-active' : ''}`.trim()}
             onClick={() => setPreviewSide('question')}
           >
             앞면
@@ -710,7 +690,7 @@ export const NoteEditorView: React.FC<{
             type="button"
             role="tab"
             aria-selected={previewSide === 'answer'}
-            className={`amgi-preview-side-btn ${previewSide === 'answer' ? 'active' : ''}`}
+            className={`amgi-seg-item ${previewSide === 'answer' ? 'is-active' : ''}`.trim()}
             onClick={() => setPreviewSide('answer')}
           >
             뒷면
@@ -718,12 +698,13 @@ export const NoteEditorView: React.FC<{
         </div>
 
         {previewTabs.length > 1 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div className="amgi-chip-wrap">
             {previewTabs.map((tab) => (
               <button
                 key={tab.idx}
                 type="button"
-                className={`amgi-chip ${previewOrd === tab.idx ? 'active' : ''}`}
+                className="amgi-chip"
+                aria-pressed={previewOrd === tab.idx}
                 onClick={() => setPreviewOrd(tab.idx)}
               >
                 {tab.label}
@@ -733,7 +714,7 @@ export const NoteEditorView: React.FC<{
         )}
       </div>
 
-      <div className="amgi-preview-frame-box" style={{ flex: 1, minHeight: 280 }}>
+      <div className="amgi-card amgi-preview-frame-box is-tall">
         <CardFrame
           ref={frameRef}
           theme={resolvedTheme}
@@ -748,8 +729,8 @@ export const NoteEditorView: React.FC<{
 
   return (
     <div className="amgi-editor-root" data-testid="note-editor-view">
-      <header className="amgi-editor-topbar">
-        <div className="amgi-editor-topbar-left">
+      <header className="amgi-topbar has-back">
+        <div className="amgi-topbar-left">
           <button
             type="button"
             className="amgi-btn amgi-btn-ghost amgi-btn-icon"
@@ -763,7 +744,7 @@ export const NoteEditorView: React.FC<{
           </h1>
         </div>
 
-        <div className="amgi-editor-topbar-right">
+        <div className="amgi-topbar-right amgi-topbar-actions">
           <button
             type="button"
             className={`amgi-btn amgi-btn-secondary amgi-btn-sm ${
@@ -863,7 +844,7 @@ export const NoteEditorView: React.FC<{
             <div className="amgi-rich-toolbar" role="toolbar" aria-label="서식 도구 모음">
               <button
                 type="button"
-                className="amgi-rich-tool-btn"
+                className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                 aria-label="굵게"
                 title="굵게 (Ctrl+B)"
                 onMouseDown={(e) => e.preventDefault()}
@@ -876,7 +857,7 @@ export const NoteEditorView: React.FC<{
 
               <button
                 type="button"
-                className="amgi-rich-tool-btn"
+                className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                 aria-label="기울임"
                 title="기울임 (Ctrl+I)"
                 onMouseDown={(e) => e.preventDefault()}
@@ -889,7 +870,7 @@ export const NoteEditorView: React.FC<{
 
               <button
                 type="button"
-                className="amgi-rich-tool-btn"
+                className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                 aria-label="밑줄"
                 title="밑줄 (Ctrl+U)"
                 onMouseDown={(e) => e.preventDefault()}
@@ -902,7 +883,7 @@ export const NoteEditorView: React.FC<{
 
               <button
                 type="button"
-                className="amgi-rich-tool-btn"
+                className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                 aria-label="빈칸 추가 (새 번호)"
                 title={
                   isClozeNotetype
@@ -917,7 +898,7 @@ export const NoteEditorView: React.FC<{
 
               <button
                 type="button"
-                className="amgi-rich-tool-btn"
+                className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                 aria-label="이미지 첨부"
                 title="이미지 첨부"
                 onClick={() => imageInputRef.current?.click()}
@@ -927,7 +908,7 @@ export const NoteEditorView: React.FC<{
 
               <button
                 type="button"
-                className={`amgi-rich-tool-btn ${moreToolsOpen || colorPaletteOpen || recording ? 'active' : ''}`}
+                className={`amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn ${moreToolsOpen || colorPaletteOpen || recording ? 'active' : ''}`}
                 aria-label="서식 도구 더보기"
                 aria-expanded={moreToolsOpen}
                 title="색상 · 수식 · 오디오 · 추가 서식"
@@ -942,7 +923,7 @@ export const NoteEditorView: React.FC<{
               <div className="amgi-rich-toolbar-extra" role="toolbar" aria-label="추가 서식 도구">
                 <button
                   type="button"
-                  className="amgi-rich-tool-btn"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                   aria-label="취소선"
                   title="취소선"
                   onMouseDown={(e) => e.preventDefault()}
@@ -955,7 +936,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className={`amgi-rich-tool-btn ${colorPaletteOpen ? 'active' : ''}`}
+                  className={`amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn ${colorPaletteOpen ? 'active' : ''}`}
                   aria-label="글자 색상"
                   title="글자 색상"
                   onMouseDown={(e) => e.preventDefault()}
@@ -966,7 +947,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className="amgi-rich-tool-btn"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                   aria-label="같은 번호 빈칸 추가"
                   title="같은 번호로 빈칸 추가 (Ctrl+Shift+Alt+C)"
                   onMouseDown={(e) => e.preventDefault()}
@@ -977,7 +958,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className="amgi-rich-tool-btn"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                   aria-label="위 첨자"
                   title="위 첨자"
                   onMouseDown={(e) => e.preventDefault()}
@@ -992,7 +973,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className="amgi-rich-tool-btn"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                   aria-label="아래 첨자"
                   title="아래 첨자"
                   onMouseDown={(e) => e.preventDefault()}
@@ -1007,7 +988,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className="amgi-rich-tool-btn"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                   aria-label="글머리 기호 목록"
                   title="글머리 기호 목록"
                   onMouseDown={(e) => e.preventDefault()}
@@ -1020,7 +1001,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className="amgi-rich-tool-btn"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                   aria-label="수식 (MathJax)"
                   title="인라인 수식 \( ... \) 삽입"
                   onMouseDown={(e) => e.preventDefault()}
@@ -1033,7 +1014,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className="amgi-rich-tool-btn"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                   aria-label="서식 지우기"
                   title="선택 영역 서식 지우기"
                   onMouseDown={(e) => e.preventDefault()}
@@ -1046,7 +1027,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className="amgi-rich-tool-btn"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                   aria-label="오디오 첨부"
                   title="오디오 파일 첨부"
                   onClick={() => audioInputRef.current?.click()}
@@ -1056,7 +1037,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className={`amgi-rich-tool-btn ${recording ? 'active' : ''}`}
+                  className={`amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn ${recording ? 'active' : ''}`}
                   aria-label={recording ? '녹음 중지' : '음성 녹음'}
                   title={recording ? '녹음 중지' : '음성 녹음'}
                   onClick={() => void handleToggleRecord()}
@@ -1066,7 +1047,7 @@ export const NoteEditorView: React.FC<{
 
                 <button
                   type="button"
-                  className={`amgi-rich-tool-btn ${
+                  className={`amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn ${
                     htmlModes[focusedFieldIdx] ? 'active' : ''
                   }`}
                   aria-label="HTML 소스 보기 전환"
@@ -1119,20 +1100,20 @@ export const NoteEditorView: React.FC<{
             ref={imageInputRef}
             type="file"
             accept="image/*"
-            style={{ display: 'none' }}
+            hidden
             onChange={(e) => void handleImagePick(e)}
           />
           <input
             ref={audioInputRef}
             type="file"
             accept="audio/*"
-            style={{ display: 'none' }}
+            hidden
             onChange={(e) => void handleAudioPick(e)}
           />
 
           {/* Field Editors */}
           {(notetype.fields ?? []).map((f, idx) => (
-            <div key={f.ord?.val ?? idx} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div key={f.ord?.val ?? idx} className="amgi-editor-field-slot">
               <RichFieldInput
                 ref={(el) => {
                   fieldRefs.current[idx] = el;
@@ -1166,7 +1147,7 @@ export const NoteEditorView: React.FC<{
 
               {idx === 0 && fieldCheckBanner && (
                 <div className="amgi-field-check-banner" role="status">
-                  <span>⚠ {fieldCheckBanner.text}</span>
+                  <span>{fieldCheckBanner.text}</span>
                   {fieldCheckBanner.canSearchDupes && (
                     <button
                       type="button"
@@ -1208,7 +1189,7 @@ export const NoteEditorView: React.FC<{
           title="카드 미리보기"
           maxWidth={680}
         >
-          <div style={{ height: 'min(62dvh, 460px)', display: 'flex', flexDirection: 'column' }}>
+          <div className="amgi-preview-sheet-body">
             {previewBody}
           </div>
         </SheetOrDialog>
@@ -1242,7 +1223,7 @@ export const NoteEditorView: React.FC<{
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           수정 중인 내용을 버릴까요?
         </p>
       </SheetOrDialog>
@@ -1274,7 +1255,7 @@ export const NoteEditorView: React.FC<{
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           빈칸 노트 유형인데 빈칸({'{{c1::...}}'})이 하나도 없습니다. 그래도 추가할까요?
         </p>
       </SheetOrDialog>

@@ -8,6 +8,78 @@ import {
 } from 'react';
 import type { ResolvedTheme } from '../../context/AppContext';
 
+/** Theme token values (without the `--` prefix) handed to the frame as `--amgi-<name>`. */
+export type FrameThemeColors = Record<string, string>;
+
+/** App tokens the card frame paints with (docs/UI_SPEC.md §6). */
+const FRAME_COLOR_TOKENS = [
+  'surface',
+  'surface-2',
+  'text',
+  'text-2',
+  'line',
+  'blue',
+  'blue-text',
+  'blue-soft',
+  'green-soft',
+  'red-soft',
+] as const;
+
+/**
+ * Reads the resolved theme tokens from the app's root element. Called when a message is sent,
+ * after the app has applied `data-theme`, so the frame always gets the current palette.
+ */
+function readFrameColors(): FrameThemeColors {
+  const out: FrameThemeColors = {};
+  if (typeof window === 'undefined' || typeof getComputedStyle !== 'function') return out;
+  const cs = getComputedStyle(document.documentElement);
+  for (const token of FRAME_COLOR_TOKENS) {
+    const value = cs.getPropertyValue(`--${token}`).trim();
+    if (value) out[token] = value;
+  }
+  return out;
+}
+
+let fontFaceCssCache: string | null = null;
+
+/**
+ * The app's bundled @font-face rules (Pretendard) with absolute URLs, so the card frame, a
+ * separate document under /media/, renders cards in the same typeface as the UI.
+ */
+function collectFontFaceCss(): string {
+  if (fontFaceCssCache !== null) return fontFaceCssCache;
+  const parts: string[] = [];
+  try {
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList;
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
+      const base = sheet.href ?? document.baseURI;
+      for (const rule of Array.from(rules)) {
+        if (rule.type !== CSSRule.FONT_FACE_RULE) continue;
+        const text = rule.cssText;
+        if (!/pretendard/i.test(text)) continue;
+        parts.push(
+          text.replace(/url\((['"]?)([^'")]+)\1\)/g, (_m, _q: string, url: string) => {
+            try {
+              return `url("${new URL(url, base).href}")`;
+            } catch {
+              return `url("${url}")`;
+            }
+          })
+        );
+      }
+    }
+  } catch {
+    // No stylesheet access (tests, very old WebView): the frame falls back to system fonts.
+  }
+  fontFaceCssCache = parts.join('\n');
+  return fontFaceCssCache;
+}
+
 export interface CardRenderPayload {
   side: 'question' | 'answer';
   html: string;
@@ -62,8 +134,8 @@ export interface CardFrameHandle {
 }
 
 type FrameOutboundMessage =
-  | ({ type: 'render' } & CardRenderPayload)
-  | { type: 'setTheme'; theme: ResolvedTheme }
+  | ({ type: 'render'; colors: FrameThemeColors; fontFaces: string } & CardRenderPayload)
+  | { type: 'setTheme'; theme: ResolvedTheme; colors: FrameThemeColors }
   | { type: 'setFontScale'; fontScale: number }
   | { type: 'setLineHeight'; lineHeight: number }
   | { type: 'hanjaKey'; action: 'open' | 'next' | 'prev' }
@@ -249,9 +321,15 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       };
     }, [flushQueue]);
 
-    // Sync theme/fontScale/lineHeight props dynamically
+    // Sync theme/fontScale/lineHeight props dynamically. The app sets `data-theme` on the root
+    // in an effect that runs after this one, so read the token colours on the next frame.
     useEffect(() => {
-      postToFrame({ type: 'setTheme', theme });
+      postToFrame({ type: 'setTheme', theme, colors: readFrameColors() });
+      if (typeof requestAnimationFrame !== 'function') return;
+      const raf = requestAnimationFrame(() => {
+        postToFrame({ type: 'setTheme', theme, colors: readFrameColors() });
+      });
+      return () => cancelAnimationFrame(raf);
     }, [theme, postToFrame]);
 
     useEffect(() => {
@@ -273,6 +351,8 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
           const defs = defaultsRef.current;
           postToFrame({
             type: 'render',
+            colors: readFrameColors(),
+            fontFaces: collectFontFaceCss(),
             ...payload,
             theme: payload.theme ?? defs.theme,
             fontScale: payload.fontScale ?? defs.fontScale,
@@ -282,7 +362,7 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
           });
         },
         setTheme(nextTheme: ResolvedTheme) {
-          postToFrame({ type: 'setTheme', theme: nextTheme });
+          postToFrame({ type: 'setTheme', theme: nextTheme, colors: readFrameColors() });
         },
         setFontScale(nextScale: number) {
           postToFrame({ type: 'setFontScale', fontScale: nextScale });
@@ -332,7 +412,7 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
           height: '100%',
           border: 'none',
           display: 'block',
-          background: theme === 'dark' ? '#141923' : '#FFFFFF',
+          background: 'var(--surface)',
           ...style,
         }}
       />

@@ -154,20 +154,12 @@ export const TagChipInput = forwardRef<TagChipInputHandle, TagChipInputProps>(fu
   };
 
   return (
-    <div className="amgi-tag-box">
-      <div
-        style={{
-          fontSize: 12,
-          fontWeight: 700,
-          color: 'var(--text-2)',
-        }}
-      >
-        태그
-      </div>
+    <div className="amgi-card amgi-card-flat amgi-tag-box">
+      <div className="amgi-tag-label">태그</div>
 
       <div className="amgi-tag-chips">
         {tags.map((tag) => (
-          <span key={tag} className="amgi-tag-chip">
+          <span key={tag} className="amgi-chip amgi-tag-chip">
             <span>{tag}</span>
             <button
               type="button"

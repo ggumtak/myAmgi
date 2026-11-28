@@ -215,11 +215,11 @@ class MainActivity : AppCompatActivity() {
         val isNight = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         return when {
             eink -> "#FFFFFF" to true
-            savedTheme == "light" -> "#F4F5F7" to true
-            savedTheme == "dark" -> "#0B0E14" to false
+            savedTheme == "light" -> "#FFFFFF" to true
+            savedTheme == "dark" -> "#131F24" to false
             savedTheme == "eink" -> "#FFFFFF" to true
-            isNight -> "#0B0E14" to false
-            else -> "#F4F5F7" to true
+            isNight -> "#131F24" to false
+            else -> "#FFFFFF" to true
         }
     }
 
@@ -815,8 +815,8 @@ class MainActivity : AppCompatActivity() {
                     val eink = DeviceProfile.current(this@MainActivity).isEink
                     val bgHex = when {
                         eink -> "#FFFFFF"
-                        isNight -> "#0B0E14"
-                        else -> "#F4F5F7"
+                        isNight -> "#131F24"
+                        else -> "#FFFFFF"
                     }
                     setupWebView(
                         restarted,

@@ -502,7 +502,7 @@ class HostServer(
                   font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans CJK KR", "Noto Sans KR", system-ui, sans-serif;
                 }
                 html.night-mode, html.night-mode body {
-                  background: #0B0E14 !important;
+                  background: #131F24 !important;
                 }
                 @supports not selector(::-webkit-scrollbar) {
                   * {

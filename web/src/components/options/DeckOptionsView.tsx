@@ -8,6 +8,7 @@ import {
   IconArrowLeft,
   IconCheck,
   IconSpark,
+  LoadingState,
   SectionCard,
   SettingRow,
   SheetOrDialog,
@@ -120,10 +121,8 @@ function parseDateToMs(dateStr: string | null | undefined): number {
 }
 
 export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
-  const { resolvedTheme, bumpCollection, goBack, registerBackHandler } = useApp();
+  const { bumpCollection, goBack, registerBackHandler } = useApp();
   const { showToast } = useToast();
-
-  const isEink = resolvedTheme === 'eink';
 
   const [data, setData] = useState<anki.DeckConfigsForUpdate | null>(null);
   const [loading, setLoading] = useState(true);
@@ -535,7 +534,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
   return (
     <div className="amgi-options-shell">
-      <header className="amgi-topbar amgi-options-topbar">
+      <header className="amgi-topbar has-back">
         <div className="amgi-topbar-left">
           <button
             type="button"
@@ -550,10 +549,10 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
             <span className="amgi-options-deck-sub">{deckName}</span>
           </div>
         </div>
-        <div className="amgi-topbar-right">
+        <div className="amgi-topbar-right amgi-topbar-actions">
           <button
             type="button"
-            className="amgi-btn amgi-btn-primary amgi-options-save-btn"
+            className="amgi-btn amgi-btn-primary amgi-btn-sm amgi-options-save-btn"
             data-dirty={dirty ? 'true' : undefined}
             disabled={loading || saving || Boolean(loadError)}
             onClick={() => void handleSave()}
@@ -566,10 +565,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
       <main className="amgi-options-body">
         {loading ? (
-          <div className="amgi-options-loading">
-            {!isEink && <div className="spinner" aria-hidden="true" />}
-            <span>덱 옵션을 불러오는 중...</span>
-          </div>
+          <LoadingState label="덱 옵션을 불러오는 중…" />
         ) : loadError ? (
           <>
             <ErrorState
@@ -578,7 +574,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
               errorLog={loadErrorLog}
               onRetry={() => void loadOptions()}
             />
-            <div className="amgi-options-escape">
+            <div className="amgi-card amgi-options-escape">
               <p className="amgi-options-escape-hint">
                 문제가 계속되면 Anki 기본 설정 화면을 바로 열 수 있습니다.
               </p>
@@ -621,7 +617,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                 <div className="amgi-options-subrow">
                   <div className="amgi-options-subrow-top">
                     <span className="amgi-options-subrow-label">현재 프리셋</span>
-                    <span className="amgi-options-subrow-desc" style={{ fontWeight: 700, color: 'var(--text)' }}>
+                    <span className="amgi-options-subrow-value">
                       {activeConfig?.name || 'Default'} ({activeUseCount}개 덱)
                     </span>
                   </div>
@@ -646,13 +642,13 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
             {/* Quick-start Recommended Presets */}
             <SectionCard title="빠른 추천 설정">
-              <div style={{ padding: '14px 16px' }}>
+              <div className="amgi-options-subrow">
                 <div className="amgi-preset-strip">
                   {QUICK_PRESETS.map((preset) => (
                     <button
                       key={preset.id}
                       type="button"
-                      className="amgi-preset-chip"
+                      className="amgi-chip amgi-preset-chip"
                       onClick={() => handleApplyQuickPreset(preset)}
                     >
                       <span className="amgi-preset-chip-title">{preset.title}</span>
@@ -673,7 +669,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   <div className="amgi-num-stepper">
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="하루 새 카드 줄이기"
                       onClick={() => {
                         setNewPerDay((v) => Math.max(0, v - 5));
@@ -681,7 +677,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       }}
                       data-compact="true"
                     >
-                      -
+                      −
                     </button>
                     <input
                       id="opt-new-per-day"
@@ -689,7 +685,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       inputMode="numeric"
                       min={0}
                       max={9999}
-                      className="amgi-num-step-input"
+                      className="amgi-input amgi-num-step-input"
                       value={newPerDay}
                       onChange={(e) => {
                         const val = Number(e.target.value);
@@ -701,7 +697,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     />
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="하루 새 카드 늘리기"
                       onClick={() => {
                         setNewPerDay((v) => Math.min(9999, v + 5));
@@ -733,7 +729,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   <div className="amgi-num-stepper">
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="하루 최대 복습 줄이기"
                       onClick={() => {
                         setReviewsPerDay((v) => Math.max(0, v - 20));
@@ -741,7 +737,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       }}
                       data-compact="true"
                     >
-                      -
+                      −
                     </button>
                     <input
                       id="opt-reviews-per-day"
@@ -749,7 +745,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       inputMode="numeric"
                       min={0}
                       max={9999}
-                      className="amgi-num-step-input"
+                      className="amgi-input amgi-num-step-input"
                       value={reviewsPerDay}
                       onChange={(e) => {
                         const val = Number(e.target.value);
@@ -761,7 +757,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     />
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="하루 최대 복습 늘리기"
                       onClick={() => {
                         setReviewsPerDay((v) => Math.min(9999, v + 20));
@@ -798,7 +794,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                 <input
                   id="opt-learn-steps"
                   type="text"
-                  className="amgi-steps-input"
+                  className="amgi-input amgi-steps-input"
                   value={learnStepsText}
                   onChange={(e) => {
                     setLearnStepsText(e.target.value);
@@ -825,7 +821,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                 <input
                   id="opt-relearn-steps"
                   type="text"
-                  className="amgi-steps-input"
+                  className="amgi-input amgi-steps-input"
                   value={relearnStepsText}
                   onChange={(e) => {
                     setRelearnStepsText(e.target.value);
@@ -912,8 +908,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                         inputMode="numeric"
                         min={1}
                         max={36500}
-                        className="amgi-num-step-input"
-                        style={{ width: 88 }}
+                        className="amgi-input amgi-num-step-input is-wide"
                         value={maxReviewInterval}
                         onChange={(e) => {
                           const val = Number(e.target.value);
@@ -960,7 +955,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       </button>
                     </div>
                     {optimizeStatusMsg && (
-                      <span className="amgi-options-subrow-desc" style={{ color: 'var(--text)' }}>
+                      <span className="amgi-options-subrow-desc is-strong">
                         {optimizeStatusMsg}
                       </span>
                     )}
@@ -1069,7 +1064,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   <div className="amgi-num-stepper">
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="거머리 기준 횟수 줄이기"
                       onClick={() => {
                         setLeechThreshold((v) => Math.max(2, v - 1));
@@ -1077,7 +1072,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       }}
                       data-compact="true"
                     >
-                      -
+                      −
                     </button>
                     <input
                       id="opt-leech-threshold"
@@ -1085,7 +1080,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       inputMode="numeric"
                       min={2}
                       max={99}
-                      className="amgi-num-step-input"
+                      className="amgi-input amgi-num-step-input"
                       value={leechThreshold}
                       onChange={(e) => {
                         const val = Number(e.target.value);
@@ -1097,7 +1092,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     />
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="거머리 기준 횟수 늘리기"
                       onClick={() => {
                         setLeechThreshold((v) => Math.min(99, v + 1));
@@ -1252,7 +1247,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   <div className="amgi-num-stepper">
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="최대 기록 시간 줄이기"
                       onClick={() => {
                         setCapAnswerSecs((v) => Math.max(10, v - 10));
@@ -1260,7 +1255,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       }}
                       data-compact="true"
                     >
-                      -
+                      −
                     </button>
                     <input
                       id="opt-cap-answer-secs"
@@ -1268,7 +1263,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       inputMode="numeric"
                       min={10}
                       max={600}
-                      className="amgi-num-step-input"
+                      className="amgi-input amgi-num-step-input"
                       value={capAnswerSecs}
                       onChange={(e) => {
                         const val = Number(e.target.value);
@@ -1280,7 +1275,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     />
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="최대 기록 시간 늘리기"
                       onClick={() => {
                         setCapAnswerSecs((v) => Math.min(600, v + 10));
@@ -1299,7 +1294,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
             </SectionCard>
 
             {/* Group 6: Bottom Escape Hatch */}
-            <div className="amgi-options-escape">
+            <div className="amgi-card amgi-options-escape">
               <p className="amgi-options-escape-hint">
                 표시 순서, 쉬어가는 요일, 고급 간격 계산 등 세부 설정이 필요할 때 씁니다.
               </p>
@@ -1342,7 +1337,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           저장하지 않은 학습 옵션 변경 사항을 버리고 나갈까요?
         </p>
       </SheetOrDialog>

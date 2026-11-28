@@ -44,7 +44,7 @@ export function ImportProgressSheet({ state }: { state: ImportProgressState | nu
         <span className="amgi-import-progress-bar" aria-hidden="true">
           <span className="amgi-import-progress-bar-fill" />
         </span>
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           {state?.stage === 'prepare'
             ? '파일 내용을 확인하고 있습니다.'
             : '파일을 앱으로 옮기고 있습니다. 큰 파일은 몇 분 걸릴 수 있으니 화면을 닫지 마세요.'}

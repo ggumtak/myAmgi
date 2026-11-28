@@ -223,7 +223,7 @@ export function SheetOrDialog({
       >
         <div className="amgi-sheet-handle" aria-hidden="true" />
         <header className="amgi-sheet-header">
-          <div style={{ minWidth: 0 }}>
+          <div className="amgi-sheet-heading">
             <h2 id={titleId} className="amgi-sheet-title">
               {title}
             </h2>
@@ -236,7 +236,7 @@ export function SheetOrDialog({
             disabled={!dismissible}
             aria-label={closeLabel}
           >
-            <IconClose size={20} />
+            <IconClose size={22} />
           </button>
         </header>
 

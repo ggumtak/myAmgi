@@ -7,6 +7,8 @@ export interface BrowserFilterState {
   states: number[];
   flag?: number;
   tags: string[];
+  /** Exact note type name (`note:` search). */
+  notetype?: string;
   addedToday: boolean;
   freeText: string;
 }
@@ -142,6 +144,7 @@ export function parseQueryToFilters(query: string): BrowserFilterState {
   const singleTag = countKind('tag:') === 1;
   const singleState = countKind('is:') === 1;
   const singleFlag = countKind('flag:') === 1;
+  const singleNote = countKind('note:') === 1;
 
   for (const tok of tokens) {
     const lower = tok.toLowerCase();
@@ -168,6 +171,12 @@ export function parseQueryToFilters(query: string): BrowserFilterState {
       const found = FLAG_OPTIONS.find((f) => f.cardFlag === num && num >= 1);
       if (found) {
         result.flag = found.searchFlag;
+        continue;
+      }
+    } else if (singleNote && lowerOf(tok).startsWith('note:')) {
+      const val = exactValueFor(tok, 'note:');
+      if (val) {
+        result.notetype = val;
         continue;
       }
     } else if (lower === 'added:1' && !result.addedToday) {
@@ -210,6 +219,9 @@ export function buildFilterNode(filters: BrowserFilterState): anki.SearchNode | 
       },
     });
   }
+  if (filters.notetype) {
+    nodes.push({ note: filters.notetype });
+  }
   if (filters.addedToday) {
     nodes.push({ addedInDays: 1 });
   }
@@ -246,7 +258,7 @@ export interface FilterBarAndSheetProps {
   hasAnyActive: boolean;
 }
 
-type ActiveSheet = null | 'deck' | 'state' | 'flag' | 'tag';
+type ActiveSheet = null | 'deck' | 'state' | 'flag' | 'tag' | 'notetype';
 
 export function FilterBarAndSheet({
   filters,
@@ -259,6 +271,7 @@ export function FilterBarAndSheet({
   const [allTags, setAllTags] = useState<string[]>([]);
   const [tagFilter, setTagFilter] = useState('');
   const [deckFilter, setDeckFilter] = useState('');
+  const [notetypes, setNotetypes] = useState<anki.NotetypeNameId[]>([]);
 
   useEffect(() => {
     if (sheet === 'deck') {
@@ -266,6 +279,11 @@ export function FilterBarAndSheet({
         .getDeckNames(false, true)
         .then((list) => setDecks(list))
         .catch(() => setDecks([]));
+    } else if (sheet === 'notetype') {
+      anki
+        .getNotetypeNames()
+        .then((list) => setNotetypes(list))
+        .catch(() => setNotetypes([]));
     } else if (sheet === 'tag') {
       anki
         .getAllTags()
@@ -321,10 +339,10 @@ export function FilterBarAndSheet({
 
   return (
     <>
-      <div className="amgi-filter-strip" role="toolbar" aria-label="빠른 필터">
+      <div className="amgi-browser-chips" role="toolbar" aria-label="빠른 필터">
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.deck ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={Boolean(filters.deck)}
           onClick={() => {
             setDeckFilter('');
@@ -337,7 +355,7 @@ export function FilterBarAndSheet({
 
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.states.length > 0 ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={filters.states.length > 0}
           onClick={() => setSheet('state')}
         >
@@ -347,7 +365,7 @@ export function FilterBarAndSheet({
 
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.flag !== undefined ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={filters.flag !== undefined}
           onClick={() => setSheet('flag')}
         >
@@ -357,7 +375,7 @@ export function FilterBarAndSheet({
 
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.tags.length > 0 ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={filters.tags.length > 0}
           onClick={() => {
             setTagFilter('');
@@ -370,7 +388,17 @@ export function FilterBarAndSheet({
 
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.addedToday ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
+          aria-pressed={Boolean(filters.notetype)}
+          onClick={() => setSheet('notetype')}
+        >
+          <span>{filters.notetype ? `유형: ${filters.notetype}` : '노트 유형'}</span>
+          <IconChevronDown size={14} />
+        </button>
+
+        <button
+          type="button"
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={filters.addedToday}
           onClick={() => onChangeFilters({ ...filters, addedToday: !filters.addedToday })}
         >
@@ -380,7 +408,7 @@ export function FilterBarAndSheet({
         {hasAnyActive && (
           <button
             type="button"
-            className="amgi-filter-chip amgi-filter-chip-reset"
+            className="amgi-chip amgi-filter-chip amgi-filter-chip-reset"
             onClick={onResetAll}
           >
             <IconClose size={14} />
@@ -396,19 +424,17 @@ export function FilterBarAndSheet({
         title="덱 선택"
         subtitle="특정 덱의 카드만 모아 봅니다"
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="amgi-browser-search-wrap">
-            <span className="amgi-browser-search-icon">
-              <IconSearch size={16} />
-            </span>
+        <div className="amgi-stack">
+          <label className="amgi-search">
+            <IconSearch size={20} />
             <input
               type="search"
-              className="amgi-browser-search-input"
+              className="amgi-input"
               placeholder="덱 이름 찾기..."
               value={deckFilter}
               onChange={(e) => setDeckFilter(e.target.value)}
             />
-          </div>
+          </label>
           <div className="amgi-filter-list">
             <button
               type="button"
@@ -430,15 +456,13 @@ export function FilterBarAndSheet({
                   key={String(d.id ?? name)}
                   type="button"
                   className={`amgi-filter-option ${isSelected ? 'selected' : ''}`}
-                  style={{ paddingLeft: 14 + depth * 16 }}
+                  style={{ paddingInlineStart: 16 + depth * 16 }}
                   onClick={() => {
                     onChangeFilters({ ...filters, deck: name });
                     setSheet(null);
                   }}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {name}
-                  </span>
+                  <span className="amgi-filter-option-label">{name}</span>
                   {isSelected && <IconCheck size={18} />}
                 </button>
               );
@@ -520,17 +544,56 @@ export function FilterBarAndSheet({
                   setSheet(null);
                 }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                <span className="amgi-filter-option-lead">
                   {opt.cardFlag > 0 ? (
                     <span className={`amgi-flag-badge amgi-flag-${opt.cardFlag}`}>
                       {opt.cardFlag}
                     </span>
                   ) : (
-                    <span className="amgi-flag-dot" style={{ background: opt.cssVar }} />
+                    <span className="amgi-flag-dot is-any" aria-hidden="true" />
                   )}
                   <span>{opt.label}</span>
                 </span>
                 {selected && <IconCheck size={18} />}
+              </button>
+            );
+          })}
+        </div>
+      </SheetOrDialog>
+
+      {/* Note Type Picker Sheet */}
+      <SheetOrDialog
+        open={sheet === 'notetype'}
+        onClose={() => setSheet(null)}
+        title="노트 유형 필터"
+      >
+        <div className="amgi-filter-list">
+          <button
+            type="button"
+            className={`amgi-filter-option ${!filters.notetype ? 'selected' : ''}`}
+            onClick={() => {
+              onChangeFilters({ ...filters, notetype: undefined });
+              setSheet(null);
+            }}
+          >
+            <span>모든 노트 유형</span>
+            {!filters.notetype && <IconCheck size={18} />}
+          </button>
+          {notetypes.map((nt) => {
+            const name = nt.name ?? '';
+            const isSelected = filters.notetype === name;
+            return (
+              <button
+                key={String(nt.id ?? name)}
+                type="button"
+                className={`amgi-filter-option ${isSelected ? 'selected' : ''}`}
+                onClick={() => {
+                  onChangeFilters({ ...filters, notetype: name });
+                  setSheet(null);
+                }}
+              >
+                <span className="amgi-filter-option-label">{name}</span>
+                {isSelected && <IconCheck size={18} />}
               </button>
             );
           })}
@@ -562,24 +625,20 @@ export function FilterBarAndSheet({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="amgi-browser-search-wrap">
-            <span className="amgi-browser-search-icon">
-              <IconSearch size={16} />
-            </span>
+        <div className="amgi-stack">
+          <label className="amgi-search">
+            <IconSearch size={20} />
             <input
               type="search"
-              className="amgi-browser-search-input"
+              className="amgi-input"
               placeholder="태그 검색..."
               value={tagFilter}
               onChange={(e) => setTagFilter(e.target.value)}
             />
-          </div>
+          </label>
           <div className="amgi-filter-list">
             {filteredTags.length === 0 ? (
-              <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)' }}>
-                일치하는 태그가 없습니다.
-              </div>
+              <div className="amgi-filter-empty">일치하는 태그가 없습니다.</div>
             ) : (
               filteredTags.map((tag) => {
                 const selected = filters.tags.includes(tag);

@@ -103,18 +103,12 @@ export function AnkiIframeView({
 
   return (
     <div
-      className={className}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        width: '100%',
-        height: '100%',
-        minHeight: showTopBar ? '100dvh' : 480,
-        background: 'var(--bg)',
-      }}
+      className={`amgi-anki-page ${showTopBar ? 'amgi-anki-page--routed' : ''} ${className ?? ''}`
+        .replace(/\s+/g, ' ')
+        .trim()}
     >
       {showTopBar && (
-        <header className="amgi-topbar">
+        <header className="amgi-topbar has-back">
           <div className="amgi-topbar-left">
             <button
               type="button"
@@ -122,7 +116,7 @@ export function AnkiIframeView({
               onClick={handleClose}
               aria-label="뒤로 가기"
             >
-              <IconArrowLeft size={20} />
+              <IconArrowLeft size={24} />
             </button>
             <h1 className="amgi-topbar-title">{title}</h1>
           </div>
@@ -134,14 +128,7 @@ export function AnkiIframeView({
         src={src}
         title={title}
         onLoad={handleFrameLoad}
-        style={{
-          flex: 1,
-          width: '100%',
-          minHeight: 0,
-          border: 'none',
-          display: 'block',
-          background: resolvedTheme === 'dark' ? '#161B24' : '#FFFFFF',
-        }}
+        className="amgi-anki-page-frame"
       />
     </div>
   );

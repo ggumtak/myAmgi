@@ -4,11 +4,13 @@ import { useApp } from '../../context/AppContext';
 import { ChangeNotetypeDialog } from '../notetypes/ChangeNotetypeDialog';
 import {
   ActionMenu,
+  IconClock,
   IconClose,
   IconFlag,
   IconFolder,
   IconMore,
   IconSearch,
+  IconTag,
   IconTrash,
   SheetOrDialog,
   Switch,
@@ -412,52 +414,75 @@ export function BatchActionBar({
   return (
     <>
       <div className="amgi-batch-bar" role="region" aria-label="선택 항목 일괄 작업">
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-          onClick={onClearSelection}
-        >
-          <IconClose size={15} />
-          <span className="tabular">선택 해제 ({count})</span>
-        </button>
+        <div className="amgi-batch-count">
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-ghost amgi-btn-icon"
+            aria-label={`선택 해제 (${count})`}
+            onClick={onClearSelection}
+          >
+            <IconClose size={20} />
+          </button>
+          <span className="amgi-batch-count-text tabular">
+            {count.toLocaleString()}개
+            <span className="amgi-batch-count-sub">선택</span>
+          </span>
+        </div>
 
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-          onClick={() => setModal('suspend')}
-        >
-          <span>일시 중지/해제</span>
-        </button>
+        <div className="amgi-batch-actions">
+          <button
+            type="button"
+            className="amgi-batch-action"
+            onClick={() => setModal('suspend')}
+          >
+            <IconClock size={20} />
+            <span>일시 중지</span>
+          </button>
 
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-          onClick={() => setModal('flag')}
-        >
-          <IconFlag size={15} />
-          <span>깃발</span>
-        </button>
+          <button type="button" className="amgi-batch-action" onClick={() => setModal('flag')}>
+            <IconFlag size={20} />
+            <span>깃발</span>
+          </button>
 
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-          onClick={() => {
-            setDeckSearch('');
-            setModal('deck');
-          }}
-        >
-          <IconFolder size={15} />
-          <span>덱 이동</span>
-        </button>
+          <button
+            type="button"
+            className="amgi-batch-action"
+            onClick={() => {
+              setDeckSearch('');
+              setModal('deck');
+            }}
+          >
+            <IconFolder size={20} />
+            <span>덱 이동</span>
+          </button>
 
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-primary amgi-btn-sm"
-          onClick={() => setModal('menu')}
-        >
-          <IconMore size={15} />
-          <span>작업 ▾</span>
-        </button>
+          <button
+            type="button"
+            className="amgi-batch-action"
+            onClick={() => {
+              setTagOpMode('add');
+              setTagInput('');
+              setModal('tags');
+            }}
+          >
+            <IconTag size={20} />
+            <span>태그</span>
+          </button>
+
+          <button type="button" className="amgi-batch-action" onClick={() => setModal('menu')}>
+            <IconMore size={20} />
+            <span>더보기</span>
+          </button>
+
+          <button
+            type="button"
+            className="amgi-batch-action is-danger"
+            onClick={() => setModal('delete')}
+          >
+            <IconTrash size={20} />
+            <span>삭제</span>
+          </button>
+        </div>
       </div>
 
       {/* Full Batch Action Menu */}
@@ -564,19 +589,17 @@ export function BatchActionBar({
         title="덱 이동"
         subtitle={`선택한 ${count}개 항목 이동`}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="amgi-browser-search-wrap">
-            <span className="amgi-browser-search-icon">
-              <IconSearch size={16} />
-            </span>
+        <div className="amgi-stack">
+          <label className="amgi-search">
+            <IconSearch size={20} />
             <input
               type="search"
-              className="amgi-browser-search-input"
+              className="amgi-input"
               placeholder="이동할 덱 찾기..."
               value={deckSearch}
               onChange={(e) => setDeckSearch(e.target.value)}
             />
-          </div>
+          </label>
           <div className="amgi-filter-list">
             {filteredDecks.map((d) => {
               const id = anki.toNumber(d.id);
@@ -613,16 +636,13 @@ export function BatchActionBar({
               className="amgi-filter-option"
               onClick={() => void handleSetFlag(item.flag)}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+              <span className="amgi-filter-option-lead">
                 {item.flag > 0 ? (
                   <span className={`amgi-flag-badge amgi-flag-${item.flag}`}>
                     {item.flag}
                   </span>
                 ) : (
-                  <span
-                    className="amgi-flag-dot"
-                    style={{ border: '1px solid var(--border-strong)' }}
-                  />
+                  <span className="amgi-flag-dot is-none" aria-hidden="true" />
                 )}
                 <span>{item.label}</span>
               </span>
@@ -657,24 +677,20 @@ export function BatchActionBar({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <div className="amgi-stack">
+          <div className="amgi-seg amgi-seg-block" role="group" aria-label="태그 작업">
             <button
               type="button"
-              className={`amgi-btn amgi-btn-sm ${
-                tagOpMode === 'add' ? 'amgi-btn-primary' : 'amgi-btn-secondary'
-              }`}
-              style={{ flex: 1 }}
+              className={`amgi-seg-item ${tagOpMode === 'add' ? 'is-active' : ''}`.trim()}
+              aria-pressed={tagOpMode === 'add'}
               onClick={() => setTagOpMode('add')}
             >
               태그 추가
             </button>
             <button
               type="button"
-              className={`amgi-btn amgi-btn-sm ${
-                tagOpMode === 'remove' ? 'amgi-btn-primary' : 'amgi-btn-secondary'
-              }`}
-              style={{ flex: 1 }}
+              className={`amgi-seg-item ${tagOpMode === 'remove' ? 'is-active' : ''}`.trim()}
+              aria-pressed={tagOpMode === 'remove'}
               onClick={() => setTagOpMode('remove')}
             >
               태그 제거
@@ -691,7 +707,7 @@ export function BatchActionBar({
             />
           </label>
           {tagSuggestions.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            <div className="amgi-chip-wrap">
               {tagSuggestions.map((t) => (
                 <button
                   key={t}
@@ -789,15 +805,15 @@ export function BatchActionBar({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="amgi-setting-row" style={{ padding: '8px 0' }}>
+        <div className="amgi-sheet-rows">
+          <div className="amgi-setting-row">
             <div className="amgi-setting-text">
               <span className="amgi-setting-label">원래 순서 위치 복원</span>
               <span className="amgi-setting-desc">추가된 순서 번호를 원래대로 돌립니다</span>
             </div>
             <Switch checked={forgetRestorePos} onChange={setForgetRestorePos} />
           </div>
-          <div className="amgi-setting-row" style={{ padding: '8px 0' }}>
+          <div className="amgi-setting-row">
             <div className="amgi-setting-text">
               <span className="amgi-setting-label">복습·실패 횟수 초기화</span>
               <span className="amgi-setting-desc">카드에 표시되는 누적 횟수를 0으로 초기화합니다</span>
@@ -833,7 +849,7 @@ export function BatchActionBar({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="amgi-stack">
           <label className="form-field">
             <span>며칠 후 복습할까요?</span>
             <input
@@ -844,7 +860,7 @@ export function BatchActionBar({
               onChange={(e) => setDueDays(e.target.value)}
             />
           </label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <div className="amgi-chip-wrap">
             {[
               { val: '0', label: '오늘 (0)' },
               { val: '3', label: '3일 후 (3)' },
@@ -854,7 +870,8 @@ export function BatchActionBar({
               <button
                 key={p.val}
                 type="button"
-                className={`amgi-chip ${dueDays === p.val ? 'active' : ''}`}
+                className="amgi-chip"
+                aria-pressed={dueDays === p.val}
                 onClick={() => setDueDays(p.val)}
               >
                 {p.label}
@@ -890,7 +907,7 @@ export function BatchActionBar({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="amgi-stack">
           <label className="form-field">
             <span>대상 필드</span>
             <select
@@ -924,7 +941,7 @@ export function BatchActionBar({
               onChange={(e) => setFrReplace(e.target.value)}
             />
           </label>
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <div className="amgi-checkbox-wrap">
             <label className="checkbox-row">
               <input
                 type="checkbox"
@@ -984,7 +1001,7 @@ export function BatchActionBar({
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           노트 <strong className="tabular">{deleteCounts.notes.toLocaleString()}개</strong>와
           그 노트의 카드 <strong className="tabular">{deleteCounts.cards.toLocaleString()}장</strong>
           (선택하지 않은 형제 카드 포함)을 삭제합니다.
@@ -1040,9 +1057,9 @@ export function BatchActionBar({
           </>
         }
       >
-        <div className="amgi-modal-form">
-          <div className="amgi-field-group">
-            <label className="amgi-field-label" htmlFor="batch-repo-start">
+        <div className="amgi-stack">
+          <div className="form-field">
+            <label htmlFor="batch-repo-start">
               시작 위치 번호
             </label>
             <input
@@ -1054,8 +1071,8 @@ export function BatchActionBar({
               onChange={(e) => setRepoStart(Math.max(0, Number(e.target.value) || 0))}
             />
           </div>
-          <div className="amgi-field-group">
-            <label className="amgi-field-label" htmlFor="batch-repo-step">
+          <div className="form-field">
+            <label htmlFor="batch-repo-step">
               간격 (Step)
             </label>
             <input
@@ -1067,10 +1084,10 @@ export function BatchActionBar({
               onChange={(e) => setRepoStep(Math.max(1, Number(e.target.value) || 1))}
             />
           </div>
-          <div className="amgi-switch-row">
-            <div>
-              <div className="amgi-field-label">순서 무작위 섞기</div>
-              <div className="amgi-field-hint">선택한 새 카드들을 무작위 순서로 배치합니다</div>
+          <div className="amgi-setting-row">
+            <div className="amgi-setting-text">
+              <span className="amgi-setting-label">순서 무작위 섞기</span>
+              <span className="amgi-setting-desc">선택한 새 카드들을 무작위 순서로 배치합니다</span>
             </div>
             <Switch
               checked={repoRandomize}
@@ -1078,10 +1095,10 @@ export function BatchActionBar({
               aria-label="순서 무작위 섞기"
             />
           </div>
-          <div className="amgi-switch-row">
-            <div>
-              <div className="amgi-field-label">기존 카드 뒤로 밀기</div>
-              <div className="amgi-field-hint">겹치는 번호가 있으면 기존 새 카드를 뒤로 이동합니다</div>
+          <div className="amgi-setting-row">
+            <div className="amgi-setting-text">
+              <span className="amgi-setting-label">기존 카드 뒤로 밀기</span>
+              <span className="amgi-setting-desc">겹치는 번호가 있으면 기존 새 카드를 뒤로 이동합니다</span>
             </div>
             <Switch
               checked={repoShift}

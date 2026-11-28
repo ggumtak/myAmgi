@@ -34,30 +34,30 @@ export function ErrorState({
 
   return (
     <div className="amgi-error-card" role="alert">
-      <div className="amgi-error-head">
-        <IconShield size={20} />
-        <span>{title}</span>
-      </div>
+      <span className="amgi-error-icon" aria-hidden="true">
+        <IconShield size={34} />
+      </span>
+      <h2 className="amgi-error-head">{title}</h2>
       <p className="amgi-error-msg">{message}</p>
       {errorLog && <pre className="amgi-error-detail">{errorLog}</pre>}
       <div className="amgi-error-actions">
         {onRetry && (
           <button
             type="button"
-            className="amgi-btn amgi-btn-primary amgi-btn-sm"
+            className="amgi-btn amgi-btn-primary amgi-btn-block"
             onClick={onRetry}
           >
-            <IconRefresh size={16} />
+            <IconRefresh size={18} />
             <span>{retryLabel}</span>
           </button>
         )}
         <button
           type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm"
+          className="amgi-btn amgi-btn-secondary amgi-btn-block"
           disabled={copyState === 'busy'}
           onClick={() => void handleCopy()}
         >
-          {copyState === 'copied' ? <IconCheck size={16} /> : <IconCopy size={16} />}
+          {copyState === 'copied' ? <IconCheck size={18} /> : <IconCopy size={18} />}
           <span>
             {copyState === 'copied'
               ? '복사됨'
