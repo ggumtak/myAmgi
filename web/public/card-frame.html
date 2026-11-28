@@ -53,11 +53,12 @@
         -moz-osx-font-smoothing: grayscale;
       }
 
-      /* Flex column: short content sits in the middle (#qa has margin-block: auto), long content
-         grows the body and scrolls from the top. */
+      /* Flex column: short content sits at the optical centre (a little above the geometric
+         middle: the two spacers below split the free space 2:3), long content grows the body
+         and scrolls from the top. */
       body {
         margin: 0;
-        padding: 28px 20px 48px;
+        padding: 20px;
         box-sizing: border-box;
         min-height: 100vh;
         display: flex;
@@ -76,7 +77,22 @@
       :where(#qa) {
         display: flow-root;
         max-width: 100%;
-        margin-block: auto;
+        flex: none;
+      }
+
+      :where(body.card)::before,
+      :where(body.card)::after {
+        content: '';
+        display: block;
+        min-height: 0;
+      }
+
+      :where(body.card)::before {
+        flex: 2 1 0;
+      }
+
+      :where(body.card)::after {
+        flex: 3 1 0;
       }
 
       :where(.card) {

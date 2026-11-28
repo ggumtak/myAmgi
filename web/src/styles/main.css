@@ -2076,6 +2076,15 @@ button.amgi-chip {
   max-width: 1200px;
 }
 
+/* ≥1024px the decks split view fills the slot and its panes scroll themselves. */
+@media (min-width: 1024px) {
+  .amgi-main-inner.amgi-main-inner--wide {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding-bottom: 0;
+  }
+}
+
 /* Edge-to-edge screens (browser, editor, note types, deck options, Anki pages):
    no gutter, the screen fills the slot; use `flex: 1; min-height: 0` to fill height. */
 .amgi-main-inner--full {

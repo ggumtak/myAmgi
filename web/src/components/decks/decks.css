@@ -375,29 +375,44 @@
 
 /* --- Two panes (≥1024px): list left, overview right ------------------------ */
 @media (min-width: 1024px) {
+  /* Two panes that each scroll on their own and exactly fill the space the shell gives
+     .amgi-main (below the top bar and any sync strip, above the system bars). No
+     viewport math here: a 100dvh-based height ignored the sync strip and cut off the
+     bottom of the overview pane. */
+  .amgi-decks-page.is-split {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
   .amgi-deck-split {
+    flex: 1 1 auto;
+    min-height: 0;
     display: grid;
     grid-template-columns: minmax(400px, 440px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     gap: 24px;
-    align-items: start;
+    align-items: stretch;
     width: 100%;
   }
 
-  .amgi-deck-split-left {
+  .amgi-deck-split-left,
+  .amgi-deck-split-right {
     min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding-bottom: 32px;
+  }
+
+  .amgi-deck-split-left {
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
 
-  .amgi-deck-split-right {
-    position: sticky;
-    top: 0;
-    min-width: 0;
-    max-height: calc(100dvh - var(--shell-top-h, 56px) - var(--shell-bottom-h, 0px) - 32px);
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-    padding-bottom: 16px;
+  /* The pane has a fixed height now: its cards must keep their size and let the pane scroll. */
+  .amgi-deck-split-left > * {
+    flex-shrink: 0;
   }
 
   .amgi-deck-split-right .amgi-overview {
