@@ -88,8 +88,9 @@ function frontHasTypeAnswer(data: { rawFront: string; qHtml: string }): boolean 
  * plus older spellings (`dpad_left`, `keycode_volume_down`). Map them to one vocabulary.
  */
 function normalizeStudyKey(keyRaw: string): string {
+  // Check Space before trimming: `' '.trim()` is empty.
+  if (keyRaw === ' ' || keyRaw === 'Spacebar' || keyRaw.toLowerCase() === 'space') return ' ';
   const key = keyRaw.trim();
-  if (key === ' ' || key === 'Spacebar') return ' ';
   let lower = key.toLowerCase();
   if (lower.startsWith('keycode_')) lower = lower.slice('keycode_'.length);
   switch (lower) {

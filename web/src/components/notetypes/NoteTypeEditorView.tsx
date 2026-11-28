@@ -382,10 +382,22 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
       const nextFields = adoptSavedOrds(fields, fresh.fields ?? []);
       const savedTemplates = adoptSavedOrds(nextTemplates, fresh.templates ?? []);
       if (nextFields && savedTemplates) {
+        const freshCss = fresh.config?.css ?? '';
+        const sentTpl = nextTemplates[selectedTplIdx]?.config;
+        const savedTpl = savedTemplates[selectedTplIdx]?.config;
+        // Reload the code editor only if the engine changed the text it shows.
+        const editorChanged =
+          (activeTab === 'css' && freshCss !== nextCss) ||
+          (activeTab === 'templates' &&
+            (templateSide === 'q'
+              ? sentTpl?.qFormat !== savedTpl?.qFormat
+              : sentTpl?.aFormat !== savedTpl?.aFormat));
         setNotetype(fresh);
         setFields(nextFields);
         setTemplates(savedTemplates);
+        setCssText(freshCss);
         setDirty(false);
+        if (editorChanged) setCodeDocVersion((v) => v + 1);
       } else {
         await loadNotetype();
       }

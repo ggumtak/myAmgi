@@ -136,6 +136,58 @@ export function sanitizeFieldHtmlForDisplay(html: string): string {
   return doc.body.innerHTML;
 }
 
+function isAtStartOf(node: Node, offset: number, ancestor: Node): boolean {
+  let cur: Node | null = node;
+  let off = offset;
+  while (cur && cur !== ancestor) {
+    if (off !== 0) return false;
+    const parent: Node | null = cur.parentNode;
+    if (!parent) return false;
+    off = Array.prototype.indexOf.call(parent.childNodes, cur);
+    cur = parent;
+  }
+  return cur === ancestor && off === 0;
+}
+
+function nodeLength(node: Node): number {
+  return node.nodeType === Node.TEXT_NODE ? (node.textContent ?? '').length : node.childNodes.length;
+}
+
+function isAtEndOf(node: Node, offset: number, ancestor: Node): boolean {
+  let cur: Node | null = node;
+  let off = offset;
+  while (cur && cur !== ancestor) {
+    if (off !== nodeLength(cur)) return false;
+    const parent: Node | null = cur.parentNode;
+    if (!parent) return false;
+    off = Array.prototype.indexOf.call(parent.childNodes, cur) + 1;
+    cur = parent;
+  }
+  return cur === ancestor && off === nodeLength(ancestor);
+}
+
+/**
+ * When a selection covers the whole content of formatting elements (e.g. all of
+ * `<b>word</b>`), widen it to include those elements, so wrapping keeps the formatting.
+ */
+function expandToWholeInlineAncestors(range: Range, root: HTMLElement): void {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const common = range.commonAncestorContainer;
+    const host = common.nodeType === Node.ELEMENT_NODE ? common : common.parentNode;
+    if (!host || host === root || !root.contains(host)) return;
+    if (
+      isAtStartOf(range.startContainer, range.startOffset, host) &&
+      isAtEndOf(range.endContainer, range.endOffset, host)
+    ) {
+      range.setStartBefore(host);
+      range.setEndAfter(host);
+      changed = true;
+    }
+  }
+}
+
 export type RichFormatCmd =
   | 'bold'
   | 'italic'
@@ -286,6 +338,11 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
           sel.addRange(r);
         }
         const range = sel.getRangeAt(0);
+        if (!range.collapsed) {
+          expandToWholeInlineAncestors(range, el);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
         if (range.collapsed) {
           document.execCommand('insertText', false, `${prefix}${suffix}`);
           for (let i = 0; i < suffix.length; i++) {

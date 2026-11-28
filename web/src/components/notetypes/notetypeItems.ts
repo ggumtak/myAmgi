@@ -68,8 +68,15 @@ export function adoptSavedOrds<T extends FieldItem | TemplateItem>(
     const s = saved[i];
     const next = { ...it, ord: s.ord ? { val: s.ord.val } : undefined } as unknown as Keyed<T>;
     if ('mtimeSecs' in s) {
-      (next as Keyed<TemplateItem>).mtimeSecs = (s as TemplateItem).mtimeSecs;
-      (next as Keyed<TemplateItem>).usn = (s as TemplateItem).usn;
+      // The engine may rewrite template text on save (e.g. removing references to a
+      // deleted field), so the saved text is authoritative for the next save.
+      const st = s as TemplateItem;
+      const nt = next as Keyed<TemplateItem>;
+      nt.mtimeSecs = st.mtimeSecs;
+      nt.usn = st.usn;
+      if (st.config) {
+        nt.config = { ...st.config, qFormat: st.config.qFormat, aFormat: st.config.aFormat };
+      }
     }
     return next;
   });
