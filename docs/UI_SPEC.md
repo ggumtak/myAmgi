@@ -81,6 +81,7 @@ Breakpoints (one source of truth: CSS custom media in comments + `web/src/ui/bre
 
 ## 3. App shell
 
+- Bottom tabs are labelled 학습 / 찾아보기 / 통계 / 설정 ("학습" is the deck list).
 - Phone: top bar + content + bottom tab bar. Home top bar: wordmark "myAmgi" (22px/900, `--green-text`) left; right = streak chip (flame icon + days, `--orange-text`, 15px/900; hidden at 0), sync icon button, overflow. Other tabs: page title + sync icon button.
 - ≥840px: rail + content (max-width 720px single column, centred); ≥1024px list screens become two panes (list 400–440px + detail).
 - The reviewer, editor, note types, deck options and embedded Anki pages hide the tab bar / rail and have their own top bar with a back button.
@@ -98,7 +99,7 @@ Top to bottom, 16px gutters, 12px between blocks:
 4. **Deck cards**, one `.amgi-card.amgi-card-pressable` per root deck:
    - Row 1: deck tile, name (17px/900, one line, ellipsis), due pill on the right (`--blue` fill, `--on-color` text, 15px/900, min-width 40px, total of new+learn+review; when 0: `--surface-2` fill with a `--text-3` check icon), then the overflow `⋮` (ghost icon button 40px).
    - Row 2: counts as text `새 15 · 학습 1 · 복습 5` (13px/800, each in its count colour, zero in `--text-3`) on the left and, when the deck has children, an expand chevron button on the right (40px target).
-   - Row 3: `.amgi-progress-sm` in the tile colour = share of the deck already introduced (`1 − new_uncapped ÷ total_including_children`), no label; hidden for empty decks.
+   - (No per-deck progress bar: the deck tree does not expose unseen-card totals without one engine call per deck.)
    - Expanded children render inside the same card under a 2px divider: rows of 48px (indent 16px per level, name 15px/700, the three counts as 13px/800 coloured numbers in fixed 32px columns, small chevron if it has its own children). No tiles, no nested cards.
    - Filtered decks: name in `--blue-text` with a small "맞춤" chip.
    - Tap = the existing behaviour (phone: study when something is due, otherwise overview; ≥1024px: select and show the overview pane; selected card = `--blue` outline and `--blue-soft` fill). Long-press or `⋮` = the existing action menu.
@@ -129,7 +130,7 @@ Full window, no tab bar.
 - **Answer bar** (bottom, safe-area aware, 12px side padding, 8px gaps):
   - Before the answer: one `.amgi-btn-primary.amgi-btn-lg.amgi-btn-block` "정답 보기" (58px).
   - After, 4-button mode: four equal buttons 62px, radius 14, filled red / orange / green / blue with their edges, label 15px/900 on top and the next interval 12px/800 under it (`<1분`, `10분`, `3일`), text `--on-color`.
-  - After, 2-button mode (default): `모름` (red) and `암기 완료` (green), each 64px, label 17px/900 + interval; order flips with `study.leftHanded`.
+  - After, 2-button mode (preference `study.twoButton`; default on for the Comet/e-ink build, off elsewhere): `모름` (red) and `암기 완료` (green), each 64px, label 17px/900 + interval; order flips with `study.leftHanded`.
   - `eink`: buttons white with black outline + edge and black text; the "good" action (알맞음 / 암기 완료 / 정답 보기) is black-filled.
 - **End of queue**: centred column — big green check in a `--green-soft` circle (96px), "오늘 학습 완료!" 24px/900, the backend congrats text, chips with today's count / time, then "덱 목록으로" (primary) and "맞춤 학습" (secondary).
 - Keyboard, volume keys, remote, tap zones, hanja taps: unchanged behaviour.

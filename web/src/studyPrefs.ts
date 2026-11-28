@@ -5,17 +5,17 @@
 /**
  * Whether the reviewer shows two answer buttons (Again / Good) instead of four.
  *
- * Order: `study.twoButton` (current key) → legacy `study.twoButtonMode` → `true`.
- * Two-button mode is the product default on every flavor, so `info` (e.g. `eink`)
- * does not change the default; it is accepted for future per-device rules.
+ * Order: `study.twoButton` (current key) → legacy `study.twoButtonMode` → device default.
+ * Device default: on for the e-ink (Comet) build, off elsewhere — what the reviewer has always
+ * shown, so an update never changes the owner's study buttons by itself.
  */
 export function resolveTwoButtonMode(
   prefs: Record<string, unknown>,
-  _info?: { eink?: boolean } | null
+  info?: { eink?: boolean } | null
 ): boolean {
   const current = prefs['study.twoButton'];
   if (typeof current === 'boolean') return current;
   const legacy = prefs['study.twoButtonMode'];
   if (typeof legacy === 'boolean') return legacy;
-  return true;
+  return Boolean(info?.eink);
 }
