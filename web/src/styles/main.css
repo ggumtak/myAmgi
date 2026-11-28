@@ -1,9 +1,7 @@
 /* ==========================================================================
-   myAmgi — Editorial Alabaster & Midnight Slate Design System
-   Tuned for:
-     - Galaxy S25 (360px) & S23 Ultra (384–412px) AMOLED
-     - Galaxy Tab S7+ Portrait (800px) & Landscape (1280px)
-     - Innospaceone Comet 5.84" Carta E-Ink (pure #000/#fff, zero motion)
+   myAmgi — Playful design system tokens (see docs/UI_SPEC.md §1)
+   Vivid flat colours, 2px outlines, 3D bottom edges, heavy rounded type.
+   Screens use the semantic names (--primary, --count-*, --again ...), never raw hex.
    ========================================================================== */
 
 :root {
@@ -16,259 +14,198 @@
   --safe-right: env(safe-area-inset-right, 0px);
 
   /* Typography */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "SamsungOneKorean", "Noto Sans CJK KR", "Noto Sans KR", system-ui, sans-serif;
+  --font-sans: "Pretendard Variable", Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
 
-  /* Radii & Spacing Scale */
-  --radius-xs: 6px;
-  --radius-sm: 10px;
-  --radius-md: 14px;
-  --radius-lg: 18px;
-  --radius-xl: 22px;
+  /* Shape */
+  --outline: 2px;
+  --edge: 4px;
+  --border-w: 2px;
+  --r-sm: 12px;
+  --r-md: 16px;
+  --r-lg: 20px;
+  --r-xl: 24px;
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
   --radius-pill: 999px;
-  --border-w: 1px;
   --target-min: 48px;
 
-  /* Surfaces & Ink (Light — Crisp Alabaster & Ink) */
-  --bg: #F4F5F7;
+  /* Palette (light) */
+  --bg: #FFFFFF;
   --surface: #FFFFFF;
-  --surface-nested: #F8F9FB;
-  --surface-glass: rgba(244, 245, 247, 0.86);
-  --surface-2: #EEF0F4;
-  --surface-active: #E4E7EE;
-  --text: #111827;
-  --text-2: #5B6472;
-  --text-3: #9AA3B2;
-  --border: rgba(15, 23, 42, 0.085);
-  --border-subtle: rgba(15, 23, 42, 0.055);
-  --border-strong: rgba(15, 23, 42, 0.16);
+  --surface-2: #F7F7F7;
+  --line: #E5E5E5;
+  --line-strong: #D4D4D4;
+  --text: #3C3C3C;
+  --text-2: #777777;
+  --text-3: #AFAFAF;
+  --on-color: #FFFFFF;
 
-  /* Primary Brand Accent */
-  --primary: #2F5BFF;
-  --primary-hover: #2148DE;
-  --primary-soft: rgba(47, 91, 255, 0.09);
-  --primary-glow: rgba(47, 91, 255, 0.22);
-  --on-primary: #FFFFFF;
+  --green: #58CC02;  --green-edge: #46A302;  --green-soft: #D7FFB8;  --green-text: #3F9400;
+  --blue: #1CB0F6;   --blue-edge: #1899D6;   --blue-soft: #DDF4FF;   --blue-text: #1899D6;
+  --red: #FF4B4B;    --red-edge: #D33131;    --red-soft: #FFDFE0;    --red-text: #E53838;
+  --orange: #FF9600; --orange-edge: #CD7900; --orange-soft: #FFF0D5; --orange-text: #D97F00;
+  --purple: #CE82FF; --pink: #FF86D0; --yellow: #FFC800; --teal: #2BD9C5;
 
-  /* Anki Deck Queue Counters */
-  --count-new: #2F5BFF;
-  --count-new-bg: rgba(47, 91, 255, 0.09);
-  --count-learn: #DF4B57;
-  --count-learn-bg: rgba(223, 75, 87, 0.09);
-  --count-review: #119866;
-  --count-review-bg: rgba(17, 152, 102, 0.09);
-
-  /* Harmonized Study Rating Buttons (Refined & Soft) */
-  --again: #D63B48;
-  --again-bg: rgba(214, 59, 72, 0.075);
-  --again-border: rgba(214, 59, 72, 0.22);
-  --hard: #B5620A;
-  --hard-bg: rgba(181, 98, 10, 0.075);
-  --hard-border: rgba(181, 98, 10, 0.24);
-  --good: #0F8B5D;
-  --good-bg: rgba(15, 139, 93, 0.08);
-  --good-border: rgba(15, 139, 93, 0.24);
-  --easy: #2F5BFF;
-  --easy-bg: rgba(47, 91, 255, 0.08);
-  --easy-border: rgba(47, 91, 255, 0.24);
-
-  /* Semantic Status */
-  --danger: #D63B48;
-  --danger-soft: rgba(214, 59, 72, 0.08);
-  --warn: #B5620A;
-  --warn-soft: rgba(181, 98, 10, 0.085);
-  --ok: #0F8B5D;
-  --ok-soft: rgba(15, 139, 93, 0.085);
-
-  /* Anki 7 Flags */
-  --flag-1: #EF4444; /* Red */
-  --flag-2: #F97316; /* Orange */
-  --flag-3: #10B981; /* Green */
-  --flag-4: #3B82F6; /* Blue */
-  --flag-5: #EC4899; /* Pink */
-  --flag-6: #14B8A6; /* Turquoise */
-  --flag-7: #8B5CF6; /* Purple */
-
-  /* Shadows & Elevation (Ultra-subtle tactile lift) */
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.035), 0 4px 12px rgba(15, 23, 42, 0.03);
-  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.065), 0 2px 6px rgba(15, 23, 42, 0.03);
-  --shadow-lg: 0 18px 44px rgba(15, 23, 42, 0.13), 0 4px 12px rgba(15, 23, 42, 0.045);
-  --backdrop: rgba(15, 23, 42, 0.38);
+  --backdrop: rgba(0, 0, 0, 0.45);
+  --hard-shadow: 0 4px 0 rgba(0, 0, 0, 0.12);
 
   /* Heatmap */
-  --heat-0: #E6E9F0;
-  --heat-1: #C5D4FF;
-  --heat-2: #7DA0FF;
-  --heat-3: #2F5BFF;
-  --heat-4: #1C3BB8;
+  --heat-0: #EFEFEF;
+  --heat-1: #D7FFB8;
+  --heat-2: #A5ED6E;
+  --heat-3: #58CC02;
+  --heat-4: #46A302;
 
-  /* Layout Dimensions */
-  --topbar-h: 54px;
-  --rail-w: 80px;
-  --bottomnav-h: 62px;
-  --selected-bar: 3px solid var(--primary);
-
-  /* Legacy Aliases (for backward compatibility with untouched components) */
-  --bg-page: var(--bg);
-  --bg-surface: var(--surface);
-  --bg-subtle: var(--surface-2);
-  --border-color: var(--border);
-  --text-main: var(--text);
-  --text-muted: var(--text-2);
-  --accent: var(--primary);
-  --accent-hover: var(--primary-hover);
-  --accent-soft: var(--primary-soft);
-  --good-soft: var(--good-bg);
-  --easy-soft: var(--easy-bg);
-  --radius: var(--radius-md);
+  /* Layout */
+  --topbar-h: 56px;
+  --rail-w: 88px;
+  --bottomnav-h: 64px;
 }
 
-/* Explicit Light Theme */
 :root[data-theme="light"] {
   color-scheme: light;
 }
 
-/* OLED Midnight Slate Dark Theme (zero purple clichés) */
 :root[data-theme="dark"],
 html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
   color-scheme: dark;
 
-  --bg: #0B0E14;
-  --surface: #141923;
-  --surface-nested: #10151E;
-  --surface-glass: rgba(11, 14, 20, 0.86);
-  --surface-2: #1C2331;
-  --surface-active: #252E40;
-  --text: #F2F5FA;
-  --text-2: #94A0B4;
-  --text-3: #637086;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-subtle: rgba(255, 255, 255, 0.05);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  --bg: #131F24;
+  --surface: #131F24;
+  --surface-2: #202F36;
+  --line: #37464F;
+  --line-strong: #2B3940;
+  --text: #F1F7FB;
+  --text-2: #A9B8C0;
+  --text-3: #6B7F8A;
+  --on-color: #131F24;
 
-  --primary: #6C9EFF;
-  --primary-hover: #8BB3FF;
-  --primary-soft: rgba(108, 158, 255, 0.14);
-  --primary-glow: rgba(108, 158, 255, 0.22);
-  --on-primary: #07111F;
+  --green: #93D333;  --green-edge: #79B933;  --green-soft: rgba(147, 211, 51, 0.16);  --green-text: #93D333;
+  --blue: #49C0F8;   --blue-edge: #3A9BC9;   --blue-soft: rgba(73, 192, 248, 0.16);   --blue-text: #49C0F8;
+  --red: #EE5555;    --red-edge: #C33F3F;    --red-soft: rgba(238, 85, 85, 0.16);     --red-text: #FF7070;
+  --orange: #FFAB33; --orange-edge: #D98A1B; --orange-soft: rgba(255, 171, 51, 0.16); --orange-text: #FFAB33;
 
-  --count-new: #6C9EFF;
-  --count-new-bg: rgba(108, 158, 255, 0.14);
-  --count-learn: #F87171;
-  --count-learn-bg: rgba(248, 113, 113, 0.14);
-  --count-review: #34D399;
-  --count-review-bg: rgba(52, 211, 153, 0.14);
+  --backdrop: rgba(0, 0, 0, 0.6);
+  --hard-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
 
-  --again: #F87171;
-  --again-bg: rgba(248, 113, 113, 0.11);
-  --again-border: rgba(248, 113, 113, 0.26);
-  --hard: #FBBF24;
-  --hard-bg: rgba(251, 191, 36, 0.11);
-  --hard-border: rgba(251, 191, 36, 0.26);
-  --good: #34D399;
-  --good-bg: rgba(52, 211, 153, 0.11);
-  --good-border: rgba(52, 211, 153, 0.26);
-  --easy: #6C9EFF;
-  --easy-bg: rgba(108, 158, 255, 0.11);
-  --easy-border: rgba(108, 158, 255, 0.26);
-
-  --danger: #F87171;
-  --danger-soft: rgba(248, 113, 113, 0.13);
-  --warn: #FBBF24;
-  --warn-soft: rgba(251, 191, 36, 0.13);
-  --ok: #34D399;
-  --ok-soft: rgba(52, 211, 153, 0.13);
-
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.035);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  --shadow-lg: 0 20px 52px rgba(0, 0, 0, 0.66), inset 0 1px 0 rgba(255, 255, 255, 0.055);
-  --backdrop: rgba(4, 7, 14, 0.72);
-
-  --heat-0: #1A2130;
-  --heat-1: #1E375C;
-  --heat-2: #2452A6;
-  --heat-3: #4E82F5;
-  --heat-4: #9CC0FF;
+  --heat-0: #202F36;
+  --heat-1: #2F4A1E;
+  --heat-2: #4E7A22;
+  --heat-3: #79B933;
+  --heat-4: #B8F05A;
 }
 
-/* Innospaceone Comet 5.84" Carta E-Ink Theme (100% Pure Grayscale / #000 + #FFF) */
+/* Innospace Comet e-ink: pure #000 on #FFF, outlines and edges kept, no colour meaning */
 :root[data-theme="eink"] {
   color-scheme: light;
 
-  --radius-xs: 2px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 6px;
-  --radius-xl: 8px;
-  --border-w: 2px;
-  --target-min: 54px;
-  --topbar-h: 58px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 12px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --target-min: 56px;
 
   --bg: #FFFFFF;
   --surface: #FFFFFF;
-  --surface-nested: #FFFFFF;
-  --surface-glass: #FFFFFF;
   --surface-2: #FFFFFF;
-  --surface-active: #FFFFFF;
+  --line: #000000;
+  --line-strong: #000000;
   --text: #000000;
   --text-2: #000000;
   --text-3: #000000;
-  --border: #000000;
-  --border-subtle: #000000;
-  --border-strong: #000000;
+  --on-color: #FFFFFF;
 
-  --primary: #000000;
-  --primary-hover: #000000;
-  --primary-soft: #FFFFFF;
-  --primary-glow: transparent;
-  --on-primary: #FFFFFF;
+  --green: #000000;  --green-edge: #000000;  --green-soft: #FFFFFF;  --green-text: #000000;
+  --blue: #000000;   --blue-edge: #000000;   --blue-soft: #FFFFFF;   --blue-text: #000000;
+  --red: #000000;    --red-edge: #000000;    --red-soft: #FFFFFF;    --red-text: #000000;
+  --orange: #000000; --orange-edge: #000000; --orange-soft: #FFFFFF; --orange-text: #000000;
+  --purple: #000000; --pink: #000000; --yellow: #000000; --teal: #000000;
 
-  --count-new: #000000;
-  --count-new-bg: #FFFFFF;
-  --count-learn: #000000;
-  --count-learn-bg: #FFFFFF;
-  --count-review: #000000;
-  --count-review-bg: #FFFFFF;
-
-  --again: #000000;
-  --again-bg: #FFFFFF;
-  --again-border: #000000;
-  --hard: #000000;
-  --hard-bg: #FFFFFF;
-  --hard-border: #000000;
-  --good: #000000;
-  --good-bg: #FFFFFF;
-  --good-border: #000000;
-  --easy: #000000;
-  --easy-bg: #FFFFFF;
-  --easy-border: #000000;
-
-  --danger: #000000;
-  --danger-soft: #FFFFFF;
-  --warn: #000000;
-  --warn-soft: #FFFFFF;
-  --ok: #000000;
-  --ok-soft: #FFFFFF;
-
-  --flag-1: #000000;
-  --flag-2: #000000;
-  --flag-3: #000000;
-  --flag-4: #000000;
-  --flag-5: #000000;
-  --flag-6: #000000;
-  --flag-7: #000000;
-
-  --shadow-sm: none;
-  --shadow-md: none;
-  --shadow-lg: none;
   --backdrop: rgba(0, 0, 0, 0.35);
+  --hard-shadow: none;
 
   --heat-0: #FFFFFF;
   --heat-1: #D4D4D4;
   --heat-2: #999999;
   --heat-3: #4D4D4D;
   --heat-4: #000000;
+}
 
+/* Semantic aliases — resolved per theme from the palette above */
+:root,
+:root[data-theme],
+html.night_mode {
+  --primary: var(--green);
+  --primary-edge: var(--green-edge);
+  --primary-soft: var(--green-soft);
+  --primary-hover: var(--green);
+  --primary-glow: transparent;
+  --on-primary: var(--on-color);
+  --selected: var(--blue);
+
+  --count-new: var(--blue-text);
+  --count-new-bg: var(--blue-soft);
+  --count-learn: var(--red-text);
+  --count-learn-bg: var(--red-soft);
+  --count-review: var(--green-text);
+  --count-review-bg: var(--green-soft);
+
+  --again: var(--red);       --again-edge: var(--red-edge);       --again-bg: var(--red-soft);       --again-border: var(--red);       --again-text: var(--red-text);
+  --hard: var(--orange);     --hard-edge: var(--orange-edge);     --hard-bg: var(--orange-soft);     --hard-border: var(--orange);     --hard-text: var(--orange-text);
+  --good: var(--green);      --good-edge: var(--green-edge);      --good-bg: var(--green-soft);      --good-border: var(--green);      --good-text: var(--green-text);
+  --easy: var(--blue);       --easy-edge: var(--blue-edge);       --easy-bg: var(--blue-soft);       --easy-border: var(--blue);       --easy-text: var(--blue-text);
+
+  --danger: var(--red-text);
+  --danger-soft: var(--red-soft);
+  --warn: var(--orange-text);
+  --warn-soft: var(--orange-soft);
+  --ok: var(--green-text);
+  --ok-soft: var(--green-soft);
+
+  --flag-1: var(--red);
+  --flag-2: var(--orange);
+  --flag-3: var(--green);
+  --flag-4: var(--blue);
+  --flag-5: var(--pink);
+  --flag-6: var(--teal);
+  --flag-7: var(--purple);
+
+  /* Older names still used by screen CSS: map onto the new palette */
+  --surface-nested: var(--surface-2);
+  --surface-glass: var(--bg);
+  --surface-active: var(--surface-2);
+  --border: var(--line);
+  --border-subtle: var(--line);
+  --border-strong: var(--line-strong);
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: var(--hard-shadow);
+  --selected-bar: 4px solid var(--blue);
+
+  --bg-page: var(--bg);
+  --bg-surface: var(--surface);
+  --bg-subtle: var(--surface-2);
+  --border-color: var(--line);
+  --text-main: var(--text);
+  --text-muted: var(--text-2);
+  --accent: var(--primary);
+  --accent-hover: var(--primary);
+  --accent-soft: var(--primary-soft);
+  --good-soft: var(--good-bg);
+  --easy-soft: var(--easy-bg);
+  --radius: var(--r-md);
+}
+
+:root[data-theme="eink"] {
   --selected-bar: 4px solid #000000;
 }
 
@@ -398,6 +335,7 @@ body {
   margin: 0;
   font-family: var(--font-sans);
   font-size: 15px;
+  font-weight: 600;
   line-height: 1.55;
   background: var(--bg);
   color: var(--text);
@@ -476,6 +414,7 @@ button {
   border-radius: var(--radius-sm);
   border: var(--border-w) solid transparent;
   font-size: 15px;
+  font-weight: 600;
   font-weight: 600;
   line-height: 1.2;
   cursor: pointer;
@@ -611,6 +550,7 @@ button {
   background: var(--surface);
   color: var(--text);
   font-size: 15px;
+  font-weight: 600;
   line-height: 1.45;
   outline: none;
   transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
@@ -1146,6 +1086,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-fab:hov
   height: 54px;
   padding: 0 20px;
   font-size: 15px;
+  font-weight: 600;
   background: #000000;
   color: #FFFFFF;
   border: 2px solid #000000;
@@ -1560,6 +1501,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-fab:hov
 .amgi-setting-label {
   font-size: 15px;
   font-weight: 600;
+  font-weight: 600;
   line-height: 1.4;
   color: var(--text);
 }
@@ -1827,6 +1769,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-fab:hov
   text-align: left;
   font-size: 15px;
   font-weight: 600;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -2010,6 +1953,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-fab:hov
   background: transparent;
   outline: none;
   font-size: 15px;
+  font-weight: 600;
   color: var(--text);
 }
 
