@@ -27,6 +27,10 @@
   min-height: calc(56px + var(--safe-top));
   padding: var(--safe-top) 8px 0 4px;
   background: var(--bg);
+  /* On wide screens the bar lines up with the card column */
+  width: 100%;
+  max-width: 868px;
+  margin: 0 auto;
 }
 
 .amgi-study-top-btn.amgi-btn {
