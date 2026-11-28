@@ -39,6 +39,7 @@ import { NoteTypeEditorView } from './components/notetypes/NoteTypeEditorView';
 import { DeckOptionsView } from './components/options/DeckOptionsView';
 import { StatsView } from './components/stats/StatsView';
 import { SettingsView } from './components/settings/SettingsView';
+import { parseSettingsSubPath, settingsPageTitle } from './components/settings/settingsPages';
 import { SyncSheet } from './components/sync/SyncSheet';
 import { formatMediaProgressText, formatSyncProgressText } from './components/sync/SyncCard';
 import { FullSyncDialog } from './components/sync/FullSyncDialog';
@@ -62,7 +63,7 @@ type ParsedRoute =
   | { kind: 'notetypeEdit'; notetypeId: number }
   | { kind: 'stats' }
   | { kind: 'deckOptions'; deckId: number }
-  | { kind: 'settings' }
+  | { kind: 'settings'; sub: string }
   | { kind: 'ankiIframe'; path: string; title: string };
 
 function parseHashRoute(rawHash: string): ParsedRoute {
@@ -125,7 +126,8 @@ function parseHashRoute(rawHash: string): ParsedRoute {
   }
 
   if (pathname === '/settings' || pathname.startsWith('/settings/')) {
-    return { kind: 'settings' };
+    // `/settings` = category list, `/settings/<id>` = one category's page.
+    return { kind: 'settings', sub: pathname.slice('/settings'.length).replace(/^\/+|\/+$/g, '') };
   }
 
   if (pathname.startsWith('/card-info')) {
@@ -338,12 +340,16 @@ function AppShell() {
 
   // <main> is the scroll container: start a different screen at the top. Selecting a
   // deck in the ≥1024px split keeps the same screen (and its scroll position).
-  const screenKey = isDecksRoot ? 'decks' : route.kind;
+  const screenKey = isDecksRoot
+    ? 'decks'
+    : route.kind === 'settings'
+      ? `settings/${parseSettingsSubPath(route.sub).page ?? ''}`
+      : route.kind;
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
   }, [screenKey]);
 
-  const topbarMeta = useMemo(() => {
+  const topbarMeta = useMemo((): { title: string; showBack: boolean; backFallback?: string } => {
     switch (route.kind) {
       case 'decks':
         return { title: 'myAmgi', showBack: false };
@@ -355,12 +361,18 @@ function AppShell() {
         return { title: '찾아보기', showBack: false };
       case 'stats':
         return { title: '통계', showBack: false };
-      case 'settings':
-        return { title: '설정', showBack: false };
+      case 'settings': {
+        // Category pages: own title + back to the list (SettingsView's back handler
+        // also covers deep links that have no list entry in history).
+        const page = parseSettingsSubPath(route.sub).page;
+        return page
+          ? { title: settingsPageTitle(page), showBack: true, backFallback: '#/settings' }
+          : { title: '설정', showBack: false };
+      }
       default:
         return { title: 'myAmgi', showBack: false };
     }
-  }, [route.kind, isWideSplit]);
+  }, [route, isWideSplit]);
 
   const handleSyncPress = useCallback(async () => {
     let status = syncStatus;
@@ -564,7 +576,7 @@ function AppShell() {
       case 'deckOptions':
         return <DeckOptionsView deckId={route.deckId} />;
       case 'settings':
-        return <SettingsView />;
+        return <SettingsView subPath={route.sub} />;
       case 'ankiIframe':
         return <AnkiIframeView path={route.path} title={route.title} />;
     }
@@ -643,7 +655,7 @@ function AppShell() {
                 type="button"
                 className="amgi-btn amgi-btn-ghost amgi-btn-icon"
                 aria-label="뒤로 가기"
-                onClick={() => goBack('#/decks')}
+                onClick={() => goBack(topbarMeta.backFallback ?? '#/decks')}
               >
                 <IconArrowLeft size={24} />
               </button>

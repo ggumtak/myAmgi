@@ -1,0 +1,88 @@
+/* Shared collapsed section (stats "자세한 통계", deck options "고급 설정"). */
+.amgi-disclosure {
+  min-width: 0;
+}
+
+.amgi-disclosure-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 16px;
+  border: var(--outline) solid var(--line);
+  border-bottom: var(--edge) solid var(--line);
+  border-radius: var(--r-md, 16px);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.amgi-disclosure-toggle:active {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.amgi-disclosure-toggle:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.amgi-disclosure-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.amgi-disclosure-title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.amgi-disclosure-hint {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.amgi-disclosure-chevron {
+  flex-shrink: 0;
+  color: var(--text-2);
+  transition: transform 180ms ease-out;
+}
+
+.amgi-disclosure.is-open .amgi-disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+.amgi-disclosure-panel {
+  margin-top: 12px;
+  min-width: 0;
+}
+
+:root[data-theme="eink"] .amgi-disclosure-toggle {
+  min-height: 64px;
+  border-color: #000;
+}
+
+:root[data-theme="eink"] .amgi-disclosure-toggle:active {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .amgi-disclosure-chevron {
+    transition: none;
+  }
+  .amgi-disclosure-toggle:active {
+    transform: none;
+  }
+}

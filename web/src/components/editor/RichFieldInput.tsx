@@ -527,25 +527,24 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             {showPin && onTogglePin && (
               <button
                 type="button"
-                className="amgi-chip amgi-field-chip"
+                className="amgi-field-toggle"
                 aria-pressed={pinned}
                 aria-label={`${label} 값 고정`}
-                title="추가 후에도 입력값 유지"
+                title={pinned ? '고정됨: 추가 후에도 입력값 유지' : '고정: 추가 후에도 입력값 유지'}
                 onClick={onTogglePin}
               >
-                <IconPin size={14} />
-                <span>고정</span>
+                <IconPin size={18} />
               </button>
             )}
             <button
               type="button"
-              className="amgi-chip amgi-field-chip"
+              className="amgi-field-toggle"
               aria-pressed={htmlMode}
               aria-label={`${label} HTML 소스 보기`}
+              title={htmlMode ? 'HTML 소스 보는 중 (누르면 일반 편집)' : 'HTML 소스 보기'}
               onClick={onToggleHtmlMode}
             >
-              <IconCode size={14} />
-              <span>HTML</span>
+              <IconCode size={18} />
             </button>
           </div>
         </div>

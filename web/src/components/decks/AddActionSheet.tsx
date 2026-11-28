@@ -248,7 +248,6 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
           {
             id: 'add-note',
             label: '노트 추가',
-            description: '새 단어장 카드 직접 만들기',
             icon: <IconEdit size={20} />,
             onSelect: () => {
               const q = defaultDeckId ? `?deck=${defaultDeckId}` : '';
@@ -258,7 +257,6 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
           {
             id: 'create-deck',
             label: '새 덱 만들기',
-            description: '상위::하위 형식으로 폴더처럼 구분할 수 있어요',
             icon: <IconFolder size={20} />,
             onSelect: () => {
               setDeckName('');
@@ -268,7 +266,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
           {
             id: 'create-filtered',
             label: '맞춤 학습 / 필터 덱 만들기',
-            description: '조건에 맞는 카드만 모아 임시 덱 만들기',
+            description: '조건에 맞는 카드만 모은 임시 덱',
             icon: <IconFilter size={20} />,
             onSelect: () => {
               void openFilteredBuilder();
@@ -276,8 +274,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
           },
           {
             id: 'import-file',
-            label: uploading ? '파일 올리는 중...' : '파일 가져오기 (.apkg · .colpkg · CSV)',
-            description: '다른 Anki 덱이나 CSV 단어장을 불러옵니다',
+            label: uploading ? '파일 올리는 중...' : '파일 가져오기',
             icon: <IconUpload size={20} />,
             disabled: uploading,
             onSelect: () => {

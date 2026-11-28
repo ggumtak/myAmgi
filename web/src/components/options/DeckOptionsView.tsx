@@ -17,6 +17,7 @@ import {
 } from '../../ui';
 import { AnkiIframeView } from '../shared/AnkiIframeView';
 import { applyTouchedDraft, orderConfigsForSave, type DraftKey } from './deckOptionsLogic';
+import { Disclosure } from './Disclosure';
 import './options.css';
 
 interface QuickPreset {
@@ -107,11 +108,11 @@ function parseStepsText(text: string): { valid: boolean; steps: number[] } {
 }
 
 function getRetentionHint(pct: number): string {
-  if (pct <= 83) return '복습 부담은 적지만 가끔 잊을 수 있어요';
-  if (pct <= 87) return '가볍게 오래 유지하기 좋습니다';
-  if (pct <= 91) return '기억률과 복습량의 가장 이상적인 균형 (권장)';
-  if (pct <= 94) return '시험 대비용으로 높은 기억률을 유지합니다';
-  return '거의 잊지 않지만 복습량이 크게 늘어납니다';
+  if (pct <= 83) return '복습 적음 · 가끔 잊을 수 있어요';
+  if (pct <= 87) return '가볍게 오래 유지';
+  if (pct <= 91) return '권장 균형';
+  if (pct <= 94) return '시험 대비용 · 복습 많음';
+  return '복습량이 크게 늘어나요';
 }
 
 function parseDateToMs(dateStr: string | null | undefined): number {
@@ -589,12 +590,12 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
           </>
         ) : (
           <>
-            {/* Preset Selector & Subdeck Apply */}
-            <SectionCard title="프리셋 및 적용 범위">
+            {/* Preset (switching stays on the main screen) */}
+            <SectionCard title="프리셋">
               {(data?.allConfig?.length ?? 0) > 1 ? (
                 <div className="amgi-options-subrow">
                   <label htmlFor="opt-preset-select" className="amgi-options-subrow-label">
-                    사용 중인 프리셋
+                    현재 프리셋
                   </label>
                   <select
                     id="opt-preset-select"
@@ -623,40 +624,6 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   </div>
                 </div>
               )}
-              <SettingRow
-                label="하위 덱 모두에 적용"
-                description="저장할 때 이 덱 아래에 있는 모든 하위 덱에도 같은 프리셋을 적용합니다"
-                htmlFor="opt-apply-subdecks"
-                control={
-                  <Switch
-                    id="opt-apply-subdecks"
-                    checked={applyToSubdecks}
-                    onChange={(next) => {
-                      setApplyToSubdecks(next);
-                      setDirty(true);
-                    }}
-                  />
-                }
-              />
-            </SectionCard>
-
-            {/* Quick-start Recommended Presets */}
-            <SectionCard title="빠른 추천 설정">
-              <div className="amgi-options-subrow">
-                <div className="amgi-preset-strip">
-                  {QUICK_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className="amgi-chip amgi-preset-chip"
-                      onClick={() => handleApplyQuickPreset(preset)}
-                    >
-                      <span className="amgi-preset-chip-title">{preset.title}</span>
-                      <span className="amgi-preset-chip-counts">{preset.counts}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
             </SectionCard>
 
             {/* Group 1: 하루 학습량 */}
@@ -710,7 +677,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   </div>
                 </div>
                 <span className="amgi-options-subrow-desc">
-                  매일 새로 시작할 카드 수 (보통 10~30장)
+                  보통 10~30장
                 </span>
               </div>
               {limits?.newTodayActive && (
@@ -770,7 +737,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   </div>
                 </div>
                 <span className="amgi-options-subrow-desc">
-                  밀리지 않도록 새 카드의 10배(예: 200) 권장
+                  새 카드의 10배쯤 권장
                 </span>
               </div>
               {limits?.reviewTodayActive && (
@@ -782,15 +749,13 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
               )}
             </SectionCard>
 
-            {/* Group 2: 처음 외우는 간격 */}
-            <SectionCard title="처음 외우는 간격">
+            {/* Group 2: 학습 간격 (learning / relearning steps) */}
+            <SectionCard title="학습 간격">
               <div className="amgi-options-subrow">
                 <label htmlFor="opt-learn-steps" className="amgi-options-subrow-label">
-                  새 카드 학습 단계
+                  처음 외우는 간격
                 </label>
-                <span className="amgi-options-subrow-desc">
-                  새 카드를 처음 볼 때의 짧은 간격입니다 (예: 1m 10m)
-                </span>
+                <span className="amgi-options-subrow-desc">새 카드 · 예: 1m 10m</span>
                 <input
                   id="opt-learn-steps"
                   type="text"
@@ -813,11 +778,9 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
               <div className="amgi-options-subrow">
                 <label htmlFor="opt-relearn-steps" className="amgi-options-subrow-label">
-                  틀린 카드 재학습
+                  다시 외우는 간격
                 </label>
-                <span className="amgi-options-subrow-desc">
-                  외웠던 카드를 틀렸을 때 다시 확인하는 간격입니다 (예: 10m)
-                </span>
+                <span className="amgi-options-subrow-desc">틀린 카드 · 예: 10m</span>
                 <input
                   id="opt-relearn-steps"
                   type="text"
@@ -840,10 +803,10 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
             </SectionCard>
 
             {/* Group 3: 똑똑한 복습 간격 (FSRS) */}
-            <SectionCard title="똑똑한 복습 간격 (FSRS)">
+            <SectionCard title="FSRS">
               <SettingRow
-                label="FSRS 간격 켜기"
-                description="기억 패턴을 분석해 꼭 필요한 시점에만 복습하게 해줍니다"
+                label="FSRS 켜기"
+                description="기억 패턴에 맞춰 복습 간격 조절"
                 htmlFor="opt-fsrs-enabled"
                 control={
                   <Switch
@@ -859,18 +822,11 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
               {fsrsEnabled && !initialFsrsEnabled && (
                 <div className="amgi-options-inline-note">
-                  켜더라도 기존 카드 일정이 갑자기 바뀌지 않고, 앞으로 학습할 때부터 반영됩니다.
+                  기존 일정은 그대로, 앞으로 학습할 때부터 반영돼요.
                 </div>
               )}
 
-              {!fsrsEnabled ? (
-                <div className="amgi-options-subrow amgi-options-dimmed">
-                  <span className="amgi-options-subrow-label">목표 기억률</span>
-                  <span className="amgi-options-subrow-desc">
-                    위 스위치를 켜면 목표 기억률을 조절할 수 있습니다
-                  </span>
-                </div>
-              ) : (
+              {fsrsEnabled && (
                 <>
                   <div className="amgi-options-subrow">
                     <div className="amgi-options-subrow-top">
@@ -897,6 +853,56 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     </span>
                   </div>
 
+                </>
+              )}
+            </SectionCard>
+
+            {/* Everything else: collapsed until tapped (state lives in this component). */}
+            <Disclosure
+              className="amgi-options-advanced"
+              title="고급 설정"
+              hint="추천 설정 · 하위 덱 · 표시 순서 · 미루기 · 소리"
+            >
+              <div className="amgi-options-advanced-body">
+                <SectionCard title="적용 범위">
+                  <SettingRow
+                    label="하위 덱 모두에 적용"
+                    description="저장할 때 하위 덱에도 같은 프리셋 적용"
+                    htmlFor="opt-apply-subdecks"
+                    control={
+                      <Switch
+                        id="opt-apply-subdecks"
+                        checked={applyToSubdecks}
+                        onChange={(next) => {
+                          setApplyToSubdecks(next);
+                          setDirty(true);
+                        }}
+                      />
+                    }
+                  />
+                </SectionCard>
+
+                {/* Quick-start Recommended Presets */}
+                <SectionCard title="빠른 추천 설정">
+                  <div className="amgi-options-subrow">
+                    <div className="amgi-preset-strip">
+                      {QUICK_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className="amgi-chip amgi-preset-chip"
+                          onClick={() => handleApplyQuickPreset(preset)}
+                        >
+                          <span className="amgi-preset-chip-title">{preset.title}</span>
+                          <span className="amgi-preset-chip-counts">{preset.counts}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </SectionCard>
+
+                {/* Advanced: 복습 간격 (max interval; FSRS optimisation when FSRS is on) */}
+                <SectionCard title="복습 간격">
                   <div className="amgi-options-subrow">
                     <div className="amgi-options-subrow-top">
                       <label htmlFor="opt-max-interval" className="amgi-options-subrow-label">
@@ -920,392 +926,396 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       />
                     </div>
                     <span className="amgi-options-subrow-desc">
-                      카드가 이 일수보다 더 멀리 밀리지 않도록 상한을 둡니다 (기본 36500일)
+                      기본 36500일
+                    </span>
+                  </div>
+
+                  {fsrsEnabled && (
+                    <>
+                      <div className="amgi-options-subrow">
+                        <div className="amgi-options-subrow-top">
+                          <span className="amgi-options-subrow-label">내 기록으로 자동 최적화</span>
+                        </div>
+                        <span className="amgi-options-subrow-desc">
+                          {daysSinceOpt > 0
+                            ? `마지막 최적화 ${daysSinceOpt}일 전`
+                            : '내 복습 기록으로 간격 맞추기'}
+                        </span>
+                        <div className="amgi-options-btn-row">
+                          <button
+                            type="button"
+                            className="amgi-btn amgi-btn-secondary"
+                            disabled={optimizing || computingRetention}
+                            onClick={() => void handleOptimizeFsrs()}
+                          >
+                            <IconSpark size={16} />
+                            <span>{optimizing ? '기록 분석 중...' : '파라미터 최적화'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="amgi-btn amgi-btn-secondary"
+                            disabled={optimizing || computingRetention}
+                            onClick={() => void handleComputeOptimalRetention()}
+                          >
+                            <span>
+                              {computingRetention ? '계산 중...' : '최적 기억률 계산'}
+                            </span>
+                          </button>
+                        </div>
+                        {optimizeStatusMsg && (
+                          <span className="amgi-options-subrow-desc is-strong">
+                            {optimizeStatusMsg}
+                          </span>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </SectionCard>
+
+                {/* Group 4: 카드 표시 순서 (Display Order) */}
+                <SectionCard title="카드 표시 순서">
+                  <div className="amgi-options-subrow">
+                    <label htmlFor="opt-new-gather" className="amgi-options-subrow-label">
+                      새 카드 수집 순서
+                    </label>
+                    <select
+                      id="opt-new-gather"
+                      className="amgi-select"
+                      value={newGatherPriority}
+                      onChange={(e) => {
+                        setNewGatherPriority(Number(e.target.value));
+                        touch('newCardGatherPriority');
+                      }}
+                    >
+                      <option value={0}>덱 순서대로</option>
+                      <option value={1}>먼저 추가한 카드부터 (오름차순)</option>
+                      <option value={2}>최근 추가한 카드부터 (내림차순)</option>
+                      <option value={3}>무작위 노트</option>
+                      <option value={4}>무작위 카드</option>
+                      <option value={5}>덱 순서 + 무작위 노트</option>
+                    </select>
+                  </div>
+
+                  <div className="amgi-options-subrow">
+                    <label htmlFor="opt-new-sort" className="amgi-options-subrow-label">
+                      새 카드 정렬 순서
+                    </label>
+                    <select
+                      id="opt-new-sort"
+                      className="amgi-select"
+                      value={newSortOrder}
+                      onChange={(e) => {
+                        setNewSortOrder(Number(e.target.value));
+                        touch('newCardSortOrder');
+                      }}
+                    >
+                      <option value={0}>카드 템플릿 순서대로</option>
+                      <option value={1}>수집 순서 그대로 유지</option>
+                      <option value={2}>템플릿 순 + 무작위</option>
+                      <option value={3}>무작위 노트 + 템플릿 순</option>
+                      <option value={4}>완전 무작위</option>
+                    </select>
+                  </div>
+
+                  <div className="amgi-options-subrow">
+                    <label htmlFor="opt-new-mix" className="amgi-options-subrow-label">
+                      새 카드와 복습 순서
+                    </label>
+                    <select
+                      id="opt-new-mix"
+                      className="amgi-select"
+                      value={newMix}
+                      onChange={(e) => {
+                        setNewMix(Number(e.target.value));
+                        touch('newMix');
+                      }}
+                    >
+                      <option value={0}>복습 카드와 섞어서 표시</option>
+                      <option value={1}>복습 완료 후 새 카드 표시</option>
+                      <option value={2}>새 카드 먼저 표시</option>
+                    </select>
+                  </div>
+
+                  <div className="amgi-options-subrow">
+                    <label htmlFor="opt-review-order" className="amgi-options-subrow-label">
+                      복습 카드 정렬 순서
+                    </label>
+                    <select
+                      id="opt-review-order"
+                      className="amgi-select"
+                      value={reviewOrder}
+                      onChange={(e) => {
+                        setReviewOrder(Number(e.target.value));
+                        touch('reviewOrder');
+                      }}
+                    >
+                      <option value={0}>예정일 순 + 무작위</option>
+                      <option value={1}>예정일 순 + 덱 순서</option>
+                      <option value={2}>덱 순서 + 예정일 순</option>
+                      <option value={3}>짧은 복습 간격 먼저</option>
+                      <option value={4}>긴 복습 간격 먼저</option>
+                      <option value={7}>기억률 낮은 카드 먼저 (FSRS 추천)</option>
+                      <option value={11}>기억률 높은 카드 먼저</option>
+                      <option value={12}>상대적 연체 비율 높은 순</option>
+                      <option value={8}>무작위</option>
+                    </select>
+                  </div>
+                </SectionCard>
+
+                {/* Group 5: 거머리 카드 (Lapses / Leech) */}
+                <SectionCard title="거머리 카드 (반복 오답)">
+                  <div className="amgi-options-subrow">
+                    <div className="amgi-options-subrow-top">
+                      <label htmlFor="opt-leech-threshold" className="amgi-options-subrow-label">
+                        거머리 기준 횟수
+                      </label>
+                      <div className="amgi-num-stepper">
+                        <button
+                          type="button"
+                          className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
+                          aria-label="거머리 기준 횟수 줄이기"
+                          onClick={() => {
+                            setLeechThreshold((v) => Math.max(2, v - 1));
+                            touch('leechThreshold');
+                          }}
+                          data-compact="true"
+                        >
+                          −
+                        </button>
+                        <input
+                          id="opt-leech-threshold"
+                          type="number"
+                          inputMode="numeric"
+                          min={2}
+                          max={99}
+                          className="amgi-input amgi-num-step-input"
+                          value={leechThreshold}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setLeechThreshold(
+                              Number.isFinite(val) ? Math.max(2, Math.min(99, val)) : 8
+                            );
+                            touch('leechThreshold');
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
+                          aria-label="거머리 기준 횟수 늘리기"
+                          onClick={() => {
+                            setLeechThreshold((v) => Math.min(99, v + 1));
+                            touch('leechThreshold');
+                          }}
+                          data-compact="true"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                    <span className="amgi-options-subrow-desc">
+                      이만큼 틀리면 거머리로 표시
                     </span>
                   </div>
 
                   <div className="amgi-options-subrow">
+                    <label htmlFor="opt-leech-action" className="amgi-options-subrow-label">
+                      거머리 카드 처리 방법
+                    </label>
+                    <select
+                      id="opt-leech-action"
+                      className="amgi-select"
+                      value={leechAction}
+                      onChange={(e) => {
+                        setLeechAction(Number(e.target.value));
+                        touch('leechAction');
+                      }}
+                    >
+                      <option value={1}>태그만 붙이고 계속 학습 (leech)</option>
+                      <option value={0}>자동으로 일시 중단</option>
+                    </select>
+                  </div>
+                </SectionCard>
+
+                {/* Group 6: 같은 날 카드 미루기 */}
+                <SectionCard title="같은 날 카드 미루기">
+                  <SettingRow
+                    label="같은 노트 새 카드 미루기"
+                    description="같은 노트의 새 카드는 내일로"
+                    htmlFor="opt-bury-new"
+                    control={
+                      <Switch
+                        id="opt-bury-new"
+                        checked={buryNew}
+                        onChange={(next) => {
+                          setBuryNew(next);
+                          touch('buryNew');
+                        }}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    label="같은 노트 복습 미루기"
+                    description="같은 노트의 복습 카드는 내일로"
+                    htmlFor="opt-bury-reviews"
+                    control={
+                      <Switch
+                        id="opt-bury-reviews"
+                        checked={buryReviews}
+                        onChange={(next) => {
+                          setBuryReviews(next);
+                          touch('buryReviews');
+                        }}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    label="학습 중인 형제 미루기"
+                    description="학습 중인 같은 노트 카드도 내일로"
+                    htmlFor="opt-bury-interday"
+                    control={
+                      <Switch
+                        id="opt-bury-interday"
+                        checked={buryInterdayLearning}
+                        onChange={(next) => {
+                          setBuryInterdayLearning(next);
+                          touch('buryInterdayLearning');
+                        }}
+                      />
+                    }
+                  />
+                </SectionCard>
+
+                {/* Group 5: 소리 및 시간 측정 */}
+                <SectionCard title="소리 및 시간 측정">
+                  <SettingRow
+                    label="소리 자동 재생 끄기"
+                    description="카드를 열어도 소리 안 나옴"
+                    htmlFor="opt-disable-autoplay"
+                    control={
+                      <Switch
+                        id="opt-disable-autoplay"
+                        checked={disableAutoplay}
+                        onChange={(next) => {
+                          setDisableAutoplay(next);
+                          touch('disableAutoplay');
+                        }}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    label="정답 볼 때 질문 숨기기"
+                    description="다시 듣기 때 앞면 소리 생략"
+                    htmlFor="opt-skip-question-audio"
+                    control={
+                      <Switch
+                        id="opt-skip-question-audio"
+                        checked={skipQuestionAudio}
+                        onChange={(next) => {
+                          setSkipQuestionAudio(next);
+                          touch('skipQuestionWhenReplayingAnswer');
+                        }}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    label="카드 타이머 표시"
+                    description="푸는 시간을 화면에 표시"
+                    htmlFor="opt-show-timer"
+                    control={
+                      <Switch
+                        id="opt-show-timer"
+                        checked={showTimer}
+                        onChange={(next) => {
+                          setShowTimer(next);
+                          touch('showTimer');
+                        }}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    label="정답 확인 시 멈춤"
+                    description="정답을 보면 시간 측정 멈춤"
+                    htmlFor="opt-stop-timer-answer"
+                    control={
+                      <Switch
+                        id="opt-stop-timer-answer"
+                        checked={stopTimerOnAnswer}
+                        onChange={(next) => {
+                          setStopTimerOnAnswer(next);
+                          touch('stopTimerOnAnswer');
+                        }}
+                      />
+                    }
+                  />
+                  <div className="amgi-options-subrow">
                     <div className="amgi-options-subrow-top">
-                      <span className="amgi-options-subrow-label">내 기록으로 자동 최적화</span>
+                      <label htmlFor="opt-cap-answer-secs" className="amgi-options-subrow-label">
+                        최대 기록 시간(초)
+                      </label>
+                      <div className="amgi-num-stepper">
+                        <button
+                          type="button"
+                          className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
+                          aria-label="최대 기록 시간 줄이기"
+                          onClick={() => {
+                            setCapAnswerSecs((v) => Math.max(10, v - 10));
+                            touch('capAnswerTimeToSecs');
+                          }}
+                          data-compact="true"
+                        >
+                          −
+                        </button>
+                        <input
+                          id="opt-cap-answer-secs"
+                          type="number"
+                          inputMode="numeric"
+                          min={10}
+                          max={600}
+                          className="amgi-input amgi-num-step-input"
+                          value={capAnswerSecs}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setCapAnswerSecs(
+                              Number.isFinite(val) ? Math.max(10, Math.min(600, val)) : 60
+                            );
+                            touch('capAnswerTimeToSecs');
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
+                          aria-label="최대 기록 시간 늘리기"
+                          onClick={() => {
+                            setCapAnswerSecs((v) => Math.min(600, v + 10));
+                            touch('capAnswerTimeToSecs');
+                          }}
+                          data-compact="true"
+                        >
+                          +
+                        </button>
+                      </div>
                     </div>
                     <span className="amgi-options-subrow-desc">
-                      {daysSinceOpt > 0
-                        ? `마지막 최적화: ${daysSinceOpt}일 전 · 내 복습 습관에 맞게 간격을 조정합니다`
-                        : '내 복습 기록을 분석해 가장 알맞은 복습 간격을 찾습니다'}
+                      통계에 기록되는 카드당 최대 시간
                     </span>
-                    <div className="amgi-options-btn-row">
-                      <button
-                        type="button"
-                        className="amgi-btn amgi-btn-secondary"
-                        disabled={optimizing || computingRetention}
-                        onClick={() => void handleOptimizeFsrs()}
-                      >
-                        <IconSpark size={16} />
-                        <span>{optimizing ? '기록 분석 중...' : '파라미터 최적화'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="amgi-btn amgi-btn-secondary"
-                        disabled={optimizing || computingRetention}
-                        onClick={() => void handleComputeOptimalRetention()}
-                      >
-                        <span>
-                          {computingRetention ? '계산 중...' : '최적 기억률 계산'}
-                        </span>
-                      </button>
-                    </div>
-                    {optimizeStatusMsg && (
-                      <span className="amgi-options-subrow-desc is-strong">
-                        {optimizeStatusMsg}
-                      </span>
-                    )}
                   </div>
-                </>
-              )}
-            </SectionCard>
+                </SectionCard>
 
-            {/* Group 4: 카드 표시 순서 (Display Order) */}
-            <SectionCard title="카드 표시 순서">
-              <div className="amgi-options-subrow">
-                <label htmlFor="opt-new-gather" className="amgi-options-subrow-label">
-                  새 카드 수집 순서
-                </label>
-                <select
-                  id="opt-new-gather"
-                  className="amgi-select"
-                  value={newGatherPriority}
-                  onChange={(e) => {
-                    setNewGatherPriority(Number(e.target.value));
-                    touch('newCardGatherPriority');
-                  }}
-                >
-                  <option value={0}>덱 순서대로</option>
-                  <option value={1}>먼저 추가한 카드부터 (오름차순)</option>
-                  <option value={2}>최근 추가한 카드부터 (내림차순)</option>
-                  <option value={3}>무작위 노트</option>
-                  <option value={4}>무작위 카드</option>
-                  <option value={5}>덱 순서 + 무작위 노트</option>
-                </select>
-              </div>
-
-              <div className="amgi-options-subrow">
-                <label htmlFor="opt-new-sort" className="amgi-options-subrow-label">
-                  새 카드 정렬 순서
-                </label>
-                <select
-                  id="opt-new-sort"
-                  className="amgi-select"
-                  value={newSortOrder}
-                  onChange={(e) => {
-                    setNewSortOrder(Number(e.target.value));
-                    touch('newCardSortOrder');
-                  }}
-                >
-                  <option value={0}>카드 템플릿 순서대로</option>
-                  <option value={1}>수집 순서 그대로 유지</option>
-                  <option value={2}>템플릿 순 + 무작위</option>
-                  <option value={3}>무작위 노트 + 템플릿 순</option>
-                  <option value={4}>완전 무작위</option>
-                </select>
-              </div>
-
-              <div className="amgi-options-subrow">
-                <label htmlFor="opt-new-mix" className="amgi-options-subrow-label">
-                  새 카드와 복습 순서
-                </label>
-                <select
-                  id="opt-new-mix"
-                  className="amgi-select"
-                  value={newMix}
-                  onChange={(e) => {
-                    setNewMix(Number(e.target.value));
-                    touch('newMix');
-                  }}
-                >
-                  <option value={0}>복습 카드와 섞어서 표시</option>
-                  <option value={1}>복습 완료 후 새 카드 표시</option>
-                  <option value={2}>새 카드 먼저 표시</option>
-                </select>
-              </div>
-
-              <div className="amgi-options-subrow">
-                <label htmlFor="opt-review-order" className="amgi-options-subrow-label">
-                  복습 카드 정렬 순서
-                </label>
-                <select
-                  id="opt-review-order"
-                  className="amgi-select"
-                  value={reviewOrder}
-                  onChange={(e) => {
-                    setReviewOrder(Number(e.target.value));
-                    touch('reviewOrder');
-                  }}
-                >
-                  <option value={0}>예정일 순 + 무작위</option>
-                  <option value={1}>예정일 순 + 덱 순서</option>
-                  <option value={2}>덱 순서 + 예정일 순</option>
-                  <option value={3}>짧은 복습 간격 먼저</option>
-                  <option value={4}>긴 복습 간격 먼저</option>
-                  <option value={7}>기억률 낮은 카드 먼저 (FSRS 추천)</option>
-                  <option value={11}>기억률 높은 카드 먼저</option>
-                  <option value={12}>상대적 연체 비율 높은 순</option>
-                  <option value={8}>무작위</option>
-                </select>
-              </div>
-            </SectionCard>
-
-            {/* Group 5: 거머리 카드 (Lapses / Leech) */}
-            <SectionCard title="거머리 카드 (반복 오답)">
-              <div className="amgi-options-subrow">
-                <div className="amgi-options-subrow-top">
-                  <label htmlFor="opt-leech-threshold" className="amgi-options-subrow-label">
-                    거머리 기준 횟수
-                  </label>
-                  <div className="amgi-num-stepper">
-                    <button
-                      type="button"
-                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
-                      aria-label="거머리 기준 횟수 줄이기"
-                      onClick={() => {
-                        setLeechThreshold((v) => Math.max(2, v - 1));
-                        touch('leechThreshold');
-                      }}
-                      data-compact="true"
-                    >
-                      −
-                    </button>
-                    <input
-                      id="opt-leech-threshold"
-                      type="number"
-                      inputMode="numeric"
-                      min={2}
-                      max={99}
-                      className="amgi-input amgi-num-step-input"
-                      value={leechThreshold}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setLeechThreshold(
-                          Number.isFinite(val) ? Math.max(2, Math.min(99, val)) : 8
-                        );
-                        touch('leechThreshold');
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
-                      aria-label="거머리 기준 횟수 늘리기"
-                      onClick={() => {
-                        setLeechThreshold((v) => Math.min(99, v + 1));
-                        touch('leechThreshold');
-                      }}
-                      data-compact="true"
-                    >
-                      +
-                    </button>
-                  </div>
+                {/* Bottom Escape Hatch: official deck options page */}
+                <div className="amgi-card amgi-options-escape">
+                  <p className="amgi-options-escape-hint">
+                    쉬는 요일, 고급 간격 계산 등 모든 설정
+                  </p>
+                  <button
+                    type="button"
+                    className="amgi-btn amgi-btn-secondary"
+                    onClick={() => setShowOfficialIframe(true)}
+                  >
+                    Anki 원본 고급 설정 열기
+                  </button>
                 </div>
-                <span className="amgi-options-subrow-desc">
-                  외웠던 카드를 이 횟수만큼 반복해서 틀리면 거머리(leech)로 표시합니다
-                </span>
               </div>
-
-              <div className="amgi-options-subrow">
-                <label htmlFor="opt-leech-action" className="amgi-options-subrow-label">
-                  거머리 카드 처리 방법
-                </label>
-                <select
-                  id="opt-leech-action"
-                  className="amgi-select"
-                  value={leechAction}
-                  onChange={(e) => {
-                    setLeechAction(Number(e.target.value));
-                    touch('leechAction');
-                  }}
-                >
-                  <option value={1}>태그만 붙이고 계속 학습 (leech)</option>
-                  <option value={0}>자동으로 일시 중단</option>
-                </select>
-              </div>
-            </SectionCard>
-
-            {/* Group 6: 같은 날 카드 미루기 */}
-            <SectionCard title="같은 날 카드 미루기">
-              <SettingRow
-                label="같은 노트 새 카드 미루기"
-                description="같은 단어의 앞·뒤 새 카드가 같은 날 연달아 나오지 않게 내일로 미룹니다"
-                htmlFor="opt-bury-new"
-                control={
-                  <Switch
-                    id="opt-bury-new"
-                    checked={buryNew}
-                    onChange={(next) => {
-                      setBuryNew(next);
-                      touch('buryNew');
-                    }}
-                  />
-                }
-              />
-              <SettingRow
-                label="같은 노트 복습 미루기"
-                description="같은 노트의 복습 카드를 내일로 분산해 힌트가 겹치지 않게 합니다"
-                htmlFor="opt-bury-reviews"
-                control={
-                  <Switch
-                    id="opt-bury-reviews"
-                    checked={buryReviews}
-                    onChange={(next) => {
-                      setBuryReviews(next);
-                      touch('buryReviews');
-                    }}
-                  />
-                }
-              />
-              <SettingRow
-                label="학습 중인 형제 미루기"
-                description="하루 이상 학습 중인 같은 노트의 다른 카드도 내일로 미룹니다"
-                htmlFor="opt-bury-interday"
-                control={
-                  <Switch
-                    id="opt-bury-interday"
-                    checked={buryInterdayLearning}
-                    onChange={(next) => {
-                      setBuryInterdayLearning(next);
-                      touch('buryInterdayLearning');
-                    }}
-                  />
-                }
-              />
-            </SectionCard>
-
-            {/* Group 5: 소리 및 시간 측정 */}
-            <SectionCard title="소리 및 시간 측정">
-              <SettingRow
-                label="소리 자동 재생 끄기"
-                description="이 덱에서는 카드를 열어도 음성이 자동으로 나오지 않습니다"
-                htmlFor="opt-disable-autoplay"
-                control={
-                  <Switch
-                    id="opt-disable-autoplay"
-                    checked={disableAutoplay}
-                    onChange={(next) => {
-                      setDisableAutoplay(next);
-                      touch('disableAutoplay');
-                    }}
-                  />
-                }
-              />
-              <SettingRow
-                label="정답 볼 때 질문 숨기기"
-                description="정답 소리를 다시 들을 때 앞면 소리를 건너뜁니다"
-                htmlFor="opt-skip-question-audio"
-                control={
-                  <Switch
-                    id="opt-skip-question-audio"
-                    checked={skipQuestionAudio}
-                    onChange={(next) => {
-                      setSkipQuestionAudio(next);
-                      touch('skipQuestionWhenReplayingAnswer');
-                    }}
-                  />
-                }
-              />
-              <SettingRow
-                label="카드 타이머 표시"
-                description="카드를 푸는 동안 걸린 시간을 화면 위에 작게 보여줍니다"
-                htmlFor="opt-show-timer"
-                control={
-                  <Switch
-                    id="opt-show-timer"
-                    checked={showTimer}
-                    onChange={(next) => {
-                      setShowTimer(next);
-                      touch('showTimer');
-                    }}
-                  />
-                }
-              />
-              <SettingRow
-                label="정답 확인 시 멈춤"
-                description="정답 버튼을 누르기 전, 정답을 본 순간에 시간 측정을 멈춥니다"
-                htmlFor="opt-stop-timer-answer"
-                control={
-                  <Switch
-                    id="opt-stop-timer-answer"
-                    checked={stopTimerOnAnswer}
-                    onChange={(next) => {
-                      setStopTimerOnAnswer(next);
-                      touch('stopTimerOnAnswer');
-                    }}
-                  />
-                }
-              />
-              <div className="amgi-options-subrow">
-                <div className="amgi-options-subrow-top">
-                  <label htmlFor="opt-cap-answer-secs" className="amgi-options-subrow-label">
-                    최대 기록 시간(초)
-                  </label>
-                  <div className="amgi-num-stepper">
-                    <button
-                      type="button"
-                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
-                      aria-label="최대 기록 시간 줄이기"
-                      onClick={() => {
-                        setCapAnswerSecs((v) => Math.max(10, v - 10));
-                        touch('capAnswerTimeToSecs');
-                      }}
-                      data-compact="true"
-                    >
-                      −
-                    </button>
-                    <input
-                      id="opt-cap-answer-secs"
-                      type="number"
-                      inputMode="numeric"
-                      min={10}
-                      max={600}
-                      className="amgi-input amgi-num-step-input"
-                      value={capAnswerSecs}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setCapAnswerSecs(
-                          Number.isFinite(val) ? Math.max(10, Math.min(600, val)) : 60
-                        );
-                        touch('capAnswerTimeToSecs');
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
-                      aria-label="최대 기록 시간 늘리기"
-                      onClick={() => {
-                        setCapAnswerSecs((v) => Math.min(600, v + 10));
-                        touch('capAnswerTimeToSecs');
-                      }}
-                      data-compact="true"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-                <span className="amgi-options-subrow-desc">
-                  통계에 기록되는 카드당 최대 시간입니다
-                </span>
-              </div>
-            </SectionCard>
-
-            {/* Group 6: Bottom Escape Hatch */}
-            <div className="amgi-card amgi-options-escape">
-              <p className="amgi-options-escape-hint">
-                표시 순서, 쉬어가는 요일, 고급 간격 계산 등 세부 설정이 필요할 때 씁니다.
-              </p>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary"
-                onClick={() => setShowOfficialIframe(true)}
-              >
-                Anki 원본 고급 설정 열기
-              </button>
-            </div>
+            </Disclosure>
           </>
         )}
       </main>

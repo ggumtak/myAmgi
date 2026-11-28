@@ -377,3 +377,251 @@
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+/* ==========================================================================
+   Category list (#/settings): one card, rows = tile · title · status · chevron
+   ========================================================================== */
+
+.amgi-row.amgi-settings-cat {
+  min-height: 68px;
+  gap: 14px;
+}
+
+.amgi-tile.amgi-settings-cat-tile {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--r-sm);
+}
+
+.amgi-tile.amgi-settings-cat-tile > svg {
+  color: #FFFFFF;
+}
+
+/* Neutral tile (도구, 정보) */
+.amgi-tile.amgi-settings-tone-neutral {
+  background: var(--surface-2);
+  border: var(--outline) solid var(--line);
+}
+
+.amgi-tile.amgi-settings-tone-neutral > svg {
+  color: var(--text-2);
+}
+
+:root[data-theme="eink"] .amgi-tile.amgi-settings-cat-tile > svg {
+  color: #000000;
+}
+
+.amgi-settings-cat-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.amgi-settings-cat-status.is-alert {
+  color: var(--red-text);
+  font-weight: 800;
+}
+
+.amgi-settings-alert-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--red);
+}
+
+:root[data-theme="eink"] .amgi-settings-cat-status.is-alert {
+  color: #000000;
+}
+
+:root[data-theme="eink"] .amgi-settings-alert-dot {
+  background: #000000;
+}
+
+.amgi-settings-cat .amgi-row-control > svg {
+  color: var(--text-3);
+}
+
+/* ==========================================================================
+   Keys page (#/settings/keys)
+   ========================================================================== */
+
+.amgi-keys-note {
+  margin: 0;
+  padding: 10px 16px 12px;
+  border-top: var(--outline) solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+/* Title left, key chips right; the chips wrap under the title when they do not fit */
+.amgi-row.amgi-keys-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.amgi-keys-row-text {
+  flex: 1 1 120px;
+}
+
+.amgi-keys-row-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-left: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.amgi-keys-none {
+  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.amgi-chip.amgi-key-chip {
+  gap: 2px;
+  padding: 0 4px 0 10px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.amgi-key-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.amgi-key-chip-remove:active {
+  background: var(--line);
+}
+
+@media (hover: hover) {
+  .amgi-key-chip-remove:hover {
+    background: var(--line);
+    color: var(--text);
+  }
+}
+
+:root[data-theme="eink"] .amgi-chip.amgi-key-chip {
+  background: #FFFFFF;
+}
+
+:root[data-theme="eink"] .amgi-key-chip-remove {
+  width: 36px;
+  height: 36px;
+  color: #000000;
+}
+
+.amgi-btn.amgi-key-add {
+  width: 40px;
+  min-width: 40px;
+  padding: 0;
+}
+
+/* Capture sheet */
+.amgi-keycap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.amgi-keycap-prompt {
+  margin: 0;
+  text-align: center;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.amgi-keycap-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 72px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  border: var(--outline) dashed var(--line-strong);
+  background: var(--surface-2);
+}
+
+.amgi-keycap-preview.has-key {
+  border-style: solid;
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+:root[data-theme="eink"] .amgi-keycap-preview,
+:root[data-theme="eink"] .amgi-keycap-preview.has-key {
+  border-color: #000000;
+  background: #FFFFFF;
+}
+
+:root[data-theme="eink"] .amgi-keycap-preview.has-key {
+  border-width: 3px;
+}
+
+.amgi-kbd.amgi-keycap-key {
+  min-width: 48px;
+  padding: 6px 14px;
+  border-radius: var(--r-sm);
+  font-family: inherit;
+  font-size: 24px;
+  font-weight: 900;
+  color: var(--text);
+}
+
+.amgi-keycap-empty {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+
+.amgi-keycap-note,
+.amgi-keycap-hint {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.amgi-keycap-note.is-warn {
+  color: var(--red-text);
+  font-weight: 800;
+}
+
+:root[data-theme="eink"] .amgi-keycap-note.is-warn {
+  color: #000000;
+}
+
+.amgi-keycap .amgi-section-label {
+  margin: 8px 4px 0;
+}
+
+.amgi-keycap-specials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
