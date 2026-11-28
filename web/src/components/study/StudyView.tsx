@@ -7,11 +7,13 @@ import { WhiteboardOverlay } from './WhiteboardOverlay';
 import {
   ActionMenu,
   ErrorState,
-  IconArrowLeft,
+  IconCheck,
+  IconClose,
   IconDeck,
   IconEdit,
   IconEye,
   IconFlag,
+  IconFlameFilled,
   IconKeyboard,
   IconMore,
   IconPen,
@@ -24,11 +26,12 @@ import {
   IconTrash,
   IconUndo,
   IconVolume,
+  LoadingState,
   SheetOrDialog,
   Switch,
   useToast,
 } from '../../ui';
-import { CelebrationBadge } from '../decks/DeckBadge';
+import { resolveTwoButtonMode } from '../../studyPrefs';
 import './study.css';
 
 export interface StudyViewProps {
@@ -61,8 +64,76 @@ const FLAG_OPTIONS = [
   { flag: 7, label: '보라', shortcut: 'Ctrl+7' },
 ] as const;
 
-const TYPEANS_REGEX = /\[\[type:(?:cloze:)?([^\]]+)\]\]/gi;
+// `[[type:Field]]`, `[[type:cloze:Field]]`, `[[type:nc:Field]]` (and both prefixes).
+// Group 1 = prefixes ("cloze:", "nc:"), group 2 = field name.
+const TYPEANS_REGEX = /\[\[type:((?:(?:cloze|nc):)*)([^\]]+)\]\]/gi;
+const HAS_TYPEANS_TAG = /\[\[type:[^\]]+\]\]/i;
+const HAS_TYPEANS_INPUT = /\bid\s*=\s*["']?typeans\b/i;
 const PLAY_TAG_REGEX = /\[anki:play:(q|a):(\d+)\]/g;
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** Whether the question side of this card has a type-in-answer box. */
+function frontHasTypeAnswer(data: { rawFront: string; qHtml: string }): boolean {
+  return HAS_TYPEANS_TAG.test(data.rawFront) || HAS_TYPEANS_INPUT.test(data.qHtml);
+}
+
+/**
+ * Key names arrive from the browser (`KeyboardEvent.key`), from the card iframe, and from
+ * the Android shell (`ArrowLeft`, `KeyQ`, `MediaPlayPause`, …; see MainActivity.canonicalKeyName),
+ * plus older spellings (`dpad_left`, `keycode_volume_down`). Map them to one vocabulary.
+ */
+function normalizeStudyKey(keyRaw: string): string {
+  // Check Space before trimming: `' '.trim()` is empty.
+  if (keyRaw === ' ' || keyRaw === 'Spacebar' || keyRaw.toLowerCase() === 'space') return ' ';
+  const key = keyRaw.trim();
+  let lower = key.toLowerCase();
+  if (lower.startsWith('keycode_')) lower = lower.slice('keycode_'.length);
+  switch (lower) {
+    case 'volumedown':
+    case 'volume_down':
+    case 'audiovolumedown':
+      return 'volumedown';
+    case 'volumeup':
+    case 'volume_up':
+    case 'audiovolumeup':
+      return 'volumeup';
+    case 'pagedown':
+    case 'page_down':
+      return 'pagedown';
+    case 'pageup':
+    case 'page_up':
+      return 'pageup';
+    case 'arrowright':
+    case 'dpad_right':
+    case 'mediatracknext':
+    case 'media_next':
+      return 'next';
+    case 'arrowleft':
+    case 'dpad_left':
+    case 'mediatrackprevious':
+    case 'media_previous':
+      return 'prev';
+    case 'dpad_center':
+    case 'mediaplaypause':
+    case 'media_play_pause':
+      return 'center';
+    case 'mediastop':
+    case 'media_stop':
+      return 'mediastop';
+    default:
+      break;
+  }
+  const letter = /^key([a-z])$/.exec(lower);
+  if (letter) return letter[1];
+  return key;
+}
 
 function stripBidiIsolates(str: string): string {
   return str.replace(/[\u2066-\u2069]/g, '').trim();
@@ -122,17 +193,7 @@ function formatWaitKo(secs: number): string {
   return remM > 0 ? `${h}시간 ${remM}분` : `${h}시간`;
 }
 
-function findCustomStudyDeckId(node: anki.DeckTreeNode): number | null {
-  const name = node.name ?? '';
-  if (node.level > 0 && node.filtered && (name.includes('맞춤') || name.includes('Custom'))) {
-    return anki.toNumber(node.deckId);
-  }
-  for (const child of node.children ?? []) {
-    const found = findCustomStudyDeckId(child as anki.DeckTreeNode);
-    if (found !== null) return found;
-  }
-  return null;
-}
+type LoadMode = 'reset' | 'quiet';
 
 export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const {
@@ -146,8 +207,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     goBack,
     registerBackHandler,
     registerKeyHandler,
+    setCardInputFocused,
   } = useApp();
   const { showToast } = useToast();
+  // Latest load request; older in-flight loads must not touch state.
+  const loadGenRef = useRef(0);
+  // Synchronous mirrors of state that guard against two triggers in one tick
+  // (volume key + tap, Space + click).
+  const showAnswerRef = useRef(false);
+  const revealingRef = useRef(false);
+  const answeringRef = useRef(false);
+  const currentCardIdRef = useRef<number | null>(null);
 
   const cardFrameRef = useRef<CardFrameHandle | null>(null);
   const frameReadyRef = useRef(false);
@@ -170,7 +240,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const [answering, setAnswering] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
-  const [sessionDone, setSessionDone] = useState(0);
+  // One entry per card answered in this session: true = not "again". Its length is the
+  // session's done count; the trailing run of `true` is the combo. Undo pops the last entry.
+  const [sessionAnswers, setSessionAnswers] = useState<boolean[]>([]);
+  const sessionDone = sessionAnswers.length;
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeFlag, setActiveFlag] = useState(0);
@@ -186,6 +259,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     answerCount: number;
     answerMillis: number;
   }>({ answerCount: 0, answerMillis: 0 });
+  // The backend's "studied N cards in M minutes today" sentence for the end-of-queue screen.
+  const [studiedTodayText, setStudiedTodayText] = useState<string>('');
 
   // Sub-modals / pickers
   const [flagPickerOpen, setFlagPickerOpen] = useState(false);
@@ -202,17 +277,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const [customPreset, setCustomPreset] = useState<
     'newLimitDelta' | 'reviewLimitDelta' | 'forgotDays' | 'reviewAheadDays' | 'previewDays'
   >('newLimitDelta');
-  const [customVal, setCustomVal] = useState(10);
+  const [customVal, setCustomVal] = useState('10');
   const [busyModal, setBusyModal] = useState(false);
 
-  const twoButtonMode = useMemo(() => {
-    const raw = prefs['study.twoButton'];
-    if (typeof raw === 'boolean') return raw;
-    if (typeof prefs['study.twoButtonMode'] === 'boolean') {
-      return prefs['study.twoButtonMode'] as boolean;
-    }
-    return Boolean(info?.eink ?? true);
-  }, [prefs, info?.eink]);
+  const setShowAnswerSync = useCallback((value: boolean) => {
+    showAnswerRef.current = value;
+    setShowAnswer(value);
+  }, []);
+
+  const twoButtonMode = useMemo(() => resolveTwoButtonMode(prefs, info), [prefs, info]);
 
   const tapToFlip = prefs['study.tapToFlip'] === true;
   const leftHandedMode = prefs['study.leftHanded'] === true;
@@ -397,12 +470,21 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     [resolvedTheme, fontScale, lineHeight, tapToFlip, hanjaEnabled]
   );
 
+  /**
+   * Loads the queue and shows its top card.
+   * - `reset`: after an action that changes scheduling (answer, undo, bury, …) or on entry;
+   *   the top card is always shown from its question side.
+   * - `quiet`: a background refresh (collection changed elsewhere). When the top card is the
+   *   one on screen, its side, the rendered frame and any typed text are kept.
+   * Only the most recent call may update state.
+   */
   const loadQueueAndActiveCard = useCallback(
-    async (preserveCurrentCache = false) => {
+    async (preserveCurrentCache = false, mode: LoadMode = 'reset') => {
+      const gen = ++loadGenRef.current;
+      const isStale = () => gen !== loadGenRef.current;
       if (!preserveCurrentCache) {
         preparedCacheRef.current.clear();
       }
-      setError(null);
       try {
         await anki.setCurrentDeck(deckId);
         const fetchLimit = info?.eink ? 2 : 3;
@@ -412,27 +494,37 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           anki.getQueuedCards(fetchLimit, false),
           anki.undoStatus().catch(() => null),
         ]);
+        if (isStale()) return;
 
         const shortTitle = deckObj.name?.split('::').pop() || deckObj.name || '학습';
-        setDeckName(shortTitle);
-        setAnkiPrefs(prefsRes);
-        setQueued(qRes);
-        setCanUndo(Boolean(undoRes?.undo));
-        setCanRedo(Boolean(undoRes?.redo));
+        const applyCommon = () => {
+          setError(null);
+          setDeckName(shortTitle);
+          setAnkiPrefs(prefsRes);
+          setQueued(qRes);
+          setCanUndo(Boolean(undoRes?.undo));
+          setCanRedo(Boolean(undoRes?.redo));
+        };
 
         const cards = qRes.cards ?? [];
         if (cards.length === 0) {
-          setPrepared(null);
-          setShowAnswer(false);
-          setActiveFlag(0);
-          setIsMarked(false);
-          const [cg, g] = await Promise.all([
+          const [cg, g, studied] = await Promise.all([
             anki.congratsInfo().catch(() => null),
             anki
               .graphs(deckObj.name ? `deck:"${deckObj.name}"` : '', 1)
               .catch(() => null),
+            anki.studiedToday().catch(() => ''),
           ]);
+          if (isStale()) return;
+          applyCommon();
+          currentCardIdRef.current = null;
+          revealingRef.current = false;
+          setPrepared(null);
+          setShowAnswerSync(false);
+          setActiveFlag(0);
+          setIsMarked(false);
           setCongratsData(cg);
+          setStudiedTodayText(studied);
           setTodayStats({
             answerCount: g?.today?.answerCount ?? 0,
             answerMillis: g?.today?.answerMillis ?? 0,
@@ -443,10 +535,27 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
         const hidePlayBtns = Boolean(prefsRes?.reviewing?.hideAudioPlayButtons);
         const firstCard = cards[0];
-        const firstPrepared = await prepareQueuedCard(firstCard, hidePlayBtns);
+        const firstId = anki.toNumber(firstCard.card?.id);
 
+        if (mode === 'quiet' && currentCardIdRef.current === firstId) {
+          // Same card still on top: keep side, frame, typed text and timer.
+          applyCommon();
+          setActiveFlag((firstCard.card?.flags ?? 0) & 0b111);
+          setLoading(false);
+          for (let i = 1; i < cards.length; i++) {
+            void prepareQueuedCard(cards[i], hidePlayBtns).catch(() => undefined);
+          }
+          return;
+        }
+
+        const firstPrepared = await prepareQueuedCard(firstCard, hidePlayBtns);
+        if (isStale()) return;
+
+        applyCommon();
+        currentCardIdRef.current = firstId;
+        revealingRef.current = false;
         setPrepared(firstPrepared);
-        setShowAnswer(false);
+        setShowAnswerSync(false);
         setActiveFlag((firstCard.card?.flags ?? 0) & 0b111);
         setIsMarked((firstPrepared.note.tags ?? []).includes('marked'));
         cardStartMsRef.current = Date.now();
@@ -469,9 +578,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           void prepareQueuedCard(cards[i], hidePlayBtns).catch(() => undefined);
         }
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : '학습 카드를 불러오지 못했습니다.'
-        );
+        if (isStale()) return;
+        const message =
+          err instanceof Error ? err.message : '학습 카드를 불러오지 못했습니다.';
+        if (mode === 'quiet' && currentCardIdRef.current !== null) {
+          // Keep the card on screen; a background refresh failing is not fatal.
+          showToast(message, 'error');
+          return;
+        }
+        setError(message);
         setLoading(false);
       }
     },
@@ -482,31 +597,43 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       sendFrontToFrame,
       autoPlayAudio,
       playAvTagList,
+      setShowAnswerSync,
+      showToast,
     ]
   );
 
+  // Entry / deck change: full load with the loading screen. A later collection change
+  // (sync finished, an official page saved) refreshes quietly without unmounting the card.
+  const loadedDeckIdRef = useRef<number | null>(null);
   useEffect(() => {
-    stopAudio();
     deckConfigCacheRef.current.clear();
-    setLoading(true);
-    void loadQueueAndActiveCard(false);
-    return () => {
+    if (loadedDeckIdRef.current !== deckId) {
+      loadedDeckIdRef.current = deckId;
       stopAudio();
-    };
+      currentCardIdRef.current = null;
+      setLoading(true);
+      void loadQueueAndActiveCard(false, 'reset');
+    } else {
+      void loadQueueAndActiveCard(false, 'quiet');
+    }
   }, [deckId, collectionVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Re-render current card cleanly on return from note edit or deck options
   useEffect(() => {
-    const onFocus = () => {
-      const currentCardId = queued?.cards?.[0]?.card?.id;
-      if (currentCardId !== undefined) {
-        preparedCacheRef.current.delete(anki.toNumber(currentCardId));
-        void loadQueueAndActiveCard(true);
-      }
+    return () => {
+      // Invalidate in-flight loads and release shell state on leave.
+      loadGenRef.current++;
+      loadedDeckIdRef.current = null;
+      stopAudio();
+      setCardInputFocused(false);
     };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [queued, loadQueueAndActiveCard]);
+  }, [stopAudio, setCardInputFocused]);
+
+  // The type-answer box lives in the card iframe; the frame reports its focus. Clear the
+  // flag whenever no card frame is on screen.
+  const frameVisible = !loading && !error && prepared !== null;
+  useEffect(() => {
+    if (!frameVisible) setCardInputFocused(false);
+  }, [frameVisible, setCardInputFocused]);
 
   // Card timer when deck config showTimer is enabled
   const activeCard = queued?.cards?.[0] ?? null;
@@ -529,22 +656,21 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
   const resolveTypeAnswerHtml = useCallback(
     async (data: PreparedCardData, typedAnswer: string): Promise<string> => {
-      if (!TYPEANS_REGEX.test(data.aHtmlTemplate)) {
-        TYPEANS_REGEX.lastIndex = 0;
-        return data.aHtmlTemplate;
-      }
-      TYPEANS_REGEX.lastIndex = 0;
+      const rawMatches = Array.from(data.aHtmlTemplate.matchAll(TYPEANS_REGEX));
+      if (rawMatches.length === 0) return data.aHtmlTemplate;
 
       const card = activeCard?.card;
       const fields = data.notetype.fields ?? [];
       const noteFields = data.note.fields ?? [];
-      const rawMatches = Array.from(data.aHtmlTemplate.matchAll(TYPEANS_REGEX));
       let resultHtml = data.aHtmlTemplate;
 
       for (const m of rawMatches) {
         const fullMatch = m[0];
-        const fieldName = m[1];
-        const isCloze = fullMatch.toLowerCase().includes('[[type:cloze:');
+        const prefixes = (m[1] ?? '').toLowerCase();
+        const fieldName = (m[2] ?? '').trim();
+        const isCloze = prefixes.includes('cloze:');
+        // `nc:` = compare without combining characters, as in Anki.
+        const combining = !prefixes.includes('nc:');
         const fieldIdx = fields.findIndex(
           (f) => (f.name ?? '').toLowerCase() === fieldName.toLowerCase()
         );
@@ -564,11 +690,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         const expectedPlain = stripHtmlTags(expectedSource);
         let diffHtml = '';
         try {
-          diffHtml = await anki.compareAnswer(expectedPlain, typedAnswer, true);
+          diffHtml = await anki.compareAnswer(expectedPlain, typedAnswer, combining);
         } catch {
-          diffHtml = `<code id="typeans">${expectedPlain}</code>`;
+          diffHtml = `<code id="typeans">${escapeHtml(expectedPlain)}</code>`;
         }
-        resultHtml = resultHtml.replace(fullMatch, diffHtml);
+        // Function replacer: `$&`, `$$` in the diff must stay literal.
+        resultHtml = resultHtml.replace(fullMatch, () => diffHtml);
       }
 
       return resultHtml;
@@ -578,55 +705,63 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
   const handleShowAnswer = useCallback(
     async (explicitTyped?: string) => {
-      if (!prepared || showAnswer) return;
-      if (ankiPrefs?.reviewing?.interruptAudioWhenAnswering !== false) {
-        stopAudio();
-      }
+      if (!prepared || showAnswerRef.current || revealingRef.current) return;
+      if (currentCardIdRef.current !== prepared.cardId) return;
+      revealingRef.current = true;
+      const cardId = prepared.cardId;
+      try {
+        if (ankiPrefs?.reviewing?.interruptAudioWhenAnswering !== false) {
+          stopAudio();
+        }
 
-      let typed = explicitTyped;
-      if (typed === undefined && TYPEANS_REGEX.test(prepared.qHtml || prepared.rawFront)) {
-        TYPEANS_REGEX.lastIndex = 0;
-        typed = (await cardFrameRef.current?.getTypedAnswer()) ?? '';
-      } else {
-        TYPEANS_REGEX.lastIndex = 0;
-      }
+        let typed = explicitTyped;
+        if (typed === undefined && frontHasTypeAnswer(prepared)) {
+          typed = (await cardFrameRef.current?.getTypedAnswer()) ?? '';
+        }
 
-      const answerHtml = await resolveTypeAnswerHtml(prepared, typed ?? '');
-      setShowAnswer(true);
+        const answerHtml = await resolveTypeAnswerHtml(prepared, typed ?? '');
+        // The card may have changed while we were waiting.
+        if (currentCardIdRef.current !== cardId || showAnswerRef.current) return;
+        setShowAnswerSync(true);
 
-      cardFrameRef.current?.render({
-        side: 'answer',
-        html: answerHtml,
-        css: prepared.css,
-        theme: resolvedTheme,
-        fontScale,
-        lineHeight,
-        tapToFlip: false,
-        hanjaEnabled,
-      });
+        cardFrameRef.current?.render({
+          side: 'answer',
+          html: answerHtml,
+          css: prepared.css,
+          theme: resolvedTheme,
+          fontScale,
+          lineHeight,
+          tapToFlip: false,
+          hanjaEnabled,
+        });
 
-      const deckDisableAutoplay = Boolean(prepared.deckConfig?.disableAutoplay);
-      if (autoPlayAudio && !deckDisableAutoplay && prepared.aAvTags.length > 0) {
-        const skipQ = Boolean(prepared.deckConfig?.skipQuestionWhenReplayingAnswer);
-        const tagsToPlay = skipQ
-          ? prepared.aAvTags.filter(
-              (t) =>
-                !prepared.qAvTags.some(
-                  (qt) => qt.soundOrVideo && qt.soundOrVideo === t.soundOrVideo
-                )
-            )
-          : prepared.aAvTags;
-        if (tagsToPlay.length > 0) {
-          void playAvTagList(tagsToPlay);
+        const deckDisableAutoplay = Boolean(prepared.deckConfig?.disableAutoplay);
+        if (autoPlayAudio && !deckDisableAutoplay && prepared.aAvTags.length > 0) {
+          const skipQ = Boolean(prepared.deckConfig?.skipQuestionWhenReplayingAnswer);
+          const tagsToPlay = skipQ
+            ? prepared.aAvTags.filter(
+                (t) =>
+                  !prepared.qAvTags.some(
+                    (qt) => qt.soundOrVideo && qt.soundOrVideo === t.soundOrVideo
+                  )
+              )
+            : prepared.aAvTags;
+          if (tagsToPlay.length > 0) {
+            void playAvTagList(tagsToPlay);
+          }
+        }
+      } finally {
+        if (currentCardIdRef.current === cardId) {
+          revealingRef.current = false;
         }
       }
     },
     [
       prepared,
-      showAnswer,
       ankiPrefs,
       stopAudio,
       resolveTypeAnswerHtml,
+      setShowAnswerSync,
       resolvedTheme,
       fontScale,
       lineHeight,
@@ -638,36 +773,52 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
   const handleRate = useCallback(
     async (rating: anki.Rating) => {
-      if (!activeCard || !activeCard.card || !activeCard.states || answering) return;
+      if (answeringRef.current || !showAnswerRef.current) return;
+      if (!activeCard || !activeCard.card || !activeCard.states) return;
+      const cid = activeCard.card.id!;
+      if (anki.toNumber(cid) !== currentCardIdRef.current) return;
+      answeringRef.current = true;
       setAnswering(true);
+      // Anything loading in the background now describes a stale queue.
+      loadGenRef.current++;
       stopAudio();
       try {
         const msTaken = Date.now() - cardStartMsRef.current;
-        const cid = activeCard.card.id!;
-        await anki.answerCard(cid, activeCard.states, rating, msTaken);
+        await anki.answerCard(
+          cid,
+          activeCard.states,
+          rating,
+          msTaken,
+          prepared?.deckConfig?.capAnswerTimeToSecs
+        );
+        // The answered card may come straight back (learning step); it is a new review.
+        currentCardIdRef.current = null;
         preparedCacheRef.current.delete(anki.toNumber(cid));
-        setSessionDone((c) => c + 1);
-        await loadQueueAndActiveCard(true);
+        setSessionAnswers((prev) => [...prev, rating !== anki.Rating.AGAIN]);
+        await loadQueueAndActiveCard(true, 'reset');
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : '답변을 저장하지 못했습니다.',
           'error'
         );
       } finally {
+        answeringRef.current = false;
         setAnswering(false);
       }
     },
-    [activeCard, answering, stopAudio, loadQueueAndActiveCard, showToast]
+    [activeCard, prepared, stopAudio, loadQueueAndActiveCard, showToast]
   );
 
   const handleUndo = useCallback(async () => {
-    if (!canUndo || answering) return;
+    if (!canUndo || answeringRef.current) return;
+    answeringRef.current = true;
+    loadGenRef.current++;
     stopAudio();
     setAnswering(true);
     try {
       await anki.undo();
       preparedCacheRef.current.clear();
-      setSessionDone((c) => Math.max(0, c - 1));
+      setSessionAnswers((prev) => prev.slice(0, -1));
       showToast('방금 한 작업을 되돌렸습니다.', 'info');
       await loadQueueAndActiveCard(false);
     } catch (err) {
@@ -676,12 +827,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         'error'
       );
     } finally {
+      answeringRef.current = false;
       setAnswering(false);
     }
-  }, [canUndo, answering, stopAudio, loadQueueAndActiveCard, showToast]);
+  }, [canUndo, stopAudio, loadQueueAndActiveCard, showToast]);
 
   const handleRedo = useCallback(async () => {
-    if (!canRedo || answering) return;
+    if (!canRedo || answeringRef.current) return;
+    answeringRef.current = true;
+    loadGenRef.current++;
     stopAudio();
     setAnswering(true);
     try {
@@ -695,9 +849,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         'error'
       );
     } finally {
+      answeringRef.current = false;
       setAnswering(false);
     }
-  }, [canRedo, answering, stopAudio, loadQueueAndActiveCard, showToast]);
+  }, [canRedo, stopAudio, loadQueueAndActiveCard, showToast]);
 
   const undoToastAction = useMemo(
     () => ({
@@ -937,107 +1092,71 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     }
   };
 
-  // Back handler for open study modals
+  // Android back: open sheets/dialogs (flag picker, menu, shortcuts, forms, card info)
+  // are closed by SheetOrDialog itself before this runs. The whiteboard is an overlay,
+  // not a sheet, so close it here before leaving the session.
   useEffect(() => {
     return registerBackHandler(() => {
-      if (busyModal) return true;
-      if (cardInfoId !== null) {
-        setCardInfoId(null);
-        return true;
-      }
-      if (deleteConfirmOpen) {
-        setDeleteConfirmOpen(false);
-        return true;
-      }
-      if (dueDialogOpen) {
-        setDueDialogOpen(false);
-        return true;
-      }
-      if (forgetOpen) {
-        setForgetOpen(false);
-        return true;
-      }
-      if (customOpen) {
-        setCustomOpen(false);
-        return true;
-      }
-      if (overflowOpen) {
-        setOverflowOpen(false);
-        return true;
-      }
-      if (flagPickerOpen) {
-        setFlagPickerOpen(false);
+      if (whiteboardOpen) {
+        setWhiteboardOpen(false);
         return true;
       }
       stopAudio();
       return false;
     });
-  }, [
-    busyModal,
-    cardInfoId,
-    deleteConfirmOpen,
-    dueDialogOpen,
-    forgetOpen,
-    customOpen,
-    overflowOpen,
-    flagPickerOpen,
-    stopAudio,
-    registerBackHandler,
-  ]);
+  }, [whiteboardOpen, stopAudio, registerBackHandler]);
 
   // Unified action dispatcher for keyboard & Host SSE remote/volume keys
   const handleStudyKeyAction = useCallback(
-    (keyRaw: string, opts: { shift?: boolean; ctrl?: boolean; meta?: boolean }) => {
-      const key = keyRaw.trim();
+    (
+      keyRaw: string,
+      opts: {
+        shift?: boolean;
+        ctrl?: boolean;
+        meta?: boolean;
+        /** `keyboard` = a real keyboard (top window or card iframe); `shell` = Android key event. */
+        source?: 'keyboard' | 'shell';
+      }
+    ) => {
+      const rawKey = keyRaw.trim();
+      const key = normalizeStudyKey(keyRaw);
       const lower = key.toLowerCase();
       const hasCtrl = Boolean(opts.ctrl || opts.meta);
       const hasShift = Boolean(opts.shift);
+      // Read the side synchronously so two triggers in one tick agree.
+      const revealed = showAnswerRef.current;
 
-      // Volume / Page remote keys
-      if (
-        lower === 'volumedown' ||
-        lower === 'volume_down' ||
-        lower === 'keycode_volume_down' ||
-        lower === 'pagedown' ||
-        lower === 'page_down' ||
-        lower === 'keycode_page_down' ||
-        lower === 'dpad_right' ||
-        lower === 'keycode_dpad_right'
-      ) {
-        if (!volumeKeysEnabled && lower.includes('volume')) return false;
-        if (!showAnswer) {
+      // Arrow keys from a desktop keyboard keep their normal meaning (scrolling);
+      // only the shell's D-pad / remote arrows answer cards.
+      if (opts.source !== 'shell' && rawKey.startsWith('Arrow')) return false;
+
+      const revealOr = (rating: anki.Rating) => {
+        if (!revealed) {
           void handleShowAnswer();
         } else {
-          void handleRate(anki.Rating.GOOD);
+          void handleRate(rating);
         }
         return true;
+      };
+
+      // Volume / Page / remote "forward" keys
+      if (lower === 'volumedown' || lower === 'pagedown' || lower === 'next') {
+        if (!volumeKeysEnabled && lower === 'volumedown') return false;
+        return revealOr(anki.Rating.GOOD);
       }
 
-      if (
-        lower === 'volumeup' ||
-        lower === 'volume_up' ||
-        lower === 'keycode_volume_up' ||
-        lower === 'pageup' ||
-        lower === 'page_up' ||
-        lower === 'keycode_page_up' ||
-        lower === 'dpad_left' ||
-        lower === 'keycode_dpad_left'
-      ) {
-        if (!volumeKeysEnabled && lower.includes('volume')) return false;
-        if (!showAnswer) {
-          void handleShowAnswer();
-        } else {
-          void handleRate(anki.Rating.AGAIN);
-        }
-        return true;
+      // Volume / Page / remote "back" keys
+      if (lower === 'volumeup' || lower === 'pageup' || lower === 'prev') {
+        if (!volumeKeysEnabled && lower === 'volumeup') return false;
+        return revealOr(anki.Rating.AGAIN);
       }
 
-      if (lower === 'dpad_center' || lower === 'keycode_dpad_center') {
-        if (!showAnswer) {
-          void handleShowAnswer();
-        } else {
-          void handleRate(anki.Rating.GOOD);
-        }
+      if (lower === 'center') {
+        return revealOr(anki.Rating.GOOD);
+      }
+
+      if (lower === 'mediastop') {
+        stopAudio();
         return true;
       }
 
@@ -1061,34 +1180,29 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         return true;
       }
 
-      if (key === ' ' || key === 'Spacebar' || key === 'Enter') {
-        if (!showAnswer) {
-          void handleShowAnswer();
-        } else {
-          void handleRate(anki.Rating.GOOD);
-        }
-        return true;
+      if (key === ' ' || key === 'Enter') {
+        return revealOr(anki.Rating.GOOD);
       }
 
       if (key === '1') {
-        if (showAnswer) void handleRate(anki.Rating.AGAIN);
-        return showAnswer;
+        if (revealed) void handleRate(anki.Rating.AGAIN);
+        return revealed;
       }
 
       if (key === '2') {
-        if (!showAnswer) return false;
+        if (!revealed) return false;
         void handleRate(twoButtonMode ? anki.Rating.GOOD : anki.Rating.HARD);
         return true;
       }
 
       if (key === '3') {
-        if (!showAnswer || twoButtonMode) return twoButtonMode;
+        if (!revealed || twoButtonMode) return twoButtonMode;
         void handleRate(anki.Rating.GOOD);
         return true;
       }
 
       if (key === '4') {
-        if (!showAnswer || twoButtonMode) return twoButtonMode;
+        if (!revealed || twoButtonMode) return twoButtonMode;
         void handleRate(anki.Rating.EASY);
         return true;
       }
@@ -1161,7 +1275,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     },
     [
       volumeKeysEnabled,
-      showAnswer,
       twoButtonMode,
       activeCard,
       handleShowAnswer,
@@ -1180,6 +1293,22 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     ]
   );
 
+  // Keyboard shortcuts from the top window and from the card iframe (which forwards
+  // keydowns outside its inputs) share this entry point.
+  const handleKeyboardShortcut = useCallback(
+    (ev: { key: string; shift?: boolean; ctrl?: boolean; meta?: boolean }): boolean => {
+      if (document.querySelector('[role="dialog"]')) return false;
+      if (!activeCard) return false;
+      return handleStudyKeyAction(ev.key, {
+        shift: ev.shift,
+        ctrl: ev.ctrl,
+        meta: ev.meta,
+        source: 'keyboard',
+      });
+    },
+    [activeCard, handleStudyKeyAction]
+  );
+
   // Window keyboard listener
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1194,10 +1323,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       ) {
         return;
       }
-      if (document.querySelector('[role="dialog"]')) return;
-      if (!activeCard) return;
-
-      const handled = handleStudyKeyAction(e.key, {
+      const handled = handleKeyboardShortcut({
+        key: e.key,
         shift: e.shiftKey,
         ctrl: e.ctrlKey,
         meta: e.metaKey,
@@ -1209,7 +1336,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeCard, handleStudyKeyAction]);
+  }, [handleKeyboardShortcut]);
 
   // Host SSE hardware key listener
   useEffect(() => {
@@ -1217,7 +1344,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       if (document.querySelector('[role="dialog"]')) return false;
       const keyStr = ev.action || ev.key || '';
       if (!keyStr) return false;
-      return handleStudyKeyAction(keyStr, { shift: ev.shift, ctrl: ev.ctrl });
+      return handleStudyKeyAction(keyStr, {
+        shift: ev.shift,
+        ctrl: ev.ctrl,
+        source: 'shell',
+      });
     });
   }, [registerKeyHandler, handleStudyKeyAction]);
 
@@ -1261,145 +1392,171 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     : [];
 
   const intervals = prepared?.intervals ?? ['', '', '', ''];
+  const isEink = resolvedTheme === 'eink';
+
+  // Session progress = answered ÷ (answered + remaining). Kept from moving backwards while the
+  // session runs (a learning card can re-enter the counts); undo lowers it again.
+  const remainingCount = queued
+    ? (queued.newCount ?? 0) + (queued.learningCount ?? 0) + (queued.reviewCount ?? 0)
+    : 0;
+  const rawProgressPct =
+    sessionDone + remainingCount > 0
+      ? Math.round((sessionDone / (sessionDone + remainingCount)) * 100)
+      : sessionDone > 0
+        ? 100
+        : 0;
+  const progressPeakRef = useRef<{ done: number; pct: number }>({ done: 0, pct: 0 });
+  if (sessionDone < progressPeakRef.current.done) {
+    progressPeakRef.current = { done: sessionDone, pct: rawProgressPct };
+  } else if (rawProgressPct > progressPeakRef.current.pct || sessionDone > progressPeakRef.current.done) {
+    progressPeakRef.current = {
+      done: sessionDone,
+      pct: Math.max(rawProgressPct, progressPeakRef.current.pct),
+    };
+  }
+  const progressPct = Math.min(100, progressPeakRef.current.pct);
+
+  // Combo = consecutive non-"again" answers at the end of this session's history.
+  let combo = 0;
+  for (let i = sessionAnswers.length - 1; i >= 0 && sessionAnswers[i]; i--) combo++;
+
+  const queueCounts: Array<{ queue: number; label: string; name: string; value: number; tone: string }> =
+    queued
+      ? [
+          { queue: 0, label: '새', name: '새 카드', value: queued.newCount ?? 0, tone: 'new' },
+          { queue: 1, label: '학', name: '학습 중', value: queued.learningCount ?? 0, tone: 'learn' },
+          { queue: 2, label: '복', name: '복습', value: queued.reviewCount ?? 0, tone: 'review' },
+        ]
+      : [];
+  // QueuedCards.Queue: 0 new, 1 learning, 2 review.
+  const activeCountQueue: number = activeQueue;
+
+  const flagLabel = FLAG_OPTIONS.find((f) => f.flag === activeFlag)?.label ?? '깃발 없음';
+
+  const renderRateButton = (
+    rating: anki.Rating,
+    tone: 'again' | 'hard' | 'good' | 'easy',
+    label: string,
+    keyHint: string,
+    interval: string | undefined
+  ) => (
+    <button
+      type="button"
+      className={`amgi-rate-btn amgi-rate-${tone}`}
+      disabled={answering}
+      onClick={() => void handleRate(rating)}
+    >
+      <span className="amgi-rate-label">{label}</span>
+      {showIntervals && interval && <span className="amgi-rate-ivl tabular">{interval}</span>}
+      <span className="amgi-rate-key" aria-hidden="true">
+        {keyHint}
+      </span>
+    </button>
+  );
 
   return (
     <div className="amgi-study-screen">
-      {/* Calm 50px Studio Top Bar (56px E-Ink) */}
       <header className="amgi-study-topbar">
         <button
           type="button"
-          className="amgi-study-top-btn amgi-btn-icon"
-          aria-label="뒤로 가기"
+          className="amgi-btn amgi-btn-ghost amgi-btn-icon amgi-study-top-btn"
+          aria-label="학습 끝내기"
+          title="학습 끝내기"
           onClick={() => {
             stopAudio();
-            goBack('#/decks');
+            // The on-screen close button always leaves; Android back closes overlays first.
+            goBack('#/decks', { force: true });
           }}
         >
-          <IconArrowLeft size={20} />
+          <IconClose size={24} strokeWidth={2.4} />
         </button>
 
-        <div className="amgi-study-title-group">
-          <div className="amgi-study-deck-name">{deckName}</div>
-          {queued && showRemainingCounts && (queued.cards?.length ?? 0) > 0 && (
-            <div className="amgi-study-counts tabular" aria-label="남은 카드 수">
-              <span
-                title="새 카드"
-                className={`amgi-study-q-num amgi-study-q-new ${
-                  activeQueue === 0 ? 'amgi-study-q-active' : ''
-                }`}
-              >
-                {queued.newCount ?? 0}
-              </span>
-              <span
-                title="학습 중"
-                className={`amgi-study-q-num amgi-study-q-learn ${
-                  activeQueue === 1 ? 'amgi-study-q-active' : ''
-                }`}
-              >
-                {queued.learningCount ?? 0}
-              </span>
-              <span
-                title="복습"
-                className={`amgi-study-q-num amgi-study-q-review ${
-                  activeQueue === 2 ? 'amgi-study-q-active' : ''
-                }`}
-              >
-                {queued.reviewCount ?? 0}
-              </span>
+        <div className="amgi-study-progress-slot">
+          {activeCard && queued && (
+            <div
+              className="amgi-progress amgi-study-progress"
+              role="progressbar"
+              aria-label="이번 학습 진행률"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progressPct}
+            >
+              <div className="amgi-progress-fill" style={{ width: `${progressPct}%` }} />
             </div>
           )}
         </div>
 
-        <div className="amgi-study-actions">
+        {combo >= 2 && (
+          <span
+            key={combo}
+            className="amgi-study-combo tabular"
+            aria-label={`${combo}장 연속 정답`}
+            title={`${combo}장 연속 정답`}
+          >
+            <IconFlameFilled size={22} />
+            <span>{combo}</span>
+          </span>
+        )}
+
+        <button
+          type="button"
+          className="amgi-btn amgi-btn-ghost amgi-btn-icon amgi-study-top-btn"
+          aria-label="되돌리기"
+          title="되돌리기 (Ctrl+Z)"
+          disabled={!canUndo || answering}
+          onClick={() => void handleUndo()}
+        >
+          <IconUndo size={22} strokeWidth={2.2} />
+        </button>
+
+        {activeCard && (
           <button
             type="button"
-            className="amgi-study-top-btn amgi-btn-icon"
-            aria-label="되돌리기"
-            title="되돌리기 (Ctrl+Z)"
-            disabled={!canUndo || answering}
-            onClick={() => void handleUndo()}
+            className="amgi-btn amgi-btn-ghost amgi-btn-icon amgi-study-top-btn"
+            aria-label="학습 메뉴"
+            title="학습 메뉴"
+            onClick={() => setOverflowOpen(true)}
           >
-            <IconUndo size={19} />
+            <IconMore size={22} strokeWidth={2.2} />
           </button>
-
-          {activeCard && (
-            <>
-              <button
-                type="button"
-                className={`amgi-study-top-btn amgi-btn-icon ${whiteboardOpen ? 'is-active' : ''}`}
-                aria-label={whiteboardOpen ? '필기장 끄기' : '필기장 켜기'}
-                title="필기장 (B)"
-                onClick={() => setWhiteboardOpen((v) => !v)}
-              >
-                <IconPen size={18} />
-              </button>
-
-              <button
-                type="button"
-                className={`amgi-study-top-btn amgi-btn-icon ${activeFlag > 0 ? 'has-flag' : ''}`}
-                aria-label="깃발 지정"
-                title="깃발 지정 (Ctrl+1~7)"
-                onClick={() => setFlagPickerOpen(true)}
-              >
-                {activeFlag > 0 && resolvedTheme === 'eink' ? (
-                  <span className="amgi-flag-badge">{activeFlag}</span>
-                ) : (
-                  <IconFlag
-                    size={18}
-                    style={
-                      activeFlag > 0
-                        ? { color: `var(--flag-${activeFlag})`, fill: `var(--flag-${activeFlag})` }
-                        : undefined
-                    }
-                  />
-                )}
-              </button>
-
-              <button
-                type="button"
-                className="amgi-study-top-btn amgi-btn-icon"
-                aria-label="학습 메뉴"
-                onClick={() => setOverflowOpen(true)}
-              >
-                <IconMore size={20} />
-              </button>
-            </>
-          )}
-        </div>
+        )}
       </header>
 
-      {/* Whisper-thin Session Progress Bar */}
-      {activeCard && queued && (
-        <div
-          className="amgi-study-progress-track"
-          aria-hidden="true"
-        >
-          <div
-            className="amgi-study-progress-fill"
-            style={{
-              width: `${(() => {
-                const remaining =
-                  (queued.newCount ?? 0) +
-                  (queued.learningCount ?? 0) +
-                  (queued.reviewCount ?? 0);
-                const total = sessionDone + remaining;
-                if (total <= 0) return 0;
-                return Math.min(100, Math.max(sessionDone > 0 ? 4 : 0, Math.round((sessionDone / total) * 100)));
-              })()}%`,
-            }}
-          />
+      {activeCard && !loading && !error && (
+        <div className="amgi-study-info">
+          <span className="amgi-study-deck-name">{deckName}</span>
+          {queued && showRemainingCounts && (
+            <span className="amgi-study-counts tabular" aria-label="남은 카드 수">
+              {queueCounts.map((c, i) => (
+                <React.Fragment key={c.queue}>
+                  {i > 0 && (
+                    <span className="amgi-study-count-sep" aria-hidden="true">
+                      ·
+                    </span>
+                  )}
+                  <span
+                    title={c.name}
+                    aria-label={`${c.name} ${c.value}장${activeCountQueue === c.queue ? ' (지금 카드)' : ''}`}
+                    className={`amgi-study-count amgi-study-count--${c.tone} ${
+                      activeCountQueue === c.queue ? 'is-current' : ''
+                    } ${c.value === 0 ? 'is-zero' : ''}`}
+                  >
+                    {isEink && <span className="amgi-study-count-label">{c.label}</span>}
+                    {c.value}
+                  </span>
+                </React.Fragment>
+              ))}
+            </span>
+          )}
         </div>
       )}
 
       {/* Main Content Area: Loading / Error / Congrats / Card Stage */}
       {loading ? (
-        <div className="amgi-study-loading-box">
-          <strong>카드를 불러오는 중입니다...</strong>
-          <span className="amgi-study-loading-sub">잠시만 기다려 주세요.</span>
-        </div>
+        <LoadingState fill label="카드를 불러오는 중…" />
       ) : error ? (
         <div className="amgi-study-congrats-wrap">
-          <div style={{ width: '100%', maxWidth: 480 }}>
+          <div className="amgi-study-error-box">
             <ErrorState
               title="학습 화면을 불러오지 못했습니다"
               message={error}
@@ -1412,20 +1569,22 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         </div>
       ) : !activeCard || !prepared ? (
         <div className="amgi-study-congrats-wrap">
-          <div className="amgi-study-congrats-card">
-            <CelebrationBadge size={44} />
-            <div className="amgi-study-congrats-header">
-              <h2 className="amgi-study-congrats-title">오늘 학습을 모두 마쳤습니다!</h2>
-              <div className="amgi-study-congrats-deck">{deckName}</div>
-            </div>
+          <div className="amgi-study-congrats">
+            <span className="amgi-study-congrats-check" aria-hidden="true">
+              <IconCheck size={52} strokeWidth={3.2} />
+            </span>
+            <h2 className="amgi-study-congrats-title">오늘 학습 완료!</h2>
+            <p className="amgi-study-congrats-text">
+              {studiedTodayText || `${deckName} 덱의 오늘 카드를 모두 마쳤습니다.`}
+            </p>
 
             {todayStats.answerCount > 0 && (
               <div className="amgi-study-congrats-chips tabular">
-                <span className="amgi-study-congrats-chip">
-                  오늘 <strong>{todayStats.answerCount.toLocaleString()}</strong>장 학습
+                <span className="amgi-chip amgi-chip-review">
+                  오늘 {todayStats.answerCount.toLocaleString()}장
                 </span>
-                <span className="amgi-study-congrats-chip">
-                  <strong>{formatDurationKo(todayStats.answerMillis)}</strong> 집중
+                <span className="amgi-chip amgi-chip-new">
+                  {formatDurationKo(todayStats.answerMillis)}
                 </span>
               </div>
             )}
@@ -1439,7 +1598,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             {(congratsData?.haveSchedBuried || congratsData?.haveUserBuried) && (
               <button
                 type="button"
-                className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-study-unbury-btn"
+                className="amgi-btn amgi-btn-ghost amgi-btn-sm amgi-study-unbury-btn"
                 onClick={() => {
                   void anki
                     .unburyDeck(deckId, anki.UnburyDeckMode.ALL)
@@ -1459,18 +1618,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             <div className="amgi-study-congrats-actions">
               <button
                 type="button"
-                className="amgi-btn amgi-btn-primary"
+                className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block"
                 onClick={() => navigate('#/decks')}
               >
-                <IconDeck size={18} />
-                <span>덱 목록으로</span>
+                덱 목록으로
               </button>
               <button
                 type="button"
-                className="amgi-btn amgi-btn-secondary"
+                className="amgi-btn amgi-btn-secondary amgi-btn-lg amgi-btn-block"
                 onClick={() => setCustomOpen(true)}
               >
-                <IconSpark size={18} />
+                <IconSpark size={20} />
                 <span>맞춤 학습</span>
               </button>
             </div>
@@ -1479,39 +1637,23 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       ) : (
         <>
           <main className="amgi-study-stage">
-            <div className="amgi-study-card-shell">
+            <div
+              className={`amgi-card amgi-study-card ${activeFlag > 0 ? 'has-flag' : ''}`}
+            >
               {activeFlag > 0 && (
                 <div
                   className={`amgi-study-flag-stripe amgi-study-flag-stripe-${activeFlag}`}
-                  aria-hidden="true"
-                />
+                  role="img"
+                  aria-label={`${flagLabel} 깃발`}
+                >
+                  {isEink && <span className="amgi-flag-badge">{activeFlag}</span>}
+                </div>
               )}
 
-              {(currentSideAvTags.length > 0 || isMarked || showTimer) && (
-                <div className="amgi-study-stage-overlay">
-                  <div className="amgi-study-overlay-left">
-                    {currentSideAvTags.length > 0 && (
-                      <button
-                        type="button"
-                        className={`amgi-audio-pill compact ${isAudioPlaying ? 'is-playing' : ''}`}
-                        onClick={handleReplayAudio}
-                      >
-                        <IconVolume size={15} />
-                        <span>{isAudioPlaying ? '재생 중' : '다시 듣기'}</span>
-                      </button>
-                    )}
-                  </div>
-                  <div className="amgi-study-overlay-right">
-                    {showTimer && (
-                      <span className="amgi-timer-pill tabular">{elapsedSecs}초</span>
-                    )}
-                    {isMarked && (
-                      <span className="amgi-mark-pill" aria-label="별표 표시됨">
-                        ★
-                      </span>
-                    )}
-                  </div>
-                </div>
+              {isMarked && (
+                <span className="amgi-study-mark" role="img" aria-label="별표 표시됨">
+                  <IconStar size={22} strokeWidth={2} />
+                </span>
               )}
 
               <div className="amgi-study-frame-wrap">
@@ -1524,18 +1666,18 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                   hanjaEnabled={hanjaEnabled}
                   onFrameReady={() => {
                     frameReadyRef.current = true;
-                    if (prepared && !showAnswer) {
+                    if (prepared && !showAnswerRef.current) {
                       sendFrontToFrame(prepared);
                     }
                   }}
                   onCardTap={() => {
-                    if (!showAnswer && tapToFlip) {
+                    if (!showAnswerRef.current && tapToFlip) {
                       void handleShowAnswer();
                     }
                   }}
                   onPlaySound={handlePlaySoundTag}
                   onTypeAnsSubmit={(val) => {
-                    if (!showAnswer) {
+                    if (!showAnswerRef.current) {
                       void handleShowAnswer(val);
                     }
                   }}
@@ -1545,8 +1687,30 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                       .catch(() => undefined);
                   }}
                   onBridgeCommand={handleBridgeCommand}
+                  onKey={handleKeyboardShortcut}
+                  onInputFocusChange={setCardInputFocused}
                 />
               </div>
+
+              {(currentSideAvTags.length > 0 || showTimer) && (
+                <div className="amgi-study-card-pills">
+                  {currentSideAvTags.length > 0 && (
+                    <button
+                      type="button"
+                      className={`amgi-study-pill amgi-study-pill-audio ${isAudioPlaying ? 'is-playing' : ''}`}
+                      onClick={handleReplayAudio}
+                    >
+                      <IconVolume size={18} strokeWidth={2.2} />
+                      <span>{isAudioPlaying ? '재생 중' : '다시 듣기'}</span>
+                    </button>
+                  )}
+                  {showTimer && (
+                    <span className="amgi-study-pill amgi-study-pill-timer tabular">
+                      {elapsedSecs}초
+                    </span>
+                  )}
+                </div>
+              )}
 
               <WhiteboardOverlay
                 open={whiteboardOpen}
@@ -1557,115 +1721,31 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             </div>
           </main>
 
-          {/* Bottom Answer & Rating Dock */}
+          {/* Bottom answer bar */}
           <footer className="amgi-answer-bar">
             <div className="amgi-answer-bar-inner">
               {!showAnswer ? (
                 <button
                   type="button"
-                  className="amgi-btn amgi-btn-primary amgi-show-answer-btn"
+                  className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-show-answer-btn"
                   onClick={() => void handleShowAnswer()}
                 >
                   <span>정답 보기</span>
-                  <span className="amgi-show-answer-key" aria-hidden="true">Space</span>
+                  <span className="amgi-show-answer-key" aria-hidden="true">
+                    Space
+                  </span>
                 </button>
               ) : twoButtonMode ? (
-                <div
-                  className={`amgi-rate-grid-2 ${leftHandedMode ? 'is-left-handed' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-again"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.AGAIN)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">1</span>
-                    {showIntervals && intervals[0] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[0]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">모름</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-good"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.GOOD)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">2</span>
-                    {showIntervals && intervals[2] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[2]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">암기 완료</span>
-                    </span>
-                  </button>
+                <div className={`amgi-rate-grid-2 ${leftHandedMode ? 'is-left-handed' : ''}`}>
+                  {renderRateButton(anki.Rating.AGAIN, 'again', '모름', '1', intervals[0])}
+                  {renderRateButton(anki.Rating.GOOD, 'good', '암기 완료', '2', intervals[2])}
                 </div>
               ) : (
                 <div className="amgi-rate-grid-4">
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-again"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.AGAIN)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">1</span>
-                    {showIntervals && intervals[0] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[0]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">다시</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-hard"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.HARD)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">2</span>
-                    {showIntervals && intervals[1] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[1]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">어려움</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-good"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.GOOD)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">3</span>
-                    {showIntervals && intervals[2] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[2]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">알맞음</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="amgi-rate-btn amgi-rate-easy"
-                    disabled={answering}
-                    onClick={() => void handleRate(anki.Rating.EASY)}
-                  >
-                    <span className="amgi-rate-key" aria-hidden="true">4</span>
-                    {showIntervals && intervals[3] && (
-                      <span className="amgi-rate-ivl tabular">{intervals[3]}</span>
-                    )}
-                    <span className="amgi-rate-label-row">
-                      <span className="amgi-rate-dot" aria-hidden="true" />
-                      <span className="amgi-rate-label">쉬움</span>
-                    </span>
-                  </button>
+                  {renderRateButton(anki.Rating.AGAIN, 'again', '다시', '1', intervals[0])}
+                  {renderRateButton(anki.Rating.HARD, 'hard', '어려움', '2', intervals[1])}
+                  {renderRateButton(anki.Rating.GOOD, 'good', '알맞음', '3', intervals[2])}
+                  {renderRateButton(anki.Rating.EASY, 'easy', '쉬움', '4', intervals[3])}
                 </div>
               )}
             </div>
@@ -1724,6 +1804,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           {
             id: 'edit-note',
             label: '노트 편집',
+            description: '이 카드의 노트를 고칩니다 (E)',
             icon: <IconEdit size={18} />,
             onSelect: () => {
               const nid = activeCard?.card?.noteId;
@@ -1734,6 +1815,20 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             },
           },
           {
+            id: 'flag',
+            label: activeFlag > 0 ? `깃발 · ${flagLabel}` : '깃발',
+            description: '카드에 색 깃발을 붙입니다 (Ctrl+1~7)',
+            icon: <IconFlag size={18} />,
+            onSelect: () => setFlagPickerOpen(true),
+          },
+          {
+            id: 'toggle-mark',
+            label: isMarked ? '표시 해제 (별표)' : '표시(별표)',
+            description: '노트에 별표를 붙이거나 뗍니다 (*)',
+            icon: <IconStar size={18} />,
+            onSelect: () => void handleToggleMark(),
+          },
+          {
             id: 'toggle-whiteboard',
             label: whiteboardOpen ? '필기장 끄기' : '필기장 켜기 (S펜·손글씨)',
             description: '화면 위에 직접 써보며 한자·단어를 연습합니다 (B)',
@@ -1741,10 +1836,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             onSelect: () => setWhiteboardOpen((v) => !v),
           },
           {
-            id: 'toggle-mark',
-            label: isMarked ? '표시 해제 (별표)' : '표시(별표)',
-            icon: <IconStar size={18} />,
-            onSelect: () => void handleToggleMark(),
+            id: 'replay-audio',
+            label: '오디오 다시 재생',
+            description: '지금 보이는 면의 소리를 다시 들려줍니다 (R)',
+            icon: <IconVolume size={18} />,
+            onSelect: () => handleReplayAudio(),
           },
           {
             id: 'bury-card',
@@ -1797,10 +1893,16 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             },
           },
           {
-            id: 'replay-audio',
-            label: '오디오 다시 재생',
-            icon: <IconVolume size={18} />,
-            onSelect: () => handleReplayAudio(),
+            id: 'deck-options',
+            label: '덱 설정',
+            icon: <IconSettings size={18} />,
+            onSelect: () => {
+              const targetDid = activeCard?.card?.deckId
+                ? anki.toNumber(activeCard.card.deckId)
+                : deckId;
+              stopAudio();
+              navigate(`#/deck-options/${targetDid}`);
+            },
           },
           {
             id: 'toggle-two-button',
@@ -1811,18 +1913,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             icon: <IconSettings size={18} />,
             onSelect: () => {
               void setPref('study.twoButton', !twoButtonMode);
-            },
-          },
-          {
-            id: 'deck-options',
-            label: '덱 설정',
-            icon: <IconSettings size={18} />,
-            onSelect: () => {
-              const targetDid = activeCard?.card?.deckId
-                ? anki.toNumber(activeCard.card.deckId)
-                : deckId;
-              stopAudio();
-              navigate(`#/deck-options/${targetDid}`);
             },
           },
           {
@@ -2006,7 +2096,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           이 노트(카드 <strong className="tabular">{deleteCardCount}장</strong>)를 삭제할까요?
           되돌리기(Ctrl+Z)로 복구할 수 있습니다.
         </p>
@@ -2051,8 +2141,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               className="amgi-btn amgi-btn-primary"
               disabled={busyModal}
               onClick={() => {
+                const parsed = Math.floor(Number(customVal.trim()));
+                if (!customVal.trim() || !Number.isFinite(parsed) || parsed < 1) {
+                  showToast('1 이상의 숫자를 입력해 주세요.', 'error');
+                  return;
+                }
+                const val = Math.min(9999, parsed);
                 setBusyModal(true);
-                const val = Math.max(1, customVal);
                 const req: Parameters<typeof anki.customStudy>[0] =
                   customPreset === 'newLimitDelta'
                     ? { deckId, newLimitDelta: val }
@@ -2075,9 +2170,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                     ) {
                       await loadQueueAndActiveCard(false);
                     } else {
-                      const tree = await anki.deckTree();
-                      const filteredId = findCustomStudyDeckId(tree);
-                      if (filteredId) {
+                      const filteredId = await anki.customStudySessionDeckId();
+                      if (filteredId && filteredId !== deckId) {
                         navigate(`#/study/${filteredId}`);
                       } else {
                         await loadQueueAndActiveCard(false);
@@ -2104,7 +2198,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             className={`amgi-radio-card ${customPreset === 'newLimitDelta' ? 'active' : ''}`}
             onClick={() => {
               setCustomPreset('newLimitDelta');
-              setCustomVal(10);
+              setCustomVal('10');
             }}
           >
             <span className="amgi-radio-card-title">오늘 새 카드 더 공부하기</span>
@@ -2114,7 +2208,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             className={`amgi-radio-card ${customPreset === 'reviewLimitDelta' ? 'active' : ''}`}
             onClick={() => {
               setCustomPreset('reviewLimitDelta');
-              setCustomVal(20);
+              setCustomVal('20');
             }}
           >
             <span className="amgi-radio-card-title">오늘 복습 카드 더 공부하기</span>
@@ -2124,7 +2218,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             className={`amgi-radio-card ${customPreset === 'forgotDays' ? 'active' : ''}`}
             onClick={() => {
               setCustomPreset('forgotDays');
-              setCustomVal(1);
+              setCustomVal('1');
             }}
           >
             <span className="amgi-radio-card-title">최근 틀린 카드 다시 보기</span>
@@ -2134,7 +2228,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             className={`amgi-radio-card ${customPreset === 'reviewAheadDays' ? 'active' : ''}`}
             onClick={() => {
               setCustomPreset('reviewAheadDays');
-              setCustomVal(1);
+              setCustomVal('1');
             }}
           >
             <span className="amgi-radio-card-title">미리 복습하기</span>
@@ -2144,7 +2238,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             className={`amgi-radio-card ${customPreset === 'previewDays' ? 'active' : ''}`}
             onClick={() => {
               setCustomPreset('previewDays');
-              setCustomVal(1);
+              setCustomVal('1');
             }}
           >
             <span className="amgi-radio-card-title">최근 새 카드 미리 보기</span>
@@ -2163,7 +2257,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               max={9999}
               className="amgi-input tabular"
               value={customVal}
-              onChange={(e) => setCustomVal(Number(e.target.value) || 1)}
+              onChange={(e) => setCustomVal(e.target.value)}
             />
           </div>
         </div>

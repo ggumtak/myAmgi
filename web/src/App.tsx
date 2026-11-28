@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from './anki';
 import { AppProvider, useApp } from './context/AppContext';
-import { host } from './host';
+import { host, signalUiReady } from './host';
 import {
   ActionMenu,
   type ActionMenuItem,
   IconArrowLeft,
   IconClose,
   IconDeck,
+  IconFlameFilled,
   IconMore,
   IconPlus,
   IconRefresh,
@@ -22,6 +23,10 @@ import {
   SheetOrDialog,
   ToastProvider,
   useToast,
+  BP_RAIL,
+  BP_SPLIT,
+  useHomeStreak,
+  useMediaWidth,
 } from './ui';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
@@ -40,6 +45,9 @@ import { FullSyncDialog } from './components/sync/FullSyncDialog';
 import { AnkiIframeView } from './components/shared/AnkiIframeView';
 import { TagManagerSheet } from './components/shared/TagManagerSheet';
 import { CommandPalette } from './components/shared/CommandPalette';
+import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
+import { useStartupUpdateCheck } from './useStartupUpdateCheck';
+import { AppErrorBoundary, GlobalErrorToaster } from './ErrorBoundary';
 
 type RootTab = 'decks' | 'browse' | 'stats' | 'settings';
 
@@ -146,18 +154,6 @@ function parseHashRoute(rawHash: string): ParsedRoute {
   return { kind: 'decks' };
 }
 
-function useWindowWidth(): number {
-  const [width, setWidth] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1024
-  );
-  useEffect(() => {
-    const onResize = () => setWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  return width;
-}
-
 function AppShell() {
   const {
     prefs,
@@ -165,6 +161,7 @@ function AppShell() {
     syncProgress,
     mediaSyncProgress,
     resolvedTheme,
+    refreshSyncStatus,
     startBackgroundSync,
     abortMediaSync,
     openSyncSheet,
@@ -185,7 +182,9 @@ function AppShell() {
   const [hash, setHash] = useState(() =>
     typeof window !== 'undefined' ? window.location.hash || '#/decks' : '#/decks'
   );
-  const windowWidth = useWindowWidth();
+  const windowWidth = useMediaWidth();
+  const homeStreak = useHomeStreak();
+  const mainRef = useRef<HTMLElement>(null);
 
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
@@ -200,6 +199,11 @@ function AppShell() {
 
   const isCollectionSyncing = Boolean(syncStatus?.running);
   const isMediaSyncing = Boolean(syncStatus?.mediaRunning);
+
+  // Tell the native shell (watchdog) that the UI mounted. Once per page load.
+  useEffect(() => {
+    signalUiReady();
+  }, []);
 
   useEffect(() => {
     if (isMediaSyncing) {
@@ -222,7 +226,7 @@ function AppShell() {
   }, [closeAddSheet, closeSyncSheet]);
 
   const route = useMemo(() => parseHashRoute(hash), [hash]);
-  const isWideSplit = windowWidth >= 1024;
+  const isWideSplit = windowWidth >= BP_SPLIT;
   const isStudy = route.kind === 'study';
 
   const handleGlobalUndo = useCallback(async () => {
@@ -322,11 +326,22 @@ function AppShell() {
     }
   }, [route.kind]);
 
+  // Automatic update check once per launch; a UI bundle update reloads only while the
+  // user is on a root tab (not studying or editing) with no sheet open.
+  useStartupUpdateCheck(() => activeTab !== null);
+
   const showTopBar = !isStudy && !hasOwnTopbar;
   const showNavChrome = activeTab !== null;
   const isDecksRoot =
     route.kind === 'decks' || (route.kind === 'deck' && isWideSplit);
-  const showFab = isDecksRoot && windowWidth < 840;
+  const showFab = isDecksRoot && windowWidth < BP_RAIL;
+
+  // <main> is the scroll container: start a different screen at the top. Selecting a
+  // deck in the ≥1024px split keeps the same screen (and its scroll position).
+  const screenKey = isDecksRoot ? 'decks' : route.kind;
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [screenKey]);
 
   const topbarMeta = useMemo(() => {
     switch (route.kind) {
@@ -342,32 +357,54 @@ function AppShell() {
         return { title: '통계', showBack: false };
       case 'settings':
         return { title: '설정', showBack: false };
-      case 'notetypes':
-        return { title: '노트 유형 관리', showBack: true };
       default:
         return { title: 'myAmgi', showBack: false };
     }
   }, [route.kind, isWideSplit]);
 
-  const handleSyncPress = useCallback(() => {
-    if (!syncStatus?.loggedIn) {
+  const handleSyncPress = useCallback(async () => {
+    let status = syncStatus;
+    if (!status) {
+      // Status not loaded yet (first call failed or still pending): fetch it before
+      // deciding, instead of treating "unknown" as "logged out".
+      try {
+        status = await refreshSyncStatus();
+      } catch (err) {
+        showToast(
+          err instanceof Error && err.message
+            ? `동기화 상태를 확인하지 못했습니다: ${err.message}`
+            : '동기화 상태를 확인하지 못했습니다.',
+          'error'
+        );
+        return;
+      }
+    }
+    const syncStatusNow = status;
+    if (!syncStatusNow.loggedIn) {
       openSyncSheet();
       return;
     }
-    if (syncStatus.running || syncStatus.mediaRunning) {
+    if (syncStatusNow.running || syncStatusNow.mediaRunning) {
       openSyncSheet();
       return;
     }
-    if (syncStatus.needsFullSync) {
+    if (syncStatusNow.needsFullSync) {
       openFullSyncDialog();
       return;
     }
-    if (syncStatus.lastError || syncStatus.mediaError) {
+    if (syncStatusNow.lastError || syncStatusNow.mediaError) {
       openSyncSheet();
       return;
     }
     startBackgroundSync('normal');
-  }, [syncStatus, openSyncSheet, openFullSyncDialog, startBackgroundSync]);
+  }, [
+    syncStatus,
+    refreshSyncStatus,
+    showToast,
+    openSyncSheet,
+    openFullSyncDialog,
+    startBackgroundSync,
+  ]);
 
   const handleCheckEmptyCards = useCallback(async () => {
     if (checkingEmpty) return;
@@ -387,19 +424,17 @@ function AppShell() {
 
   const handleDeleteEmptyCards = useCallback(async () => {
     if (!emptyCardsReport || cleaningEmpty) return;
-    const cids = (emptyCardsReport.notes ?? []).flatMap((n) =>
-      (n.cardIds ?? []).map((id) => anki.toNumber(id))
-    );
-    if (cids.length === 0) {
+    if (anki.planEmptyCardsRemoval(emptyCardsReport).cardIds.length === 0) {
       setEmptyCardsReport(null);
       return;
     }
     setCleaningEmpty(true);
     try {
-      await anki.removeCards(cids);
+      // Keeps the first card of notes whose cards are all empty (Anki "keep notes").
+      const plan = await anki.removeEmptyCards(emptyCardsReport);
       setEmptyCardsReport(null);
       bumpCollection();
-      showToast(`빈 카드 ${cids.length}장을 삭제했습니다.`, 'success');
+      showToast(`빈 카드 ${plan.cardIds.length}장을 삭제했습니다.`, 'success');
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '빈 카드를 삭제하지 못했습니다.',
@@ -440,6 +475,13 @@ function AppShell() {
         description: '최근 덱/카드 변경을 취소합니다 (Ctrl+Z)',
         icon: <IconUndo size={18} />,
         onSelect: () => void handleGlobalUndo(),
+      },
+      {
+        id: 'quick-switcher',
+        label: '빠른 이동',
+        description: '덱, 화면, 명령을 검색해 바로 이동 (Ctrl+K)',
+        icon: <IconSearch size={18} />,
+        onSelect: () => setCommandOpen(true),
       },
       {
         id: 'notetypes',
@@ -490,7 +532,13 @@ function AppShell() {
     ]
   );
 
-  const renderRouteContent = () => {
+  // Per-route boundary: a crashing screen shows an error card instead of a blank
+  // page, and navigating elsewhere clears it.
+  const renderRouteContent = () => (
+    <AppErrorBoundary resetOnHashChange>{renderRouteSwitch()}</AppErrorBoundary>
+  );
+
+  const renderRouteSwitch = () => {
     switch (route.kind) {
       case 'decks':
         return <DeckListView />;
@@ -534,7 +582,7 @@ function AppShell() {
   }
 
   const navTabs: Array<{ id: RootTab; label: string; hash: string; icon: typeof IconDeck }> = [
-    { id: 'decks', label: '덱', hash: '#/decks', icon: IconDeck },
+    { id: 'decks', label: '학습', hash: '#/decks', icon: IconDeck },
     { id: 'browse', label: '찾아보기', hash: '#/browse', icon: IconSearch },
     { id: 'stats', label: '통계', hash: '#/stats', icon: IconStats },
     { id: 'settings', label: '설정', hash: '#/settings', icon: IconSettings },
@@ -573,44 +621,54 @@ function AppShell() {
     route.kind === 'deckOptions' ||
     route.kind === 'ankiIframe';
 
-  const emptyCardTotal = (emptyCardsReport?.notes ?? []).reduce(
-    (sum, n) => sum + (n.cardIds?.length ?? 0),
-    0
-  );
+  const emptyCardsPlan = anki.planEmptyCardsRemoval(emptyCardsReport);
+  const emptyCardTotal = emptyCardsPlan.cardIds.length;
 
   return (
-    <div className="amgi-shell" data-theme={resolvedTheme}>
+    <div
+      className={[
+        'amgi-shell',
+        showTopBar ? 'has-topbar' : '',
+        showNavChrome ? 'has-bottomnav' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      data-theme={resolvedTheme}
+    >
       {showTopBar && (
-        <header className="amgi-topbar">
+        <header className={`amgi-topbar ${topbarMeta.showBack ? 'has-back' : ''}`.trim()}>
           <div className="amgi-topbar-left">
-            {topbarMeta.showBack ? (
+            {topbarMeta.showBack && (
               <button
                 type="button"
                 className="amgi-btn amgi-btn-ghost amgi-btn-icon"
                 aria-label="뒤로 가기"
                 onClick={() => goBack('#/decks')}
               >
-                <IconArrowLeft size={20} />
+                <IconArrowLeft size={24} />
               </button>
-            ) : isDecksRoot ? (
-              <span className="amgi-brand-mark" aria-hidden="true">
-                <IconDeck size={15} />
-              </span>
-            ) : null}
-            <h1 className="amgi-topbar-title">{topbarMeta.title}</h1>
+            )}
+            {isDecksRoot ? (
+              <h1 className="amgi-wordmark">myAmgi</h1>
+            ) : (
+              <h1 className="amgi-topbar-title">{topbarMeta.title}</h1>
+            )}
           </div>
 
           <div className="amgi-topbar-right">
-            {isDecksRoot && (
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-ghost amgi-btn-icon"
-                aria-label="빠른 이동"
-                title="빠른 이동 (Ctrl+K)"
-                onClick={() => setCommandOpen(true)}
+            {isDecksRoot && homeStreak.days > 0 && (
+              <span
+                className="amgi-streak"
+                role="img"
+                aria-label={`연속 학습 ${homeStreak.days}${homeStreak.capped ? '일 이상' : '일'}`}
+                title="연속 학습일"
               >
-                <IconSearch size={19} />
-              </button>
+                <IconFlameFilled size={22} />
+                <span aria-hidden="true">
+                  {homeStreak.days}
+                  {homeStreak.capped ? '+' : ''}
+                </span>
+              </span>
             )}
 
             <button
@@ -619,9 +677,10 @@ function AppShell() {
                 isMediaOnlyBar ? 'is-media-syncing' : ''
               }`.trim()}
               aria-label={syncAriaLabel}
+              title={syncAriaLabel}
               onClick={() => void handleSyncPress()}
             >
-              <IconSync size={19} />
+              <IconSync size={24} />
               <span className="amgi-sync-chip">동기화 중</span>
               {!isCollectionSyncing && isMediaSyncing && (
                 <span className="amgi-sync-dot is-media" aria-hidden="true" />
@@ -652,7 +711,7 @@ function AppShell() {
                 aria-label="더보기 메뉴"
                 onClick={() => setOverflowOpen(true)}
               >
-                <IconMore size={20} />
+                <IconMore size={24} />
               </button>
             )}
           </div>
@@ -675,7 +734,7 @@ function AppShell() {
               <span className="amgi-bg-sync-indicator" aria-hidden="true">
                 {isCollectionSyncing ? (
                   <IconSync
-                    size={14}
+                    size={16}
                     className={resolvedTheme === 'eink' ? undefined : 'amgi-spin'}
                   />
                 ) : (
@@ -712,7 +771,7 @@ function AppShell() {
                   title="숨기기"
                   data-compact="true"
                 >
-                  <IconClose size={14} />
+                  <IconClose size={18} />
                 </button>
               )}
             </div>
@@ -725,12 +784,12 @@ function AppShell() {
           <nav className="amgi-rail" aria-label="기본 탐색">
             <button
               type="button"
-              className="amgi-rail-cta"
+              className="amgi-btn amgi-btn-blue amgi-rail-cta"
               onClick={openAddSheet}
               aria-label="추가"
+              title="추가"
             >
-              <IconPlus size={20} />
-              <span>추가</span>
+              <IconPlus size={28} strokeWidth={3} />
             </button>
 
             {navTabs.map((tab) => {
@@ -744,7 +803,9 @@ function AppShell() {
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => navigate(tab.hash)}
                 >
-                  <Icon size={20} />
+                  <span className="amgi-nav-icon" aria-hidden="true">
+                    <Icon size={24} />
+                  </span>
                   <span>{tab.label}</span>
                 </button>
               );
@@ -752,17 +813,20 @@ function AppShell() {
           </nav>
         )}
 
-        {fullWidthContainer ? (
-          <main style={{ flex: 1, minWidth: 0, width: '100%' }}>
-            {renderRouteContent()}
-          </main>
-        ) : (
-          <main
-            className={`amgi-main ${showFab ? 'amgi-main--with-fab' : ''}`.trim()}
+        <main ref={mainRef} className="amgi-main">
+          <div
+            className={[
+              'amgi-main-inner',
+              fullWidthContainer ? 'amgi-main-inner--full' : '',
+              !fullWidthContainer && isDecksRoot && isWideSplit ? 'amgi-main-inner--wide' : '',
+              showFab ? 'amgi-main-inner--with-fab' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
           >
             {renderRouteContent()}
-          </main>
-        )}
+          </div>
+        </main>
       </div>
 
       {showNavChrome && (
@@ -778,7 +842,9 @@ function AppShell() {
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => navigate(tab.hash)}
               >
-                <Icon size={20} />
+                <span className="amgi-nav-icon" aria-hidden="true">
+                  <Icon size={24} />
+                </span>
                 <span>{tab.label}</span>
               </button>
             );
@@ -792,9 +858,9 @@ function AppShell() {
           className={`amgi-fab ${prefs['study.leftHanded'] === true ? 'amgi-fab--left' : ''}`.trim()}
           onClick={openAddSheet}
           aria-label="추가"
+          title="추가"
         >
-          <IconPlus size={18} />
-          <span>추가</span>
+          <IconPlus size={30} strokeWidth={3} />
         </button>
       )}
 
@@ -807,9 +873,8 @@ function AppShell() {
 
       <SheetOrDialog
         open={emptyCardsReport !== null}
-        onClose={() => {
-          if (!cleaningEmpty) setEmptyCardsReport(null);
-        }}
+        onClose={() => setEmptyCardsReport(null)}
+        dismissible={!cleaningEmpty}
         title="빈 카드 정리"
         footer={
           <>
@@ -836,21 +901,12 @@ function AppShell() {
           </>
         }
       >
-        {emptyCardTotal === 0 ? (
-          <p className="amgi-prose" style={{ margin: 0 }}>
-            정리할 빈 카드가 없습니다. 모든 카드가 정상입니다.
-          </p>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <p className="amgi-prose" style={{ margin: 0 }}>
-              앞면 내용이 비어 있는 카드 <strong>{emptyCardTotal}장</strong>을
-              찾았습니다. 삭제해도 노트의 원본 데이터는 유지됩니다.
-            </p>
-            {emptyCardsReport?.report && (
-              <pre className="amgi-error-detail">{emptyCardsReport.report}</pre>
-            )}
-          </div>
-        )}
+        <div className="amgi-stack">
+          <EmptyCardsSummary plan={emptyCardsPlan} />
+          {emptyCardTotal > 0 && emptyCardsReport?.report && (
+            <pre className="amgi-error-detail">{emptyCardsReport.report}</pre>
+          )}
+        </div>
       </SheetOrDialog>
 
       <AddActionSheet
@@ -877,6 +933,7 @@ function AppShell() {
 export function App() {
   return (
     <ToastProvider>
+      <GlobalErrorToaster />
       <AppProvider>
         <AppShell />
       </AppProvider>

@@ -7,6 +7,7 @@ import {
   IconSpark,
   IconTag,
   IconTrash,
+  LoadingState,
   SheetOrDialog,
   useToast,
 } from '../../ui';
@@ -156,7 +157,7 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
         }
       >
         <div className="amgi-cmd-search">
-          <IconSearch size={17} style={{ color: 'var(--text-2)', flexShrink: 0 }} />
+          <IconSearch size={20} />
           <input
             type="search"
             value={query}
@@ -167,11 +168,9 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
         </div>
 
         {loading ? (
-          <p className="amgi-prose" style={{ margin: '12px 0', color: 'var(--text-2)' }}>
-            태그 목록을 불러오는 중...
-          </p>
+          <LoadingState label="태그 목록을 불러오는 중…" />
         ) : filtered.length === 0 ? (
-          <p className="amgi-prose" style={{ margin: '12px 0', color: 'var(--text-2)' }}>
+          <p className="amgi-prose amgi-cmd-note">
             {tags.length === 0
               ? '아직 등록된 태그가 없습니다.'
               : '검색 결과와 일치하는 태그가 없습니다.'}
@@ -179,35 +178,21 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
         ) : (
           <div className="amgi-cmd-list">
             {filtered.map((tag) => (
-              <div key={tag} className="amgi-cmd-row" style={{ cursor: 'default' }}>
+              <div key={tag} className="amgi-cmd-row amgi-tag-row">
                 <button
                   type="button"
-                  className="amgi-btn amgi-btn-ghost"
-                  style={{
-                    flex: 1,
-                    justifyContent: 'flex-start',
-                    padding: '0 6px',
-                    minHeight: 44,
-                    color: 'var(--text)',
-                    overflow: 'hidden',
-                  }}
+                  className="amgi-tag-row-main"
                   onClick={() => {
                     onClose();
                     navigate(`#/browse?q=${encodeURIComponent(`tag:"${tag}"`)}`);
                   }}
                 >
-                  <IconTag size={16} style={{ color: 'var(--primary)', flexShrink: 0 }} />
-                  <span
-                    style={{
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {tag}
+                  <span className="amgi-cmd-row-icon">
+                    <IconTag size={20} />
                   </span>
+                  <span className="amgi-cmd-row-label">{tag}</span>
                 </button>
-                <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                <div className="amgi-tag-row-actions">
                   <button
                     type="button"
                     className="amgi-btn amgi-btn-ghost amgi-btn-icon compact"
@@ -317,7 +302,7 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           모든 노트에서 <strong>{deleteTarget}</strong> 태그를 제거합니다. 노트와 카드는
           삭제되지 않습니다.
         </p>

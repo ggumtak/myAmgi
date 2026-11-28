@@ -1,260 +1,131 @@
 /* ==========================================================================
-   Note Type Manager & 1M+ Char Chunked Template/CSS Editor
+   Note type list + note type editor (UI_SPEC §8). Own top bar = `.amgi-topbar.has-back`;
+   the body scrolls inside the root (shell contract: root fills main with flex: 1).
+   The template code editor keeps its monospace textarea; only its chrome is styled here.
    ========================================================================== */
 
-.amgi-nt-list-root {
-  min-height: 100dvh;
+.amgi-nt-list-root,
+.amgi-nt-editor-root {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
 }
 
-.amgi-nt-list-body {
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 14px 12px calc(32px + var(--safe-bottom));
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.amgi-nt-editor-root.is-padded {
+  padding: 16px var(--gutter, 16px);
 }
 
-@media (min-width: 840px) {
-  .amgi-nt-list-body {
-    padding: 20px 24px 40px;
-  }
+/* List: one card with rows, max 720px centred */
+.amgi-nt-list-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 12px max(var(--gutter, 16px), calc((100% - 720px) / 2)) calc(32px + var(--safe-bottom));
+}
+
+.amgi-nt-row {
+  gap: 4px;
+  padding-right: 4px;
+}
+
+.amgi-nt-row-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.amgi-nt-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.amgi-nt-hint {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* Editor tabs (segmented control) */
+.amgi-nt-tabs-bar {
+  flex: none;
+  padding: 12px var(--gutter, 16px);
+  border-bottom: var(--outline) solid var(--line);
+}
+
+.amgi-nt-tabs-bar .amgi-seg {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.amgi-nt-dirty-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.amgi-nt-dirty-pill.dirty {
+  background: var(--orange-soft);
+  color: var(--orange-text);
+}
+
+:root[data-theme="eink"] .amgi-nt-dirty-pill.dirty {
+  background: var(--text);
+  color: var(--bg);
+}
+
+/* Fields tab: hint + add button, then one card with a row per field */
+.amgi-nt-fields-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px max(var(--gutter, 16px), calc((100% - 720px) / 2)) calc(32px + var(--safe-bottom));
 }
 
 .amgi-nt-header-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 12px;
   flex-wrap: wrap;
-}
-
-.amgi-nt-list-root .amgi-btn-sm,
-.amgi-nt-editor-root .amgi-btn-sm {
-  min-height: 44px;
-}
-
-:root[data-theme="eink"] .amgi-nt-list-root .amgi-btn-sm,
-:root[data-theme="eink"] .amgi-nt-editor-root .amgi-btn-sm {
-  min-height: 48px;
-}
-
-.amgi-nt-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 68px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface);
-  transition: background-color 0.12s ease;
-}
-
-.amgi-nt-row:hover {
-  background: var(--surface-nested);
-}
-
-:root[data-theme="eink"] .amgi-nt-row {
-  border-bottom: 2px solid #000000;
-}
-
-:root[data-theme="eink"] .amgi-nt-row:hover {
-  background: #FFFFFF;
-}
-
-.amgi-nt-row:last-child,
-:root[data-theme="eink"] .amgi-nt-row:last-child {
-  border-bottom: none;
-}
-
-.amgi-nt-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  background: transparent;
-  border: none;
-  padding: 0;
-  text-align: left;
-  cursor: pointer;
-}
-
-.amgi-nt-title-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.amgi-nt-name {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.amgi-nt-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--easy-border);
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-:root[data-theme="eink"] .amgi-nt-badge {
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
-}
-
-.amgi-nt-meta {
-  font-size: 13px;
-  color: var(--text-2);
-}
-
-/* NoteType Editor Workspace */
-.amgi-nt-editor-root {
-  display: flex;
-  flex-direction: column;
-  min-height: 100dvh;
-  background: var(--bg);
-}
-
-.amgi-nt-topbar,
-.amgi-nt-editor-topbar {
-  position: sticky;
-  top: 0;
-  z-index: 25;
-  min-height: calc(var(--topbar-h) + var(--safe-top));
-  padding: var(--safe-top) 12px 0;
-  background: var(--surface-glass);
-  backdrop-filter: blur(20px) saturate(1.4);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4);
-  border-bottom: var(--border-w) solid var(--border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-:root[data-theme="eink"] .amgi-nt-topbar,
-:root[data-theme="eink"] .amgi-nt-editor-topbar {
-  background: #FFFFFF;
-  border-bottom: 2px solid #000000;
-}
-
-@media (min-width: 840px) {
-  .amgi-nt-topbar,
-  .amgi-nt-editor-topbar {
-    padding: var(--safe-top) 20px 0;
-  }
-}
-
-.amgi-nt-tabs-bar {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border-bottom: var(--border-w) solid var(--border-subtle);
-}
-
-:root[data-theme="eink"] .amgi-nt-tabs-bar {
-  border-bottom: 2px solid #000000;
-}
-
-.amgi-nt-tab-btn {
-  min-height: 44px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-nested);
-  color: var(--text-2);
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-}
-
-.amgi-nt-tab-btn:hover:not(.active) {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.amgi-nt-tab-btn.active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--on-primary);
-}
-
-:root[data-theme="eink"] .amgi-nt-tab-btn {
-  min-height: 48px;
-  background: #FFFFFF;
-  color: #000000;
-  border-color: #000000;
-}
-
-:root[data-theme="eink"] .amgi-nt-tab-btn.active {
-  background: #000000;
-  color: #FFFFFF;
-}
-
-.amgi-nt-dirty-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  font-weight: 700;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text-2);
-  white-space: nowrap;
-}
-
-.amgi-nt-dirty-pill.dirty {
-  background: var(--warn-soft);
-  border-color: var(--hard-border);
-  color: var(--warn);
-}
-
-:root[data-theme="eink"] .amgi-nt-dirty-pill.dirty {
-  background: #000000;
-  color: #FFFFFF;
-  border-color: #000000;
-}
-
-.amgi-nt-fields-wrap {
-  max-width: 760px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 16px 14px calc(36px + var(--safe-bottom));
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  padding: 0 4px;
 }
 
 .amgi-nt-field-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 13px 16px;
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.amgi-nt-field-row .amgi-row-text {
+  flex: 1 1 160px;
 }
 
 .amgi-nt-field-controls {
@@ -262,18 +133,27 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
+.amgi-nt-field-controls .amgi-btn-sm {
+  min-width: 40px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+/* Templates / CSS tabs: editor (+ live preview from 1024px) */
 .amgi-nt-split {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
 }
 
-@media (min-width: 900px) {
+@media (min-width: 1024px) {
   .amgi-nt-split.with-preview {
-    grid-template-columns: minmax(480px, 58%) minmax(340px, 42%);
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 40%);
   }
 }
 
@@ -282,8 +162,9 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 12px;
-  gap: 10px;
+  overflow-y: auto;
+  padding: 12px var(--gutter, 16px) calc(16px + var(--safe-bottom));
+  gap: 12px;
 }
 
 .amgi-nt-card-bar {
@@ -293,29 +174,56 @@
   flex-wrap: wrap;
 }
 
+.amgi-nt-tpl-select {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.amgi-nt-tpl-actions {
+  display: flex;
+  gap: 6px;
+}
+
 .amgi-nt-insert-chips {
   display: flex;
   align-items: center;
   gap: 6px;
   overflow-x: auto;
-  padding-bottom: 2px;
   scrollbar-width: none;
+  flex-shrink: 0;
 }
 
 .amgi-nt-insert-chips::-webkit-scrollbar {
   display: none;
 }
 
-/* ChunkedCodeEditor (1M+ char O(1) 8KB chunk editor) */
+.amgi-nt-insert-chips .amgi-chip {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.amgi-nt-preview-pane {
+  border-left: var(--outline) solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--bg);
+}
+
+/* ChunkedCodeEditor: chunky card chrome around a plain monospace textarea */
 .amgi-chunked-editor {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 360px;
   background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  border: var(--outline) solid var(--line);
+  border-bottom-width: var(--edge);
+  border-radius: var(--r-lg);
   overflow: hidden;
 }
 
@@ -323,17 +231,13 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
-  background: var(--surface-nested);
-  border-bottom: var(--border-w) solid var(--border-subtle);
+  padding: 12px;
+  border-bottom: var(--outline) solid var(--line);
 }
 
-:root[data-theme="eink"] .amgi-chunked-toolbar {
-  background: #FFFFFF;
-  border-bottom: 2px solid #000000;
-}
-
-.amgi-chunked-row {
+.amgi-chunked-row,
+.amgi-chunked-actions,
+.amgi-chunked-nav {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -344,26 +248,43 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-2);
   flex: 1;
   min-width: 0;
   flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-2);
 }
 
-.amgi-chunked-nav {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+.amgi-chunked-pos {
+  min-width: 68px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.amgi-chunked-search {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.amgi-chunked-count {
+  min-width: 52px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.amgi-chunked-line {
+  width: 96px;
 }
 
 .amgi-chunked-slider {
   flex: 1;
   min-width: 100px;
   height: 32px;
-  accent-color: var(--primary);
+  accent-color: var(--blue);
 }
 
 .amgi-chunked-meta-strip {
@@ -373,14 +294,10 @@
   gap: 8px;
   padding: 6px 12px;
   font-size: 12px;
-  color: var(--text-2);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border-subtle);
+  font-weight: 700;
+  color: var(--text-3);
+  border-bottom: var(--outline) solid var(--line);
   flex-wrap: wrap;
-}
-
-:root[data-theme="eink"] .amgi-chunked-meta-strip {
-  border-bottom: 2px solid #000000;
 }
 
 .amgi-chunked-textarea {
@@ -393,6 +310,7 @@
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 13px;
+  font-weight: 500;
   line-height: 1.55;
   tab-size: 2;
   resize: vertical;
@@ -403,11 +321,30 @@
   overflow-wrap: normal;
 }
 
-.amgi-nt-preview-pane {
-  border-left: var(--border-w) solid var(--border);
+/* Change-note-type dialog */
+.amgi-cnt-heading {
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.amgi-cnt-note {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.amgi-cnt-error {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--red-text);
+}
+
+/* Stock preset options in the create sheet */
+.amgi-filter-option-text {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  min-height: 0;
-  background: var(--bg);
 }

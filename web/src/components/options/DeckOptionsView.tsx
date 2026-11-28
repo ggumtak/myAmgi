@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { toNumber, UpdateDeckConfigsMode } from '../../anki';
 import { useApp } from '../../context/AppContext';
@@ -8,12 +8,15 @@ import {
   IconArrowLeft,
   IconCheck,
   IconSpark,
+  LoadingState,
   SectionCard,
   SettingRow,
+  SheetOrDialog,
   Switch,
   useToast,
 } from '../../ui';
 import { AnkiIframeView } from '../shared/AnkiIframeView';
+import { applyTouchedDraft, orderConfigsForSave, type DraftKey } from './deckOptionsLogic';
 import './options.css';
 
 interface QuickPreset {
@@ -118,10 +121,8 @@ function parseDateToMs(dateStr: string | null | undefined): number {
 }
 
 export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
-  const { resolvedTheme, bumpCollection, goBack, registerBackHandler } = useApp();
+  const { bumpCollection, goBack, registerBackHandler } = useApp();
   const { showToast } = useToast();
-
-  const isEink = resolvedTheme === 'eink';
 
   const [data, setData] = useState<anki.DeckConfigsForUpdate | null>(null);
   const [loading, setLoading] = useState(true);
@@ -168,17 +169,27 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const [showOfficialIframe, setShowOfficialIframe] = useState(false);
+  // Inner-config keys the user edited since the draft was last hydrated. Only these are
+  // written back on save, so display normalisation never changes untouched settings.
+  const touchedRef = useRef<Set<DraftKey>>(new Set());
+
+  const touch = useCallback((...keys: DraftKey[]) => {
+    for (const k of keys) touchedRef.current.add(k);
+    setDirty(true);
+  }, []);
 
   const hydrateDraftFromConfig = useCallback(
     (
       cfg: anki.DeckConfig['config'] | undefined,
       fallbackLimits?: anki.DeckConfigsForUpdate['currentDeck']
     ) => {
+      touchedRef.current = new Set();
       setNewPerDay(cfg?.newPerDay ?? 20);
       setReviewsPerDay(cfg?.reviewsPerDay ?? 200);
-      setLearnStepsText(formatStepsToText(cfg?.learnSteps) || '1m 10m');
-      setRelearnStepsText(formatStepsToText(cfg?.relearnSteps) || '10m');
+      setLearnStepsText(formatStepsToText(cfg?.learnSteps));
+      setRelearnStepsText(formatStepsToText(cfg?.relearnSteps));
 
       const rawRet = cfg?.desiredRetention ?? fallbackLimits?.limits?.desiredRetention ?? 0.9;
       const pct = Math.min(97, Math.max(70, Math.round(rawRet * 100)));
@@ -254,6 +265,14 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
     });
   }, [showOfficialIframe, registerBackHandler, loadOptions]);
 
+  useEffect(() => {
+    if (showOfficialIframe || !dirty) return;
+    return registerBackHandler(() => {
+      setDiscardOpen(true);
+      return true;
+    });
+  }, [showOfficialIframe, dirty, registerBackHandler]);
+
   const activeEntry = useMemo(() => {
     if (!data?.allConfig?.length) return null;
     return (
@@ -286,7 +305,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
     setLearnStepsText(formatStepsToText(preset.learnSteps));
     setRelearnStepsText(formatStepsToText(preset.relearnSteps));
     setDesiredRetentionPct(Math.round(preset.desiredRetention * 100));
-    setDirty(true);
+    touch('newPerDay', 'reviewsPerDay', 'learnSteps', 'relearnSteps', 'desiredRetention');
     showToast("추천 값을 채웠습니다. 오른쪽 위 '저장'을 눌러 주세요.", 'info');
   };
 
@@ -381,7 +400,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
       });
       const pct = Math.min(97, Math.max(70, Math.round(optimal * 100)));
       setDesiredRetentionPct(pct);
-      setDirty(true);
+      touch('desiredRetention');
       setOptimizeStatusMsg(
         `최소 시간으로 최대 암기 효율을 내는 추천 목표 기억률은 ${pct}%입니다.`
       );
@@ -414,29 +433,32 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
           return cfg;
         }
         const inner = cfg.config ?? {};
-        const nextInner: typeof inner = {
-          ...inner,
-          newPerDay: Math.max(0, Math.min(9999, Math.round(newPerDay))),
-          reviewsPerDay: Math.max(0, Math.min(9999, Math.round(reviewsPerDay))),
-          learnSteps: learnStepsParsed.steps,
-          relearnSteps: relearnStepsParsed.steps,
-          desiredRetention: retentionDecimal,
-          maximumReviewInterval: Math.max(1, Math.min(36500, Math.round(maxReviewInterval))),
-          newCardGatherPriority: newGatherPriority,
-          newCardSortOrder: newSortOrder,
-          newMix,
-          reviewOrder,
-          leechThreshold: Math.max(2, Math.min(99, Math.round(leechThreshold))),
-          leechAction,
-          buryNew,
-          buryReviews,
-          buryInterdayLearning,
-          disableAutoplay,
-          skipQuestionWhenReplayingAnswer: skipQuestionAudio,
-          showTimer,
-          stopTimerOnAnswer,
-          capAnswerTimeToSecs: Math.max(10, Math.min(600, Math.round(capAnswerSecs))),
-        };
+        const nextInner = applyTouchedDraft(
+          inner,
+          {
+            newPerDay: Math.max(0, Math.min(9999, Math.round(newPerDay))),
+            reviewsPerDay: Math.max(0, Math.min(9999, Math.round(reviewsPerDay))),
+            learnSteps: learnStepsParsed.steps,
+            relearnSteps: relearnStepsParsed.steps,
+            desiredRetention: retentionDecimal,
+            maximumReviewInterval: Math.max(1, Math.min(36500, Math.round(maxReviewInterval))),
+            newCardGatherPriority: newGatherPriority,
+            newCardSortOrder: newSortOrder,
+            newMix,
+            reviewOrder,
+            leechThreshold: Math.max(2, Math.min(99, Math.round(leechThreshold))),
+            leechAction,
+            buryNew,
+            buryReviews,
+            buryInterdayLearning,
+            disableAutoplay,
+            skipQuestionWhenReplayingAnswer: skipQuestionAudio,
+            showTimer,
+            stopTimerOnAnswer,
+            capAnswerTimeToSecs: Math.max(10, Math.min(600, Math.round(capAnswerSecs))),
+          },
+          touchedRef.current
+        );
 
         if (optimizedParams && optimizedParams.length > 0) {
           if (optimizedParams.length >= 21 || (inner.fsrsParams_6?.length ?? 0) > 0) {
@@ -452,18 +474,11 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
         };
       });
 
-      // Anki assigns configs[0] to targetDeckId (and children when APPLY_TO_CHILDREN).
-      const selectedIdx = updatedList.findIndex(
+      // Anki assigns the LAST config to targetDeckId (and children when APPLY_TO_CHILDREN).
+      const orderedConfigs = orderConfigsForSave(
+        updatedList,
         (c) => toNumber((c as anki.DeckConfig).id) === targetConfigId
       );
-      const orderedConfigs =
-        selectedIdx > 0
-          ? [
-              updatedList[selectedIdx],
-              ...updatedList.slice(0, selectedIdx),
-              ...updatedList.slice(selectedIdx + 1),
-            ]
-          : updatedList;
 
       await anki.updateDeckConfigs({
         targetDeckId: deckId,
@@ -488,7 +503,8 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
           : '학습 옵션을 저장했습니다.',
         'success'
       );
-      goBack(`#/deck/${deckId}`);
+      setDirty(false);
+      goBack(`#/deck/${deckId}`, { force: true });
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '학습 옵션을 저장하지 못했습니다.',
@@ -518,7 +534,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
   return (
     <div className="amgi-options-shell">
-      <header className="amgi-topbar amgi-options-topbar">
+      <header className="amgi-topbar has-back">
         <div className="amgi-topbar-left">
           <button
             type="button"
@@ -533,10 +549,10 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
             <span className="amgi-options-deck-sub">{deckName}</span>
           </div>
         </div>
-        <div className="amgi-topbar-right">
+        <div className="amgi-topbar-right amgi-topbar-actions">
           <button
             type="button"
-            className="amgi-btn amgi-btn-primary amgi-options-save-btn"
+            className="amgi-btn amgi-btn-primary amgi-btn-sm amgi-options-save-btn"
             data-dirty={dirty ? 'true' : undefined}
             disabled={loading || saving || Boolean(loadError)}
             onClick={() => void handleSave()}
@@ -549,10 +565,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
       <main className="amgi-options-body">
         {loading ? (
-          <div className="amgi-options-loading">
-            {!isEink && <div className="spinner" aria-hidden="true" />}
-            <span>덱 옵션을 불러오는 중...</span>
-          </div>
+          <LoadingState label="덱 옵션을 불러오는 중…" />
         ) : loadError ? (
           <>
             <ErrorState
@@ -561,7 +574,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
               errorLog={loadErrorLog}
               onRetry={() => void loadOptions()}
             />
-            <div className="amgi-options-escape">
+            <div className="amgi-card amgi-options-escape">
               <p className="amgi-options-escape-hint">
                 문제가 계속되면 Anki 기본 설정 화면을 바로 열 수 있습니다.
               </p>
@@ -604,7 +617,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                 <div className="amgi-options-subrow">
                   <div className="amgi-options-subrow-top">
                     <span className="amgi-options-subrow-label">현재 프리셋</span>
-                    <span className="amgi-options-subrow-desc" style={{ fontWeight: 700, color: 'var(--text)' }}>
+                    <span className="amgi-options-subrow-value">
                       {activeConfig?.name || 'Default'} ({activeUseCount}개 덱)
                     </span>
                   </div>
@@ -629,13 +642,13 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
             {/* Quick-start Recommended Presets */}
             <SectionCard title="빠른 추천 설정">
-              <div style={{ padding: '14px 16px' }}>
+              <div className="amgi-options-subrow">
                 <div className="amgi-preset-strip">
                   {QUICK_PRESETS.map((preset) => (
                     <button
                       key={preset.id}
                       type="button"
-                      className="amgi-preset-chip"
+                      className="amgi-chip amgi-preset-chip"
                       onClick={() => handleApplyQuickPreset(preset)}
                     >
                       <span className="amgi-preset-chip-title">{preset.title}</span>
@@ -656,15 +669,15 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   <div className="amgi-num-stepper">
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="하루 새 카드 줄이기"
                       onClick={() => {
                         setNewPerDay((v) => Math.max(0, v - 5));
-                        setDirty(true);
+                        touch('newPerDay');
                       }}
                       data-compact="true"
                     >
-                      -
+                      −
                     </button>
                     <input
                       id="opt-new-per-day"
@@ -672,23 +685,23 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       inputMode="numeric"
                       min={0}
                       max={9999}
-                      className="amgi-num-step-input"
+                      className="amgi-input amgi-num-step-input"
                       value={newPerDay}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         setNewPerDay(
                           Number.isFinite(val) ? Math.max(0, Math.min(9999, val)) : 0
                         );
-                        setDirty(true);
+                        touch('newPerDay');
                       }}
                     />
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="하루 새 카드 늘리기"
                       onClick={() => {
                         setNewPerDay((v) => Math.min(9999, v + 5));
-                        setDirty(true);
+                        touch('newPerDay');
                       }}
                       data-compact="true"
                     >
@@ -716,15 +729,15 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   <div className="amgi-num-stepper">
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="하루 최대 복습 줄이기"
                       onClick={() => {
                         setReviewsPerDay((v) => Math.max(0, v - 20));
-                        setDirty(true);
+                        touch('reviewsPerDay');
                       }}
                       data-compact="true"
                     >
-                      -
+                      −
                     </button>
                     <input
                       id="opt-reviews-per-day"
@@ -732,23 +745,23 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       inputMode="numeric"
                       min={0}
                       max={9999}
-                      className="amgi-num-step-input"
+                      className="amgi-input amgi-num-step-input"
                       value={reviewsPerDay}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         setReviewsPerDay(
                           Number.isFinite(val) ? Math.max(0, Math.min(9999, val)) : 0
                         );
-                        setDirty(true);
+                        touch('reviewsPerDay');
                       }}
                     />
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="하루 최대 복습 늘리기"
                       onClick={() => {
                         setReviewsPerDay((v) => Math.min(9999, v + 20));
-                        setDirty(true);
+                        touch('reviewsPerDay');
                       }}
                       data-compact="true"
                     >
@@ -781,11 +794,11 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                 <input
                   id="opt-learn-steps"
                   type="text"
-                  className="amgi-steps-input"
+                  className="amgi-input amgi-steps-input"
                   value={learnStepsText}
                   onChange={(e) => {
                     setLearnStepsText(e.target.value);
-                    setDirty(true);
+                    touch('learnSteps');
                   }}
                   placeholder="1m 10m"
                   autoCapitalize="none"
@@ -808,11 +821,11 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                 <input
                   id="opt-relearn-steps"
                   type="text"
-                  className="amgi-steps-input"
+                  className="amgi-input amgi-steps-input"
                   value={relearnStepsText}
                   onChange={(e) => {
                     setRelearnStepsText(e.target.value);
-                    setDirty(true);
+                    touch('relearnSteps');
                   }}
                   placeholder="10m"
                   autoCapitalize="none"
@@ -876,7 +889,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       value={desiredRetentionPct}
                       onChange={(e) => {
                         setDesiredRetentionPct(Number(e.target.value));
-                        setDirty(true);
+                        touch('desiredRetention');
                       }}
                     />
                     <span className="amgi-options-subrow-desc">
@@ -895,15 +908,14 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                         inputMode="numeric"
                         min={1}
                         max={36500}
-                        className="amgi-num-step-input"
-                        style={{ width: 88 }}
+                        className="amgi-input amgi-num-step-input is-wide"
                         value={maxReviewInterval}
                         onChange={(e) => {
                           const val = Number(e.target.value);
                           setMaxReviewInterval(
                             Number.isFinite(val) ? Math.max(1, Math.min(36500, val)) : 36500
                           );
-                          setDirty(true);
+                          touch('maximumReviewInterval');
                         }}
                       />
                     </div>
@@ -943,7 +955,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       </button>
                     </div>
                     {optimizeStatusMsg && (
-                      <span className="amgi-options-subrow-desc" style={{ color: 'var(--text)' }}>
+                      <span className="amgi-options-subrow-desc is-strong">
                         {optimizeStatusMsg}
                       </span>
                     )}
@@ -964,7 +976,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   value={newGatherPriority}
                   onChange={(e) => {
                     setNewGatherPriority(Number(e.target.value));
-                    setDirty(true);
+                    touch('newCardGatherPriority');
                   }}
                 >
                   <option value={0}>덱 순서대로</option>
@@ -986,7 +998,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   value={newSortOrder}
                   onChange={(e) => {
                     setNewSortOrder(Number(e.target.value));
-                    setDirty(true);
+                    touch('newCardSortOrder');
                   }}
                 >
                   <option value={0}>카드 템플릿 순서대로</option>
@@ -1007,7 +1019,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   value={newMix}
                   onChange={(e) => {
                     setNewMix(Number(e.target.value));
-                    setDirty(true);
+                    touch('newMix');
                   }}
                 >
                   <option value={0}>복습 카드와 섞어서 표시</option>
@@ -1026,7 +1038,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   value={reviewOrder}
                   onChange={(e) => {
                     setReviewOrder(Number(e.target.value));
-                    setDirty(true);
+                    touch('reviewOrder');
                   }}
                 >
                   <option value={0}>예정일 순 + 무작위</option>
@@ -1052,15 +1064,15 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   <div className="amgi-num-stepper">
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="거머리 기준 횟수 줄이기"
                       onClick={() => {
                         setLeechThreshold((v) => Math.max(2, v - 1));
-                        setDirty(true);
+                        touch('leechThreshold');
                       }}
                       data-compact="true"
                     >
-                      -
+                      −
                     </button>
                     <input
                       id="opt-leech-threshold"
@@ -1068,23 +1080,23 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       inputMode="numeric"
                       min={2}
                       max={99}
-                      className="amgi-num-step-input"
+                      className="amgi-input amgi-num-step-input"
                       value={leechThreshold}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         setLeechThreshold(
                           Number.isFinite(val) ? Math.max(2, Math.min(99, val)) : 8
                         );
-                        setDirty(true);
+                        touch('leechThreshold');
                       }}
                     />
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="거머리 기준 횟수 늘리기"
                       onClick={() => {
                         setLeechThreshold((v) => Math.min(99, v + 1));
-                        setDirty(true);
+                        touch('leechThreshold');
                       }}
                       data-compact="true"
                     >
@@ -1107,7 +1119,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   value={leechAction}
                   onChange={(e) => {
                     setLeechAction(Number(e.target.value));
-                    setDirty(true);
+                    touch('leechAction');
                   }}
                 >
                   <option value={1}>태그만 붙이고 계속 학습 (leech)</option>
@@ -1128,7 +1140,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     checked={buryNew}
                     onChange={(next) => {
                       setBuryNew(next);
-                      setDirty(true);
+                      touch('buryNew');
                     }}
                   />
                 }
@@ -1143,7 +1155,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     checked={buryReviews}
                     onChange={(next) => {
                       setBuryReviews(next);
-                      setDirty(true);
+                      touch('buryReviews');
                     }}
                   />
                 }
@@ -1158,7 +1170,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     checked={buryInterdayLearning}
                     onChange={(next) => {
                       setBuryInterdayLearning(next);
-                      setDirty(true);
+                      touch('buryInterdayLearning');
                     }}
                   />
                 }
@@ -1177,7 +1189,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     checked={disableAutoplay}
                     onChange={(next) => {
                       setDisableAutoplay(next);
-                      setDirty(true);
+                      touch('disableAutoplay');
                     }}
                   />
                 }
@@ -1192,7 +1204,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     checked={skipQuestionAudio}
                     onChange={(next) => {
                       setSkipQuestionAudio(next);
-                      setDirty(true);
+                      touch('skipQuestionWhenReplayingAnswer');
                     }}
                   />
                 }
@@ -1207,7 +1219,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     checked={showTimer}
                     onChange={(next) => {
                       setShowTimer(next);
-                      setDirty(true);
+                      touch('showTimer');
                     }}
                   />
                 }
@@ -1222,7 +1234,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     checked={stopTimerOnAnswer}
                     onChange={(next) => {
                       setStopTimerOnAnswer(next);
-                      setDirty(true);
+                      touch('stopTimerOnAnswer');
                     }}
                   />
                 }
@@ -1235,15 +1247,15 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   <div className="amgi-num-stepper">
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="최대 기록 시간 줄이기"
                       onClick={() => {
                         setCapAnswerSecs((v) => Math.max(10, v - 10));
-                        setDirty(true);
+                        touch('capAnswerTimeToSecs');
                       }}
                       data-compact="true"
                     >
-                      -
+                      −
                     </button>
                     <input
                       id="opt-cap-answer-secs"
@@ -1251,23 +1263,23 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       inputMode="numeric"
                       min={10}
                       max={600}
-                      className="amgi-num-step-input"
+                      className="amgi-input amgi-num-step-input"
                       value={capAnswerSecs}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         setCapAnswerSecs(
                           Number.isFinite(val) ? Math.max(10, Math.min(600, val)) : 60
                         );
-                        setDirty(true);
+                        touch('capAnswerTimeToSecs');
                       }}
                     />
                     <button
                       type="button"
-                      className="amgi-num-step-btn"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-num-step-btn"
                       aria-label="최대 기록 시간 늘리기"
                       onClick={() => {
                         setCapAnswerSecs((v) => Math.min(600, v + 10));
-                        setDirty(true);
+                        touch('capAnswerTimeToSecs');
                       }}
                       data-compact="true"
                     >
@@ -1282,7 +1294,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
             </SectionCard>
 
             {/* Group 6: Bottom Escape Hatch */}
-            <div className="amgi-options-escape">
+            <div className="amgi-card amgi-options-escape">
               <p className="amgi-options-escape-hint">
                 표시 순서, 쉬어가는 요일, 고급 간격 계산 등 세부 설정이 필요할 때 씁니다.
               </p>
@@ -1297,6 +1309,38 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
           </>
         )}
       </main>
+
+      <SheetOrDialog
+        open={discardOpen}
+        onClose={() => setDiscardOpen(false)}
+        title="저장하지 않고 나가기"
+        footer={
+          <>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-secondary"
+              onClick={() => setDiscardOpen(false)}
+            >
+              계속 편집
+            </button>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-danger"
+              onClick={() => {
+                setDiscardOpen(false);
+                setDirty(false);
+                goBack(`#/deck/${deckId}`, { force: true });
+              }}
+            >
+              버리고 나가기
+            </button>
+          </>
+        }
+      >
+        <p className="amgi-prose amgi-sheet-text">
+          저장하지 않은 학습 옵션 변경 사항을 버리고 나갈까요?
+        </p>
+      </SheetOrDialog>
     </div>
   );
 };

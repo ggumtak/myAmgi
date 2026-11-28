@@ -1,111 +1,50 @@
 /* ==========================================================================
-   Rich Note Editor — Responsive 2-Pane (>= 900px) & Sticky Toolbar (< 900px)
+   Note editor (UI_SPEC §8). Own top bar; the body scrolls inside the root.
+   Two panes (form + live preview) from 1024px.
    ========================================================================== */
 
 .amgi-editor-root {
+  /* Shell contract: fill main's flex column (no 100dvh math). */
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: 100dvh;
   background: var(--bg);
 }
 
-.amgi-editor-topbar {
-  position: sticky;
-  top: 0;
-  z-index: 25;
-  min-height: calc(var(--topbar-h) + var(--safe-top));
-  padding: var(--safe-top) 12px 0;
-  background: var(--surface-glass);
-  backdrop-filter: blur(20px) saturate(1.4);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4);
-  border-bottom: var(--border-w) solid var(--border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.amgi-editor-root.is-padded {
+  padding: 16px var(--gutter, 16px);
+}
+
+/* Own top bars (editor, note types, deck options) use the shell's `.amgi-topbar.has-back`;
+   the right side holds a secondary + a primary small button. */
+.amgi-topbar-right.amgi-topbar-actions {
   gap: 8px;
-}
-
-:root[data-theme="eink"] .amgi-editor-topbar {
-  background: #FFFFFF;
-  border-bottom: 2px solid #000000;
-}
-
-@media (min-width: 840px) {
-  .amgi-editor-topbar {
-    padding: var(--safe-top) 20px 0;
-  }
-}
-
-.amgi-editor-topbar-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.amgi-editor-topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.amgi-editor-root .amgi-btn-sm,
-.amgi-editor-topbar .amgi-btn-sm {
-  min-height: 44px;
-}
-
-:root[data-theme="eink"] .amgi-editor-root .amgi-btn-sm,
-:root[data-theme="eink"] .amgi-editor-topbar .amgi-btn-sm {
-  min-height: 48px;
 }
 
 .amgi-editor-workspace {
   flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  min-height: 0;
+  overflow: hidden;
 }
 
-@media (min-width: 900px) {
-  .amgi-editor-root {
-    height: 100dvh;
-    overflow: hidden;
-  }
-
-  .amgi-editor-workspace {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-  }
-
+@media (min-width: 1024px) {
   .amgi-editor-workspace.with-preview {
-    grid-template-columns: minmax(0, 56%) minmax(380px, 44%);
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 44%);
   }
 }
 
 .amgi-editor-form-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 14px 12px calc(32px + var(--safe-bottom));
-  min-width: 0;
-  max-width: 820px;
-  width: 100%;
-  margin: 0 auto;
-}
-
-@media (min-width: 900px) {
-  .amgi-editor-form-pane {
-    overflow-y: auto;
-    min-height: 0;
-    padding: 18px 20px 36px;
-  }
-
-  .amgi-editor-workspace.with-preview .amgi-editor-form-pane {
-    max-width: none;
-  }
+  gap: 12px;
+  /* Content column max 720px, centred, with the shell gutter on small screens. */
+  padding: 16px max(var(--gutter, 16px), calc((100% - 720px) / 2)) calc(32px + var(--safe-bottom));
 }
 
 .amgi-editor-pickers {
@@ -117,13 +56,15 @@
 .amgi-editor-picker-box {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
 .amgi-editor-picker-label {
-  font-size: 12px;
-  font-weight: 700;
+  padding-left: 4px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
   color: var(--text-2);
 }
 
@@ -131,121 +72,52 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
-/* Sticky Formatting Toolbar */
+.amgi-editor-nt-row .amgi-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Formatting toolbar: sticks to the top of the scrolling form; rows scroll sideways. */
 .amgi-rich-toolbar-wrap {
   position: sticky;
-  top: calc(var(--topbar-h) + var(--safe-top));
-  z-index: 18;
+  top: 0;
+  z-index: 5;
+  margin: -4px 0 0;
+  padding: 4px 0 8px;
+  background: var(--bg);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 7px 9px;
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  gap: 8px;
 }
 
-:root[data-theme="eink"] .amgi-rich-toolbar-wrap {
-  background: #FFFFFF;
-  border: 2px solid #000000;
-  box-shadow: none;
-}
-
-.amgi-rich-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-}
-
+.amgi-rich-toolbar,
 .amgi-rich-toolbar-extra {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border-subtle);
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* room for the 3D bottom edge / press so it is not clipped */
+  padding-bottom: 2px;
 }
 
-:root[data-theme="eink"] .amgi-rich-toolbar-extra {
-  border-top: 2px solid #000000;
-}
-
-@media (max-width: 440px) {
-  .amgi-editor-form-pane {
-    gap: 10px;
-    padding: 10px 10px calc(28px + var(--safe-bottom));
-  }
-
-  .amgi-rich-toolbar {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 4px;
-  }
-
-  .amgi-rich-toolbar-extra {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-  }
-
-  .amgi-rich-tool-btn {
-    min-width: 0;
-    width: 100%;
-    padding: 0 2px;
-    font-size: 13px;
-  }
+.amgi-rich-toolbar::-webkit-scrollbar,
+.amgi-rich-toolbar-extra::-webkit-scrollbar {
+  display: none;
 }
 
 .amgi-rich-tool-btn {
+  flex-shrink: 0;
   min-width: 44px;
-  min-height: 44px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-nested);
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  padding: 0 12px;
+  font-size: 15px;
 }
 
-.amgi-rich-tool-btn:hover {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-}
-
-.amgi-rich-tool-btn.active {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
-:root[data-theme="eink"] .amgi-rich-tool-btn {
-  min-width: 48px;
-  min-height: 48px;
-  background: #FFFFFF;
-  border-color: #000000;
-}
-
-@media (max-width: 440px) {
-  :root[data-theme="eink"] .amgi-rich-tool-btn {
-    min-width: 0;
-  }
-}
-
-:root[data-theme="eink"] .amgi-rich-tool-btn.active {
-  background: #000000;
-  color: #FFFFFF;
+.amgi-rich-tool-btn svg {
+  flex-shrink: 0;
 }
 
 .amgi-color-palette {
@@ -253,46 +125,42 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface);
 }
 
 .amgi-color-swatch {
   width: 44px;
   height: 44px;
-  border-radius: 50%;
-  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  border: var(--outline) solid var(--line);
+  border-bottom-width: var(--edge);
   cursor: pointer;
 }
 
+/* E-ink: show the colour as a grey value so the swatches are distinguishable. */
 :root[data-theme="eink"] .amgi-color-swatch {
-  width: 48px;
-  height: 48px;
   filter: grayscale(1);
-  border: 2px solid #000000;
 }
 
-/* Field Cards */
+/* Field cards */
+.amgi-editor-field-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .amgi-field-card {
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  padding: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .amgi-field-card.is-focused {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
+  border-color: var(--blue);
 }
 
 :root[data-theme="eink"] .amgi-field-card.is-focused {
-  border: 2px solid #000000;
+  border-width: 3px;
 }
 
 .amgi-field-header {
@@ -300,84 +168,47 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px 6px 14px;
-  background: var(--surface-nested);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-:root[data-theme="eink"] .amgi-field-header {
-  background: #FFFFFF;
-  border-bottom: 2px solid #000000;
+  min-height: 44px;
+  padding: 6px 8px 0 16px;
 }
 
 .amgi-field-name {
   font-size: 13px;
-  font-weight: 700;
-  color: var(--text);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.amgi-field-card.is-focused .amgi-field-name {
+  color: var(--blue-text);
+}
+
 .amgi-field-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
-.amgi-field-icon-btn {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 10px;
-  border-radius: var(--radius-xs);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.amgi-field-chip {
   gap: 4px;
-  cursor: pointer;
-}
-
-.amgi-field-icon-btn.active {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
-:root[data-theme="eink"] .amgi-field-icon-btn {
-  min-height: 48px;
-  border-color: #000000;
-  color: #000000;
-}
-
-:root[data-theme="eink"] .amgi-field-icon-btn.active {
-  background: #000000;
-  color: #FFFFFF;
 }
 
 .amgi-rich-editable {
-  min-height: 92px;
+  min-height: 72px;
   max-height: 320px;
   overflow-y: auto;
-  padding: 12px 14px;
-  font-size: 16px;
+  padding: 8px 16px 14px;
+  font-size: 17px;
+  font-weight: 600;
   line-height: 1.55;
   color: var(--text);
-  background: var(--surface);
   outline: none;
   word-break: keep-all;
   overflow-wrap: break-word;
-}
-
-@media (max-width: 440px) {
-  .amgi-rich-editable {
-    min-height: 76px;
-  }
 }
 
 .amgi-rich-editable:empty::before {
@@ -386,66 +217,62 @@
   pointer-events: none;
 }
 
-:root[data-theme="eink"] .amgi-rich-editable:empty::before {
-  color: #4A4A4A;
-  opacity: 1;
-}
-
 .amgi-rich-editable img {
   max-width: 100%;
   max-height: 180px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--r-sm);
   vertical-align: middle;
 }
 
 .amgi-rich-html-source {
   width: 100%;
   min-height: 112px;
-  padding: 12px 14px;
+  padding: 8px 16px 14px;
   border: none;
-  background: var(--surface);
+  background: transparent;
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 13px;
+  font-weight: 500;
   line-height: 1.5;
   resize: vertical;
   outline: none;
   word-break: break-all;
 }
 
-/* Field Check Banner */
+/* Warning strip under the first field */
 .amgi-field-check-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 12px;
   flex-wrap: wrap;
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--hard-border);
-  background: var(--warn-soft);
-  color: var(--warn);
+  min-height: 48px;
+  padding: 8px 12px 8px 16px;
+  border-radius: var(--r-md);
+  background: var(--orange-soft);
+  color: var(--orange-text);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 800;
 }
 
 :root[data-theme="eink"] .amgi-field-check-banner {
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
+  border: var(--outline) solid var(--line);
 }
 
-/* Tag Chip Input */
+/* Tags field (last) */
 .amgi-tag-box {
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  padding: 10px 12px;
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  position: relative;
+}
+
+.amgi-tag-label {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: var(--text-2);
 }
 
 .amgi-tag-chips {
@@ -456,23 +283,12 @@
 }
 
 .amgi-tag-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-height: 36px;
-  padding: 2px 6px 2px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--primary-soft);
-  border: 1px solid var(--easy-border);
-  color: var(--primary);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-:root[data-theme="eink"] .amgi-tag-chip {
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
+  padding-right: 2px;
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue-text);
 }
 
 .amgi-tag-chip-remove {
@@ -481,7 +297,7 @@
   border: none;
   background: transparent;
   color: inherit;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -495,60 +311,57 @@
   border: none;
   background: transparent;
   color: var(--text);
-  font-size: 14px;
+  font-size: 15px;
+  font-weight: 600;
   outline: none;
   padding: 4px;
 }
 
-:root[data-theme="eink"] .amgi-tag-input {
-  min-height: 52px;
+.amgi-tag-input::placeholder {
+  color: var(--text-3);
 }
 
 .amgi-tag-suggestions {
   display: flex;
   flex-direction: column;
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-sm);
+  border: var(--outline) solid var(--line);
+  border-radius: var(--r-md);
   background: var(--surface);
-  max-height: 200px;
+  max-height: 224px;
   overflow-y: auto;
 }
 
 .amgi-tag-suggestion-item {
-  min-height: 44px;
-  padding: 8px 12px;
+  min-height: 48px;
+  padding: 8px 16px;
   border: none;
-  border-bottom: 1px solid var(--border-subtle);
+  border-top: var(--outline) solid var(--line);
   background: transparent;
   color: var(--text);
   text-align: left;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.amgi-tag-suggestion-item:last-child {
-  border-bottom: none;
+.amgi-tag-suggestion-item:first-child {
+  border-top: none;
 }
 
 .amgi-tag-suggestion-item:hover {
-  background: var(--surface-nested);
+  background: var(--surface-2);
 }
 
-:root[data-theme="eink"] .amgi-tag-suggestion-item {
-  min-height: 52px;
-  border-bottom: 2px solid #000000;
-}
-
-/* Editor Live Preview Pane */
+/* Live preview pane (>= 1024px) */
 .amgi-editor-preview-pane {
-  border-left: var(--border-w) solid var(--border);
+  border-left: var(--outline) solid var(--line);
   background: var(--bg);
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  padding: 16px;
 }
 
 .amgi-editor-preview-bar {
@@ -556,8 +369,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
-  background: var(--surface);
-  border-bottom: var(--border-w) solid var(--border);
   flex-wrap: wrap;
+  flex-shrink: 0;
 }

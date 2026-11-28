@@ -1,18 +1,15 @@
 /* ==========================================================================
-   Native Korean Deck Options Styles
+   Deck options (UI_SPEC §8). Own top bar = `.amgi-topbar.has-back`; groups are
+   SectionCards (label + one card) with rows; steppers = small secondary buttons
+   around a 64px input. The body scrolls inside the root (shell contract).
    ========================================================================== */
 
 .amgi-options-shell {
-  min-height: 100dvh;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
-}
-
-.amgi-options-topbar {
-  min-height: calc(var(--topbar-h) + var(--safe-top));
-  padding-top: calc(6px + var(--safe-top));
-  padding-bottom: 6px;
 }
 
 .amgi-options-topbar-title-wrap {
@@ -22,125 +19,128 @@
 }
 
 .amgi-options-deck-sub {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 700;
   color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.amgi-options-save-btn {
-  min-height: 44px;
-  padding: 0 16px;
-}
-
-:root[data-theme="eink"] .amgi-options-save-btn {
-  min-height: 48px;
-}
-
 .amgi-options-body {
-  width: 100%;
-  max-width: 680px;
-  margin: 0 auto;
-  padding: 16px 14px calc(36px + var(--safe-bottom));
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
+  padding: 16px max(var(--gutter, 16px), calc((100% - 720px) / 2)) calc(32px + var(--safe-bottom));
 }
 
-@media (min-width: 840px) {
-  .amgi-options-body {
-    max-width: 728px;
-    padding: 20px 24px calc(36px + var(--safe-bottom));
-  }
-}
-
-.amgi-options-loading {
-  padding: 48px 20px;
+/* Rows inside a group card */
+.amgi-options-subrow {
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+.amgi-section-body > * + .amgi-options-subrow {
+  border-top: var(--outline) solid var(--line);
+}
+
+.amgi-options-subrow-top {
+  display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 12px;
-  color: var(--text-2);
-  font-size: 14px;
-  font-weight: 600;
+  min-height: 40px;
 }
 
-/* Shared preset info banner */
-.amgi-options-banner {
-  padding: 13px 16px;
-  border-radius: var(--radius-lg);
-  border: var(--border-w) solid var(--border);
-  background: var(--primary-soft);
+.amgi-options-subrow-label {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.4;
   color: var(--text);
+}
+
+.amgi-options-subrow-desc {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
+  color: var(--text-2);
 }
 
-:root[data-theme="eink"] .amgi-options-banner {
-  background: #FFFFFF;
-  border: 2px solid #000000;
+.amgi-options-subrow-desc.is-strong,
+.amgi-options-subrow-value {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
 }
 
-/* Quick-start recommended 3-column preset grid */
+.amgi-options-error-hint {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--red-text);
+}
+
+:root[data-theme="eink"] .amgi-options-error-hint {
+  text-decoration: underline;
+}
+
+.amgi-options-inline-note {
+  margin: 0 16px 12px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--blue-soft);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--blue-text);
+}
+
+:root[data-theme="eink"] .amgi-options-inline-note {
+  border: var(--outline) solid var(--line);
+}
+
+.amgi-options-today-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--orange-soft);
+  color: var(--orange-text);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+/* Quick presets as chips */
 .amgi-preset-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .amgi-preset-chip {
-  min-height: 54px;
-  padding: 8px 6px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-nested);
-  color: var(--text);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  text-align: center;
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
-}
-
-.amgi-preset-chip:hover {
-  background: var(--surface-2);
-  border-color: var(--primary);
+  min-height: 40px;
+  gap: 6px;
 }
 
 .amgi-preset-chip-title {
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.25;
+  color: var(--text);
   white-space: nowrap;
 }
 
 .amgi-preset-chip-counts {
-  font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-:root[data-theme="eink"] .amgi-preset-chip {
-  min-height: 58px;
-  background: #FFFFFF;
-  border: 2px solid #000000;
-  color: #000000;
-}
-
-:root[data-theme="eink"] .amgi-preset-chip-counts {
-  color: #000000;
-}
-
-/* Numeric Stepper inside SettingRow */
+/* Number stepper: − / value / + */
 .amgi-num-stepper {
   display: inline-flex;
   align-items: center;
@@ -149,252 +149,84 @@
 }
 
 .amgi-num-step-btn {
-  min-width: 44px;
-  min-height: 44px;
+  width: 40px;
+  min-width: 40px;
   padding: 0;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-nested);
-  color: var(--text);
-  font-size: 17px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-
-.amgi-num-step-btn:hover:not(:disabled) {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
+  font-size: 20px;
+  line-height: 1;
 }
 
 .amgi-num-step-input {
   width: 64px;
-  min-height: 44px;
-  padding: 6px 6px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface);
-  color: var(--text);
+  min-height: 40px;
+  height: 40px;
+  padding: 0 4px;
   text-align: center;
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.amgi-num-step-input:focus {
-  outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
-}
-
-:root[data-theme="eink"] .amgi-num-step-btn,
-:root[data-theme="eink"] .amgi-num-step-input {
-  min-height: 48px;
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
+.amgi-num-step-input.is-wide {
+  width: 96px;
 }
 
 :root[data-theme="eink"] .amgi-num-step-btn {
+  width: 48px;
   min-width: 48px;
 }
 
-/* Stacked Full-Width Input Rows (Steps, Slider, Optimize) */
-.amgi-options-subrow {
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+:root[data-theme="eink"] .amgi-num-step-input {
+  height: 48px;
 }
 
-:root[data-theme="eink"] .amgi-options-subrow {
-  border-bottom: 2px solid #000000;
-}
-
-.amgi-options-subrow:last-child,
-:root[data-theme="eink"] .amgi-options-subrow:last-child {
-  border-bottom: none;
-}
-
-.amgi-options-subrow-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.amgi-options-subrow-label {
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--text);
-}
-
-.amgi-options-subrow-desc {
-  font-size: 13px;
-  line-height: 1.48;
-  color: var(--text-2);
-}
-
-.amgi-options-error-hint {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--danger);
-}
-
-:root[data-theme="eink"] .amgi-options-error-hint {
-  color: #000000;
-  text-decoration: underline;
-}
-
-.amgi-options-inline-note {
-  padding: 10px 14px;
-  margin: 0 20px 14px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border-subtle);
-  background: var(--surface-nested);
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text-2);
-}
-
-:root[data-theme="eink"] .amgi-options-inline-note {
-  background: #FFFFFF;
-  border: 2px solid #000000;
-  color: #000000;
-}
-
+/* Learning steps: monospace text input */
 .amgi-steps-input {
   width: 100%;
-  min-height: 46px;
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface);
-  color: var(--text);
   font-family: var(--font-mono);
-  font-size: 14px;
   font-variant-numeric: tabular-nums;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.amgi-steps-input:focus {
-  outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
-}
-
-:root[data-theme="eink"] .amgi-steps-input {
-  min-height: 50px;
-  border: 2px solid #000000;
-}
-
-/* FSRS Retention Slider */
+/* FSRS */
 .amgi-retention-badge {
-  font-size: 16px;
-  font-weight: 800;
+  font-size: 20px;
+  font-weight: 900;
   font-variant-numeric: tabular-nums;
-  color: var(--primary);
-}
-
-:root[data-theme="eink"] .amgi-retention-badge {
-  color: #000000;
+  color: var(--blue-text);
 }
 
 .amgi-retention-slider {
   width: 100%;
   height: 36px;
-  accent-color: var(--primary);
+  accent-color: var(--blue);
   cursor: pointer;
 }
 
-:root[data-theme="eink"] .amgi-retention-slider {
-  accent-color: #000000;
-}
-
 .amgi-options-dimmed {
-  opacity: 0.52;
-}
-
-.amgi-options-today-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-:root[data-theme="eink"] .amgi-options-today-badge {
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
+  opacity: 0.5;
 }
 
 .amgi-options-btn-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-@media (max-width: 400px) {
-  .amgi-options-btn-row {
-    grid-template-columns: 1fr;
-  }
+.amgi-options-btn-row > .amgi-btn {
+  flex: 1 1 160px;
 }
 
-/* Bottom Escape Hatch */
+/* Escape hatch to the official page */
 .amgi-options-escape {
-  margin-top: 4px;
-  padding: 18px 20px;
-  border-radius: var(--radius-lg);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-:root[data-theme="eink"] .amgi-options-escape {
-  border: 2px solid #000000;
-}
-
 .amgi-options-escape-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.5;
   color: var(--text-2);
-}
-
-@media (max-width: 390px) {
-  .amgi-options-body {
-    padding: 12px 10px calc(32px + var(--safe-bottom));
-    gap: 18px;
-  }
-
-  .amgi-options-subrow {
-    padding: 14px 16px;
-  }
-
-  .amgi-options-inline-note {
-    margin: 0 16px 12px;
-  }
-
-  .amgi-num-step-input {
-    width: 52px;
-  }
-
-  .amgi-num-step-btn {
-    min-width: 38px;
-  }
 }

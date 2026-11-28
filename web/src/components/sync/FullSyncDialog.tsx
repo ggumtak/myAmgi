@@ -30,7 +30,7 @@ export const FullSyncDialog: React.FC<{ open: boolean; onClose: () => void }> = 
       }
     >
       <div className="amgi-fullsync-body">
-        <p className="amgi-prose" style={{ margin: 0, fontSize: 14 }}>
+        <p className="amgi-prose amgi-sync-confirm-text">
           이 기기와 AnkiWeb 서버의 카드 구성이 달라서 한쪽을 기준으로 통일해야 합니다.
           선택하면 백그라운드에서 진행되므로 다른 화면이나 앱을 자유롭게 쓰실 수 있어요.
         </p>
@@ -38,7 +38,7 @@ export const FullSyncDialog: React.FC<{ open: boolean; onClose: () => void }> = 
         <div className="amgi-fullsync-options">
           <button
             type="button"
-            className="amgi-fullsync-option"
+            className="amgi-card amgi-card-pressable amgi-fullsync-option"
             onClick={() => handleChoose('download')}
           >
             <span className="amgi-fullsync-option-icon" aria-hidden="true">
@@ -57,7 +57,7 @@ export const FullSyncDialog: React.FC<{ open: boolean; onClose: () => void }> = 
 
           <button
             type="button"
-            className="amgi-fullsync-option"
+            className="amgi-card amgi-card-pressable amgi-fullsync-option"
             onClick={() => handleChoose('upload')}
           >
             <span className="amgi-fullsync-option-icon" aria-hidden="true">

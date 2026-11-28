@@ -101,6 +101,11 @@ export const ChunkedCodeEditor = forwardRef<
   const forceFullViewRef = useRef<boolean>(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // Latest callbacks, so the imperative handle (insertAtCaret) never runs first-render closures.
+  const onUserEditRef = useRef(onUserEdit);
+  onUserEditRef.current = onUserEdit;
+  const onPreviewTextRef = useRef(onPreviewText);
+  onPreviewTextRef.current = onPreviewText;
   const previewTimerRef = useRef<number | null>(null);
   const searchTimerRef = useRef<number | null>(null);
   const lastDocKeyRef = useRef<string>('');
@@ -216,16 +221,16 @@ export const ChunkedCodeEditor = forwardRef<
   }, []);
 
   const schedulePreview = useCallback(() => {
-    if (!onPreviewText) return;
+    if (!onPreviewTextRef.current) return;
     if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
     previewTimerRef.current = window.setTimeout(() => {
-      onPreviewText(getFullText());
+      onPreviewTextRef.current?.(getFullText());
     }, 350);
-  }, [onPreviewText, getFullText]);
+  }, [getFullText]);
 
   const handleTextareaChange = (nextVal: string) => {
     setTextareaValue(nextVal);
-    onUserEdit?.();
+    onUserEditRef.current?.();
 
     if (forceFullViewRef.current) {
       // Direct mode (< 50k chars) or temporary full view (<= 120k chars)
@@ -437,6 +442,7 @@ export const ChunkedCodeEditor = forwardRef<
         });
       },
     }),
+    // handleTextareaChange only reads refs and stable callbacks, so this handle stays valid.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [getFullText]
   );
@@ -453,7 +459,7 @@ export const ChunkedCodeEditor = forwardRef<
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <div className="amgi-chunked-actions">
             {totalChars <= FULL_VIEW_LIMIT && isLargeDoc && (
               <button
                 type="button"
@@ -486,7 +492,7 @@ export const ChunkedCodeEditor = forwardRef<
             >
               ◀ 이전
             </button>
-            <span className="tabular" style={{ fontSize: 13, fontWeight: 700, minWidth: 68, textAlign: 'center' }}>
+            <span className="tabular amgi-chunked-pos">
               {activeChunk + 1} / {chunkCount}
             </span>
             <button
@@ -513,8 +519,7 @@ export const ChunkedCodeEditor = forwardRef<
         <div className="amgi-chunked-row">
           <input
             type="search"
-            className="amgi-input"
-            style={{ flex: 1, minWidth: 130, minHeight: 44 }}
+            className="amgi-input amgi-chunked-search"
             placeholder="전체 코드 검색 (Enter: 이동)"
             spellCheck={false}
             autoCapitalize="off"
@@ -540,10 +545,7 @@ export const ChunkedCodeEditor = forwardRef<
               }
             }}
           />
-          <span
-            className="tabular"
-            style={{ fontSize: 12, color: 'var(--text-2)', minWidth: 52, textAlign: 'center' }}
-          >
+          <span className="tabular amgi-chunked-count">
             {matches.length > 0 ? `${matchIndex + 1} / ${matches.length}` : '0 / 0'}
           </span>
           <button
@@ -568,8 +570,7 @@ export const ChunkedCodeEditor = forwardRef<
           <input
             type="number"
             min={1}
-            className="amgi-input tabular"
-            style={{ width: 92, minHeight: 44 }}
+            className="amgi-input tabular amgi-chunked-line"
             placeholder="줄 번호"
             aria-label="줄 번호 이동"
             value={lineJumpInput}

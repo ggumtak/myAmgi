@@ -10,14 +10,30 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronRight,
+  IconFlame,
   IconPlay,
   IconStats,
+  LoadingState,
 } from '../../ui';
 import { AnkiIframeView } from '../shared/AnkiIframeView';
+import { ankiToday } from './statsDates';
 import './stats.css';
 
 type ReviewsEntry = AnkiTypes.stats.GraphsResponse.ReviewCountsAndTimes.Reviews.$Properties;
 type TrueRetention = AnkiTypes.stats.GraphsResponse.TrueRetentionStats.TrueRetention.$Properties;
+
+/** SVG path for a bar whose top corners are rounded (spec: rounded bar tops, flat base). */
+function topRoundedBar(x: number, y: number, w: number, h: number, maxR = 6): string {
+  const r = Math.max(0, Math.min(maxR, w / 2, h));
+  const b = y + h;
+  return (
+    `M${x},${b}V${y + r}` +
+    `Q${x},${y} ${x + r},${y}` +
+    `H${x + w - r}` +
+    `Q${x + w},${y} ${x + w},${y + r}` +
+    `V${b}Z`
+  );
+}
 
 function formatDurationKo(ms: number): string {
   const totalSec = Math.max(0, Math.round(ms / 1000));
@@ -89,8 +105,7 @@ function computeHeatLevel(count: number, maxCount: number): 0 | 1 | 2 | 3 | 4 {
 }
 
 export const StatsView: React.FC = () => {
-  const { resolvedTheme, collectionVersion, navigate, registerBackHandler } = useApp();
-  const isEink = resolvedTheme === 'eink';
+  const { collectionVersion, navigate, registerBackHandler } = useApp();
 
   const [decks, setDecks] = useState<anki.DeckNameId[]>([]);
   const [selectedDeck, setSelectedDeck] = useState<string | null>(null);
@@ -110,7 +125,7 @@ export const StatsView: React.FC = () => {
 
   const heatScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const searchQuery = selectedDeck ? `deck:"${selectedDeck}"` : '';
+  const searchQuery = selectedDeck ? anki.buildSearchTerm('deck', selectedDeck) : '';
 
   const loadStats = useCallback(async () => {
     setLoading(true);
@@ -160,7 +175,7 @@ export const StatsView: React.FC = () => {
   // Build 365-day calendar heatmap + streaks
   const heatmapInfo = useMemo(() => {
     const countMap = graphsData?.reviews?.count ?? {};
-    const today = new Date();
+    const today = ankiToday(new Date(), graphsData?.rolloverHour ?? 0);
     const dayCounts = new Map<number, number>();
     let totalYearReviews = 0;
     let activeDays = 0;
@@ -254,7 +269,7 @@ export const StatsView: React.FC = () => {
   // Past 30-day Review Trend (offsets -29..0 stacked: learning / young / mature)
   const past30Reviews = useMemo(() => {
     const countMap = graphsData?.reviews?.count ?? {};
-    const today = new Date();
+    const today = ankiToday(new Date(), graphsData?.rolloverHour ?? 0);
     const days = Array.from({ length: 30 }, (_, i) => {
       const offset = i - 29;
       const entry = countMap[String(offset)];
@@ -347,7 +362,7 @@ export const StatsView: React.FC = () => {
     const days = Array.from({ length: 30 }, (_, day) => ({
       day,
       count: dueMap[String(day)] ?? 0,
-      date: addDaysToDate(new Date(), day),
+      date: addDaysToDate(ankiToday(new Date(), graphsData?.rolloverHour ?? 0), day),
     }));
     const tomorrowCount = days[1]?.count ?? 0;
     const sum30Days = days.reduce((acc, d) => acc + d.count, 0);
@@ -449,11 +464,10 @@ export const StatsView: React.FC = () => {
   return (
     <div className="amgi-stats-page">
       {/* Scope Filter Bar */}
-      <div className="amgi-stats-scope-bar">
-        <div className="amgi-stats-scope-seg">
+      <div className="amgi-stats-scope-bar" role="group" aria-label="통계 범위">
           <button
             type="button"
-            className={`amgi-stats-scope-btn ${selectedDeck === null ? 'active' : ''}`}
+            className="amgi-chip amgi-stats-scope-chip"
             aria-pressed={selectedDeck === null}
             onClick={() => setSelectedDeck(null)}
           >
@@ -461,23 +475,19 @@ export const StatsView: React.FC = () => {
           </button>
           <button
             type="button"
-            className={`amgi-stats-scope-btn ${selectedDeck !== null ? 'active' : ''}`}
+            className="amgi-chip amgi-stats-scope-chip"
             aria-pressed={selectedDeck !== null}
             onClick={() => setDeckPickerOpen(true)}
           >
-            <span className="amgi-stats-scope-btn-label">
+            <span className="amgi-stats-scope-chip-label">
               {selectedDeck ? `덱별: ${selectedDeck}` : '덱 선택'}
             </span>
             <IconChevronDown size={16} />
           </button>
-        </div>
       </div>
 
       {loading ? (
-        <div className="amgi-stats-loading">
-          {!isEink && <div className="spinner" aria-hidden="true" />}
-          <span>통계를 계산하는 중...</span>
-        </div>
+        <LoadingState label="통계를 계산하는 중…" />
       ) : loadError ? (
         <ErrorState
           title="통계를 불러오지 못했습니다"
@@ -489,10 +499,10 @@ export const StatsView: React.FC = () => {
         <>
           <div className="amgi-stats-grid">
             {/* Card 1: 오늘의 학습 요약 */}
-            <section className="amgi-stats-card amgi-stats-span-2">
+            <section className="amgi-card amgi-stats-card amgi-stats-span-2">
               <div className="amgi-stats-card-head">
                 <div>
-                  <h2 className="amgi-stats-card-title">오늘의 학습 요약</h2>
+                  <h2 className="amgi-stats-card-title">오늘</h2>
                 </div>
                 {selectedDeck && <span className="amgi-stats-badge">{selectedDeck}</span>}
               </div>
@@ -519,21 +529,21 @@ export const StatsView: React.FC = () => {
                     {formatDurationKo(answerMillis)} 동안 복습했어요.
                   </p>
                   <div className="amgi-stats-metric-grid">
-                    <div className="amgi-stats-metric-box">
+                    <div className="amgi-card amgi-card-flat amgi-stats-metric-box">
                       <span className="amgi-stats-metric-label">학습 카드</span>
                       <span className="amgi-stats-metric-val">
                         {answerCount.toLocaleString('ko-KR')}장
                       </span>
                       <span className="amgi-stats-metric-sub">카드당 {avgSec}초</span>
                     </div>
-                    <div className="amgi-stats-metric-box">
+                    <div className="amgi-card amgi-card-flat amgi-stats-metric-box">
                       <span className="amgi-stats-metric-label">오늘 정답률</span>
                       <span className="amgi-stats-metric-val">{correctPct}%</span>
                       <span className="amgi-stats-metric-sub">
                         {correctCount}/{answerCount}개 기억
                       </span>
                     </div>
-                    <div className="amgi-stats-metric-box">
+                    <div className="amgi-card amgi-card-flat amgi-stats-metric-box">
                       <span className="amgi-stats-metric-label">새 카드 · 학습</span>
                       <span className="amgi-stats-metric-val">
                         {learnCount.toLocaleString('ko-KR')}장
@@ -542,7 +552,7 @@ export const StatsView: React.FC = () => {
                         다시 외운 카드 {relearnCount.toLocaleString('ko-KR')}장
                       </span>
                     </div>
-                    <div className="amgi-stats-metric-box">
+                    <div className="amgi-card amgi-card-flat amgi-stats-metric-box">
                       <span className="amgi-stats-metric-label">복습 완료</span>
                       <span className="amgi-stats-metric-val">
                         {reviewCount.toLocaleString('ko-KR')}장
@@ -555,7 +565,7 @@ export const StatsView: React.FC = () => {
             </section>
 
             {/* Card 2: 1년 학습 잔디 */}
-            <section className="amgi-stats-card amgi-stats-span-2">
+            <section className="amgi-card amgi-stats-card amgi-stats-span-2">
               <div className="amgi-stats-card-head">
                 <div>
                   <h2 className="amgi-stats-card-title">1년 학습 잔디</h2>
@@ -565,20 +575,25 @@ export const StatsView: React.FC = () => {
                   </p>
                 </div>
                 <div className="amgi-heat-chips">
-                  <div className="amgi-heat-chip">
+                  <span className="amgi-chip amgi-heat-chip">
                     <span className="amgi-heat-chip-label">오늘</span>
-                    <span className="amgi-heat-chip-val">
+                    <span className="amgi-heat-chip-val tabular">
                       {heatmapInfo.todayTotal.toLocaleString('ko-KR')}장
                     </span>
-                  </div>
-                  <div className="amgi-heat-chip">
+                  </span>
+                  <span
+                    className={`amgi-chip amgi-heat-chip ${
+                      heatmapInfo.currentStreak > 0 ? 'is-streak' : ''
+                    }`.trim()}
+                  >
+                    <IconFlame size={15} />
                     <span className="amgi-heat-chip-label">연속</span>
-                    <span className="amgi-heat-chip-val">{heatmapInfo.currentStreak}일</span>
-                  </div>
-                  <div className="amgi-heat-chip">
+                    <span className="amgi-heat-chip-val tabular">{heatmapInfo.currentStreak}일</span>
+                  </span>
+                  <span className="amgi-chip amgi-heat-chip">
                     <span className="amgi-heat-chip-label">최장</span>
-                    <span className="amgi-heat-chip-val">{heatmapInfo.longestStreak}일</span>
-                  </div>
+                    <span className="amgi-heat-chip-val tabular">{heatmapInfo.longestStreak}일</span>
+                  </span>
                 </div>
               </div>
 
@@ -647,7 +662,7 @@ export const StatsView: React.FC = () => {
             </section>
 
             {/* Card 3: 앞으로 30일 복습 예정 */}
-            <section className="amgi-stats-card">
+            <section className="amgi-card amgi-stats-card">
               <div className="amgi-stats-card-head">
                 <div>
                   <h2 className="amgi-stats-card-title">앞으로 30일 복습 예정</h2>
@@ -685,13 +700,20 @@ export const StatsView: React.FC = () => {
                         const plotH = plotBottom - plotTop;
                         const plotW = plotRight - plotLeft;
                         const slotW = plotW / 30;
-                        const barW = Math.max(4, slotW - 3);
+                        const barW = Math.max(4, slotW - 2);
                         const avgY =
                           plotBottom -
                           Math.min(1, futureDueInfo.dailyLoad / futureDueInfo.maxVal) * plotH;
 
                         return (
                           <>
+                            <line
+                              x1={plotLeft}
+                              x2={plotRight}
+                              y1={plotBottom + 1}
+                              y2={plotBottom + 1}
+                              className="amgi-chart-axis"
+                            />
                             <line
                               x1={plotLeft}
                               x2={plotRight}
@@ -717,24 +739,21 @@ export const StatsView: React.FC = () => {
                               const y = plotBottom - barH;
                               return (
                                 <g key={d.day}>
-                                  <rect
-                                    x={x}
-                                    y={y}
-                                    width={barW}
-                                    height={barH}
-                                    rx={isEink ? 0 : 2}
-                                    className={`amgi-future-bar ${
-                                      d.day === 0 ? 'is-today' : ''
-                                    } ${selectedDueDay === d.day ? 'is-selected' : ''}`}
-                                  />
+                                  {barH > 0 && (
+                                    <path
+                                      d={topRoundedBar(x, y, barW, barH)}
+                                      className={`amgi-future-bar ${
+                                        d.day === 0 ? 'is-today' : ''
+                                      } ${selectedDueDay === d.day ? 'is-selected' : ''}`}
+                                    />
+                                  )}
                                   {/* Invisible wider hit target for reliable touch tapping */}
                                   <rect
                                     x={plotLeft + idx * slotW}
                                     y={plotTop}
                                     width={slotW}
                                     height={plotH + 10}
-                                    fill="transparent"
-                                    style={{ cursor: 'pointer' }}
+                                    className="amgi-chart-hit"
                                     onClick={() => setSelectedDueDay(d.day)}
                                   />
                                 </g>
@@ -747,7 +766,6 @@ export const StatsView: React.FC = () => {
                               { idx: 10, label: '+10일' },
                               { idx: 15, label: '+15일' },
                               { idx: 20, label: '+20일' },
-                              { idx: 25, label: '+25일' },
                               { idx: 29, label: '+30일' },
                             ].map((tick) => (
                               <text
@@ -785,7 +803,7 @@ export const StatsView: React.FC = () => {
             </section>
 
             {/* Card 4: 카드 숙련도 분포 */}
-            <section className="amgi-stats-card">
+            <section className="amgi-card amgi-stats-card">
               <div className="amgi-stats-card-head">
                 <div>
                   <h2 className="amgi-stats-card-title">카드 숙련도 분포</h2>
@@ -889,7 +907,7 @@ export const StatsView: React.FC = () => {
             </section>
 
             {/* Card 5: 최근 30일 학습량 추이 */}
-            <section className="amgi-stats-card amgi-stats-span-2">
+            <section className="amgi-card amgi-stats-card amgi-stats-span-2">
               <div className="amgi-stats-card-head">
                 <div>
                   <h2 className="amgi-stats-card-title">최근 30일 학습량 추이</h2>
@@ -921,10 +939,17 @@ export const StatsView: React.FC = () => {
                         const plotH = plotBottom - plotTop;
                         const plotW = plotRight - plotLeft;
                         const slotW = plotW / 30;
-                        const barW = Math.max(5, slotW - 3);
+                        const barW = Math.max(5, slotW - 2);
 
                         return (
                           <>
+                            <line
+                              x1={plotLeft}
+                              x2={plotRight}
+                              y1={plotBottom + 1}
+                              y2={plotBottom + 1}
+                              className="amgi-chart-axis"
+                            />
                             {past30Reviews.days.map((d) => {
                               const x = plotLeft + d.idx * slotW + 1.5;
                               const matureH = (d.mature / past30Reviews.maxVal) * plotH;
@@ -934,42 +959,32 @@ export const StatsView: React.FC = () => {
                               const yYoung = yMature - youngH;
                               const yLearn = yYoung - learnH;
                               const isSel = selectedReviewDay === d.idx;
+                              // Only the topmost segment of a stack gets the rounded top.
+                              const top = learnH > 0 ? 'learn' : youngH > 0 ? 'young' : 'mature';
+                              const seg = (
+                                kind: 'mature' | 'young' | 'learn',
+                                y: number,
+                                h: number
+                              ) => {
+                                const cls = `amgi-rev-bar amgi-rev-bar--${kind} ${isSel ? 'is-selected' : ''}`;
+                                const hh = Math.max(2, h);
+                                return top === kind ? (
+                                  <path d={topRoundedBar(x, y, barW, hh)} className={cls} />
+                                ) : (
+                                  <rect x={x} y={y} width={barW} height={hh} className={cls} />
+                                );
+                              };
                               return (
                                 <g key={d.offset}>
-                                  {matureH > 0 && (
-                                    <rect
-                                      x={x}
-                                      y={yMature}
-                                      width={barW}
-                                      height={Math.max(2, matureH)}
-                                      className={`amgi-rev-bar amgi-rev-bar--mature ${isSel ? 'is-selected' : ''}`}
-                                    />
-                                  )}
-                                  {youngH > 0 && (
-                                    <rect
-                                      x={x}
-                                      y={yYoung}
-                                      width={barW}
-                                      height={Math.max(2, youngH)}
-                                      className={`amgi-rev-bar amgi-rev-bar--young ${isSel ? 'is-selected' : ''}`}
-                                    />
-                                  )}
-                                  {learnH > 0 && (
-                                    <rect
-                                      x={x}
-                                      y={yLearn}
-                                      width={barW}
-                                      height={Math.max(2, learnH)}
-                                      className={`amgi-rev-bar amgi-rev-bar--learn ${isSel ? 'is-selected' : ''}`}
-                                    />
-                                  )}
+                                  {matureH > 0 && seg('mature', yMature, matureH)}
+                                  {youngH > 0 && seg('young', yYoung, youngH)}
+                                  {learnH > 0 && seg('learn', yLearn, learnH)}
                                   <rect
                                     x={plotLeft + d.idx * slotW}
                                     y={plotTop}
                                     width={slotW}
                                     height={plotH + 10}
-                                    fill="transparent"
-                                    style={{ cursor: 'pointer' }}
+                                    className="amgi-chart-hit"
                                     onClick={() => setSelectedReviewDay(d.idx)}
                                   />
                                 </g>
@@ -1018,7 +1033,7 @@ export const StatsView: React.FC = () => {
             </section>
 
             {/* Card 6: 답변 버튼 분포 */}
-            <section className="amgi-stats-card">
+            <section className="amgi-card amgi-stats-card">
               <div className="amgi-stats-card-head">
                 <div>
                   <h2 className="amgi-stats-card-title">답변 버튼 분포</h2>
@@ -1072,7 +1087,7 @@ export const StatsView: React.FC = () => {
                       </div>
                     </div>
                   ))}
-                  <div className="amgi-rev-legend" style={{ marginTop: 2 }}>
+                  <div className="amgi-rev-legend">
                     <span><i className="amgi-rev-dot amgi-btn-dot--again" />다시</span>
                     <span><i className="amgi-rev-dot amgi-btn-dot--hard" />어려움</span>
                     <span><i className="amgi-rev-dot amgi-btn-dot--good" />알맞음</span>
@@ -1083,7 +1098,7 @@ export const StatsView: React.FC = () => {
             </section>
 
             {/* Card 7: 시간대별 학습 정답률 */}
-            <section className="amgi-stats-card">
+            <section className="amgi-card amgi-stats-card">
               <div className="amgi-stats-card-head">
                 <div>
                   <h2 className="amgi-stats-card-title">시간대별 정답률</h2>
@@ -1115,9 +1130,16 @@ export const StatsView: React.FC = () => {
                         const plotH = plotBottom - plotTop;
                         const plotW = plotRight - plotLeft;
                         const slotW = plotW / 24;
-                        const barW = Math.max(5, slotW - 3);
+                        const barW = Math.max(5, slotW - 2);
                         return (
                           <>
+                            <line
+                              x1={plotLeft}
+                              x2={plotRight}
+                              y1={plotBottom + 1}
+                              y2={plotBottom + 1}
+                              className="amgi-chart-axis"
+                            />
                             <line
                               x1={plotLeft}
                               x2={plotRight}
@@ -1132,12 +1154,8 @@ export const StatsView: React.FC = () => {
                               return (
                                 <g key={h.hour}>
                                   {barH > 0 && (
-                                    <rect
-                                      x={x}
-                                      y={y}
-                                      width={barW}
-                                      height={barH}
-                                      rx={isEink ? 0 : 2}
+                                    <path
+                                      d={topRoundedBar(x, y, barW, barH)}
                                       className={`amgi-hour-bar ${selectedHour === h.hour ? 'is-selected' : ''}`}
                                     />
                                   )}
@@ -1146,8 +1164,7 @@ export const StatsView: React.FC = () => {
                                     y={plotTop}
                                     width={slotW}
                                     height={plotH + 8}
-                                    fill="transparent"
-                                    style={{ cursor: 'pointer' }}
+                                    className="amgi-chart-hit"
                                     onClick={() => setSelectedHour(h.hour)}
                                   />
                                 </g>
@@ -1185,7 +1202,7 @@ export const StatsView: React.FC = () => {
 
             {/* Card 8 (Optional): 최근 기억 유지율 */}
             {hasRetentionData && (
-              <section className="amgi-stats-card amgi-stats-span-2">
+              <section className="amgi-card amgi-stats-card amgi-stats-span-2">
                 <div className="amgi-stats-card-head">
                   <div>
                     <h2 className="amgi-stats-card-title">최근 기억 유지율</h2>
@@ -1217,12 +1234,10 @@ export const StatsView: React.FC = () => {
           </div>
 
           {/* Bottom Toggle Card: Anki 상세 통계 원본 보기 */}
-          <div className="amgi-stats-official-card">
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
-                Anki 상세 통계 원본 보기
-              </div>
-              <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 3 }}>
+          <div className="amgi-card amgi-stats-official-card">
+            <div className="amgi-stats-official-text">
+              <div className="amgi-stats-official-title">Anki 상세 통계 원본 보기</div>
+              <div className="amgi-stats-official-desc">
                 시간대별 정답률, 복습 간격 분포, 버튼 통계 등 세부 그래프를 봅니다.
               </div>
             </div>

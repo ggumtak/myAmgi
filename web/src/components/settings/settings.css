@@ -1,61 +1,61 @@
 /* ==========================================================================
-   Settings View Styles (Max-width 680px, 24px breathable section gaps)
+   Settings (UI_SPEC §10): section label + one card with rows per group.
+   Rows/cards/buttons are global primitives (styles/main.css); only layout here.
    ========================================================================== */
 
 .amgi-settings-page {
   width: 100%;
-  max-width: 680px;
-  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 24px;
 }
 
 .amgi-settings-loading {
-  padding: 40px 20px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  color: var(--text-2);
-  font-size: 14px;
-  font-weight: 600;
+  flex: 1;
 }
 
+/* Value + chevron on the right of a row */
 .amgi-setting-value-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   color: var(--text-2);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   white-space: nowrap;
+}
+
+.amgi-setting-value-trigger > svg,
+.amgi-setting-control > svg {
+  flex-shrink: 0;
+  color: var(--text-3);
 }
 
 .amgi-setting-value-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-:root[data-theme="eink"] .amgi-setting-value-trigger {
-  color: #000000;
+/* Info rows: label left, value right */
+.amgi-info-value {
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 15px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
-/* Visual 4-Card Theme Picker */
+/* Theme picker: four flat cards with a mini preview */
 .amgi-theme-picker-wrap {
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 14px 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-:root[data-theme="eink"] .amgi-theme-picker-wrap {
-  border-bottom: 2px solid #000000;
 }
 
 .amgi-theme-picker-head {
@@ -66,12 +66,13 @@
 
 .amgi-theme-picker-title {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 800;
   color: var(--text);
 }
 
 .amgi-theme-picker-desc {
   font-size: 13px;
+  font-weight: 600;
   color: var(--text-2);
 }
 
@@ -81,282 +82,187 @@
   gap: 8px;
 }
 
-.amgi-theme-card {
-  min-height: 76px;
-  padding: 8px 6px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-nested);
-  color: var(--text);
+.amgi-card.amgi-theme-card {
+  min-height: 92px;
+  padding: 8px 4px 6px;
+  border-radius: var(--r-md);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
+  color: var(--text-2);
   cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  text-align: center;
 }
 
-.amgi-theme-card:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-2);
+.amgi-card.amgi-theme-card.active,
+.amgi-card.amgi-theme-card[aria-checked="true"] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue-text);
 }
 
-.amgi-theme-card.active {
-  border: 2px solid var(--primary);
-  background: var(--primary-soft);
-  color: var(--primary);
-}
-
+/* Mini app preview. Each swatch shows ANOTHER theme, so it carries that theme's
+   palette values (the tokens of the current theme cannot describe it). */
 .amgi-theme-swatch {
-  width: 44px;
-  height: 30px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  padding: 5px;
+  --pv-bg: #FFFFFF;
+  --pv-line: #E5E5E5;
+  --pv-text: #AFAFAF;
+  --pv-btn: #58CC02;
+  --pv-btn-edge: #46A302;
+
+  position: relative;
+  width: 48px;
+  height: 40px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 2px solid var(--pv-line);
+  background: var(--pv-bg);
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  gap: 3px;
   overflow: hidden;
-  position: relative;
 }
 
-.amgi-theme-swatch-bar {
-  width: 60%;
-  height: 5px;
-  border-radius: 3px;
+.amgi-theme-swatch--dark {
+  --pv-bg: #131F24;
+  --pv-line: #37464F;
+  --pv-text: #6B7F8A;
+  --pv-btn: #93D333;
+  --pv-btn-edge: #79B933;
+}
+
+.amgi-theme-swatch--eink {
+  --pv-bg: #FFFFFF;
+  --pv-line: #000000;
+  --pv-text: #000000;
+  --pv-btn: #000000;
+  --pv-btn-edge: #000000;
+}
+
+/* auto = light top-left, dark bottom-right */
+.amgi-theme-swatch--auto::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #131F24;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.amgi-theme-swatch > span {
+  position: relative;
+  display: block;
+  border-radius: 999px;
 }
 
 .amgi-theme-swatch-line {
-  width: 85%;
+  width: 80%;
   height: 4px;
-  border-radius: 2px;
-  opacity: 0.6;
+  background: var(--pv-text);
 }
 
-.amgi-theme-swatch--auto {
-  background: linear-gradient(135deg, #F4F5F7 50%, #0B0E14 50%);
+.amgi-theme-swatch-line.is-short {
+  width: 50%;
 }
-.amgi-theme-swatch--auto .amgi-theme-swatch-bar { background: #2F5BFF; }
-.amgi-theme-swatch--auto .amgi-theme-swatch-line { background: #9AA3B2; }
 
-.amgi-theme-swatch--light {
-  background: #F4F5F7;
+.amgi-theme-swatch-bar {
+  width: 100%;
+  height: 9px;
+  margin-top: auto;
+  border-radius: 4px !important;
+  background: var(--pv-btn);
+  border-bottom: 2px solid var(--pv-btn-edge);
 }
-.amgi-theme-swatch--light .amgi-theme-swatch-bar { background: #2F5BFF; }
-.amgi-theme-swatch--light .amgi-theme-swatch-line { background: #CBD5E1; }
-
-.amgi-theme-swatch--dark {
-  background: #141923;
-  border-color: rgba(255, 255, 255, 0.14);
-}
-.amgi-theme-swatch--dark .amgi-theme-swatch-bar { background: #6C9EFF; }
-.amgi-theme-swatch--dark .amgi-theme-swatch-line { background: #334155; }
-
-.amgi-theme-swatch--eink {
-  background: #FFFFFF;
-  border: 2px solid #000000;
-}
-.amgi-theme-swatch--eink .amgi-theme-swatch-bar { background: #000000; }
-.amgi-theme-swatch--eink .amgi-theme-swatch-line { background: #000000; opacity: 1; }
 
 .amgi-theme-card-label {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 800;
   white-space: nowrap;
 }
 
-/* Pure Monochrome E-Ink Override for All Theme Swatches */
-:root[data-theme="eink"] .amgi-theme-card {
-  min-height: 82px;
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
-}
-
-:root[data-theme="eink"] .amgi-theme-card.active {
+:root[data-theme="eink"] .amgi-card.amgi-theme-card.active,
+:root[data-theme="eink"] .amgi-card.amgi-theme-card[aria-checked="true"] {
   background: #000000;
   color: #FFFFFF;
-  border: 2px solid #000000;
 }
 
 :root[data-theme="eink"] .amgi-theme-swatch {
-  border: 2px solid #000000;
-}
-
-:root[data-theme="eink"] .amgi-theme-swatch--auto {
-  background: linear-gradient(135deg, #FFFFFF 50%, #000000 50%);
-}
-:root[data-theme="eink"] .amgi-theme-swatch--light {
-  background: #FFFFFF;
-}
-:root[data-theme="eink"] .amgi-theme-swatch--dark {
-  background: #222222;
   border-color: #000000;
 }
-:root[data-theme="eink"] .amgi-theme-swatch--eink {
-  background: #FFFFFF;
-}
-:root[data-theme="eink"] .amgi-theme-swatch--auto .amgi-theme-swatch-bar,
-:root[data-theme="eink"] .amgi-theme-swatch--light .amgi-theme-swatch-bar,
-:root[data-theme="eink"] .amgi-theme-swatch--eink .amgi-theme-swatch-bar {
-  background: #000000;
-}
-:root[data-theme="eink"] .amgi-theme-swatch--dark .amgi-theme-swatch-bar {
-  background: #FFFFFF;
-}
-:root[data-theme="eink"] .amgi-theme-swatch--auto .amgi-theme-swatch-line,
-:root[data-theme="eink"] .amgi-theme-swatch--light .amgi-theme-swatch-line,
-:root[data-theme="eink"] .amgi-theme-swatch--eink .amgi-theme-swatch-line {
-  background: #666666;
-  opacity: 1;
-}
-:root[data-theme="eink"] .amgi-theme-swatch--dark .amgi-theme-swatch-line {
-  background: #CCCCCC;
-  opacity: 1;
+
+:root[data-theme="eink"] .amgi-theme-card.active .amgi-theme-swatch {
+  border-color: #FFFFFF;
 }
 
-/* Anki Settings Import Box */
-.amgi-anki-import-box {
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-:root[data-theme="eink"] .amgi-anki-import-box {
-  border-bottom: 2px solid #000000;
-}
-
-.amgi-anki-import-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-@media (min-width: 560px) {
-  .amgi-anki-import-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-/* Count / Status Pill inside SettingRow */
+/* Count / status pill inside a row */
 .amgi-setting-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   min-width: 28px;
-  padding: 3px 9px;
+  min-height: 28px;
+  padding: 0 10px;
   border-radius: var(--radius-pill);
   background: var(--surface-2);
-  border: 1px solid var(--border);
+  border: var(--outline) solid var(--line);
   color: var(--text-2);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .amgi-setting-pill--accent {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  color: var(--primary);
+  background: var(--green-soft);
+  border-color: transparent;
+  color: var(--green-text);
 }
 
-:root[data-theme="eink"] .amgi-setting-pill,
 :root[data-theme="eink"] .amgi-setting-pill--accent {
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
+  background: #000000;
+  color: #FFFFFF;
 }
 
-/* Segmented Font Scale Stepper */
+/* Font scale stepper: − 100% + */
 .amgi-scale-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
-.amgi-scale-btn {
-  min-width: 40px;
-  min-height: 44px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: 16px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.amgi-scale-btn:hover:not(:disabled) {
-  background: var(--surface-active);
-  border-color: var(--border-strong);
-}
-
-.amgi-scale-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.amgi-btn.amgi-scale-btn {
+  font-size: 20px;
+  font-weight: 900;
 }
 
 .amgi-scale-val {
   min-width: 48px;
   text-align: center;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 900;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
-:root[data-theme="eink"] .amgi-scale-btn {
-  min-width: 44px;
-  min-height: 48px;
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
-}
-
-/* Sub-sheet Lists (Backups, Media Check, Empty Cards, Info) */
-.amgi-sheet-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
+/* Sheet contents (backups, media check, empty cards, info) */
 .amgi-sheet-note {
   margin: 0;
   font-size: 13px;
+  font-weight: 600;
   line-height: 1.5;
   color: var(--text-2);
 }
 
+.amgi-sheet-text {
+  margin: 0;
+}
+
 .amgi-backup-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.amgi-backup-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-nested);
-}
-
-:root[data-theme="eink"] .amgi-backup-row {
-  background: #FFFFFF;
-  border: 2px solid #000000;
+  max-height: 50dvh;
+  overflow-y: auto;
 }
 
 .amgi-backup-meta {
@@ -368,14 +274,15 @@
 }
 
 .amgi-backup-date {
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 800;
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .amgi-backup-size {
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -386,130 +293,70 @@
   gap: 10px;
 }
 
-.amgi-stat-pair-box {
-  padding: 14px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--border-subtle);
-  background: var(--surface-nested);
+.amgi-card.amgi-stat-pair-box {
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-:root[data-theme="eink"] .amgi-stat-pair-box {
-  background: #FFFFFF;
-  border: 2px solid #000000;
-}
-
 .amgi-stat-pair-label {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 800;
   color: var(--text-2);
 }
 
 .amgi-stat-pair-val {
-  font-size: 20px;
-  font-weight: 800;
+  font-size: 24px;
+  font-weight: 900;
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .amgi-file-sample-list {
   margin: 0;
-  padding: 10px 12px 10px 26px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--border-subtle);
-  background: var(--surface-nested);
-  font-size: 12px;
+  padding: 10px 12px 10px 28px;
+  border-radius: var(--r-md);
+  border: var(--outline) solid var(--line);
+  background: var(--surface-2);
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.55;
   color: var(--text-2);
   max-height: 160px;
   overflow-y: auto;
 }
 
-:root[data-theme="eink"] .amgi-file-sample-list {
-  background: #FFFFFF;
-  border: 2px solid #000000;
-  color: #000000;
-}
-
-.amgi-info-kv-list {
-  display: flex;
-  flex-direction: column;
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-}
-
-.amgi-info-kv-row {
-  display: flex;
-  align-items: center;
+.amgi-row.amgi-info-kv-row {
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  font-size: 14px;
-}
-
-:root[data-theme="eink"] .amgi-info-kv-row {
-  border-bottom: 2px solid #000000;
-}
-
-.amgi-info-kv-row:last-child,
-:root[data-theme="eink"] .amgi-info-kv-row:last-child {
-  border-bottom: none;
+  min-height: 48px;
 }
 
 .amgi-info-kv-key {
   color: var(--text-2);
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
 }
 
 .amgi-info-kv-val {
   color: var(--text);
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   text-align: right;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
-/* Custom rollover hour grid */
+/* Rollover hour grid (chips) */
 .amgi-rollover-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
-.amgi-rollover-btn {
-  min-height: 48px;
-  padding: 8px 6px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-
-.amgi-rollover-btn.active {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  color: var(--primary);
-  font-weight: 700;
-}
-
-:root[data-theme="eink"] .amgi-rollover-btn {
-  min-height: 52px;
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
-}
-
-:root[data-theme="eink"] .amgi-rollover-btn.active {
-  background: #000000;
-  color: #FFFFFF;
+.amgi-chip.amgi-rollover-btn {
+  min-height: 44px;
+  padding: 0 6px;
 }
 
 @media (max-width: 390px) {
@@ -517,16 +364,16 @@
     gap: 20px;
   }
 
-  .amgi-backup-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
   .amgi-scale-val {
     min-width: 42px;
   }
 
   .amgi-rollover-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+}
+
+.amgi-info-row > .amgi-setting-label {
+  flex-shrink: 0;
+  white-space: nowrap;
 }

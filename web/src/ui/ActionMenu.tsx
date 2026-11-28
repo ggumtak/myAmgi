@@ -44,14 +44,7 @@ export function ActionMenu({
             }}
           >
             {item.icon && (
-              <span
-                aria-hidden="true"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  flexShrink: 0,
-                }}
-              >
+              <span className="amgi-action-item-icon" aria-hidden="true">
                 {item.icon}
               </span>
             )}

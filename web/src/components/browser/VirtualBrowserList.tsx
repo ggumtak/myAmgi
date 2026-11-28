@@ -108,6 +108,8 @@ export interface VirtualBrowserListProps {
   sortReverse: boolean;
   cacheGeneration: number;
   loadingSearch: boolean;
+  /** Scroll returns to the top whenever this changes (new query, mode or sort). */
+  scrollResetKey?: string;
   onTapItem: (id: number, e: MouseEvent) => void;
   onToggleSelect: (id: number, shiftKey: boolean) => void;
   onEnterSelectionMode: (initialId: number) => void;
@@ -128,6 +130,7 @@ export function VirtualBrowserList({
   sortReverse,
   cacheGeneration,
   loadingSearch,
+  scrollResetKey,
   onTapItem,
   onToggleSelect,
   onEnterSelectionMode,
@@ -138,7 +141,8 @@ export function VirtualBrowserList({
   const [scrollTop, setScrollTop] = useState(0);
   const [, setRenderTick] = useState(0);
 
-  const rowHeight = isWide ? 48 : isEink ? 84 : 76;
+  // Must match the row heights in browser.css (.amgi-brow / .amgi-table-row).
+  const rowHeight = isWide ? (isEink ? 56 : 52) : isEink ? 80 : 72;
 
   // Effective columns requested from backend (must match setActiveBrowserColumns)
   const effectiveColumns = useMemo(() => {
@@ -146,12 +150,15 @@ export function VirtualBrowserList({
   }, [isWide, activeColumns]);
 
   const columnSignature = useMemo(
-    () => `${isNotesMode ? 'N' : 'C'}:${effectiveColumns.join(',')}:${cacheGeneration}`,
-    [isNotesMode, effectiveColumns, cacheGeneration]
+    () => `${isNotesMode ? 'N' : 'C'}:${effectiveColumns.join(',')}`,
+    [isNotesMode, effectiveColumns]
   );
 
-  // LRU cache keyed by id -> BrowserRow for current columnSignature
-  const cacheRef = useRef<Map<number, anki.BrowserRow>>(new Map());
+  // LRU cache keyed by id -> BrowserRow for current columnSignature. Each entry remembers the
+  // cacheGeneration it was fetched in: entries from an older generation stay visible (no
+  // skeleton flash after an action) but are refetched.
+  const cacheRef = useRef<Map<number, { row: anki.BrowserRow; gen: number }>>(new Map());
+  const cacheGenRef = useRef<number>(cacheGeneration);
   const cacheSigRef = useRef<string>('');
   const activeColsReadySigRef = useRef<string>('');
   const pendingSetColsRef = useRef<Promise<void> | null>(null);
@@ -166,6 +173,12 @@ export function VirtualBrowserList({
     cacheSigRef.current = columnSignature;
     fetchTokenRef.current += 1;
   }
+  if (cacheGenRef.current !== cacheGeneration) {
+    cacheGenRef.current = cacheGeneration;
+    inflightRef.current.clear();
+    fetchTokenRef.current += 1;
+  }
+  const isFresh = (id: number) => cacheRef.current.get(id)?.gen === cacheGenRef.current;
 
   // Measure scroll viewport height
   useEffect(() => {
@@ -186,14 +199,22 @@ export function VirtualBrowserList({
     return () => window.removeEventListener('resize', measure);
   }, []);
 
-  // Reset scroll when result list changes drastically
+  // New query/mode/sort: start from the top.
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && el.scrollTop > ids.length * rowHeight) {
-      el.scrollTop = 0;
-      setScrollTop(0);
-    }
-  }, [ids.length, rowHeight]);
+    if (el) el.scrollTop = 0;
+    setScrollTop(0);
+  }, [scrollResetKey]);
+
+  // Result list replaced (e.g. shrank after a delete): keep the rendered window in sync
+  // with the element's real (possibly clamped) scroll offset.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const maxTop = Math.max(0, ids.length * rowHeight - el.clientHeight);
+    if (el.scrollTop > maxTop) el.scrollTop = maxTop;
+    setScrollTop(el.scrollTop);
+  }, [ids, rowHeight]);
 
   const { startIdx, visibleIds } = useMemo(() => {
     if (ids.length === 0) {
@@ -231,12 +252,11 @@ export function VirtualBrowserList({
   // Fetch uncached visible rows through bounded concurrency queue
   useEffect(() => {
     if (visibleIds.length === 0) return;
-    const missing = visibleIds.filter(
-      (id) => !cacheRef.current.has(id) && !inflightRef.current.has(id)
-    );
+    const missing = visibleIds.filter((id) => !isFresh(id) && !inflightRef.current.has(id));
     if (missing.length === 0) return;
 
     const myToken = fetchTokenRef.current;
+    const myGen = cacheGenRef.current;
     let cancelled = false;
     const maxConcurrent = isEink ? 3 : 6;
     let cursor = 0;
@@ -266,18 +286,19 @@ export function VirtualBrowserList({
           const idx = cursor++;
           if (idx >= missing.length) break;
           const id = missing[idx];
-          if (cacheRef.current.has(id) || inflightRef.current.has(id)) continue;
+          if (isFresh(id) || inflightRef.current.has(id)) continue;
           inflightRef.current.add(id);
           try {
             const row = await anki.browserRowForId(id);
             if (!cancelled && fetchTokenRef.current === myToken) {
-              if (cacheRef.current.size >= LRU_CACHE_LIMIT) {
+              if (!cacheRef.current.has(id) && cacheRef.current.size >= LRU_CACHE_LIMIT) {
                 const oldestKey = cacheRef.current.keys().next().value;
                 if (oldestKey !== undefined) {
                   cacheRef.current.delete(oldestKey);
                 }
               }
-              cacheRef.current.set(id, row);
+              cacheRef.current.delete(id);
+              cacheRef.current.set(id, { row, gen: myGen });
               scheduleFlush();
             }
           } catch {
@@ -299,7 +320,8 @@ export function VirtualBrowserList({
     return () => {
       cancelled = true;
     };
-  }, [visibleIds, ensureColumnsSet, isEink, columnSignature]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleIds, ensureColumnsSet, isEink, columnSignature, cacheGeneration]);
 
   const colIndexMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -316,7 +338,7 @@ export function VirtualBrowserList({
   }, [allColumns]);
 
   const gridTemplateColumns = useMemo(() => {
-    const parts = ['44px'];
+    const parts = ['52px'];
     for (const key of effectiveColumns) {
       parts.push(COLUMN_WIDTH_MAP[key] ?? '120px');
     }
@@ -330,19 +352,7 @@ export function VirtualBrowserList({
     }
   };
 
-  if (!loadingSearch && ids.length === 0) {
-    return (
-      <div className="amgi-browser-empty">
-        <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>
-          조건에 맞는 {isNotesMode ? '노트' : '카드'}가 없습니다
-        </div>
-        <div style={{ fontSize: 13 }}>
-          검색어나 필터 조건을 바꾸어 다시 찾아보세요.
-        </div>
-      </div>
-    );
-  }
-
+  const showEmpty = !loadingSearch && ids.length === 0;
   const totalHeight = ids.length * rowHeight;
 
   return (
@@ -379,7 +389,6 @@ export function VirtualBrowserList({
                 className="amgi-table-head-cell"
                 disabled={!sortable}
                 onClick={() => sortable && onSortColumn(colKey)}
-                style={{ cursor: sortable ? 'pointer' : 'default' }}
               >
                 <span>{label}</span>
                 {isSorted && (
@@ -388,6 +397,19 @@ export function VirtualBrowserList({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {showEmpty && (
+        // Rendered inside the (still mounted) scroller so its ResizeObserver and scroll
+        // offset stay valid when results come back.
+        <div className="amgi-browser-empty">
+          <div className="amgi-browser-empty-title">
+            조건에 맞는 {isNotesMode ? '노트' : '카드'}가 없습니다
+          </div>
+          <div className="amgi-browser-empty-body">
+            검색어나 필터 조건을 바꾸어 다시 찾아보세요.
+          </div>
         </div>
       )}
 
@@ -400,11 +422,12 @@ export function VirtualBrowserList({
           style={{ transform: `translateY(${startIdx * rowHeight}px)` }}
         >
           {visibleIds.map((id, localIdx) => {
-            const row = cacheRef.current.get(id);
+            const entry = cacheRef.current.get(id);
+            const row = entry?.row;
             // Touch LRU order gently on read
-            if (row) {
+            if (entry) {
               cacheRef.current.delete(id);
-              cacheRef.current.set(id, row);
+              cacheRef.current.set(id, entry);
             }
             const status = getRowStatusInfo(row?.color);
             const isSelected = selectedIds.has(id);
@@ -424,6 +447,7 @@ export function VirtualBrowserList({
               const dueText = cellText('cardDue');
               const ivlText = cellText('cardIvl');
 
+              const flagClass = status.flagNum > 0 ? `has-flag flag-${status.flagNum}` : '';
               return (
                 <div
                   key={id}
@@ -431,9 +455,10 @@ export function VirtualBrowserList({
                   tabIndex={0}
                   data-row-id={id}
                   data-row-index={startIdx + localIdx}
-                  className={`amgi-browser-mobile-row ${status.className} ${
+                  aria-pressed={selectionMode ? isSelected : undefined}
+                  className={`amgi-brow ${status.className} ${flagClass} ${
                     isSelected ? 'is-selected' : ''
-                  } ${isActive ? 'is-active' : ''}`.trim()}
+                  } ${isActive ? 'is-active' : ''}`.replace(/\s+/g, ' ').trim()}
                   onPointerDown={(e) => {
                     if (e.pointerType === 'mouse' && e.button !== 0) return;
                     longPressFiredRef.current = false;
@@ -470,7 +495,7 @@ export function VirtualBrowserList({
                 >
                   {selectionMode && (
                     <span
-                      className="amgi-browser-row-check-wrap"
+                      className="amgi-brow-check"
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleSelect(id, e.shiftKey);
@@ -483,55 +508,47 @@ export function VirtualBrowserList({
                       </span>
                     </span>
                   )}
-                  <div className="amgi-browser-mobile-content">
-                    {!row ? (
-                      <>
-                        <div className="amgi-skeleton-line" style={{ width: '68%' }} />
-                        <div className="amgi-skeleton-line" style={{ width: '44%', height: 11 }} />
-                      </>
-                    ) : (
-                      <>
-                        <div className="amgi-browser-line1">
-                          <span className="amgi-browser-q">{qText}</span>
-                          <span className="amgi-browser-badges">
-                            {status.flagNum > 0 && (
-                              <span className={`amgi-flag-badge amgi-flag-${status.flagNum}`}>
-                                {status.flagNum}
-                              </span>
-                            )}
-                            {status.isMarked && (
-                              <span className="amgi-state-pill marked">★</span>
-                            )}
-                            {status.isSuspended && (
-                              <span className="amgi-state-pill suspended">중지</span>
-                            )}
-                            {status.isBuried && (
-                              <span className="amgi-state-pill buried">숨김</span>
-                            )}
-                          </span>
-                        </div>
-                        <div className="amgi-browser-line2 tabular">
-                          <span className="amgi-browser-a">
-                            {aText || '—'}
-                          </span>
-                          {deckText && (
-                            <>
-                              <span className="amgi-browser-meta-dot">·</span>
-                              <span className="amgi-browser-meta-deck">{deckText}</span>
-                            </>
+                  {!row ? (
+                    <div className="amgi-brow-main">
+                      <div className="amgi-skeleton-line is-q" />
+                      <div className="amgi-skeleton-line is-a" />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="amgi-brow-main">
+                        <div className="amgi-brow-q">
+                          {status.isMarked && (
+                            <span className="amgi-brow-star" aria-label="표시됨">
+                              ★
+                            </span>
                           )}
-                          {(dueText || ivlText) && (
-                            <>
-                              <span className="amgi-browser-meta-dot">·</span>
-                              <span className="amgi-browser-meta-due">
-                                {dueText || ivlText}
-                              </span>
-                            </>
-                          )}
+                          <span className="amgi-brow-q-text">{qText}</span>
                         </div>
-                      </>
-                    )}
-                  </div>
+                        <div className="amgi-brow-a">{aText || '—'}</div>
+                      </div>
+                      <div className="amgi-brow-meta tabular">
+                        {deckText && <span className="amgi-brow-deck">{deckText}</span>}
+                        <span className="amgi-brow-state">
+                          {status.flagNum > 0 && (
+                            <span
+                              className={`amgi-flag-badge amgi-flag-${status.flagNum} amgi-brow-flagnum`}
+                            >
+                              {status.flagNum}
+                            </span>
+                          )}
+                          {status.isSuspended ? (
+                            <span className="amgi-state-pill suspended">중지</span>
+                          ) : status.isBuried ? (
+                            <span className="amgi-state-pill buried">숨김</span>
+                          ) : (
+                            (dueText || ivlText) && (
+                              <span className="amgi-brow-due">{dueText || ivlText}</span>
+                            )
+                          )}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               );
             }
@@ -544,8 +561,10 @@ export function VirtualBrowserList({
                 data-row-id={id}
                 data-row-index={startIdx + localIdx}
                 className={`amgi-table-row ${status.className} ${
-                  isSelected ? 'is-selected' : ''
-                } ${isActive ? 'is-active' : ''}`.trim()}
+                  status.flagNum > 0 ? `has-flag flag-${status.flagNum}` : ''
+                } ${isSelected ? 'is-selected' : ''} ${isActive ? 'is-active' : ''}`
+                  .replace(/\s+/g, ' ')
+                  .trim()}
                 style={{ gridTemplateColumns }}
                 onClick={(e) => onTapItem(id, e)}
               >
@@ -582,16 +601,20 @@ export function VirtualBrowserList({
                       className={`amgi-table-cell ${isNumericCol ? 'tabular' : ''}`.trim()}
                     >
                       {!row ? (
-                        <div className="amgi-skeleton-line" style={{ width: '75%' }} />
+                        <div className="amgi-skeleton-line is-cell" />
                       ) : (
                         <>
                           {cIdx === 0 && status.flagNum > 0 && (
-                            <span className={`amgi-flag-badge amgi-flag-${status.flagNum}`}>
+                            <span
+                              className={`amgi-flag-badge amgi-flag-${status.flagNum} amgi-brow-flagnum`}
+                            >
                               {status.flagNum}
                             </span>
                           )}
                           {cIdx === 0 && status.isMarked && (
-                            <span className="amgi-state-pill marked">★</span>
+                            <span className="amgi-brow-star" aria-label="표시됨">
+                              ★
+                            </span>
                           )}
                           {cIdx === 0 && status.isSuspended && (
                             <span className="amgi-state-pill suspended">중지</span>
@@ -599,7 +622,7 @@ export function VirtualBrowserList({
                           {cIdx === 0 && status.isBuried && (
                             <span className="amgi-state-pill buried">숨김</span>
                           )}
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          <span className="amgi-table-cell-text">
                             {text || (cIdx === 0 ? '(내용 없음)' : '')}
                           </span>
                         </>

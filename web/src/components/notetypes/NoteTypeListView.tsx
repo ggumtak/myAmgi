@@ -11,7 +11,7 @@ import {
   IconMore,
   IconPlus,
   IconTrash,
-  SectionCard,
+  LoadingState,
   SheetOrDialog,
   useToast,
 } from '../../ui';
@@ -21,9 +21,6 @@ interface NoteTypeSummary {
   id: number;
   name: string;
   useCount: number;
-  fieldCount: number;
-  templateCount: number;
-  isCloze: boolean;
 }
 
 const STOCK_PRESETS: Array<{ kind: anki.StockNotetypeKind; label: string; desc: string }> = [
@@ -78,38 +75,20 @@ export const NoteTypeListView: React.FC = () => {
   const [renameInput, setRenameInput] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<NoteTypeSummary | null>(null);
 
+  // Names + use counts only: fetching every full notetype (templates can be megabytes)
+  // just to show counts made this list slow.
   const loadList = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const counts = await anki.getNotetypeNamesAndCounts();
-      const details = await Promise.all(
-        counts.map(async (entry) => {
-          const id = anki.toNumber(entry.id);
-          const useCount = entry.useCount ?? 0;
-          try {
-            const nt = await anki.getNotetype(id);
-            return {
-              id,
-              name: entry.name ?? nt.name ?? '이름 없음',
-              useCount,
-              fieldCount: nt.fields?.length ?? 0,
-              templateCount: nt.templates?.length ?? 0,
-              isCloze: nt.config?.kind === anki.NotetypeKind.KIND_CLOZE,
-            };
-          } catch {
-            return {
-              id,
-              name: entry.name ?? '이름 없음',
-              useCount,
-              fieldCount: 0,
-              templateCount: 0,
-              isCloze: false,
-            };
-          }
-        })
+      setItems(
+        counts.map((entry) => ({
+          id: anki.toNumber(entry.id),
+          name: entry.name || '이름 없음',
+          useCount: entry.useCount ?? 0,
+        }))
       );
-      setItems(details);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : '노트 유형 목록을 불러오지 못했습니다.'
@@ -172,7 +151,6 @@ export const NoteTypeListView: React.FC = () => {
       setAddModalOpen(false);
       bumpCollection();
       showToast(`"${trimmed}" 노트 유형을 만들었습니다.`, 'success');
-      await loadList();
       if (createdId > 0) {
         navigate(`#/notetype/${createdId}`);
       }
@@ -210,7 +188,6 @@ export const NoteTypeListView: React.FC = () => {
       await anki.addNotetype(cloned);
       bumpCollection();
       showToast(`"${cloneName}" 노트 유형을 복제했습니다.`, 'success');
-      await loadList();
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '노트 유형을 복제하지 못했습니다.',
@@ -239,7 +216,6 @@ export const NoteTypeListView: React.FC = () => {
       setRenameTarget(null);
       bumpCollection();
       showToast('노트 유형 이름을 바꾸었습니다.', 'success');
-      await loadList();
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '이름을 바꾸지 못했습니다.',
@@ -269,7 +245,6 @@ export const NoteTypeListView: React.FC = () => {
       setDeleteTarget(null);
       bumpCollection();
       showToast('노트 유형을 삭제했습니다.', 'success');
-      await loadList();
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '노트 유형을 삭제하지 못했습니다.',
@@ -282,7 +257,7 @@ export const NoteTypeListView: React.FC = () => {
 
   return (
     <div className="amgi-nt-list-root" data-testid="notetype-list-view">
-      <header className="amgi-topbar amgi-nt-topbar">
+      <header className="amgi-topbar has-back">
         <div className="amgi-topbar-left">
           <button
             type="button"
@@ -295,7 +270,7 @@ export const NoteTypeListView: React.FC = () => {
           <h1 className="amgi-topbar-title">노트 유형 관리</h1>
         </div>
 
-        <div className="amgi-topbar-right">
+        <div className="amgi-topbar-right amgi-topbar-actions">
           <button
             type="button"
             className="amgi-btn amgi-btn-primary amgi-btn-sm"
@@ -314,29 +289,26 @@ export const NoteTypeListView: React.FC = () => {
             message={error}
             onRetry={() => void loadList()}
           />
-        ) : loading ? (
-          <SectionCard>
-            <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)' }}>
-              노트 유형 목록을 불러오는 중...
-            </div>
-          </SectionCard>
+        ) : loading && items.length === 0 ? (
+          <LoadingState label="노트 유형 목록을 불러오는 중…" />
         ) : (
-          <SectionCard title={`전체 ${items.length}개`}>
+          <>
+            <h2 className="amgi-section-label">
+              <span>노트 유형</span>
+              <span className="tabular">{items.length}개</span>
+            </h2>
+            <div className="amgi-card amgi-card-list">
             {items.map((item) => (
-              <div key={item.id} className="amgi-nt-row">
+              <div key={item.id} className="amgi-row amgi-nt-row">
                 <button
                   type="button"
                   className="amgi-nt-row-main"
                   onClick={() => navigate(`#/notetype/${item.id}`)}
                 >
-                  <div className="amgi-nt-title-line">
-                    <span className="amgi-nt-name">{item.name}</span>
-                    {item.isCloze && <span className="amgi-nt-badge">빈칸 유형</span>}
-                  </div>
-                  <div className="amgi-nt-meta tabular">
-                    노트 {item.useCount.toLocaleString()}개 · 필드 {item.fieldCount}개 · 카드{' '}
-                    {item.templateCount}장
-                  </div>
+                  <span className="amgi-row-title amgi-nt-name">{item.name}</span>
+                  <span className="amgi-row-desc tabular">
+                    노트 {item.useCount.toLocaleString()}개
+                  </span>
                 </button>
 
                 <button
@@ -349,7 +321,8 @@ export const NoteTypeListView: React.FC = () => {
                 </button>
               </div>
             ))}
-          </SectionCard>
+            </div>
+          </>
         )}
       </div>
 
@@ -427,24 +400,18 @@ export const NoteTypeListView: React.FC = () => {
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <div className="amgi-stack">
+          <div className="amgi-seg amgi-seg-block" role="group" aria-label="만드는 방법">
             <button
               type="button"
-              className={`amgi-btn amgi-btn-sm ${
-                createSource === 'stock' ? 'amgi-btn-primary' : 'amgi-btn-secondary'
-              }`}
-              style={{ flex: 1 }}
+              aria-pressed={createSource === 'stock'}
               onClick={() => setCreateSource('stock')}
             >
               기본 프리셋에서
             </button>
             <button
               type="button"
-              className={`amgi-btn amgi-btn-sm ${
-                createSource === 'clone' ? 'amgi-btn-primary' : 'amgi-btn-secondary'
-              }`}
-              style={{ flex: 1 }}
+              aria-pressed={createSource === 'clone'}
               disabled={items.length === 0}
               onClick={() => setCreateSource('clone')}
             >
@@ -466,12 +433,10 @@ export const NoteTypeListView: React.FC = () => {
                     setNewName(p.label.split(' (')[0]);
                   }}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span className="amgi-filter-option-text">
                     <span>{p.label}</span>
-                    <span style={{ fontSize: 12, opacity: 0.8, fontWeight: 500 }}>
-                      {p.desc}
-                    </span>
-                  </div>
+                    <span className="amgi-filter-option-sub">{p.desc}</span>
+                  </span>
                 </button>
               ))}
             </div>
@@ -570,7 +535,7 @@ export const NoteTypeListView: React.FC = () => {
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           <strong>{deleteTarget?.name}</strong> 노트 유형을 삭제할까요?
         </p>
       </SheetOrDialog>

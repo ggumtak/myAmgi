@@ -3,18 +3,31 @@ import * as anki from '../../anki';
 import type { AnkiTypes } from '../../anki/generated';
 import { useApp } from '../../context/AppContext';
 import {
+  BP_SPLIT,
   ErrorState,
   IconArrowLeft,
   IconCheck,
   IconEye,
   IconPlus,
   IconTrash,
+  LoadingState,
   SheetOrDialog,
   Switch,
+  useMinWidth,
   useToast,
 } from '../../ui';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { ChunkedCodeEditor, type ChunkedCodeEditorHandle } from './ChunkedCodeEditor';
+import {
+  adoptSavedOrds,
+  newFieldItem,
+  newTemplateItem,
+  toPayloadItems,
+  withKeys,
+  type FieldItem as BaseFieldItem,
+  type Keyed,
+  type TemplateItem as BaseTemplateItem,
+} from './notetypeItems';
 import './notetypes.css';
 
 type EditorTab = 'fields' | 'templates' | 'css';
@@ -29,41 +42,26 @@ function renderNodesToHtml(
     .join('');
 }
 
-function useIsWide(breakpoint = 900): boolean {
-  const [isWide, setIsWide] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= breakpoint : false
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mq = window.matchMedia(`(min-width: ${breakpoint}px)`);
-    const update = () => setIsWide(mq.matches);
-    update();
-    if (typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', update);
-      return () => mq.removeEventListener('change', update);
-    }
-    mq.addListener(update);
-    return () => mq.removeListener(update);
-  }, [breakpoint]);
-  return isWide;
-}
-
-type FieldItem = AnkiTypes.notetypes.Notetype.Field.$Properties;
-type TemplateItem = AnkiTypes.notetypes.Notetype.Template.$Properties;
+type FieldItem = Keyed<BaseFieldItem>;
+type TemplateItem = Keyed<BaseTemplateItem>;
 
 export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
   notetypeId,
 }) => {
-  const isWide = useIsWide(900);
+  const isWide = useMinWidth(BP_SPLIT);
   const { resolvedTheme, bumpCollection, goBack, registerBackHandler } = useApp();
   const { showToast } = useToast();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  // Ref-backed so the back handler and save/discard paths never read a stale value.
+  const dirtyRef = useRef(false);
+  const [dirty, setDirtyState] = useState(false);
+  const setDirty = useCallback((next: boolean) => {
+    dirtyRef.current = next;
+    setDirtyState(next);
+  }, []);
 
   const [notetype, setNotetype] = useState<anki.Notetype | null>(null);
   const [fields, setFields] = useState<FieldItem[]>([]);
@@ -110,20 +108,24 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
       const nt = await anki.getNotetype(notetypeId);
       setNotetype(nt);
       setFields(
-        (nt.fields ?? []).map((f) => ({
-          ord: f.ord ? { val: f.ord.val } : undefined,
-          name: f.name,
-          config: f.config ? { ...f.config } : { fontName: 'Arial', fontSize: 20 },
-        }))
+        withKeys(
+          (nt.fields ?? []).map((f) => ({
+            ord: f.ord ? { val: f.ord.val } : undefined,
+            name: f.name,
+            config: f.config ? { ...f.config } : { fontName: 'Arial', fontSize: 20 },
+          }))
+        )
       );
       setTemplates(
-        (nt.templates ?? []).map((t) => ({
-          ord: t.ord ? { val: t.ord.val } : undefined,
-          name: t.name,
-          mtimeSecs: t.mtimeSecs,
-          usn: t.usn,
-          config: t.config ? { ...t.config } : { qFormat: '', aFormat: '' },
-        }))
+        withKeys(
+          (nt.templates ?? []).map((t) => ({
+            ord: t.ord ? { val: t.ord.val } : undefined,
+            name: t.name,
+            mtimeSecs: t.mtimeSecs,
+            usn: t.usn,
+            config: t.config ? { ...t.config } : { qFormat: '', aFormat: '' },
+          }))
+        )
       );
       setCssText(nt.config?.css ?? '');
       setSelectedTplIdx(0);
@@ -160,7 +162,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
     } finally {
       setLoading(false);
     }
-  }, [notetypeId]);
+  }, [notetypeId, setDirty]);
 
   useEffect(() => {
     void loadNotetype();
@@ -207,23 +209,16 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
     setCodeDocVersion((v) => v + 1);
   };
 
+  // Open sheets take Android back first via SheetOrDialog; this only guards unsaved edits.
   useEffect(() => {
     return registerBackHandler(() => {
-      if (showMobilePreview) {
-        setShowMobilePreview(false);
-        return true;
-      }
-      if (discardOpen) {
-        setDiscardOpen(false);
-        return true;
-      }
-      if (dirty) {
+      if (dirtyRef.current) {
         setDiscardOpen(true);
         return true;
       }
       return false;
     });
-  }, [registerBackHandler, showMobilePreview, discardOpen, dirty]);
+  }, [registerBackHandler]);
 
   const isCloze = notetype?.config?.kind === anki.NotetypeKind.KIND_CLOZE;
   const activeTemplate = templates[selectedTplIdx] ?? templates[0];
@@ -357,14 +352,37 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
           ...(notetype.config ?? {}),
           css: nextCss,
         },
-        fields,
-        templates: nextTemplates,
+        fields: toPayloadItems(fields),
+        templates: toPayloadItems(nextTemplates),
       };
       await anki.updateNotetype(payload);
       bumpCollection();
-      setDirty(false);
       showToast('노트 유형 변경 사항을 저장했습니다.', 'success');
-      await loadNotetype();
+      // Refresh mtime/usn and the engine-assigned ords quietly, keeping the selected
+      // template, the code editor's caret/scroll and the current tab.
+      const fresh = await anki.getNotetype(notetypeId);
+      const nextFields = adoptSavedOrds(fields, fresh.fields ?? []);
+      const savedTemplates = adoptSavedOrds(nextTemplates, fresh.templates ?? []);
+      if (nextFields && savedTemplates) {
+        const freshCss = fresh.config?.css ?? '';
+        const sentTpl = nextTemplates[selectedTplIdx]?.config;
+        const savedTpl = savedTemplates[selectedTplIdx]?.config;
+        // Reload the code editor only if the engine changed the text it shows.
+        const editorChanged =
+          (activeTab === 'css' && freshCss !== nextCss) ||
+          (activeTab === 'templates' &&
+            (templateSide === 'q'
+              ? sentTpl?.qFormat !== savedTpl?.qFormat
+              : sentTpl?.aFormat !== savedTpl?.aFormat));
+        setNotetype(fresh);
+        setFields(nextFields);
+        setTemplates(savedTemplates);
+        setCssText(freshCss);
+        setDirty(false);
+        if (editorChanged) setCodeDocVersion((v) => v + 1);
+      } else {
+        await loadNotetype();
+      }
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '노트 유형을 저장하지 못했습니다.',
@@ -383,24 +401,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
       showToast('같은 이름의 필드가 이미 있습니다.', 'error');
       return;
     }
-    const maxOrd = fields.reduce(
-      (max, f, idx) => Math.max(max, f.ord?.val ?? idx),
-      -1
-    );
-    setFields((prev) => [
-      ...prev,
-      {
-        ord: { val: maxOrd + 1 },
-        name: clean,
-        config: {
-          fontName: 'Arial',
-          fontSize: 20,
-          sticky: false,
-          rtl: false,
-          plainText: false,
-        },
-      },
-    ]);
+    // New fields carry no ord (see newFieldItem).
+    setFields((prev) => [...prev, newFieldItem(clean)]);
     setNewFieldName('');
     setAddFieldOpen(false);
     setDirty(true);
@@ -452,21 +454,11 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
     const clean = newTplName.trim();
     if (!clean) return;
     flushActiveCodeEditor();
-    const maxOrd = templates.reduce(
-      (max, t, idx) => Math.max(max, t.ord?.val ?? idx),
-      -1
-    );
     const firstFieldName = fields[0]?.name || 'Front';
+    // New templates carry no ord (see newTemplateItem).
     setTemplates((prev) => [
       ...prev,
-      {
-        ord: { val: maxOrd + 1 },
-        name: clean,
-        config: {
-          qFormat: `{{${firstFieldName}}}`,
-          aFormat: `{{FrontSide}}\n\n<hr id=answer>\n\n`,
-        },
-      },
+      newTemplateItem(clean, `{{${firstFieldName}}}`, `{{FrontSide}}\n\n<hr id=answer>\n\n`),
     ]);
     setSelectedTplIdx(templates.length);
     setNewTplName('');
@@ -499,14 +491,14 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
   };
 
   const previewNode = (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div className="amgi-preview-content">
       <div className="amgi-editor-preview-bar">
-        <div className="amgi-preview-side-tabs" role="tablist" aria-label="미리보기 면">
+        <div className="amgi-seg" role="tablist" aria-label="미리보기 면">
           <button
             type="button"
             role="tab"
             aria-selected={previewSide === 'question'}
-            className={`amgi-preview-side-btn ${previewSide === 'question' ? 'active' : ''}`}
+            className={`amgi-seg-item ${previewSide === 'question' ? 'is-active' : ''}`.trim()}
             onClick={() => setPreviewSide('question')}
           >
             앞면
@@ -515,17 +507,15 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
             type="button"
             role="tab"
             aria-selected={previewSide === 'answer'}
-            className={`amgi-preview-side-btn ${previewSide === 'answer' ? 'active' : ''}`}
+            className={`amgi-seg-item ${previewSide === 'answer' ? 'is-active' : ''}`.trim()}
             onClick={() => setPreviewSide('answer')}
           >
             뒷면
           </button>
         </div>
-        <span style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>
-          실시간 미리보기
-        </span>
+        <span className="amgi-nt-hint">실시간 미리보기</span>
       </div>
-      <div className="amgi-preview-frame-box" style={{ flex: 1, minHeight: 280 }}>
+      <div className="amgi-card amgi-preview-frame-box is-tall">
         <CardFrame
           ref={frameRef}
           theme={resolvedTheme}
@@ -541,16 +531,14 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
   if (loading) {
     return (
       <div className="amgi-nt-editor-root">
-        <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>
-          노트 유형을 불러오는 중...
-        </div>
+        <LoadingState fill label="노트 유형을 불러오는 중…" />
       </div>
     );
   }
 
   if (error || !notetype) {
     return (
-      <div className="amgi-nt-editor-root" style={{ padding: 16 }}>
+      <div className="amgi-nt-editor-root is-padded">
         <ErrorState
           title="노트 유형을 열 수 없습니다"
           message={error ?? '노트 유형을 찾지 못했습니다.'}
@@ -565,16 +553,13 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
 
   return (
     <div className="amgi-nt-editor-root" data-testid="notetype-editor-view">
-      <header className="amgi-nt-topbar amgi-nt-editor-topbar">
-        <div className="amgi-editor-topbar-left">
+      <header className="amgi-topbar has-back">
+        <div className="amgi-topbar-left">
           <button
             type="button"
             className="amgi-btn amgi-btn-ghost amgi-btn-icon"
             aria-label="뒤로 가기"
-            onClick={() => {
-              if (dirty) setDiscardOpen(true);
-              else goBack('#/notetypes');
-            }}
+            onClick={() => goBack('#/notetypes')}
           >
             <IconArrowLeft size={20} />
           </button>
@@ -584,7 +569,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
           </span>
         </div>
 
-        <div className="amgi-editor-topbar-right">
+        <div className="amgi-topbar-right amgi-topbar-actions">
           {!isWide && activeTab !== 'fields' && (
             <button
               type="button"
@@ -610,12 +595,12 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
         </div>
       </header>
 
-      <div className="amgi-nt-tabs-bar" role="tablist" aria-label="노트 유형 편집 탭">
+      <div className="amgi-nt-tabs-bar">
+        <div className="amgi-seg amgi-seg-block" role="tablist" aria-label="노트 유형 편집 탭">
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'fields'}
-          className={`amgi-nt-tab-btn ${activeTab === 'fields' ? 'active' : ''}`}
           onClick={() => handleSwitchTab('fields')}
         >
           필드 ({fields.length})
@@ -624,7 +609,6 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
           type="button"
           role="tab"
           aria-selected={activeTab === 'templates'}
-          className={`amgi-nt-tab-btn ${activeTab === 'templates' ? 'active' : ''}`}
           onClick={() => handleSwitchTab('templates')}
         >
           카드 템플릿 ({templates.length})
@@ -633,17 +617,17 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
           type="button"
           role="tab"
           aria-selected={activeTab === 'css'}
-          className={`amgi-nt-tab-btn ${activeTab === 'css' ? 'active' : ''}`}
           onClick={() => handleSwitchTab('css')}
         >
           스타일(CSS)
         </button>
+        </div>
       </div>
 
       {activeTab === 'fields' ? (
         <div className="amgi-nt-fields-wrap">
           <div className="amgi-nt-header-bar">
-            <span style={{ fontSize: 13, color: 'var(--text-2)', fontWeight: 600 }}>
+            <span className="amgi-nt-hint">
               필드 순서를 바꾸거나 옵션을 설정한 뒤 상단 ‘저장’을 누르세요.
             </span>
             <button
@@ -659,13 +643,14 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
             </button>
           </div>
 
+          <div className="amgi-card amgi-card-list">
           {fields.map((f, idx) => (
-            <div key={f.ord?.val ?? idx} className="amgi-nt-field-row">
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: 15, fontWeight: 700 }}>
+            <div key={f.clientKey} className="amgi-row amgi-nt-field-row">
+              <div className="amgi-row-text">
+                <div className="amgi-row-title">
                   {idx + 1}. {f.name}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
+                <div className="amgi-row-desc tabular">
                   글꼴 {f.config?.fontSize ?? 20}px
                   {f.config?.sticky ? ' · 값 고정' : ''}
                   {f.config?.rtl ? ' · 오른쪽→왼쪽' : ''}
@@ -721,6 +706,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
               </div>
             </div>
           ))}
+          </div>
         </div>
       ) : (
         <div className={`amgi-nt-split ${isWide ? 'with-preview' : ''}`}>
@@ -729,34 +715,29 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
               <>
                 <div className="amgi-nt-card-bar">
                   <select
-                    className="amgi-select"
-                    style={{ flex: 1, minWidth: 160 }}
+                    className="amgi-select amgi-nt-tpl-select"
                     aria-label="카드 템플릿 선택"
                     value={selectedTplIdx}
                     onChange={(e) => handleSelectTemplate(Number(e.target.value))}
                   >
                     {templates.map((t, idx) => (
-                      <option key={t.ord?.val ?? idx} value={idx}>
+                      <option key={t.clientKey} value={idx}>
                         {t.name || `카드 ${idx + 1}`}
                       </option>
                     ))}
                   </select>
 
-                  <div className="amgi-preview-side-tabs">
+                  <div className="amgi-seg" role="group" aria-label="템플릿 면">
                     <button
                       type="button"
-                      className={`amgi-preview-side-btn ${
-                        templateSide === 'q' ? 'active' : ''
-                      }`}
+                      aria-pressed={templateSide === 'q'}
                       onClick={() => handleSelectTemplateSide('q')}
                     >
                       앞면 템플릿
                     </button>
                     <button
                       type="button"
-                      className={`amgi-preview-side-btn ${
-                        templateSide === 'a' ? 'active' : ''
-                      }`}
+                      aria-pressed={templateSide === 'a'}
                       onClick={() => handleSelectTemplateSide('a')}
                     >
                       뒷면 템플릿
@@ -764,7 +745,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
                   </div>
 
                   {!isCloze && (
-                    <div style={{ display: 'flex', gap: 6 }}>
+                    <div className="amgi-nt-tpl-actions">
                       <button
                         type="button"
                         className="amgi-btn amgi-btn-secondary amgi-btn-sm"
@@ -800,9 +781,9 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
 
                 {/* Quick Field Insert Chips */}
                 <div className="amgi-nt-insert-chips" aria-label="필드 태그 빠른 삽입">
-                  {fields.map((f, idx) => (
+                  {fields.map((f) => (
                     <button
-                      key={f.ord?.val ?? idx}
+                      key={f.clientKey}
                       type="button"
                       className="amgi-chip"
                       onClick={() =>
@@ -896,7 +877,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
           title="카드 미리보기"
           maxWidth={680}
         >
-          <div style={{ height: 'min(62dvh, 460px)', display: 'flex', flexDirection: 'column' }}>
+          <div className="amgi-preview-sheet-body">
             {previewNode}
           </div>
         </SheetOrDialog>
@@ -990,7 +971,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
         }
       >
         {editingOptionField && optionFieldIdx !== null && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="amgi-stack">
             <label className="form-field">
               <span>기본 글꼴 크기 (px)</span>
               <input
@@ -1013,7 +994,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
               />
             </label>
 
-            <div className="amgi-setting-row" style={{ padding: '8px 0' }}>
+            <div className="amgi-setting-row">
               <div className="amgi-setting-text">
                 <span className="amgi-setting-label">기억하기 (값 고정)</span>
                 <span className="amgi-setting-desc">
@@ -1035,7 +1016,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
               />
             </div>
 
-            <div className="amgi-setting-row" style={{ padding: '8px 0' }}>
+            <div className="amgi-setting-row">
               <div className="amgi-setting-text">
                 <span className="amgi-setting-label">오른쪽에서 왼쪽 (RTL)</span>
                 <span className="amgi-setting-desc">
@@ -1057,7 +1038,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
               />
             </div>
 
-            <div className="amgi-setting-row" style={{ padding: '8px 0' }}>
+            <div className="amgi-setting-row">
               <div className="amgi-setting-text">
                 <span className="amgi-setting-label">서식 없는 일반 텍스트</span>
                 <span className="amgi-setting-desc">
@@ -1106,7 +1087,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           <strong>{deleteFieldIdx !== null ? fields[deleteFieldIdx]?.name : ''}</strong>{' '}
           필드를 삭제하면 이 필드의 모든 노트 내용이 영구 삭제됩니다. 계속할까요?
         </p>
@@ -1208,7 +1189,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           <strong>{activeTemplate?.name}</strong> 카드 템플릿과 해당 템플릿으로 생성된 카드가
           삭제됩니다. 계속할까요?
         </p>
@@ -1234,7 +1215,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
               onClick={() => {
                 setDiscardOpen(false);
                 setDirty(false);
-                goBack('#/notetypes');
+                goBack('#/notetypes', { force: true });
               }}
             >
               버리고 나가기
@@ -1242,7 +1223,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           저장하지 않은 변경 사항을 버리고 나갈까요?
         </p>
       </SheetOrDialog>

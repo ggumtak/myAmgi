@@ -7,6 +7,8 @@ export interface BrowserFilterState {
   states: number[];
   flag?: number;
   tags: string[];
+  /** Exact note type name (`note:` search). */
+  notetype?: string;
   addedToday: boolean;
   freeText: string;
 }
@@ -36,87 +38,159 @@ export const FLAG_OPTIONS: Array<{
   { searchFlag: anki.SearchFlag.FLAG_PURPLE, cardFlag: 7, label: '7 보라', cssVar: 'var(--flag-7)' },
 ];
 
-function stripOuterQuotes(raw: string): string {
-  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
-    return raw.slice(1, -1).replace(/\\"/g, '"');
-  }
-  return raw;
-}
-
-export function parseQueryToFilters(query: string): BrowserFilterState {
+/** Splits a search string into top-level tokens, keeping quotes and escapes verbatim. */
+export function tokenizeQuery(query: string): { tokens: string[]; hasGrouping: boolean } {
   const tokens: string[] = [];
   let cur = '';
   let inQuotes = false;
+  let depth = 0;
+  let hasGrouping = false;
   for (let i = 0; i < query.length; i++) {
     const ch = query[i];
-    if (ch === '"' && query[i - 1] !== '\\') {
+    if (ch === '\\' && i + 1 < query.length) {
+      cur += ch + query[i + 1];
+      i++;
+      continue;
+    }
+    if (ch === '"') {
       inQuotes = !inQuotes;
       cur += ch;
-    } else if (!inQuotes && /\s/.test(ch)) {
-      if (cur) {
-        tokens.push(cur);
-        cur = '';
-      }
-    } else {
-      cur += ch;
+      continue;
     }
+    if (!inQuotes && (ch === '(' || ch === ')')) {
+      hasGrouping = true;
+      depth += ch === '(' ? 1 : -1;
+      cur += ch;
+      continue;
+    }
+    if (!inQuotes && depth <= 0 && /\s/.test(ch)) {
+      if (cur) tokens.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += ch;
   }
   if (cur) tokens.push(cur);
+  if (tokens.some((t) => t.toLowerCase() === 'or')) hasGrouping = true;
+  return { tokens, hasGrouping };
+}
 
-  let deck: string | undefined;
-  const states: number[] = [];
-  let flag: number | undefined;
-  const tags: string[] = [];
-  let addedToday = false;
+/**
+ * Unescapes a search value (`JLPT\_N5` -> `JLPT_N5`). Returns null when the value
+ * contains an unescaped wildcard (`*`, `_`), i.e. it is a pattern rather than one exact name.
+ */
+export function unescapeExactValue(raw: string): string | null {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '\\') {
+      if (i + 1 >= raw.length) return null;
+      out += raw[i + 1];
+      i++;
+    } else if (ch === '*' || ch === '_') {
+      return null;
+    } else if (ch === '"') {
+      return null;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/** `deck:x`, `deck:"x y"` or `"deck:x y"` -> exact value after `prefix`, or null. */
+function exactValueFor(tok: string, prefix: string): string | null {
+  let body = tok;
+  if (body.length >= 2 && body.startsWith('"') && body.endsWith('"')) {
+    body = body.slice(1, -1);
+  }
+  if (!body.toLowerCase().startsWith(prefix)) return null;
+  let val = body.slice(prefix.length);
+  if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
+    val = val.slice(1, -1);
+  }
+  if (!val) return null;
+  return unescapeExactValue(val);
+}
+
+const EMPTY_FILTERS: BrowserFilterState = {
+  states: [],
+  tags: [],
+  addedToday: false,
+  freeText: '',
+};
+
+/**
+ * Splits an incoming search (URL, sidebar) into chip state and free text. Only exact,
+ * unambiguous forms become chips; everything else stays verbatim in `freeText`, so
+ * `compose(parse(q))` always searches for the same thing as `q`:
+ * - queries with `OR` or parentheses are left entirely as free text;
+ * - a chip is extracted only when its kind appears exactly once (two `tag:` terms are an
+ *   AND, which the multi-select chips — an OR — cannot represent);
+ * - wildcard values and negated terms stay free text.
+ */
+export function parseQueryToFilters(query: string): BrowserFilterState {
+  const trimmed = query.trim();
+  if (!trimmed) return { ...EMPTY_FILTERS, states: [], tags: [] };
+  const { tokens, hasGrouping } = tokenizeQuery(trimmed);
+  if (hasGrouping) return { ...EMPTY_FILTERS, states: [], tags: [], freeText: trimmed };
+
+  const lowerOf = (t: string) => t.toLowerCase().replace(/^"/, '');
+  const countKind = (prefix: string) => tokens.filter((t) => lowerOf(t).startsWith(prefix)).length;
+
+  const result: BrowserFilterState = { states: [], tags: [], addedToday: false, freeText: '' };
   const leftover: string[] = [];
+  const singleDeck = countKind('deck:') === 1;
+  const singleTag = countKind('tag:') === 1;
+  const singleState = countKind('is:') === 1;
+  const singleFlag = countKind('flag:') === 1;
+  const singleNote = countKind('note:') === 1;
 
   for (const tok of tokens) {
     const lower = tok.toLowerCase();
-    if (lower.startsWith('deck:')) {
-      const val = stripOuterQuotes(tok.slice(5));
-      if (val && val !== '*') deck = val;
-    } else if (lower.startsWith('is:')) {
-      const st = STATE_OPTIONS.find((s) => s.token === lower);
+    if (singleDeck && lowerOf(tok).startsWith('deck:')) {
+      const val = exactValueFor(tok, 'deck:');
+      if (val) {
+        result.deck = val;
+        continue;
+      }
+    } else if (singleTag && lowerOf(tok).startsWith('tag:')) {
+      const val = exactValueFor(tok, 'tag:');
+      if (val && val.toLowerCase() !== 'none') {
+        result.tags = [val];
+        continue;
+      }
+    } else if (singleState && lower.startsWith('is:')) {
+      const st = STATE_OPTIONS.find((o) => o.token === lower);
       if (st) {
-        if (!states.includes(st.value)) states.push(st.value);
-      } else {
-        leftover.push(tok);
+        result.states = [st.value];
+        continue;
       }
-    } else if (lower.startsWith('flag:')) {
+    } else if (singleFlag && lower.startsWith('flag:')) {
       const num = Number(lower.slice(5));
-      if (Number.isInteger(num) && num >= 1 && num <= 7) {
-        const found = FLAG_OPTIONS.find((f) => f.cardFlag === num);
-        if (found) flag = found.searchFlag;
-      } else if (lower === 'flag:any') {
-        flag = anki.SearchFlag.FLAG_ANY;
-      } else {
-        leftover.push(tok);
+      const found = FLAG_OPTIONS.find((f) => f.cardFlag === num && num >= 1);
+      if (found) {
+        result.flag = found.searchFlag;
+        continue;
       }
-    } else if (lower.startsWith('tag:')) {
-      const val = stripOuterQuotes(tok.slice(4));
-      if (val && val !== 'none') {
-        if (!tags.includes(val)) tags.push(val);
-      } else {
-        leftover.push(tok);
+    } else if (singleNote && lowerOf(tok).startsWith('note:')) {
+      const val = exactValueFor(tok, 'note:');
+      if (val) {
+        result.notetype = val;
+        continue;
       }
-    } else if (lower === 'added:1') {
-      addedToday = true;
-    } else {
-      leftover.push(tok);
+    } else if (lower === 'added:1' && !result.addedToday) {
+      result.addedToday = true;
+      continue;
     }
+    leftover.push(tok);
   }
-
-  return {
-    deck,
-    states,
-    flag,
-    tags,
-    addedToday,
-    freeText: leftover.join(' '),
-  };
+  result.freeText = leftover.join(' ');
+  return result;
 }
 
-export async function composeQueryFromFilters(filters: BrowserFilterState): Promise<string> {
+/** The structured (chip) part of the filters as one SearchNode, or null when no chip is set. */
+export function buildFilterNode(filters: BrowserFilterState): anki.SearchNode | null {
   const nodes: anki.SearchNode[] = [];
 
   if (filters.deck) {
@@ -145,24 +219,36 @@ export async function composeQueryFromFilters(filters: BrowserFilterState): Prom
       },
     });
   }
+  if (filters.notetype) {
+    nodes.push({ note: filters.notetype });
+  }
   if (filters.addedToday) {
     nodes.push({ addedInDays: 1 });
   }
 
-  let structured = '';
-  if (nodes.length === 1) {
-    structured = await anki.buildSearchString(nodes[0]);
-  } else if (nodes.length > 1) {
-    structured = await anki.buildSearchString({
-      group: {
-        joiner: anki.SearchNodeJoiner.AND,
-        nodes,
-      },
-    });
-  }
+  if (nodes.length === 0) return null;
+  if (nodes.length === 1) return nodes[0];
+  return { group: { joiner: anki.SearchNodeJoiner.AND, nodes } };
+}
 
-  const parts = [structured.trim(), filters.freeText.trim()].filter(Boolean);
-  return parts.join(' ');
+/**
+ * ANDs the structured part with the user's free text. Free text with a top-level OR is
+ * parenthesised, because implicit AND binds tighter than OR in Anki searches.
+ */
+export function joinStructuredAndFree(structured: string, freeText: string): string {
+  const s = structured.trim();
+  const f = freeText.trim();
+  if (!s) return f;
+  if (!f) return s;
+  const { tokens } = tokenizeQuery(f);
+  const needsParens = tokens.some((t) => t.toLowerCase() === 'or');
+  return `${s} ${needsParens ? `(${f})` : f}`;
+}
+
+export async function composeQueryFromFilters(filters: BrowserFilterState): Promise<string> {
+  const node = buildFilterNode(filters);
+  const structured = node ? await anki.buildSearchString(node) : '';
+  return joinStructuredAndFree(structured, filters.freeText);
 }
 
 export interface FilterBarAndSheetProps {
@@ -172,7 +258,7 @@ export interface FilterBarAndSheetProps {
   hasAnyActive: boolean;
 }
 
-type ActiveSheet = null | 'deck' | 'state' | 'flag' | 'tag';
+type ActiveSheet = null | 'deck' | 'state' | 'flag' | 'tag' | 'notetype';
 
 export function FilterBarAndSheet({
   filters,
@@ -185,6 +271,7 @@ export function FilterBarAndSheet({
   const [allTags, setAllTags] = useState<string[]>([]);
   const [tagFilter, setTagFilter] = useState('');
   const [deckFilter, setDeckFilter] = useState('');
+  const [notetypes, setNotetypes] = useState<anki.NotetypeNameId[]>([]);
 
   useEffect(() => {
     if (sheet === 'deck') {
@@ -192,6 +279,11 @@ export function FilterBarAndSheet({
         .getDeckNames(false, true)
         .then((list) => setDecks(list))
         .catch(() => setDecks([]));
+    } else if (sheet === 'notetype') {
+      anki
+        .getNotetypeNames()
+        .then((list) => setNotetypes(list))
+        .catch(() => setNotetypes([]));
     } else if (sheet === 'tag') {
       anki
         .getAllTags()
@@ -247,10 +339,10 @@ export function FilterBarAndSheet({
 
   return (
     <>
-      <div className="amgi-filter-strip" role="toolbar" aria-label="빠른 필터">
+      <div className="amgi-browser-chips" role="toolbar" aria-label="빠른 필터">
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.deck ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={Boolean(filters.deck)}
           onClick={() => {
             setDeckFilter('');
@@ -263,7 +355,7 @@ export function FilterBarAndSheet({
 
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.states.length > 0 ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={filters.states.length > 0}
           onClick={() => setSheet('state')}
         >
@@ -273,7 +365,7 @@ export function FilterBarAndSheet({
 
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.flag !== undefined ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={filters.flag !== undefined}
           onClick={() => setSheet('flag')}
         >
@@ -283,7 +375,7 @@ export function FilterBarAndSheet({
 
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.tags.length > 0 ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={filters.tags.length > 0}
           onClick={() => {
             setTagFilter('');
@@ -296,7 +388,17 @@ export function FilterBarAndSheet({
 
         <button
           type="button"
-          className={`amgi-filter-chip ${filters.addedToday ? 'active' : ''}`}
+          className="amgi-chip amgi-filter-chip"
+          aria-pressed={Boolean(filters.notetype)}
+          onClick={() => setSheet('notetype')}
+        >
+          <span>{filters.notetype ? `유형: ${filters.notetype}` : '노트 유형'}</span>
+          <IconChevronDown size={14} />
+        </button>
+
+        <button
+          type="button"
+          className="amgi-chip amgi-filter-chip"
           aria-pressed={filters.addedToday}
           onClick={() => onChangeFilters({ ...filters, addedToday: !filters.addedToday })}
         >
@@ -306,7 +408,7 @@ export function FilterBarAndSheet({
         {hasAnyActive && (
           <button
             type="button"
-            className="amgi-filter-chip amgi-filter-chip-reset"
+            className="amgi-chip amgi-filter-chip amgi-filter-chip-reset"
             onClick={onResetAll}
           >
             <IconClose size={14} />
@@ -322,19 +424,17 @@ export function FilterBarAndSheet({
         title="덱 선택"
         subtitle="특정 덱의 카드만 모아 봅니다"
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="amgi-browser-search-wrap">
-            <span className="amgi-browser-search-icon">
-              <IconSearch size={16} />
-            </span>
+        <div className="amgi-stack">
+          <label className="amgi-search">
+            <IconSearch size={20} />
             <input
               type="search"
-              className="amgi-browser-search-input"
+              className="amgi-input"
               placeholder="덱 이름 찾기..."
               value={deckFilter}
               onChange={(e) => setDeckFilter(e.target.value)}
             />
-          </div>
+          </label>
           <div className="amgi-filter-list">
             <button
               type="button"
@@ -356,15 +456,13 @@ export function FilterBarAndSheet({
                   key={String(d.id ?? name)}
                   type="button"
                   className={`amgi-filter-option ${isSelected ? 'selected' : ''}`}
-                  style={{ paddingLeft: 14 + depth * 16 }}
+                  style={{ paddingInlineStart: 16 + depth * 16 }}
                   onClick={() => {
                     onChangeFilters({ ...filters, deck: name });
                     setSheet(null);
                   }}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {name}
-                  </span>
+                  <span className="amgi-filter-option-label">{name}</span>
                   {isSelected && <IconCheck size={18} />}
                 </button>
               );
@@ -446,17 +544,56 @@ export function FilterBarAndSheet({
                   setSheet(null);
                 }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                <span className="amgi-filter-option-lead">
                   {opt.cardFlag > 0 ? (
                     <span className={`amgi-flag-badge amgi-flag-${opt.cardFlag}`}>
                       {opt.cardFlag}
                     </span>
                   ) : (
-                    <span className="amgi-flag-dot" style={{ background: opt.cssVar }} />
+                    <span className="amgi-flag-dot is-any" aria-hidden="true" />
                   )}
                   <span>{opt.label}</span>
                 </span>
                 {selected && <IconCheck size={18} />}
+              </button>
+            );
+          })}
+        </div>
+      </SheetOrDialog>
+
+      {/* Note Type Picker Sheet */}
+      <SheetOrDialog
+        open={sheet === 'notetype'}
+        onClose={() => setSheet(null)}
+        title="노트 유형 필터"
+      >
+        <div className="amgi-filter-list">
+          <button
+            type="button"
+            className={`amgi-filter-option ${!filters.notetype ? 'selected' : ''}`}
+            onClick={() => {
+              onChangeFilters({ ...filters, notetype: undefined });
+              setSheet(null);
+            }}
+          >
+            <span>모든 노트 유형</span>
+            {!filters.notetype && <IconCheck size={18} />}
+          </button>
+          {notetypes.map((nt) => {
+            const name = nt.name ?? '';
+            const isSelected = filters.notetype === name;
+            return (
+              <button
+                key={String(nt.id ?? name)}
+                type="button"
+                className={`amgi-filter-option ${isSelected ? 'selected' : ''}`}
+                onClick={() => {
+                  onChangeFilters({ ...filters, notetype: name });
+                  setSheet(null);
+                }}
+              >
+                <span className="amgi-filter-option-label">{name}</span>
+                {isSelected && <IconCheck size={18} />}
               </button>
             );
           })}
@@ -488,24 +625,20 @@ export function FilterBarAndSheet({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="amgi-browser-search-wrap">
-            <span className="amgi-browser-search-icon">
-              <IconSearch size={16} />
-            </span>
+        <div className="amgi-stack">
+          <label className="amgi-search">
+            <IconSearch size={20} />
             <input
               type="search"
-              className="amgi-browser-search-input"
+              className="amgi-input"
               placeholder="태그 검색..."
               value={tagFilter}
               onChange={(e) => setTagFilter(e.target.value)}
             />
-          </div>
+          </label>
           <div className="amgi-filter-list">
             {filteredTags.length === 0 ? (
-              <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)' }}>
-                일치하는 태그가 없습니다.
-              </div>
+              <div className="amgi-filter-empty">일치하는 태그가 없습니다.</div>
             ) : (
               filteredTags.map((tag) => {
                 const selected = filters.tags.includes(tag);

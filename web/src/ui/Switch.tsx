@@ -37,10 +37,26 @@ export function Switch({
       onClick={() => !disabled && onChange(!checked)}
       onKeyDown={handleKeyDown}
     >
+      {/* Text state is shown only in e-ink (no colour there), before the track */}
+      <span className="amgi-switch-state-text" aria-hidden="true">
+        {checked ? '켜짐' : '꺼짐'}
+      </span>
       <span className="amgi-switch-track">
-        <span className="amgi-switch-thumb" />
-        <span className="amgi-switch-state-text" aria-hidden="true">
-          {checked ? '켜짐' : '꺼짐'}
+        <span className="amgi-switch-thumb">
+          <svg
+            className="amgi-switch-check"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m5 12.5 4.5 4.5L19 7.5" />
+          </svg>
         </span>
       </span>
     </button>

@@ -1,21 +1,19 @@
 /* ==========================================================================
-   Sync Card, Sync Sheet & Full Sync Dialog Styles
+   Sync card, sync sheet & full-sync dialog (UI_SPEC §10)
+   In Settings the card sits inside the "동기화" section card: no box inside it,
+   rows are full-bleed with 2px dividers. In the sheet (compact) the rows get
+   their own card.
    ========================================================================== */
 
 .amgi-sync-card {
-  padding: 20px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .amgi-sync-card--compact {
-  padding: 4px 0 0;
-  gap: 14px;
-}
-
-.amgi-sync-card--teaser {
-  gap: 14px;
+  padding: 0;
 }
 
 .amgi-sync-teaser-row {
@@ -25,21 +23,16 @@
 }
 
 .amgi-sync-teaser-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: var(--primary-soft);
-  color: var(--primary);
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-sm);
+  background: var(--blue);
+  border-bottom: var(--edge) solid var(--blue-edge);
+  color: var(--on-color);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-}
-
-:root[data-theme="eink"] .amgi-sync-teaser-icon {
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
 }
 
 .amgi-sync-teaser-actions {
@@ -50,7 +43,6 @@
 
 .amgi-sync-teaser-actions .amgi-btn {
   padding-inline: 10px;
-  white-space: nowrap;
 }
 
 .amgi-sync-card-head {
@@ -59,11 +51,16 @@
   gap: 4px;
 }
 
+.amgi-sync-card-head--grow {
+  flex: 1;
+  min-width: 0;
+}
+
 .amgi-sync-card-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.35;
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 1.3;
   letter-spacing: -0.02em;
   color: var(--text);
 }
@@ -71,6 +68,7 @@
 .amgi-sync-card-sub {
   margin: 0;
   font-size: 13px;
+  font-weight: 600;
   line-height: 1.5;
   color: var(--text-2);
 }
@@ -89,9 +87,9 @@
 
 .amgi-sync-label {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 800;
   line-height: 1.35;
-  color: var(--text);
+  color: var(--text-2);
 }
 
 .amgi-sync-pw-wrap {
@@ -106,15 +104,16 @@
 }
 
 .amgi-sync-pw-toggle {
-  min-width: 60px;
-  min-height: var(--target-min);
+  min-width: 64px;
+  min-height: 48px;
   padding: 0 12px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
+  border-radius: var(--r-md);
+  border: var(--outline) solid var(--line);
+  border-bottom-width: var(--edge);
+  background: var(--surface);
+  color: var(--blue-text);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 800;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -124,26 +123,9 @@
   white-space: nowrap;
 }
 
-.amgi-sync-pw-toggle:hover:not(:disabled) {
-  background: var(--surface-active);
-  border-color: var(--border-strong);
-}
-
-:root[data-theme="eink"] .amgi-sync-pw-toggle {
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
-  font-weight: 700;
-}
-
 .amgi-sync-submit {
   width: 100%;
-  min-height: 50px;
   margin-top: 4px;
-}
-
-:root[data-theme="eink"] .amgi-sync-submit {
-  min-height: 54px;
 }
 
 .amgi-sync-signup-row {
@@ -152,74 +134,68 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 4px;
-  border-top: 1px solid var(--border);
-}
-
-:root[data-theme="eink"] .amgi-sync-signup-row {
-  border-top: 2px solid #000000;
+  padding-top: 8px;
+  border-top: var(--outline) solid var(--line);
 }
 
 .amgi-sync-signup-prompt {
   font-size: 13px;
+  font-weight: 600;
   color: var(--text-2);
 }
 
-.amgi-sync-signup-btn {
-  min-height: 44px;
-  padding: 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--primary);
+.amgi-btn.amgi-sync-signup-btn {
+  --btn-text: var(--blue-text);
 }
 
 :root[data-theme="eink"] .amgi-sync-signup-btn {
-  min-height: 48px;
-  color: #000000;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-/* Alerts & Banners */
+/* Alerts & banners: soft fill strips */
 .amgi-sync-banner {
-  padding: 13px 15px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--border);
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: var(--outline) solid var(--line);
   font-size: 13px;
+  font-weight: 700;
   line-height: 1.5;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 10px;
 }
 
+.amgi-sync-banner > * {
+  align-self: stretch;
+}
+
+.amgi-sync-banner > .amgi-btn {
+  align-self: flex-start;
+}
+
 .amgi-sync-banner--error {
-  background: var(--danger-soft);
-  border-color: var(--again-border);
-  color: var(--danger);
+  background: var(--red-soft);
+  border-color: transparent;
+  color: var(--red-text);
 }
 
 .amgi-sync-banner--warn {
-  background: var(--warn-soft);
-  border-color: var(--hard-border);
-  color: var(--warn);
+  background: var(--orange-soft);
+  border-color: transparent;
+  color: var(--orange-text);
 }
 
-.amgi-sync-banner--progress {
-  background: var(--surface-nested);
-  border-color: var(--border);
-  color: var(--text);
-}
-
+.amgi-sync-banner--progress,
 .amgi-sync-banner--media {
-  background: var(--surface-nested);
-  border-color: var(--border);
+  background: var(--blue-soft);
+  border-color: transparent;
   color: var(--text);
 }
 
 :root[data-theme="eink"] .amgi-sync-banner {
-  background: #FFFFFF;
-  border: 2px solid #000000;
-  color: #000000;
+  border-color: #000000;
 }
 
 .amgi-sync-progress-head {
@@ -229,17 +205,24 @@
   gap: 10px;
 }
 
+.amgi-sync-progress-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .amgi-sync-progress-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text);
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--blue-text);
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .amgi-sync-progress-text {
   font-size: 13px;
+  font-weight: 700;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -252,8 +235,8 @@
 
 .amgi-sync-media-stat {
   padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: var(--border-w) solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  border: var(--outline) solid var(--line);
   background: var(--surface);
   display: flex;
   flex-direction: column;
@@ -261,46 +244,35 @@
 }
 
 .amgi-sync-media-stat-label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-2);
 }
 
 .amgi-sync-media-stat-val {
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 17px;
+  font-weight: 900;
   color: var(--text);
   line-height: 1.25;
 }
 
 .amgi-sync-media-note {
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.45;
   color: var(--text-2);
 }
 
-:root[data-theme="eink"] .amgi-sync-media-stat {
-  background: #FFFFFF;
-  border: 1.5px solid #000000;
-}
-
-:root[data-theme="eink"] .amgi-sync-media-stat-label,
-:root[data-theme="eink"] .amgi-sync-media-note {
-  color: #000000;
-}
-
-/* Connected State */
+/* Connected state */
 .amgi-sync-connected-top {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
 }
 
 .amgi-sync-account-info {
   min-width: 0;
-  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -311,53 +283,43 @@
   align-items: center;
   gap: 6px;
   align-self: flex-start;
-  padding: 3px 10px;
+  min-height: 28px;
+  padding: 0 10px;
   border-radius: var(--radius-pill);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.3;
-  background: var(--ok-soft);
-  color: var(--ok);
-  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  background: var(--green-soft);
+  color: var(--green-text);
+  border: var(--outline) solid transparent;
 }
 
-.amgi-sync-pill--running {
-  background: var(--primary-soft);
-  color: var(--primary);
-}
-
+.amgi-sync-pill--running,
 .amgi-sync-pill--media {
-  background: var(--surface-2);
-  color: var(--text-2);
-  border-color: var(--border);
+  background: var(--blue-soft);
+  color: var(--blue-text);
 }
 
 .amgi-sync-pill--warn {
-  background: var(--warn-soft);
-  color: var(--warn);
+  background: var(--orange-soft);
+  color: var(--orange-text);
 }
 
 .amgi-sync-pill--error {
-  background: var(--danger-soft);
-  color: var(--danger);
+  background: var(--red-soft);
+  color: var(--red-text);
 }
 
 .amgi-sync-pill-dot {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: currentColor;
   flex-shrink: 0;
 }
 
-.amgi-sync-pill--media .amgi-sync-pill-dot {
-  background: var(--primary);
-}
-
 :root[data-theme="eink"] .amgi-sync-pill {
-  background: #FFFFFF;
-  color: #000000;
-  border: 2px solid #000000;
+  border-color: #000000;
 }
 
 :root[data-theme="eink"] .amgi-sync-pill-dot {
@@ -365,9 +327,10 @@
 }
 
 .amgi-sync-email {
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  margin-top: 4px;
+  font-size: 17px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -375,67 +338,56 @@
 }
 
 .amgi-sync-last-time {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 700;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
 
 .amgi-sync-last-sub {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
-}
-
-:root[data-theme="eink"] .amgi-sync-last-sub {
-  color: #000000;
 }
 
 .amgi-sync-row-badge {
   display: inline-flex;
   align-items: center;
-  padding: 3px 9px;
+  min-height: 28px;
+  padding: 0 10px;
   border-radius: var(--radius-pill);
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-size: 12px;
-  font-weight: 700;
+  background: var(--blue-soft);
+  color: var(--blue-text);
+  font-size: 13px;
+  font-weight: 800;
   white-space: nowrap;
 }
 
 :root[data-theme="eink"] .amgi-sync-row-badge {
-  background: #FFFFFF;
-  color: #000000;
   border: 2px solid #000000;
 }
 
-.amgi-sync-now-btn {
-  min-height: 44px;
-  flex-shrink: 0;
-}
-
-:root[data-theme="eink"] .amgi-sync-now-btn {
-  min-height: 48px;
-}
-
+/* Rows: full-bleed inside the settings section card */
 .amgi-sync-rows {
-  margin: 0 -20px -20px;
-  border-top: 1px solid var(--border-subtle);
+  margin: 0 -16px -16px;
+  border-top: var(--outline) solid var(--line);
 }
 
 .amgi-sync-card--compact .amgi-sync-rows {
   margin: 0;
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-md);
+  border: var(--outline) solid var(--line);
+  border-bottom-width: var(--edge);
+  border-radius: var(--r-lg);
   overflow: hidden;
 }
 
-:root[data-theme="eink"] .amgi-sync-rows {
-  border-top: 2px solid #000000;
+.amgi-sync-confirm-text {
+  margin: 0;
+  font-size: 15px;
 }
 
-/* Full Sync Choice Dialog */
+/* Full-sync choice dialog: two pressable cards */
 .amgi-fullsync-body {
   display: flex;
   flex-direction: column;
@@ -448,24 +400,12 @@
   gap: 12px;
 }
 
-.amgi-fullsync-option {
-  width: 100%;
+.amgi-card.amgi-fullsync-option {
   min-height: 72px;
-  padding: 16px;
-  border-radius: var(--radius-md);
-  border: var(--border-w) solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
-  text-align: left;
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  cursor: pointer;
-}
-
-.amgi-fullsync-option:hover:not(:disabled) {
-  border-color: var(--primary);
-  background: var(--primary-soft);
+  color: var(--text);
 }
 
 .amgi-fullsync-option:disabled {
@@ -473,19 +413,12 @@
   cursor: not-allowed;
 }
 
-:root[data-theme="eink"] .amgi-fullsync-option {
-  background: #FFFFFF;
-  border: 2px solid #000000;
-  color: #000000;
-}
-
 .amgi-fullsync-option-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  color: var(--primary);
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-sm);
+  background: var(--blue-soft);
+  color: var(--blue-text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -493,8 +426,6 @@
 }
 
 :root[data-theme="eink"] .amgi-fullsync-option-icon {
-  background: #FFFFFF;
-  color: #000000;
   border: 2px solid #000000;
 }
 
@@ -508,7 +439,7 @@
 
 .amgi-fullsync-option-title {
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 800;
   line-height: 1.35;
   display: flex;
   align-items: center;
@@ -517,55 +448,17 @@
 }
 
 .amgi-fullsync-badge {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 7px;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 2px 8px;
   border-radius: var(--radius-pill);
-  background: var(--primary);
-  color: var(--on-primary);
-}
-
-:root[data-theme="eink"] .amgi-fullsync-badge {
-  background: #000000;
-  color: #FFFFFF;
+  background: var(--green);
+  color: var(--on-color);
 }
 
 .amgi-fullsync-option-desc {
   font-size: 13px;
+  font-weight: 600;
   line-height: 1.48;
   color: var(--text-2);
-}
-
-/* Spinner inside non-eink buttons */
-.amgi-spin {
-  animation: amgi-sync-spin 0.9s linear infinite;
-}
-
-@keyframes amgi-sync-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-:root[data-theme="eink"] .amgi-spin {
-  animation: none !important;
-}
-
-@media (max-width: 390px) {
-  .amgi-sync-card {
-    padding: 16px;
-  }
-
-  .amgi-sync-rows {
-    margin: 0 -16px -16px;
-  }
-
-  .amgi-sync-connected-top {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .amgi-sync-now-btn {
-    width: 100%;
-  }
 }

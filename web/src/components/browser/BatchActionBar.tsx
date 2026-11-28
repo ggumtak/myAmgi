@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
+import { ChangeNotetypeDialog } from '../notetypes/ChangeNotetypeDialog';
 import {
   ActionMenu,
-  IconCheck,
+  IconClock,
   IconClose,
   IconFlag,
   IconFolder,
   IconMore,
   IconSearch,
+  IconTag,
   IconTrash,
   SheetOrDialog,
   Switch,
@@ -47,26 +49,6 @@ const FLAG_LIST = [
   { flag: 6, label: '6 청록' },
   { flag: 7, label: '7 보라' },
 ];
-
-async function runPooled<T, R>(
-  items: T[],
-  concurrency: number,
-  fn: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let cursor = 0;
-  const worker = async () => {
-    while (true) {
-      const idx = cursor++;
-      if (idx >= items.length) break;
-      results[idx] = await fn(items[idx]);
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, items.length) }, () => worker())
-  );
-  return results;
-}
 
 export function BatchActionBar({
   selectedIds,
@@ -111,12 +93,7 @@ export function BatchActionBar({
   const [frRegex, setFrRegex] = useState(false);
 
   // Change notetype
-  const [ntList, setNtList] = useState<anki.NotetypeNameIdUseCount[]>([]);
   const [oldNtId, setOldNtId] = useState<number>(0);
-  const [newNtId, setNewNtId] = useState<number>(0);
-  const [changeNtInfo, setChangeNtInfo] = useState<anki.ChangeNotetypeInfo | null>(null);
-  const [fieldMap, setFieldMap] = useState<number[]>([]);
-  const [templateMap, setTemplateMap] = useState<number[]>([]);
   const [resolvedNtNoteIds, setResolvedNtNoteIds] = useState<number[]>([]);
 
   // Delete counts
@@ -128,25 +105,48 @@ export function BatchActionBar({
   const selectedArray = useMemo(() => Array.from(selectedIds), [selectedIds]);
   const count = selectedArray.length;
 
-  const resolveCardIds = async (): Promise<number[]> => {
-    if (!isNotesMode) return selectedArray;
-    const perNote = await runPooled(selectedArray, 6, (nid) => anki.cardsOfNote(nid));
-    const set = new Set<number>();
-    for (const cids of perNote) {
-      for (const cid of cids) set.add(cid);
+  // Card<->note resolution is one search per 1000 ids, cached per selection (a dialog's
+  // count and its action reuse the same result).
+  const resolvedRef = useRef<{
+    key: Set<number> | null;
+    mode: boolean;
+    notes?: Promise<number[]>;
+    cards?: Promise<number[]>;
+  }>({ key: null, mode: false });
+  const resolvedFor = () => {
+    const r = resolvedRef.current;
+    if (r.key !== selectedIds || r.mode !== isNotesMode) {
+      resolvedRef.current = { key: selectedIds, mode: isNotesMode };
     }
-    return Array.from(set);
+    return resolvedRef.current;
+  };
+  const dropResolved = () => {
+    resolvedRef.current = { key: null, mode: false };
   };
 
-  const resolveNoteIds = async (): Promise<number[]> => {
-    if (isNotesMode) return selectedArray;
-    const cards = await runPooled(selectedArray, 6, (cid) => anki.getCard(cid));
-    const set = new Set<number>();
-    for (const c of cards) {
-      const nid = anki.toNumber(c.noteId);
-      if (nid) set.add(nid);
-    }
-    return Array.from(set);
+  const resolveCardIds = (): Promise<number[]> => {
+    if (!isNotesMode) return Promise.resolve(selectedArray);
+    const r = resolvedFor();
+    r.cards ??= anki.cardIdsOfNotes(selectedArray);
+    r.cards.catch(dropResolved);
+    return r.cards;
+  };
+
+  const resolveNoteIds = (): Promise<number[]> => {
+    if (isNotesMode) return Promise.resolve(selectedArray);
+    const r = resolvedFor();
+    r.notes ??= anki.noteIdsOfCards(selectedArray);
+    r.notes.catch(dropResolved);
+    return r.notes;
+  };
+
+  /** Every card of the selected notes (what deleting the notes removes). */
+  const resolveAllCardsOfNotes = async (): Promise<number[]> => {
+    if (isNotesMode) return resolveCardIds();
+    const r = resolvedFor();
+    r.cards ??= resolveNoteIds().then((nids) => anki.cardIdsOfNotes(nids));
+    r.cards.catch(dropResolved);
+    return r.cards;
   };
 
   useEffect(() => {
@@ -181,29 +181,18 @@ export function BatchActionBar({
         .then(setFrFields)
         .catch(() => setFrFields([]));
     } else if (modal === 'delete') {
-      if (isNotesMode) {
-        runPooled(selectedArray, 6, (nid) => anki.cardsOfNote(nid))
-          .then((lists) => {
-            const totalCards = lists.reduce((acc, c) => acc + c.length, 0);
-            setDeleteCounts({ notes: selectedArray.length, cards: totalCards });
-          })
-          .catch(() =>
-            setDeleteCounts({ notes: selectedArray.length, cards: selectedArray.length })
-          );
-      } else {
-        resolveNoteIds()
-          .then((nids) =>
-            setDeleteCounts({ notes: nids.length, cards: selectedArray.length })
-          )
-          .catch(() =>
-            setDeleteCounts({ notes: selectedArray.length, cards: selectedArray.length })
-          );
-      }
+      setDeleteCounts({ notes: 0, cards: 0 });
+      Promise.all([resolveNoteIds(), resolveAllCardsOfNotes()])
+        .then(([nids, cids]) => setDeleteCounts({ notes: nids.length, cards: cids.length }))
+        .catch(() =>
+          setDeleteCounts({ notes: selectedArray.length, cards: selectedArray.length })
+        );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modal]);
 
   const finishSuccess = (message: string) => {
+    dropResolved();
     setModal(null);
     bumpCollection();
     onMutated();
@@ -376,64 +365,14 @@ export function BatchActionBar({
         );
         return;
       }
-      const list = await anki.getNotetypeNamesAndCounts();
-      const candidates = list.filter((item) => anki.toNumber(item.id) !== singleNt);
-      const targetId =
-        candidates.length > 0 ? anki.toNumber(candidates[0].id) : singleNt;
-      const info = await anki.getChangeNotetypeInfo(singleNt, targetId);
       setResolvedNtNoteIds(nids);
-      setNtList(list);
       setOldNtId(singleNt);
-      setNewNtId(targetId);
-      setChangeNtInfo(info);
-      setFieldMap(info.input?.newFields ?? []);
-      setTemplateMap(info.input?.newTemplates ?? []);
       setModal('changeNotetype');
     } catch (err) {
       showToast(
         err instanceof Error
           ? err.message
           : '노트 유형 변경은 같은 노트 유형을 선택한 경우에만 사용할 수 있습니다.',
-        'error'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSelectTargetNotetype = async (targetId: number) => {
-    setNewNtId(targetId);
-    try {
-      const info = await anki.getChangeNotetypeInfo(oldNtId, targetId);
-      setChangeNtInfo(info);
-      setFieldMap(info.input?.newFields ?? []);
-      setTemplateMap(info.input?.newTemplates ?? []);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '유형 매핑 정보를 불러오지 못했습니다.',
-        'error'
-      );
-    }
-  };
-
-  const handleConfirmChangeNotetype = async () => {
-    if (!changeNtInfo?.input || busy) return;
-    setBusy(true);
-    try {
-      await anki.changeNotetype({
-        noteIds: resolvedNtNoteIds,
-        newFields: fieldMap,
-        newTemplates: templateMap,
-        oldNotetypeId: oldNtId,
-        newNotetypeId: newNtId,
-        currentSchema: changeNtInfo.input.currentSchema,
-        oldNotetypeName: changeNtInfo.oldNotetypeName,
-        isCloze: changeNtInfo.input.isCloze,
-      });
-      finishSuccess(`노트 ${resolvedNtNoteIds.length}개의 노트 유형을 변경했습니다.`);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '노트 유형 변경에 실패했습니다.',
         'error'
       );
     } finally {
@@ -475,52 +414,75 @@ export function BatchActionBar({
   return (
     <>
       <div className="amgi-batch-bar" role="region" aria-label="선택 항목 일괄 작업">
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-          onClick={onClearSelection}
-        >
-          <IconClose size={15} />
-          <span className="tabular">선택 해제 ({count})</span>
-        </button>
+        <div className="amgi-batch-count">
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-ghost amgi-btn-icon"
+            aria-label={`선택 해제 (${count})`}
+            onClick={onClearSelection}
+          >
+            <IconClose size={20} />
+          </button>
+          <span className="amgi-batch-count-text tabular">
+            {count.toLocaleString()}개
+            <span className="amgi-batch-count-sub">선택</span>
+          </span>
+        </div>
 
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-          onClick={() => setModal('suspend')}
-        >
-          <span>일시 중지/해제</span>
-        </button>
+        <div className="amgi-batch-actions">
+          <button
+            type="button"
+            className="amgi-batch-action"
+            onClick={() => setModal('suspend')}
+          >
+            <IconClock size={20} />
+            <span>일시 중지</span>
+          </button>
 
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-          onClick={() => setModal('flag')}
-        >
-          <IconFlag size={15} />
-          <span>깃발</span>
-        </button>
+          <button type="button" className="amgi-batch-action" onClick={() => setModal('flag')}>
+            <IconFlag size={20} />
+            <span>깃발</span>
+          </button>
 
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-          onClick={() => {
-            setDeckSearch('');
-            setModal('deck');
-          }}
-        >
-          <IconFolder size={15} />
-          <span>덱 이동</span>
-        </button>
+          <button
+            type="button"
+            className="amgi-batch-action"
+            onClick={() => {
+              setDeckSearch('');
+              setModal('deck');
+            }}
+          >
+            <IconFolder size={20} />
+            <span>덱 이동</span>
+          </button>
 
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-primary amgi-btn-sm"
-          onClick={() => setModal('menu')}
-        >
-          <IconMore size={15} />
-          <span>작업 ▾</span>
-        </button>
+          <button
+            type="button"
+            className="amgi-batch-action"
+            onClick={() => {
+              setTagOpMode('add');
+              setTagInput('');
+              setModal('tags');
+            }}
+          >
+            <IconTag size={20} />
+            <span>태그</span>
+          </button>
+
+          <button type="button" className="amgi-batch-action" onClick={() => setModal('menu')}>
+            <IconMore size={20} />
+            <span>더보기</span>
+          </button>
+
+          <button
+            type="button"
+            className="amgi-batch-action is-danger"
+            onClick={() => setModal('delete')}
+          >
+            <IconTrash size={20} />
+            <span>삭제</span>
+          </button>
+        </div>
       </div>
 
       {/* Full Batch Action Menu */}
@@ -627,19 +589,17 @@ export function BatchActionBar({
         title="덱 이동"
         subtitle={`선택한 ${count}개 항목 이동`}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="amgi-browser-search-wrap">
-            <span className="amgi-browser-search-icon">
-              <IconSearch size={16} />
-            </span>
+        <div className="amgi-stack">
+          <label className="amgi-search">
+            <IconSearch size={20} />
             <input
               type="search"
-              className="amgi-browser-search-input"
+              className="amgi-input"
               placeholder="이동할 덱 찾기..."
               value={deckSearch}
               onChange={(e) => setDeckSearch(e.target.value)}
             />
-          </div>
+          </label>
           <div className="amgi-filter-list">
             {filteredDecks.map((d) => {
               const id = anki.toNumber(d.id);
@@ -676,16 +636,13 @@ export function BatchActionBar({
               className="amgi-filter-option"
               onClick={() => void handleSetFlag(item.flag)}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+              <span className="amgi-filter-option-lead">
                 {item.flag > 0 ? (
                   <span className={`amgi-flag-badge amgi-flag-${item.flag}`}>
                     {item.flag}
                   </span>
                 ) : (
-                  <span
-                    className="amgi-flag-dot"
-                    style={{ border: '1px solid var(--border-strong)' }}
-                  />
+                  <span className="amgi-flag-dot is-none" aria-hidden="true" />
                 )}
                 <span>{item.label}</span>
               </span>
@@ -720,24 +677,20 @@ export function BatchActionBar({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <div className="amgi-stack">
+          <div className="amgi-seg amgi-seg-block" role="group" aria-label="태그 작업">
             <button
               type="button"
-              className={`amgi-btn amgi-btn-sm ${
-                tagOpMode === 'add' ? 'amgi-btn-primary' : 'amgi-btn-secondary'
-              }`}
-              style={{ flex: 1 }}
+              className={`amgi-seg-item ${tagOpMode === 'add' ? 'is-active' : ''}`.trim()}
+              aria-pressed={tagOpMode === 'add'}
               onClick={() => setTagOpMode('add')}
             >
               태그 추가
             </button>
             <button
               type="button"
-              className={`amgi-btn amgi-btn-sm ${
-                tagOpMode === 'remove' ? 'amgi-btn-primary' : 'amgi-btn-secondary'
-              }`}
-              style={{ flex: 1 }}
+              className={`amgi-seg-item ${tagOpMode === 'remove' ? 'is-active' : ''}`.trim()}
+              aria-pressed={tagOpMode === 'remove'}
               onClick={() => setTagOpMode('remove')}
             >
               태그 제거
@@ -754,7 +707,7 @@ export function BatchActionBar({
             />
           </label>
           {tagSuggestions.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            <div className="amgi-chip-wrap">
               {tagSuggestions.map((t) => (
                 <button
                   key={t}
@@ -852,15 +805,15 @@ export function BatchActionBar({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="amgi-setting-row" style={{ padding: '8px 0' }}>
+        <div className="amgi-sheet-rows">
+          <div className="amgi-setting-row">
             <div className="amgi-setting-text">
               <span className="amgi-setting-label">원래 순서 위치 복원</span>
               <span className="amgi-setting-desc">추가된 순서 번호를 원래대로 돌립니다</span>
             </div>
             <Switch checked={forgetRestorePos} onChange={setForgetRestorePos} />
           </div>
-          <div className="amgi-setting-row" style={{ padding: '8px 0' }}>
+          <div className="amgi-setting-row">
             <div className="amgi-setting-text">
               <span className="amgi-setting-label">복습·실패 횟수 초기화</span>
               <span className="amgi-setting-desc">카드에 표시되는 누적 횟수를 0으로 초기화합니다</span>
@@ -896,7 +849,7 @@ export function BatchActionBar({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="amgi-stack">
           <label className="form-field">
             <span>며칠 후 복습할까요?</span>
             <input
@@ -907,7 +860,7 @@ export function BatchActionBar({
               onChange={(e) => setDueDays(e.target.value)}
             />
           </label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <div className="amgi-chip-wrap">
             {[
               { val: '0', label: '오늘 (0)' },
               { val: '3', label: '3일 후 (3)' },
@@ -917,7 +870,8 @@ export function BatchActionBar({
               <button
                 key={p.val}
                 type="button"
-                className={`amgi-chip ${dueDays === p.val ? 'active' : ''}`}
+                className="amgi-chip"
+                aria-pressed={dueDays === p.val}
                 onClick={() => setDueDays(p.val)}
               >
                 {p.label}
@@ -953,7 +907,7 @@ export function BatchActionBar({
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="amgi-stack">
           <label className="form-field">
             <span>대상 필드</span>
             <select
@@ -987,7 +941,7 @@ export function BatchActionBar({
               onChange={(e) => setFrReplace(e.target.value)}
             />
           </label>
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <div className="amgi-checkbox-wrap">
             <label className="checkbox-row">
               <input
                 type="checkbox"
@@ -1009,107 +963,18 @@ export function BatchActionBar({
       </SheetOrDialog>
 
       {/* Change Notetype */}
-      <SheetOrDialog
+      <ChangeNotetypeDialog
         open={modal === 'changeNotetype'}
         onClose={() => setModal(null)}
-        title="노트 유형 변경"
-        subtitle={`${resolvedNtNoteIds.length}개 노트 변경 (${changeNtInfo?.oldNotetypeName ?? ''})`}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              onClick={() => setModal(null)}
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              disabled={busy || !changeNtInfo}
-              className="amgi-btn amgi-btn-primary"
-              onClick={() => void handleConfirmChangeNotetype()}
-            >
-              변경 적용
-            </button>
-          </>
-        }
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <label className="form-field">
-            <span>새 노트 유형</span>
-            <select
-              className="amgi-select"
-              value={newNtId}
-              onChange={(e) => void handleSelectTargetNotetype(Number(e.target.value))}
-            >
-              {ntList.map((nt) => {
-                const id = anki.toNumber(nt.id);
-                return (
-                  <option key={id} value={id}>
-                    {nt.name}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-
-          {changeNtInfo && (
-            <>
-              <div style={{ fontSize: 13, fontWeight: 700 }}>필드 연결</div>
-              {changeNtInfo.oldFieldNames.map((oldName, idx) => (
-                <label key={`${oldName}-${idx}`} className="form-field">
-                  <span>{oldName} →</span>
-                  <select
-                    className="amgi-select"
-                    value={fieldMap[idx] ?? -1}
-                    onChange={(e) => {
-                      const next = [...fieldMap];
-                      next[idx] = Number(e.target.value);
-                      setFieldMap(next);
-                    }}
-                  >
-                    <option value={-1}>(버리기)</option>
-                    {changeNtInfo.newFieldNames.map((newName, nIdx) => (
-                      <option key={nIdx} value={nIdx}>
-                        {newName}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-
-              {changeNtInfo.oldTemplateNames.length > 0 && (
-                <>
-                  <div style={{ fontSize: 13, fontWeight: 700, marginTop: 4 }}>
-                    카드 기록 연결
-                  </div>
-                  {changeNtInfo.oldTemplateNames.map((oldT, idx) => (
-                    <label key={`${oldT}-${idx}`} className="form-field">
-                      <span>{oldT} →</span>
-                      <select
-                        className="amgi-select"
-                        value={templateMap[idx] ?? -1}
-                        onChange={(e) => {
-                          const next = [...templateMap];
-                          next[idx] = Number(e.target.value);
-                          setTemplateMap(next);
-                        }}
-                      >
-                        <option value={-1}>(카드 삭제)</option>
-                        {changeNtInfo.newTemplateNames.map((newT, nIdx) => (
-                          <option key={nIdx} value={nIdx}>
-                            {newT}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
-                </>
-              )}
-            </>
-          )}
-        </div>
-      </SheetOrDialog>
+        noteIds={resolvedNtNoteIds}
+        oldNotetypeId={oldNtId}
+        onChanged={() => {
+          dropResolved();
+          setModal(null);
+          bumpCollection();
+          onMutated();
+        }}
+      />
 
       {/* Delete Confirm */}
       <SheetOrDialog
@@ -1136,9 +1001,10 @@ export function BatchActionBar({
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
-          선택한 카드 <strong className="tabular">{deleteCounts.cards}장</strong>
-          (노트 <strong className="tabular">{deleteCounts.notes}개</strong>)를 삭제합니다.
+        <p className="amgi-prose amgi-sheet-text">
+          노트 <strong className="tabular">{deleteCounts.notes.toLocaleString()}개</strong>와
+          그 노트의 카드 <strong className="tabular">{deleteCounts.cards.toLocaleString()}장</strong>
+          (선택하지 않은 형제 카드 포함)을 삭제합니다.
           삭제 후 되돌리기(Ctrl+Z)로 복구할 수 있습니다.
         </p>
       </SheetOrDialog>
@@ -1191,9 +1057,9 @@ export function BatchActionBar({
           </>
         }
       >
-        <div className="amgi-modal-form">
-          <div className="amgi-field-group">
-            <label className="amgi-field-label" htmlFor="batch-repo-start">
+        <div className="amgi-stack">
+          <div className="form-field">
+            <label htmlFor="batch-repo-start">
               시작 위치 번호
             </label>
             <input
@@ -1205,8 +1071,8 @@ export function BatchActionBar({
               onChange={(e) => setRepoStart(Math.max(0, Number(e.target.value) || 0))}
             />
           </div>
-          <div className="amgi-field-group">
-            <label className="amgi-field-label" htmlFor="batch-repo-step">
+          <div className="form-field">
+            <label htmlFor="batch-repo-step">
               간격 (Step)
             </label>
             <input
@@ -1218,10 +1084,10 @@ export function BatchActionBar({
               onChange={(e) => setRepoStep(Math.max(1, Number(e.target.value) || 1))}
             />
           </div>
-          <div className="amgi-switch-row">
-            <div>
-              <div className="amgi-field-label">순서 무작위 섞기</div>
-              <div className="amgi-field-hint">선택한 새 카드들을 무작위 순서로 배치합니다</div>
+          <div className="amgi-setting-row">
+            <div className="amgi-setting-text">
+              <span className="amgi-setting-label">순서 무작위 섞기</span>
+              <span className="amgi-setting-desc">선택한 새 카드들을 무작위 순서로 배치합니다</span>
             </div>
             <Switch
               checked={repoRandomize}
@@ -1229,10 +1095,10 @@ export function BatchActionBar({
               aria-label="순서 무작위 섞기"
             />
           </div>
-          <div className="amgi-switch-row">
-            <div>
-              <div className="amgi-field-label">기존 카드 뒤로 밀기</div>
-              <div className="amgi-field-hint">겹치는 번호가 있으면 기존 새 카드를 뒤로 이동합니다</div>
+          <div className="amgi-setting-row">
+            <div className="amgi-setting-text">
+              <span className="amgi-setting-label">기존 카드 뒤로 밀기</span>
+              <span className="amgi-setting-desc">겹치는 번호가 있으면 기존 새 카드를 뒤로 이동합니다</span>
             </div>
             <Switch
               checked={repoShift}
@@ -1246,4 +1112,3 @@ export function BatchActionBar({
   );
 }
 
-export { IconCheck };

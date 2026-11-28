@@ -3,7 +3,6 @@ import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
 import {
   ActionMenu,
-  IconChevronDown,
   IconEdit,
   IconExternal,
   IconFlag,
@@ -286,14 +285,14 @@ export function BrowserPreviewContent({
   );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div className="amgi-preview-content">
       <div className="amgi-preview-toolbar">
-        <div className="amgi-preview-side-tabs" role="tablist" aria-label="미리보기 면">
+        <div className="amgi-seg" role="tablist" aria-label="미리보기 면">
           <button
             type="button"
             role="tab"
             aria-selected={side === 'question'}
-            className={`amgi-preview-side-btn ${side === 'question' ? 'active' : ''}`}
+            className={`amgi-seg-item ${side === 'question' ? 'is-active' : ''}`.trim()}
             onClick={() => setSide('question')}
           >
             앞면
@@ -302,7 +301,7 @@ export function BrowserPreviewContent({
             type="button"
             role="tab"
             aria-selected={side === 'answer'}
-            className={`amgi-preview-side-btn ${side === 'answer' ? 'active' : ''}`}
+            className={`amgi-seg-item ${side === 'answer' ? 'is-active' : ''}`.trim()}
             onClick={() => setSide('answer')}
           >
             뒷면
@@ -311,14 +310,14 @@ export function BrowserPreviewContent({
             type="button"
             role="tab"
             aria-selected={side === 'both'}
-            className={`amgi-preview-side-btn ${side === 'both' ? 'active' : ''}`}
+            className={`amgi-seg-item ${side === 'both' ? 'is-active' : ''}`.trim()}
             onClick={() => setSide('both')}
           >
             양면
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="amgi-preview-toolbar-actions">
           {noteIdNum > 0 && (
             <button
               type="button"
@@ -335,7 +334,6 @@ export function BrowserPreviewContent({
           <button
             type="button"
             className="amgi-btn amgi-btn-ghost amgi-btn-icon"
-            style={{ width: 44, minWidth: 44, height: 44 }}
             aria-label="카드 작업 더 보기"
             onClick={() => setActionsOpen(true)}
           >
@@ -344,24 +342,8 @@ export function BrowserPreviewContent({
         </div>
       </div>
 
-      <div className="amgi-preview-frame-box">
-        {loading && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: 'var(--surface)',
-              zIndex: 2,
-              fontSize: 13,
-              color: 'var(--text-2)',
-            }}
-          >
-            불러오는 중...
-          </div>
-        )}
+      <div className="amgi-card amgi-preview-frame-box">
+        {loading && <div className="amgi-preview-loading">불러오는 중...</div>}
         <CardFrame
           ref={frameRef}
           theme={resolvedTheme}
@@ -371,49 +353,61 @@ export function BrowserPreviewContent({
       </div>
 
       <div className="amgi-preview-meta">
-        <div className="amgi-preview-meta-row">
-          {flagNum > 0 && (
-            <span className={`amgi-flag-badge amgi-flag-${flagNum}`}>{flagNum}</span>
-          )}
-          {isMarked && <span className="amgi-state-pill marked">★ 표시됨</span>}
-          {isSuspended && <span className="amgi-state-pill suspended">일시 중지</span>}
-          {isBuried && <span className="amgi-state-pill buried">숨김</span>}
-          {deckName && <span>덱: {deckName}</span>}
-          {notetypeName && <span>· 유형: {notetypeName}</span>}
-        </div>
-        {note && note.tags && note.tags.length > 0 && (
-          <div className="amgi-preview-meta-row">
-            <span>태그:</span>
-            {note.tags.map((t) => (
-              <span key={t} className="amgi-state-pill">
-                {t}
-              </span>
-            ))}
+        {(flagNum > 0 || isMarked || isSuspended || isBuried) && (
+          <div className="amgi-preview-meta-row is-states">
+            {flagNum > 0 && (
+              <span className={`amgi-flag-badge amgi-flag-${flagNum}`}>{flagNum}</span>
+            )}
+            {isMarked && <span className="amgi-state-pill marked">★ 표시됨</span>}
+            {isSuspended && <span className="amgi-state-pill suspended">일시 중지</span>}
+            {isBuried && <span className="amgi-state-pill buried">숨김</span>}
           </div>
         )}
-        {(onPrev || onNext) && (
-          <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              style={{ flex: 1 }}
-              disabled={!hasPrev}
-              onClick={onPrev}
-            >
-              이전 카드
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              style={{ flex: 1 }}
-              disabled={!hasNext}
-              onClick={onNext}
-            >
-              다음 카드
-            </button>
+        {deckName && (
+          <div className="amgi-preview-meta-row">
+            <span className="amgi-preview-meta-label">덱</span>
+            <span className="amgi-preview-meta-value">{deckName}</span>
+          </div>
+        )}
+        {notetypeName && (
+          <div className="amgi-preview-meta-row">
+            <span className="amgi-preview-meta-label">유형</span>
+            <span className="amgi-preview-meta-value">{notetypeName}</span>
+          </div>
+        )}
+        {note && note.tags && note.tags.length > 0 && (
+          <div className="amgi-preview-meta-row">
+            <span className="amgi-preview-meta-label">태그</span>
+            <span className="amgi-preview-meta-tags">
+              {note.tags.map((t) => (
+                <span key={t} className="amgi-state-pill">
+                  {t}
+                </span>
+              ))}
+            </span>
           </div>
         )}
       </div>
+      {(onPrev || onNext) && (
+        <div className="amgi-preview-nav">
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-secondary"
+            disabled={!hasPrev}
+            onClick={onPrev}
+          >
+            이전 카드
+          </button>
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-secondary"
+            disabled={!hasNext}
+            onClick={onNext}
+          >
+            다음 카드
+          </button>
+        </div>
+      )}
 
       <ActionMenu
         open={actionsOpen}
@@ -437,11 +431,11 @@ export function BrowserPreviewContent({
                 className={`amgi-filter-option ${flagNum === f ? 'selected' : ''}`}
                 onClick={() => void handleSetFlag(f)}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                <span className="amgi-filter-option-lead">
                   {f > 0 ? (
                     <span className={`amgi-flag-badge amgi-flag-${f}`}>{f}</span>
                   ) : (
-                    <span className="amgi-flag-dot" style={{ border: '1px solid var(--border-strong)' }} />
+                    <span className="amgi-flag-dot is-none" aria-hidden="true" />
                   )}
                   <span>{f === 0 ? '깃발 해제' : `${f} ${labels[f]}`}</span>
                 </span>
@@ -474,7 +468,7 @@ export function BrowserPreviewContent({
           </>
         }
       >
-        <p className="amgi-prose" style={{ margin: 0 }}>
+        <p className="amgi-prose amgi-sheet-text">
           선택한 노트를 삭제할까요? 삭제 후 되돌리기로 복구할 수 있습니다.
         </p>
       </SheetOrDialog>
@@ -498,9 +492,9 @@ export function BrowserPreviewPane({
   return (
     <aside className="amgi-browser-preview-pane" aria-label="카드 미리보기">
       {activeItemId === null ? (
-        <div className="amgi-browser-empty" style={{ flex: 1, justifyContent: 'center' }}>
-          <div style={{ fontWeight: 700, color: 'var(--text)' }}>미리보기</div>
-          <div style={{ fontSize: 13 }}>
+        <div className="amgi-browser-empty is-pane">
+          <div className="amgi-browser-empty-title">미리보기</div>
+          <div className="amgi-browser-empty-body">
             왼쪽 목록에서 항목을 선택하면 카드 화면을 바로 확인할 수 있습니다.
           </div>
           {onHidePane && (
@@ -559,7 +553,7 @@ export function BrowserPreviewSheet({
       maxWidth={680}
     >
       {activeItemId !== null && (
-        <div style={{ height: 'min(62dvh, 480px)', display: 'flex', flexDirection: 'column' }}>
+        <div className="amgi-preview-sheet-body">
           <BrowserPreviewContent
             key={`${isNotesMode ? 'n' : 'c'}:${activeItemId}`}
             itemId={activeItemId}
@@ -577,4 +571,3 @@ export function BrowserPreviewSheet({
   );
 }
 
-export { IconChevronDown };
