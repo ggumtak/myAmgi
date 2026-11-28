@@ -455,16 +455,11 @@
   margin: 0;
   padding: 10px 16px 12px;
   border-top: var(--outline) solid var(--line);
-  background: var(--orange-soft);
-  color: var(--orange-text);
+  background: var(--surface-2);
+  color: var(--text-2);
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.45;
-}
-
-:root[data-theme="eink"] .amgi-keys-note {
-  background: #FFFFFF;
-  color: #000000;
 }
 
 /* Title left, key chips right; the chips wrap under the title when they do not fit */
@@ -483,7 +478,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 6px;
   margin-left: auto;
   max-width: 100%;

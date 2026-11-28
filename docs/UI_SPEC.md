@@ -91,32 +91,24 @@ Routes are unchanged (see `App.tsx`).
 
 ## 4. Home / deck list (`#/decks`)
 
-Top to bottom, 16px gutters, 12px between blocks:
+Only the essentials up front; everything else is one tap away.
 
-1. **Goal card** (`.amgi-card`): ring (today done ÷ (done + remaining)) left; right column: "오늘의 목표" 17px/900, then "5 / 52장 · 47장 남음" 13px/700 `--text-2`; under both, a row of three count chips: `새 32` (blue), `학습 4` (red), `복습 11` (green). All done → ring full with a check, title "오늘 학습 완료!", body = the backend's studied-today sentence. Nothing due and nothing studied → ring empty, "오늘은 쉬는 날" and no percent.
-2. **Start button**: `.amgi-btn-primary.amgi-btn-lg.amgi-btn-block` "학습 시작" (same target deck logic as before). Disabled when nothing is due.
-3. **"내 덱"** section label with "덱 N개" on the right; a search field appears above the list when there are 6 or more decks.
-4. **Deck cards**, one `.amgi-card.amgi-card-pressable` per root deck:
-   - Row 1: deck tile, name (17px/900, one line, ellipsis), due pill on the right (`--blue` fill, `--on-color` text, 15px/900, min-width 40px, total of new+learn+review; when 0: `--surface-2` fill with a `--text-3` check icon), then the overflow `⋮` (ghost icon button 40px).
-   - Row 2: counts as text `새 15 · 학습 1 · 복습 5` (13px/800, each in its count colour, zero in `--text-3`) on the left and, when the deck has children, an expand chevron button on the right (40px target).
-   - (No per-deck progress bar: the deck tree does not expose unseen-card totals without one engine call per deck.)
-   - Expanded children render inside the same card under a 2px divider: rows of 48px (indent 16px per level, name 15px/700, the three counts as 13px/800 coloured numbers in fixed 32px columns, small chevron if it has its own children). No tiles, no nested cards.
-   - Filtered decks: name in `--blue-text` with a small "맞춤" chip.
-   - Tap = the existing behaviour (phone: study when something is due, otherwise overview; ≥1024px: select and show the overview pane; selected card = `--blue` outline and `--blue-soft` fill). Long-press or `⋮` = the existing action menu.
-5. Empty collection: "아직 덱이 없어요" + 가져오기 (primary) + 덱 만들기 (secondary).
+1. **Goal card** (`.amgi-card`): daily ring + "오늘 47장 남음" (17/900) + "오늘 6장 완료" (13/700). All done: ring with a check, "오늘 N장 학습 완료!". Nothing due and nothing studied: "오늘은 쉬는 날".
+2. **"학습 시작"**: `.amgi-btn-primary.amgi-btn-lg.amgi-btn-block`; disabled when nothing is due.
+3. **"내 덱"** label + "덱 N개"; deck search from 6 decks.
+4. **Root deck card** (one line, ≥64px): tile (stable colour + first letter) · name · due pill (total due; check when 0) · chevron when it has children. No `⋮`: long-press (or right-click) opens the deck menu. Expanded children: rows of name + one due number (check when 0) + chevron. The new/learn/review breakdown lives in the overview.
+5. Empty collection: "아직 덱이 없어요" + 가져오기 / 덱 만들기.
 
-Tablet ≥1024px: left pane = blocks 1–4, right pane = the deck overview of the selected deck.
-Pull to refresh on phone; counts refresh when the screen regains focus (quietly, no layout shift).
+≥1024px: list left, overview right; both panes fill the space under the top bar and scroll independently.
 
 ## 5. Deck overview (`#/deck/:id`)
 
-One column, 16px gutters:
-
-- Header: 56px deck tile, name 24px/900, "전체 22장" 13px/700 `--text-2`, deck options as a ghost icon button on the right. Description (sanitised HTML) under it when present.
-- Three stat tiles in a row (`.amgi-card-flat`, equal width): label 13px/800 in the count colour (새 카드 / 학습 중 / 복습), number 32px/900 in the same colour (zero in `--text-3`).
-- `.amgi-btn-primary.amgi-btn-lg.amgi-btn-block` "학습 시작 · 21장"; when nothing is due, a `--green-soft` congratulation box with the backend message instead.
-- "숙련도" block: one 16px segmented pill bar (new blue, learning red, young orange, mature green, 2px gaps) with a legend of four dot+label+number items wrapping under it.
-- "도구" section label, then a 2-column grid of `.amgi-btn-secondary` buttons with leading icons: 맞춤 학습, 노트 추가, 카드 찾아보기, 내보내기, 설명 편집 (filtered decks: 다시 만들기, 비우기).
+- Header: 56px tile, name (24/900; parent path above for subdecks), ghost icon buttons 덱 설정 (gear) and ⋮ (the same deck menu as long-press on home, plus 설명 편집).
+- Description clamped to 2 lines with "더 보기 / 접기"; hidden when empty.
+- Three compact stat tiles 새 카드 / 학습 중 / 복습 (28/900 numbers).
+- "학습 시작 · N장" (or a `--green-soft` congratulation box).
+- One row of three small secondary buttons: 맞춤 학습 · 노트 추가 · 찾아보기 (filtered decks: 다시 만들기 · 조건 수정 · 찾아보기; 비우기 is in ⋮).
+- "자세히" disclosure (closed by default): total cards and the maturity bar.
 
 ## 6. Reviewer (`#/study/:id`)
 
@@ -140,7 +132,7 @@ Full window, no tab bar.
 - Search field (leading icon) with the cards/notes `.amgi-seg` and a "선택" ghost button on one row (wraps to two rows under 400px).
 - Filter chips row (horizontal scroll, `.amgi-chip` with chevrons): 덱, 상태, 깃발, 태그, 노트 유형, 오늘 추가.
 - Result bar: "62장" 13px/800 `--text-2` left, sort button (ghost, 13px/800) right.
-- Rows (flat, 2px dividers, no cards; min 64px, padding 12px 16px): line 1 = question 15px/800 (one line), line 2 = answer 13px/600 `--text-2` (one line); right column = deck 12px/700 `--text-3` and due/state 12px/800. Flag = 4px coloured bar on the left edge; suspended = `--orange-soft` row fill + "중지" chip; marked = yellow star; selected (multi-select) = `--blue-soft` fill with a check box.
+- Rows (flat, 2px dividers, no cards; min 64px, padding 12px 16px): line 1 = question 15px/800 (one line), line 2 = answer 13px/600 `--text-2` (one line); no deck/due column on phones (only a 중지/숨김 chip when relevant; the ≥1024px table keeps deck and due columns). Flag = 4px coloured bar on the left edge; suspended = `--orange-soft` row fill + "중지" chip; marked = yellow star; selected (multi-select) = `--blue-soft` fill with a check box.
 - Multi-select action bar: chunky bar above the tab bar with the count and the actions as icon+label buttons (horizontal scroll), destructive last.
 - ≥1024px: list left, preview pane right (card frame in a `.amgi-card`, front/back `.amgi-seg`, meta rows under it).
 
@@ -149,21 +141,21 @@ Full window, no tab bar.
 - Own top bar: back · title · primary action as `.amgi-btn-primary.amgi-btn-sm` ("저장" / "추가"), secondary ("미리보기") as `.amgi-btn-secondary.amgi-btn-sm`.
 - Editor: deck and note type pickers as two inputs side by side; formatting toolbar = a horizontally scrolling row of `.amgi-btn-secondary.amgi-btn-sm` icon buttons; each field = `.amgi-card-flat` with a 13px/800 label row (field name left, 고정 / HTML toggles as chips right) and the editable area below (17px/600, min-height 72px; focus = `--blue` outline); warnings as an `--orange-soft` strip with 13px/800 `--orange-text`; tags field last.
 - Note type list: one `.amgi-card` with rows (name 15px/800, "노트 55개 · 필드 2개 · 카드 1장" 13px/600 `--text-2`, overflow button). Note type editor keeps its tabs as `.amgi-seg`.
-- Deck options: groups as `.amgi-card` with rows; number steppers = `−` / value / `+` built from `.amgi-btn-secondary.amgi-btn-sm` (40px) around a 64px input; presets as chips.
+- Deck options: core settings shown (preset, 하루 새 카드, 하루 최대 복습, learning/relearning steps, FSRS + 목표 기억률); everything else in a collapsed "고급 설정". Groups as `.amgi-card` with rows; number steppers = `−` / value / `+` built from `.amgi-btn-secondary.amgi-btn-sm` (40px) around a 64px input; presets as chips.
 
 ## 9. Statistics (`#/stats`)
 
-- Deck scope as chips (전체 덱 / 덱 선택).
-- "오늘" card: four stat tiles in a 2×2 grid (`.amgi-card-flat`): label 13px/800 `--text-2`, value 24px/900, sub 12px/700 `--text-3`.
-- Heatmap card with the streak chips (오늘 / 연속 / 최장) and `--heat-*` cells (11px squares, 3px radius, 3px gap).
-- Other charts: bars in `--blue` / `--green` / `--orange` / `--red` with 6px rounded tops, 2px `--line` axes, 12px/700 `--text-3` axis labels, no gridline clutter.
+- Deck scope chips (전체 덱 / 덱 선택).
+- Default view: "오늘" 2×2 tiles (학습 카드, 정답률, 학습 시간, 7일 내 복습 예정), the year heatmap with 오늘 / 연속 / 최장 chips, and "앞으로 30일 복습 예정".
+- "자세한 통계" disclosure (closed by default): maturity, 30-day trend, answer buttons, hourly, retention, link to the official Anki graphs.
+- Charts: token colours, rounded bar tops, 2px axis, 12/700 `--text-3` labels; detail text appears when a bar or cell is tapped.
 
 ## 10. Settings (`#/settings`)
 
-Groups are `.amgi-card` with `.amgi-row`s (title 15px/800, description 13px/600 `--text-2`, control on the right): 동기화 · 학습 · 화면 · 백업 · 도구 · 정보.
-Theme picker = four tiles (자동 / 밝음 / 어둠 / 흑백) as `.amgi-card-flat` with a mini preview; selected = `--blue` outline + `--blue-soft` fill.
-Sync card: account state, last sync time, primary "지금 동기화" / "AnkiWeb 로그인", secondary actions in an overflow.
-Info group: app version and build, UI bundle version, engine version, last sync, last update check, "업데이트 확인", "오류 로그 복사".
+Two levels, like system settings. `#/settings` = one `.amgi-card` with 7 rows (동기화 · 학습 · 키보드·리모컨 · 화면 · 백업 · 도구 · 정보): icon tile, title, ONE live status line (e.g. "AnkiWeb 연결됨 · 3분 전", "밝음 · 글자 100%"), chevron; attention states get a red dot and `--red-text`.
+Each category is its own page `#/settings/<sync|study|keys|display|backup|tools|about>` with a back button; `#/settings/update` = 정보 with the update sheet open. Rows have a title and at most one short description line.
+
+**키보드·리모컨** (`web/src/keybindings.ts`, pref `study.keyBindings` = `{actionId: token[]}`; tokens like `Space`, `Ctrl+z`, `Shift+w`, `VolumeDown`, `DpadRight`): "볼륨 키로 학습" switch, then groups 채점 / 카드 / 기타 with one row per action (bound keys as removable chips + "+"). "+" opens a capture sheet ("지금 키를 누르세요"; keyboard keys are captured live, remote/volume keys are picked from chips because the Android shell forwards them only inside the reviewer). A key belongs to one action; assigning it elsewhere moves it with a toast. Fixed: Ctrl+1~7 flags, Esc. "기본값으로 되돌리기" with confirm. The reviewer's `?` sheet and the answer-button hints show the current bindings.
 
 ## 11. E-ink (`data-theme="eink"`, default on the `comet` flavor)
 

@@ -1913,7 +1913,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 <div className="amgi-section-label">{group.label}</div>
                 {rows.map((id) => (
                   <div key={id} className="amgi-shortcut-row">
-                    <span>{studyActionFullLabel(id)}</span>
+                    <span>
+                      {twoButtonMode && id === 'hard'
+                        ? '어려움 (암기 완료)'
+                        : studyActionFullLabel(id)}
+                    </span>
                     <span style={HELP_KEYS_STYLE}>
                       {keyBindings[id].map((t) => (
                         <span key={t} className="amgi-kbd">

@@ -86,7 +86,7 @@ export function KeyBindingsPage() {
           </span>
         </div>
         {!volumeKeys && hasVolumeBinding(bindings) && (
-          <p className="amgi-keys-note">볼륨 키가 지정돼 있지만 꺼져 있어 동작하지 않아요.</p>
+          <p className="amgi-keys-note">지금은 꺼져 있어 볼륨 키 지정이 동작하지 않아요.</p>
         )}
       </section>
 
