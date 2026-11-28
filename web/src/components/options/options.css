@@ -230,3 +230,10 @@
   line-height: 1.5;
   color: var(--text-2);
 }
+
+/* "고급 설정" disclosure: same group spacing as the main body */
+.amgi-options-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}

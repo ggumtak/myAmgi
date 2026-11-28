@@ -32,6 +32,17 @@ import {
   useToast,
 } from '../../ui';
 import { resolveTwoButtonMode } from '../../studyPrefs';
+import {
+  STUDY_ACTION_GROUPS,
+  VOLUME_KEY_TOKENS,
+  buildKeyIndex,
+  eventToToken,
+  flagFromToken,
+  resolveBindings,
+  studyActionFullLabel,
+  tokenLabel,
+  type StudyActionId,
+} from '../../keybindings';
 import './study.css';
 
 export interface StudyViewProps {
@@ -52,6 +63,15 @@ interface PreparedCardData {
   notetype: anki.Notetype;
   deckConfig: anki.DeckConfig['config'] | null;
 }
+
+// Help sheet: a row's keys wrap at the right instead of widening the sheet.
+const HELP_KEYS_STYLE: React.CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  justifyContent: 'flex-end',
+  gap: 4,
+  minWidth: 0,
+};
 
 const FLAG_OPTIONS = [
   { flag: 0, label: '깃발 없음', shortcut: 'Ctrl+0' },
@@ -82,57 +102,6 @@ function escapeHtml(str: string): string {
 /** Whether the question side of this card has a type-in-answer box. */
 function frontHasTypeAnswer(data: { rawFront: string; qHtml: string }): boolean {
   return HAS_TYPEANS_TAG.test(data.rawFront) || HAS_TYPEANS_INPUT.test(data.qHtml);
-}
-
-/**
- * Key names arrive from the browser (`KeyboardEvent.key`), from the card iframe, and from
- * the Android shell (`ArrowLeft`, `KeyQ`, `MediaPlayPause`, …; see MainActivity.canonicalKeyName),
- * plus older spellings (`dpad_left`, `keycode_volume_down`). Map them to one vocabulary.
- */
-function normalizeStudyKey(keyRaw: string): string {
-  // Check Space before trimming: `' '.trim()` is empty.
-  if (keyRaw === ' ' || keyRaw === 'Spacebar' || keyRaw.toLowerCase() === 'space') return ' ';
-  const key = keyRaw.trim();
-  let lower = key.toLowerCase();
-  if (lower.startsWith('keycode_')) lower = lower.slice('keycode_'.length);
-  switch (lower) {
-    case 'volumedown':
-    case 'volume_down':
-    case 'audiovolumedown':
-      return 'volumedown';
-    case 'volumeup':
-    case 'volume_up':
-    case 'audiovolumeup':
-      return 'volumeup';
-    case 'pagedown':
-    case 'page_down':
-      return 'pagedown';
-    case 'pageup':
-    case 'page_up':
-      return 'pageup';
-    case 'arrowright':
-    case 'dpad_right':
-    case 'mediatracknext':
-    case 'media_next':
-      return 'next';
-    case 'arrowleft':
-    case 'dpad_left':
-    case 'mediatrackprevious':
-    case 'media_previous':
-      return 'prev';
-    case 'dpad_center':
-    case 'mediaplaypause':
-    case 'media_play_pause':
-      return 'center';
-    case 'mediastop':
-    case 'media_stop':
-      return 'mediastop';
-    default:
-      break;
-  }
-  const letter = /^key([a-z])$/.exec(lower);
-  if (letter) return letter[1];
-  return key;
 }
 
 function stripBidiIsolates(str: string): string {
@@ -1106,11 +1075,18 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     });
   }, [whiteboardOpen, stopAudio, registerBackHandler]);
 
-  // Unified action dispatcher for keyboard & Host SSE remote/volume keys
+  // Key bindings (settings › 키보드·리모컨): token → action.
+  const keyBindings = useMemo(() => resolveBindings(prefs), [prefs]);
+  const keyIndex = useMemo(() => buildKeyIndex(keyBindings), [keyBindings]);
+
+  // Unified action dispatcher for keyboard & Host SSE remote/volume keys.
+  // Returns true only when an action ran, so unbound keys keep their browser behaviour
+  // (keyboard arrows scroll unless the owner bound them).
   const handleStudyKeyAction = useCallback(
     (
       keyRaw: string,
       opts: {
+        code?: string;
         shift?: boolean;
         ctrl?: boolean;
         meta?: boolean;
@@ -1118,18 +1094,29 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         source?: 'keyboard' | 'shell';
       }
     ) => {
-      const rawKey = keyRaw.trim();
-      const key = normalizeStudyKey(keyRaw);
-      const lower = key.toLowerCase();
-      const hasCtrl = Boolean(opts.ctrl || opts.meta);
-      const hasShift = Boolean(opts.shift);
+      const token = eventToToken({
+        key: keyRaw,
+        code: opts.code,
+        ctrl: opts.ctrl,
+        meta: opts.meta,
+        shift: opts.shift,
+        source: opts.source,
+      });
+      if (!token) return false;
+
+      // Fixed: Ctrl+0–7 flags.
+      const flag = flagFromToken(token);
+      if (flag !== null) {
+        void handleSetFlag(flag);
+        return true;
+      }
+
+      const action = keyIndex.get(token);
+      if (!action) return false;
+      if (!volumeKeysEnabled && VOLUME_KEY_TOKENS.includes(token)) return false;
+
       // Read the side synchronously so two triggers in one tick agree.
       const revealed = showAnswerRef.current;
-
-      // Arrow keys from a desktop keyboard keep their normal meaning (scrolling);
-      // only the shell's D-pad / remote arrows answer cards.
-      if (opts.source !== 'shell' && rawKey.startsWith('Arrow')) return false;
-
       const revealOr = (rating: anki.Rating) => {
         if (!revealed) {
           void handleShowAnswer();
@@ -1138,142 +1125,82 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         }
         return true;
       };
-
-      // Volume / Page / remote "forward" keys
-      if (lower === 'volumedown' || lower === 'pagedown' || lower === 'next') {
-        if (!volumeKeysEnabled && lower === 'volumedown') return false;
-        return revealOr(anki.Rating.GOOD);
-      }
-
-      // Volume / Page / remote "back" keys
-      if (lower === 'volumeup' || lower === 'pageup' || lower === 'prev') {
-        if (!volumeKeysEnabled && lower === 'volumeup') return false;
-        return revealOr(anki.Rating.AGAIN);
-      }
-
-      if (lower === 'center') {
-        return revealOr(anki.Rating.GOOD);
-      }
-
-      if (lower === 'mediastop') {
-        stopAudio();
-        return true;
-      }
-
-      if (hasCtrl && /^[0-7]$/.test(key)) {
-        void handleSetFlag(Number(key));
-        return true;
-      }
-
-      if (hasCtrl && lower === 'z' && hasShift) {
-        void handleRedo();
-        return true;
-      }
-
-      if (hasCtrl && lower === 'y') {
-        void handleRedo();
-        return true;
-      }
-
-      if (hasCtrl && lower === 'z') {
-        void handleUndo();
-        return true;
-      }
-
-      if (key === ' ' || key === 'Enter') {
-        return revealOr(anki.Rating.GOOD);
-      }
-
-      if (key === '1') {
-        if (revealed) void handleRate(anki.Rating.AGAIN);
-        return revealed;
-      }
-
-      if (key === '2') {
+      const rateIfRevealed = (rating: anki.Rating) => {
         if (!revealed) return false;
-        void handleRate(twoButtonMode ? anki.Rating.GOOD : anki.Rating.HARD);
+        void handleRate(rating);
         return true;
-      }
+      };
 
-      if (key === '3') {
-        if (!revealed || twoButtonMode) return twoButtonMode;
-        void handleRate(anki.Rating.GOOD);
-        return true;
-      }
-
-      if (key === '4') {
-        if (!revealed || twoButtonMode) return twoButtonMode;
-        void handleRate(anki.Rating.EASY);
-        return true;
-      }
-
-      if (lower === 'u' && !hasCtrl) {
-        void handleUndo();
-        return true;
-      }
-
-      if (lower === 'b' && !hasCtrl) {
-        setWhiteboardOpen((v) => !v);
-        return true;
-      }
-
-      if (key === '?') {
-        setShortcutsOpen((v) => !v);
-        return true;
-      }
-
-      if (lower === 'e' && !hasCtrl) {
-        const nid = activeCard?.card?.noteId;
-        if (nid !== undefined) {
+      switch (action) {
+        case 'showOrGood':
+          return revealOr(anki.Rating.GOOD);
+        case 'showOrAgain':
+          return revealOr(anki.Rating.AGAIN);
+        case 'again':
+          return rateIfRevealed(anki.Rating.AGAIN);
+        case 'hard':
+          // Two-button mode: 암기 완료.
+          return rateIfRevealed(twoButtonMode ? anki.Rating.GOOD : anki.Rating.HARD);
+        case 'good':
+          return rateIfRevealed(anki.Rating.GOOD);
+        case 'easy':
+          if (twoButtonMode) return false;
+          return rateIfRevealed(anki.Rating.EASY);
+        case 'undo':
+          void handleUndo();
+          return true;
+        case 'redo':
+          void handleRedo();
+          return true;
+        case 'replayAudio':
+          handleReplayAudio();
+          return true;
+        case 'stopAudio':
+          stopAudio();
+          return true;
+        case 'editNote': {
+          const nid = activeCard?.card?.noteId;
+          if (nid === undefined) return false;
           stopAudio();
           navigate(`#/note/${anki.toNumber(nid)}?from=study`);
           return true;
         }
+        case 'mark':
+          void handleToggleMark();
+          return true;
+        case 'buryCard':
+          void handleBuryCard();
+          return true;
+        case 'buryNote':
+          void handleBuryNote();
+          return true;
+        case 'suspendCard':
+          void handleSuspendCard();
+          return true;
+        case 'suspendNote':
+          void handleSuspendNote();
+          return true;
+        case 'whiteboard':
+          setWhiteboardOpen((v) => !v);
+          return true;
+        case 'help':
+          setShortcutsOpen((v) => !v);
+          return true;
+        case 'hanjaOpen':
+          cardFrameRef.current?.hanjaKey('open');
+          return true;
+        case 'hanjaNext':
+          cardFrameRef.current?.hanjaKey('next');
+          return true;
+        case 'hanjaPrev':
+          cardFrameRef.current?.hanjaKey('prev');
+          return true;
+        default:
+          return false;
       }
-
-      if (lower === 'r' && !hasCtrl) {
-        handleReplayAudio();
-        return true;
-      }
-
-      if (key === '*') {
-        void handleToggleMark();
-        return true;
-      }
-
-      if (key === '-') {
-        void handleBuryCard();
-        return true;
-      }
-
-      if (key === '=') {
-        void handleBuryNote();
-        return true;
-      }
-
-      if (key === '@') {
-        void handleSuspendCard();
-        return true;
-      }
-
-      if (key === '!') {
-        void handleSuspendNote();
-        return true;
-      }
-
-      if (lower === 'q' && !hasCtrl) {
-        cardFrameRef.current?.hanjaKey('open');
-        return true;
-      }
-
-      if (lower === 'w' && !hasCtrl) {
-        cardFrameRef.current?.hanjaKey(hasShift ? 'prev' : 'next');
-        return true;
-      }
-
-      return false;
     },
     [
+      keyIndex,
       volumeKeysEnabled,
       twoButtonMode,
       activeCard,
@@ -1296,10 +1223,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   // Keyboard shortcuts from the top window and from the card iframe (which forwards
   // keydowns outside its inputs) share this entry point.
   const handleKeyboardShortcut = useCallback(
-    (ev: { key: string; shift?: boolean; ctrl?: boolean; meta?: boolean }): boolean => {
+    (ev: {
+      key: string;
+      code?: string;
+      shift?: boolean;
+      ctrl?: boolean;
+      meta?: boolean;
+    }): boolean => {
       if (document.querySelector('[role="dialog"]')) return false;
       if (!activeCard) return false;
       return handleStudyKeyAction(ev.key, {
+        code: ev.code,
         shift: ev.shift,
         ctrl: ev.ctrl,
         meta: ev.meta,
@@ -1325,6 +1259,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       }
       const handled = handleKeyboardShortcut({
         key: e.key,
+        code: e.code,
         shift: e.shiftKey,
         ctrl: e.ctrlKey,
         meta: e.metaKey,
@@ -1433,6 +1368,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
   const flagLabel = FLAG_OPTIONS.find((f) => f.flag === activeFlag)?.label ?? '깃발 없음';
 
+  // Answer-button hints: the first key bound to each action (none when unbound).
+  const keyHint = (action: StudyActionId): string => {
+    const first = keyBindings[action]?.[0];
+    return first ? tokenLabel(first) : '';
+  };
+
   const renderRateButton = (
     rating: anki.Rating,
     tone: 'again' | 'hard' | 'good' | 'easy',
@@ -1448,9 +1389,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     >
       <span className="amgi-rate-label">{label}</span>
       {showIntervals && interval && <span className="amgi-rate-ivl tabular">{interval}</span>}
-      <span className="amgi-rate-key" aria-hidden="true">
-        {keyHint}
-      </span>
+      {keyHint && (
+        <span className="amgi-rate-key" aria-hidden="true">
+          {keyHint}
+        </span>
+      )}
     </button>
   );
 
@@ -1731,21 +1674,29 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                   onClick={() => void handleShowAnswer()}
                 >
                   <span>정답 보기</span>
-                  <span className="amgi-show-answer-key" aria-hidden="true">
-                    Space
-                  </span>
+                  {keyHint('showOrGood') && (
+                    <span className="amgi-show-answer-key" aria-hidden="true">
+                      {keyHint('showOrGood')}
+                    </span>
+                  )}
                 </button>
               ) : twoButtonMode ? (
                 <div className={`amgi-rate-grid-2 ${leftHandedMode ? 'is-left-handed' : ''}`}>
-                  {renderRateButton(anki.Rating.AGAIN, 'again', '모름', '1', intervals[0])}
-                  {renderRateButton(anki.Rating.GOOD, 'good', '암기 완료', '2', intervals[2])}
+                  {renderRateButton(anki.Rating.AGAIN, 'again', '모름', keyHint('again'), intervals[0])}
+                  {renderRateButton(
+                    anki.Rating.GOOD,
+                    'good',
+                    '암기 완료',
+                    keyHint('good') || keyHint('hard'),
+                    intervals[2]
+                  )}
                 </div>
               ) : (
                 <div className="amgi-rate-grid-4">
-                  {renderRateButton(anki.Rating.AGAIN, 'again', '다시', '1', intervals[0])}
-                  {renderRateButton(anki.Rating.HARD, 'hard', '어려움', '2', intervals[1])}
-                  {renderRateButton(anki.Rating.GOOD, 'good', '알맞음', '3', intervals[2])}
-                  {renderRateButton(anki.Rating.EASY, 'easy', '쉬움', '4', intervals[3])}
+                  {renderRateButton(anki.Rating.AGAIN, 'again', '다시', keyHint('again'), intervals[0])}
+                  {renderRateButton(anki.Rating.HARD, 'hard', '어려움', keyHint('hard'), intervals[1])}
+                  {renderRateButton(anki.Rating.GOOD, 'good', '알맞음', keyHint('good'), intervals[2])}
+                  {renderRateButton(anki.Rating.EASY, 'easy', '쉬움', keyHint('easy'), intervals[3])}
                 </div>
               )}
             </div>
@@ -1931,32 +1882,59 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         ]}
       />
 
-      {/* Keyboard Shortcuts Guide Sheet */}
+      {/* Keyboard Shortcuts Guide Sheet: the current bindings by group */}
       <SheetOrDialog
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
-        title="학습 키보드 단축키"
-        subtitle="Anki 표준 단축키를 그대로 사용할 수 있습니다"
+        title="학습 단축키"
+        subtitle="설정 › 키보드·리모컨에서 바꿀 수 있어요"
+        footer={
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-secondary"
+            onClick={() => {
+              setShortcutsOpen(false);
+              stopAudio();
+              navigate('#/settings/keys');
+            }}
+          >
+            키 바꾸기
+          </button>
+        }
       >
         <div className="amgi-shortcut-grid">
-          {[
-            ['정답 보기 / 알맞음', 'Space / Enter'],
-            ['다시 · 어려움 · 알맞음 · 쉬움', '1 · 2 · 3 · 4'],
-            ['되돌리기 / 다시 실행', 'Ctrl+Z / Ctrl+Shift+Z'],
-            ['필기장 (화이트보드) 켜기/끄기', 'B'],
-            ['노트 편집', 'E'],
-            ['오디오 다시 재생', 'R'],
-            ['별표 표시 토글', '*'],
-            ['카드 숨기기 / 노트 숨기기', '- / ='],
-            ['카드 일시 중지 / 노트 일시 중지', '@ / !'],
-            ['깃발 1~7 / 해제', 'Ctrl+1~7 / Ctrl+0'],
-            ['한자 조회 / 다음·이전 한자', 'Q / W · Shift+W'],
-          ].map(([label, keys]) => (
-            <div key={label} className="amgi-shortcut-row">
-              <span>{label}</span>
-              <span className="amgi-kbd">{keys}</span>
-            </div>
-          ))}
+          {STUDY_ACTION_GROUPS.map((group) => {
+            const rows = group.actions.filter(
+              (id) => (keyBindings[id] ?? []).length > 0 && !(twoButtonMode && id === 'easy')
+            );
+            if (rows.length === 0) return null;
+            return (
+              <React.Fragment key={group.id}>
+                <div className="amgi-section-label">{group.label}</div>
+                {rows.map((id) => (
+                  <div key={id} className="amgi-shortcut-row">
+                    <span>{studyActionFullLabel(id)}</span>
+                    <span style={HELP_KEYS_STYLE}>
+                      {keyBindings[id].map((t) => (
+                        <span key={t} className="amgi-kbd">
+                          {tokenLabel(t)}
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                ))}
+              </React.Fragment>
+            );
+          })}
+          <div className="amgi-section-label">고정</div>
+          <div className="amgi-shortcut-row">
+            <span>깃발 1~7 / 해제</span>
+            <span className="amgi-kbd">Ctrl + 1~7 / Ctrl + 0</span>
+          </div>
+          <div className="amgi-shortcut-row">
+            <span>닫기</span>
+            <span className="amgi-kbd">Esc</span>
+          </div>
         </div>
       </SheetOrDialog>
 

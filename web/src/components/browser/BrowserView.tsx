@@ -422,7 +422,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
   };
 
   const activeSortLabel = useMemo(() => {
-    if (!sortColumn) return '정렬 없음';
+    if (!sortColumn) return '정렬';
     const meta = allColumns.find((c) => c.key === sortColumn);
     const label =
       (isNotesMode ? meta?.notesModeLabel : meta?.cardsModeLabel) || sortColumn;

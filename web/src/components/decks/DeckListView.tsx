@@ -3,35 +3,27 @@ import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
 import {
-  ActionMenu,
-  type ActionMenuItem,
   EmptyState,
   ErrorState,
   IconCheck,
   IconChevronDown,
   IconClose,
   IconDeck,
-  IconDownload,
   IconEdit,
   IconFolder,
-  IconMore,
-  IconMove,
-  IconPlay,
   IconRefresh,
   IconSearch,
-  IconSettings,
-  IconSpark,
-  IconTrash,
   IconUpload,
   LoadingState,
   Ring,
   SheetOrDialog,
-  Switch,
   deckToneClass,
   setHomeStreak,
   useToast,
 } from '../../ui';
 import { DeckTile } from './DeckBadge';
+import { useDeckActions } from './DeckActions';
+import { type FlatDeckRow, flattenDeckTree } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
 import './decks.css';
@@ -40,62 +32,9 @@ export interface DeckListViewProps {
   initialSelectedDeckId?: number;
 }
 
-interface FlatDeckRow {
-  deckId: number;
-  shortName: string;
-  fullName: string;
-  depth: number;
-  hasChildren: boolean;
-  collapsed: boolean;
-  newCount: number;
-  learnCount: number;
-  reviewCount: number;
-  totalInDeck: number;
-  totalIncludingChildren: number;
-  filtered: boolean;
-}
-
 interface DeckGroup {
   root: FlatDeckRow;
   descendants: FlatDeckRow[];
-}
-
-function flattenDeckTree(
-  node: anki.DeckTreeNode,
-  depth = 0,
-  parentFullName = '',
-  out: FlatDeckRow[] = [],
-  includeCollapsed = false
-): FlatDeckRow[] {
-  const children = (node.children ?? []) as anki.DeckTreeNode[];
-  for (const child of children) {
-    const id = anki.toNumber(child.deckId);
-    const shortName = child.name ?? '';
-    const fullName = parentFullName ? `${parentFullName}::${shortName}` : shortName;
-    const grandChildren = (child.children ?? []) as anki.DeckTreeNode[];
-    const hasChildren = grandChildren.length > 0;
-    const collapsed = Boolean(child.collapsed);
-
-    out.push({
-      deckId: id,
-      shortName,
-      fullName,
-      depth,
-      hasChildren,
-      collapsed,
-      newCount: child.newCount ?? 0,
-      learnCount: child.learnCount ?? 0,
-      reviewCount: child.reviewCount ?? 0,
-      totalInDeck: child.totalInDeck ?? 0,
-      totalIncludingChildren: child.totalIncludingChildren ?? 0,
-      filtered: Boolean(child.filtered),
-    });
-
-    if (hasChildren && (includeCollapsed || !collapsed)) {
-      flattenDeckTree(child, depth + 1, fullName, out, includeCollapsed);
-    }
-  }
-  return out;
 }
 
 function groupFlatDeckRows(rows: FlatDeckRow[]): DeckGroup[] {
@@ -170,7 +109,6 @@ function childIndentPx(depth: number): number {
 
 export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckId }) => {
   const {
-    info,
     resolvedTheme,
     collectionVersion,
     bumpCollection,
@@ -184,14 +122,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [treeRoot, setTreeRoot] = useState<anki.DeckTreeNode | null>(null);
-  const [todayStats, setTodayStats] = useState<{
-    answerCount: number;
-    /** The backend's "studied N cards in M minutes today" sentence. */
-    studiedText: string;
-  }>({
-    answerCount: 0,
-    studiedText: '',
-  });
+  /** Cards answered today (all decks). */
+  const [answeredToday, setAnsweredToday] = useState(0);
   const [deckFilterQuery, setDeckFilterQuery] = useState('');
   const [selectedDeckId, setSelectedDeckId] = useState<number | null>(
     initialSelectedDeckId ?? null
@@ -200,39 +132,25 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : false
   );
 
-  // Action menu & modal states
-  const [menuDeck, setMenuDeck] = useState<FlatDeckRow | null>(null);
-  const [renameTarget, setRenameTarget] = useState<FlatDeckRow | null>(null);
-  const [renameValue, setRenameValue] = useState('');
-  const [moveTarget, setMoveTarget] = useState<FlatDeckRow | null>(null);
-  const [moveParentId, setMoveParentId] = useState<number>(0);
-  const [subdeckParent, setSubdeckParent] = useState<FlatDeckRow | null>(null);
-  const [subdeckName, setSubdeckName] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<FlatDeckRow | null>(null);
+  // The deck action menu (long-press / right-click on a deck) and its sheets.
+  const deckActions = useDeckActions({
+    context: 'list',
+    onShowOverview: (deckId) => {
+      if (isWide) {
+        setSelectedDeckId(deckId);
+      } else {
+        navigate(`#/deck/${deckId}`);
+      }
+    },
+    onDeleted: (deckId) => {
+      setSelectedDeckId((current) => (current === deckId ? null : current));
+    },
+  });
 
   // Empty state create/import helpers
   const [emptyCreateOpen, setEmptyCreateOpen] = useState(false);
   const [emptyDeckName, setEmptyDeckName] = useState('');
   const [busyModal, setBusyModal] = useState(false);
-
-  // Custom study modal (triggered from Deck ActionMenu)
-  const [customDeck, setCustomDeck] = useState<FlatDeckRow | null>(null);
-  const [customLoading, setCustomLoading] = useState(false);
-  const [customAvail, setCustomAvail] = useState<{ newAvail: number; revAvail: number }>({
-    newAvail: 0,
-    revAvail: 0,
-  });
-  const [customPreset, setCustomPreset] = useState<
-    'newLimitDelta' | 'reviewLimitDelta' | 'forgotDays' | 'reviewAheadDays' | 'previewDays'
-  >('newLimitDelta');
-  const [customValue, setCustomValue] = useState('10');
-
-  // Export modal (triggered from Deck ActionMenu)
-  const [exportDeck, setExportDeck] = useState<FlatDeckRow | null>(null);
-  const [exportScheduling, setExportScheduling] = useState(true);
-  const [exportMedia, setExportMedia] = useState(true);
-  const [exportLegacy, setExportLegacy] = useState(false);
-  const [exportResult, setExportResult] = useState<host.ExportResult | null>(null);
 
   // Pull-to-refresh state
   const touchStartYRef = useRef<number | null>(null);
@@ -320,15 +238,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           const answerCount = g.today?.answerCount ?? 0;
           // The streak chip lives in the shell's top bar.
           setHomeStreak(streak, { capped: cursor < oldest });
-          setTodayStats((prev) => ({ ...prev, answerCount }));
-          if (answerCount > 0) {
-            void anki
-              .studiedToday()
-              .then((text) => setTodayStats((prev) => ({ ...prev, studiedText: text })))
-              .catch(() => undefined);
-          } else {
-            setTodayStats((prev) => ({ ...prev, studiedText: '' }));
-          }
+          setAnsweredToday(answerCount);
         } else if (wantStats && !g) {
           setHomeStreak(0);
         }
@@ -381,21 +291,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     };
   }, [loadDecks]);
 
-  // Register back handler for open sheets/modals
+  // Register back handler for the sheets this screen owns (the deck menu registers its own).
   useEffect(() => {
-    if (
-      !menuDeck &&
-      !renameTarget &&
-      !moveTarget &&
-      !subdeckParent &&
-      !deleteTarget &&
-      !customDeck &&
-      !exportDeck &&
-      !emptyCreateOpen &&
-      !colpkgConfirm
-    ) {
-      return;
-    }
+    if (!emptyCreateOpen && !colpkgConfirm) return;
     return registerBackHandler(() => {
       if (busyModal) return true;
       if (colpkgConfirm) {
@@ -406,49 +304,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         setEmptyCreateOpen(false);
         return true;
       }
-      if (exportDeck) {
-        setExportDeck(null);
-        return true;
-      }
-      if (customDeck) {
-        setCustomDeck(null);
-        return true;
-      }
-      if (deleteTarget) {
-        setDeleteTarget(null);
-        return true;
-      }
-      if (subdeckParent) {
-        setSubdeckParent(null);
-        return true;
-      }
-      if (moveTarget) {
-        setMoveTarget(null);
-        return true;
-      }
-      if (renameTarget) {
-        setRenameTarget(null);
-        return true;
-      }
-      if (menuDeck) {
-        setMenuDeck(null);
-        return true;
-      }
       return false;
     });
-  }, [
-    menuDeck,
-    renameTarget,
-    moveTarget,
-    subdeckParent,
-    deleteTarget,
-    customDeck,
-    exportDeck,
-    emptyCreateOpen,
-    colpkgConfirm,
-    busyModal,
-    registerBackHandler,
-  ]);
+  }, [emptyCreateOpen, colpkgConfirm, busyModal, registerBackHandler]);
 
   const rows = useMemo(
     () => (treeRoot ? flattenDeckTree(treeRoot, 0, '', [], false) : []),
@@ -533,202 +391,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     longPressFiredRef.current = false;
     longPressTimerRef.current = window.setTimeout(() => {
       longPressFiredRef.current = true;
-      setMenuDeck(row);
+      deckActions.openMenu(row);
     }, 480);
-  };
-
-  const handleRenameSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!renameTarget) return;
-    const trimmed = renameValue.trim();
-    if (!trimmed) {
-      showToast('새 이름을 입력해 주세요.', 'error');
-      return;
-    }
-    setBusyModal(true);
-    try {
-      await anki.renameDeck(renameTarget.deckId, trimmed);
-      setRenameTarget(null);
-      bumpCollection();
-      showToast('덱 이름을 변경했습니다.', 'success');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '덱 이름을 변경하지 못했습니다.',
-        'error'
-      );
-    } finally {
-      setBusyModal(false);
-    }
-  };
-
-  const handleCreateSubdeck = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!subdeckParent) return;
-    const trimmed = subdeckName.trim();
-    if (!trimmed) {
-      showToast('하위 덱 이름을 입력해 주세요.', 'error');
-      return;
-    }
-    const targetFullName = trimmed.includes('::')
-      ? trimmed
-      : `${subdeckParent.fullName}::${trimmed}`;
-    setBusyModal(true);
-    try {
-      await anki.createSimpleDeck(targetFullName);
-      if (subdeckParent.collapsed) {
-        await anki.setDeckCollapsed(
-          subdeckParent.deckId,
-          false,
-          anki.SetDeckCollapsedScope.REVIEWER
-        ).catch(() => undefined);
-      }
-      setSubdeckParent(null);
-      setSubdeckName('');
-      bumpCollection();
-      showToast(`'${targetFullName}' 하위 덱을 만들었습니다.`, 'success');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '하위 덱을 만들지 못했습니다.',
-        'error'
-      );
-    } finally {
-      setBusyModal(false);
-    }
-  };
-
-  const handleMoveDeckSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!moveTarget) return;
-    setBusyModal(true);
-    try {
-      await anki.reparentDecks([moveTarget.deckId], moveParentId);
-      const movedName = moveTarget.shortName;
-      setMoveTarget(null);
-      bumpCollection();
-      showToast(`'${movedName}' 덱의 위치를 변경했습니다.`, 'success');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '덱을 이동하지 못했습니다.',
-        'error'
-      );
-    } finally {
-      setBusyModal(false);
-    }
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    setBusyModal(true);
-    try {
-      await anki.removeDecks([deleteTarget.deckId]);
-      const deletedName = deleteTarget.shortName;
-      if (selectedDeckId === deleteTarget.deckId) {
-        setSelectedDeckId(null);
-      }
-      setDeleteTarget(null);
-      bumpCollection();
-      showToast(`'${deletedName}' 덱을 삭제했습니다.`, 'success', {
-        label: '되돌리기',
-        onClick: async () => {
-          try {
-            await anki.undo();
-            bumpCollection();
-            showToast('덱 삭제를 되돌렸습니다.', 'info');
-          } catch {
-            showToast('되돌리지 못했습니다.', 'error');
-          }
-        },
-      });
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '덱을 삭제하지 못했습니다.',
-        'error'
-      );
-    } finally {
-      setBusyModal(false);
-    }
-  };
-
-  const openQuickCustomStudy = async (row: FlatDeckRow) => {
-    setCustomDeck(row);
-    setCustomPreset('newLimitDelta');
-    setCustomValue('10');
-    setCustomLoading(true);
-    try {
-      const defaults = await anki.customStudyDefaults(row.deckId);
-      setCustomAvail({
-        newAvail: defaults.availableNew ?? 0,
-        revAvail: defaults.availableReview ?? 0,
-      });
-      setCustomValue(String(Math.max(1, defaults.extendNew || 10)));
-    } catch {
-      setCustomAvail({ newAvail: 0, revAvail: 0 });
-    } finally {
-      setCustomLoading(false);
-    }
-  };
-
-  const handleSubmitQuickCustom = async () => {
-    if (!customDeck) return;
-    const parsed = Math.floor(Number(customValue.trim()));
-    if (!customValue.trim() || !Number.isFinite(parsed) || parsed < 1) {
-      showToast('1 이상의 숫자를 입력해 주세요.', 'error');
-      return;
-    }
-    setBusyModal(true);
-    try {
-      const val = Math.min(9999, parsed);
-      const req: Parameters<typeof anki.customStudy>[0] =
-        customPreset === 'newLimitDelta'
-          ? { deckId: customDeck.deckId, newLimitDelta: val }
-          : customPreset === 'reviewLimitDelta'
-            ? { deckId: customDeck.deckId, reviewLimitDelta: val }
-            : customPreset === 'forgotDays'
-              ? { deckId: customDeck.deckId, forgotDays: val }
-              : customPreset === 'reviewAheadDays'
-                ? { deckId: customDeck.deckId, reviewAheadDays: val }
-                : { deckId: customDeck.deckId, previewDays: val };
-
-      await anki.customStudy(req);
-      const targetId = customDeck.deckId;
-      setCustomDeck(null);
-      bumpCollection();
-      if (customPreset === 'newLimitDelta' || customPreset === 'reviewLimitDelta') {
-        await anki.setCurrentDeck(targetId);
-        navigate(`#/study/${targetId}`);
-      } else {
-        showToast('맞춤 학습 세션을 만들었습니다.', 'success');
-      }
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '맞춤 학습을 시작하지 못했습니다.',
-        'error'
-      );
-    } finally {
-      setBusyModal(false);
-    }
-  };
-
-  const handleRunExport = async () => {
-    if (!exportDeck) return;
-    setBusyModal(true);
-    try {
-      const res = await host.host.exportPackage({
-        deckId: exportDeck.deckId,
-        withScheduling: exportScheduling,
-        withMedia: exportMedia,
-        legacy: exportLegacy,
-      });
-      setExportResult(res);
-      showToast(`내보내기 준비 완료 (${res.notes ?? 0}개 노트)`, 'success');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '내보내기에 실패했습니다.',
-        'error'
-      );
-    } finally {
-      setBusyModal(false);
-    }
   };
 
   const handleEmptyCreateDeck = async (e: React.FormEvent) => {
@@ -771,153 +435,15 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     }
   };
 
-  const buildMenuItems = (row: FlatDeckRow): ActionMenuItem[] => {
-    const items: ActionMenuItem[] = [
-      {
-        id: 'study',
-        label: '학습 시작',
-        icon: <IconPlay size={18} />,
-        onSelect: () => {
-          void anki.setCurrentDeck(row.deckId).finally(() => {
-            navigate(`#/study/${row.deckId}`);
-          });
-        },
-      },
-      {
-        id: 'overview',
-        label: '덱 정보 보기',
-        icon: <IconDeck size={18} />,
-        onSelect: () => {
-          if (isWide) {
-            setSelectedDeckId(row.deckId);
-          } else {
-            navigate(`#/deck/${row.deckId}`);
-          }
-        },
-      },
-    ];
-
-    if (row.filtered) {
-      items.push(
-        {
-          id: 'rebuild',
-          label: '다시 만들기',
-          icon: <IconRefresh size={18} />,
-          onSelect: () => {
-            void anki
-              .rebuildFilteredDeck(row.deckId)
-              .then(() => {
-                bumpCollection();
-                showToast('맞춤 학습 덱을 다시 만들었습니다.', 'success');
-              })
-              .catch((err) =>
-                showToast(
-                  err instanceof Error ? err.message : '다시 만들지 못했습니다.',
-                  'error'
-                )
-              );
-          },
-        },
-        {
-          id: 'empty',
-          label: '비우기',
-          icon: <IconClose size={18} />,
-          onSelect: () => {
-            void anki
-              .emptyFilteredDeck(row.deckId)
-              .then(() => {
-                bumpCollection();
-                showToast('맞춤 학습 덱을 비웠습니다.', 'success');
-              })
-              .catch((err) =>
-                showToast(
-                  err instanceof Error ? err.message : '비우지 못했습니다.',
-                  'error'
-                )
-              );
-          },
-        }
-      );
-    } else {
-      items.push(
-        {
-          id: 'options',
-          label: '덱 설정',
-          icon: <IconSettings size={18} />,
-          onSelect: () => navigate(`#/deck-options/${row.deckId}`),
-        },
-        {
-          id: 'custom',
-          label: '맞춤 학습',
-          icon: <IconSpark size={18} />,
-          onSelect: () => void openQuickCustomStudy(row),
-        },
-        {
-          id: 'subdeck',
-          label: '하위 덱 만들기',
-          icon: <IconFolder size={18} />,
-          onSelect: () => {
-            setSubdeckParent(row);
-            setSubdeckName('');
-          },
-        }
-      );
-    }
-
-    items.push(
-      {
-        id: 'rename',
-        label: '이름 바꾸기',
-        icon: <IconEdit size={18} />,
-        onSelect: () => {
-          setRenameTarget(row);
-          setRenameValue(row.fullName);
-        },
-      },
-      {
-        id: 'move',
-        label: '상위 덱 이동',
-        description: '다른 덱 아래로 옮기거나 최상위로 꺼냅니다',
-        icon: <IconMove size={18} />,
-        onSelect: () => {
-          setMoveTarget(row);
-          setMoveParentId(0);
-        },
-      },
-      {
-        id: 'browse',
-        label: '카드 찾아보기',
-        icon: <IconSearch size={18} />,
-        onSelect: () =>
-          navigate(`#/browse?q=${encodeURIComponent(`deck:"${row.fullName}"`)}`),
-      },
-      {
-        id: 'export',
-        label: '내보내기 (.apkg)',
-        icon: <IconDownload size={18} />,
-        onSelect: () => {
-          setExportDeck(row);
-          setExportResult(null);
-        },
-      },
-      {
-        id: 'delete',
-        label: '삭제',
-        icon: <IconTrash size={18} />,
-        destructive: true,
-        onSelect: () => setDeleteTarget(row),
-      }
-    );
-
-    return items;
-  };
-
   const firstDueDeck = useMemo(
     () => rows.find((r) => r.newCount + r.learnCount + r.reviewCount > 0) ?? null,
     [rows]
   );
 
   const deckGroups = useMemo(() => groupFlatDeckRows(rows), [rows]);
+
+  /** Keep the due pills in one column: reserve the chevron slot when any root deck has one. */
+  const anyRootHasChildren = useMemo(() => deckGroups.some((g) => g.root.hasChildren), [deckGroups]);
 
   const isFiltering = deckFilterQuery.trim().length > 0;
 
@@ -931,19 +457,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     );
   }, [allRows, deckFilterQuery]);
 
-  const dueTotals = useMemo(
-    () =>
-      topLevelNodes.reduce(
-        (acc, n) => ({
-          newCount: acc.newCount + (n.newCount ?? 0),
-          learnCount: acc.learnCount + (n.learnCount ?? 0),
-          reviewCount: acc.reviewCount + (n.reviewCount ?? 0),
-        }),
-        { newCount: 0, learnCount: 0, reviewCount: 0 }
-      ),
-    [topLevelNodes]
-  );
-
   const startStudy = (deckIdToStudy: number) => {
     void anki.setCurrentDeck(deckIdToStudy).finally(() => {
       navigate(`#/study/${deckIdToStudy}`);
@@ -952,23 +465,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   // Home blocks 1–2: today's goal card and the big start button.
   const renderGoal = () => {
-    const done = todayStats.answerCount;
+    const done = answeredToday;
     const goal = done + totalDue;
     const allDone = totalDue === 0 && done > 0;
     const restDay = totalDue === 0 && done === 0;
-
-    let title: string;
-    let body: React.ReactNode;
-    if (allDone) {
-      title = '오늘 학습 완료!';
-      body = todayStats.studiedText || `오늘 ${done.toLocaleString()}장을 학습했습니다.`;
-    } else if (restDay) {
-      title = '오늘은 쉬는 날';
-      body = totalCardsAll > 0 ? '오늘 학습할 카드가 없습니다.' : '덱을 가져오거나 노트를 추가해 시작해 보세요.';
-    } else {
-      title = '오늘의 목표';
-      body = `${done.toLocaleString()} / ${goal.toLocaleString()}장 · ${totalDue.toLocaleString()}장 남음`;
-    }
 
     return (
       <>
@@ -980,14 +480,19 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             aria-label={restDay ? '오늘 학습할 카드 없음' : `오늘 목표 ${Math.round(goal > 0 ? (done / goal) * 100 : 0)}%`}
           />
           <div className="amgi-home-goal-body">
-            <h2 className="amgi-home-goal-title">{title}</h2>
-            <p className="amgi-home-goal-sub tabular">{body}</p>
-            {totalDue > 0 && (
-              <div className="amgi-home-goal-chips tabular" aria-label="남은 카드">
-                <span className="amgi-chip amgi-chip-new">새 {dueTotals.newCount.toLocaleString()}</span>
-                <span className="amgi-chip amgi-chip-learn">학습 {dueTotals.learnCount.toLocaleString()}</span>
-                <span className="amgi-chip amgi-chip-review">복습 {dueTotals.reviewCount.toLocaleString()}</span>
-              </div>
+            {allDone ? (
+              <h2 className="amgi-home-goal-title tabular">
+                오늘 {done.toLocaleString()}장 학습 완료!
+              </h2>
+            ) : restDay ? (
+              <h2 className="amgi-home-goal-title">오늘은 쉬는 날</h2>
+            ) : (
+              <>
+                <h2 className="amgi-home-goal-title tabular">
+                  오늘 {totalDue.toLocaleString()}장 남음
+                </h2>
+                <p className="amgi-home-goal-sub tabular">오늘 {done.toLocaleString()}장 완료</p>
+              </>
             )}
           </div>
         </section>
@@ -1005,26 +510,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       </>
     );
   };
-
-  /** Coloured `새 15 · 학습 1 · 복습 5` (zero counts muted). */
-  const renderCountsText = (row: FlatDeckRow) => (
-    <span
-      className="amgi-deck-counts tabular"
-      aria-label={`새 카드 ${row.newCount}장, 학습 중 ${row.learnCount}장, 복습 ${row.reviewCount}장`}
-    >
-      <span className={`amgi-deck-count amgi-deck-count--new ${row.newCount === 0 ? 'is-zero' : ''}`}>
-        새 {row.newCount}
-      </span>
-      <span className="amgi-deck-count-sep" aria-hidden="true">·</span>
-      <span className={`amgi-deck-count amgi-deck-count--learn ${row.learnCount === 0 ? 'is-zero' : ''}`}>
-        학습 {row.learnCount}
-      </span>
-      <span className="amgi-deck-count-sep" aria-hidden="true">·</span>
-      <span className={`amgi-deck-count amgi-deck-count--review ${row.reviewCount === 0 ? 'is-zero' : ''}`}>
-        복습 {row.reviewCount}
-      </span>
-    </span>
-  );
 
   /** Tap / keyboard / long-press / context-menu handlers shared by every deck target. */
   const deckTargetHandlers = (row: FlatDeckRow) => ({
@@ -1050,40 +535,42 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     onTouchCancel: cancelLongPress,
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault();
-      setMenuDeck(row);
+      cancelLongPress();
+      deckActions.openMenu(row);
     },
   });
 
-  const renderMoreButton = (row: FlatDeckRow, small = false) => (
+  const renderChevron = (row: FlatDeckRow) => (
     <button
       type="button"
-      className={`amgi-btn amgi-btn-icon ${small ? 'amgi-btn-sm' : ''} amgi-deck-more-btn`}
-      aria-label={`${row.shortName} 덱 메뉴`}
-      onClick={(e) => {
-        e.stopPropagation();
-        setMenuDeck(row);
-      }}
-    >
-      <IconMore size={20} />
-    </button>
-  );
-
-  const renderChevron = (row: FlatDeckRow, small = false) => (
-    <button
-      type="button"
-      className={`amgi-btn amgi-btn-icon amgi-btn-sm amgi-deck-chevron ${
-        !row.collapsed ? 'is-expanded' : ''
-      } ${small ? 'is-small' : ''}`}
+      className={`amgi-btn amgi-btn-icon amgi-deck-chevron ${!row.collapsed ? 'is-expanded' : ''}`}
       aria-label={row.collapsed ? `${row.shortName} 펼치기` : `${row.shortName} 접기`}
       aria-expanded={!row.collapsed}
       onClick={(e) => void handleToggleCollapse(e, row)}
     >
-      <IconChevronDown size={small ? 18 : 22} />
+      <IconChevronDown size={22} />
     </button>
   );
 
-  // A root deck: one chunky card; its expanded children are rows inside the same card.
-  const renderDeckCard = (group: DeckGroup) => {
+  /** Due count of a subdeck / search row: bold number, or a muted check when nothing is due. */
+  const renderRowDue = (row: FlatDeckRow) => {
+    const due = row.newCount + row.learnCount + row.reviewCount;
+    return (
+      <span
+        className={`amgi-deck-row-due tabular ${due === 0 ? 'is-zero' : ''}`}
+        aria-label={
+          due > 0
+            ? `오늘 ${due}장 (새 카드 ${row.newCount}, 학습 중 ${row.learnCount}, 복습 ${row.reviewCount})`
+            : '오늘 학습할 카드 없음'
+        }
+      >
+        {due > 0 ? due.toLocaleString() : <IconCheck size={16} strokeWidth={3} />}
+      </span>
+    );
+  };
+
+  // A root deck: one chunky one-line card; its expanded children are rows inside the same card.
+  const renderDeckCard = (group: DeckGroup, reserveChevron: boolean) => {
     const row = group.root;
     const rowDue = row.newCount + row.learnCount + row.reviewCount;
     const isSelected = isWide && selectedDeckId === row.deckId;
@@ -1100,34 +587,27 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         <div
           className="amgi-deck-card-main"
           aria-current={isSelected ? 'true' : undefined}
-          aria-label={`${row.shortName}, 오늘 ${rowDue}장`}
+          aria-label={`${row.shortName}, 오늘 ${rowDue}장 (새 카드 ${row.newCount}, 학습 중 ${row.learnCount}, 복습 ${row.reviewCount})`}
           {...deckTargetHandlers(row)}
         >
-          <div className="amgi-deck-card-top">
-            <DeckTile name={row.fullName} filtered={row.filtered} />
-            <span className="amgi-deck-name-wrap">
-              <span className="amgi-deck-name">{row.shortName}</span>
-              {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
+          <DeckTile name={row.fullName} filtered={row.filtered} />
+          <span className="amgi-deck-name-wrap">
+            <span className="amgi-deck-name">{row.shortName}</span>
+            {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
+          </span>
+          {row.totalIncludingChildren > 0 || rowDue > 0 ? (
+            <span
+              className={`amgi-deck-due tabular ${rowDue === 0 ? 'is-zero' : ''}`}
+              aria-hidden="true"
+            >
+              {rowDue > 0 ? rowDue.toLocaleString() : <IconCheck size={18} strokeWidth={3} />}
             </span>
-            {row.totalIncludingChildren > 0 || rowDue > 0 ? (
-              <span
-                className={`amgi-deck-due tabular ${rowDue === 0 ? 'is-zero' : ''}`}
-                aria-hidden="true"
-              >
-                {rowDue > 0 ? rowDue.toLocaleString() : <IconCheck size={18} strokeWidth={3} />}
-              </span>
-            ) : null}
-            {renderMoreButton(row)}
-          </div>
-
-          <div className="amgi-deck-card-meta">
-            {renderCountsText(row)}
-            {row.hasChildren && !isFiltering ? (
-              renderChevron(row)
-            ) : (
-              <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
-            )}
-          </div>
+          ) : null}
+          {row.hasChildren && !isFiltering ? (
+            renderChevron(row)
+          ) : reserveChevron ? (
+            <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
+          ) : null}
         </div>
 
         {hasVisibleChildren && (
@@ -1166,29 +646,12 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
           </span>
         </span>
-        <span
-          className="amgi-deck-row-counts tabular"
-          aria-label={`새 카드 ${row.newCount}장, 학습 중 ${row.learnCount}장, 복습 ${row.reviewCount}장`}
-        >
-          <span className={`amgi-deck-count amgi-deck-count--new ${row.newCount === 0 ? 'is-zero' : ''}`}>
-            <span className="amgi-deck-count-label">새</span>
-            {row.newCount}
-          </span>
-          <span className={`amgi-deck-count amgi-deck-count--learn ${row.learnCount === 0 ? 'is-zero' : ''}`}>
-            <span className="amgi-deck-count-label">학</span>
-            {row.learnCount}
-          </span>
-          <span className={`amgi-deck-count amgi-deck-count--review ${row.reviewCount === 0 ? 'is-zero' : ''}`}>
-            <span className="amgi-deck-count-label">복</span>
-            {row.reviewCount}
-          </span>
-        </span>
+        {renderRowDue(row)}
         {mode === 'child' && row.hasChildren ? (
-          renderChevron(row, true)
-        ) : mode === 'child' ? (
-          <span className="amgi-deck-chevron-spacer is-small" aria-hidden="true" />
-        ) : null}
-        {renderMoreButton(row, true)}
+          renderChevron(row)
+        ) : (
+          <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
+        )}
       </div>
     );
   };
@@ -1288,7 +751,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
               </div>
             )
           ) : (
-            deckGroups.map((group) => renderDeckCard(group))
+            deckGroups.map((group) => renderDeckCard(group, anyRootHasChildren))
           )}
         </div>
 
@@ -1404,468 +867,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       )}
       <ImportProgressSheet state={fileImport.progress} />
 
-      {/* Deck Row ActionMenu */}
-      <ActionMenu
-        open={menuDeck !== null}
-        onClose={() => setMenuDeck(null)}
-        title={menuDeck?.fullName ?? '덱 메뉴'}
-        subtitle={
-          menuDeck
-            ? `총 ${menuDeck.totalIncludingChildren.toLocaleString()}장`
-            : undefined
-        }
-        items={menuDeck ? buildMenuItems(menuDeck) : []}
-      />
-
-      {/* Rename Deck Modal */}
-      <SheetOrDialog
-        open={renameTarget !== null}
-        onClose={() => {
-          if (!busyModal) setRenameTarget(null);
-        }}
-        title="덱 이름 바꾸기"
-        subtitle={renameTarget?.fullName}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              disabled={busyModal}
-              onClick={() => setRenameTarget(null)}
-            >
-              취소
-            </button>
-            <button
-              type="submit"
-              form="amgi-rename-deck-form"
-              className="amgi-btn amgi-btn-primary"
-              disabled={busyModal}
-            >
-              {busyModal ? '저장 중...' : '저장'}
-            </button>
-          </>
-        }
-      >
-        <form
-          id="amgi-rename-deck-form"
-          className="amgi-modal-form"
-          onSubmit={(e) => void handleRenameSubmit(e)}
-        >
-          <div className="amgi-field-group">
-            <label className="amgi-field-label" htmlFor="rename-deck-input">
-              새 덱 이름
-            </label>
-            <input
-              id="rename-deck-input"
-              type="text"
-              className="amgi-input"
-              autoFocus
-              value={renameValue}
-              onChange={(e) => setRenameValue(e.target.value)}
-            />
-            <span className="amgi-field-hint">
-              <code>::</code>를 사용해 상위 덱 경로를 함께 바꿀 수 있습니다.
-            </span>
-          </div>
-        </form>
-      </SheetOrDialog>
-
-      {/* Move / Reparent Deck Modal */}
-      <SheetOrDialog
-        open={moveTarget !== null}
-        onClose={() => {
-          if (!busyModal) setMoveTarget(null);
-        }}
-        title="상위 덱 이동"
-        subtitle={moveTarget?.fullName}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              disabled={busyModal}
-              onClick={() => setMoveTarget(null)}
-            >
-              취소
-            </button>
-            <button
-              type="submit"
-              form="amgi-move-deck-form"
-              className="amgi-btn amgi-btn-primary"
-              disabled={busyModal}
-            >
-              {busyModal ? '이동 중...' : '이동'}
-            </button>
-          </>
-        }
-      >
-        <form
-          id="amgi-move-deck-form"
-          className="amgi-modal-form"
-          onSubmit={(e) => void handleMoveDeckSubmit(e)}
-        >
-          <div className="amgi-field-group">
-            <label className="amgi-field-label" htmlFor="move-deck-parent-select">
-              이동할 상위 덱
-            </label>
-            <select
-              id="move-deck-parent-select"
-              className="amgi-select"
-              value={moveParentId}
-              onChange={(e) => setMoveParentId(Number(e.target.value))}
-            >
-              <option value={0}>최상위 (상위 덱 없음)</option>
-              {allRows
-                .filter(
-                  (r) =>
-                    !r.filtered &&
-                    moveTarget &&
-                    r.deckId !== moveTarget.deckId &&
-                    !r.fullName.startsWith(`${moveTarget.fullName}::`)
-                )
-                .map((r) => (
-                  <option key={r.deckId} value={r.deckId}>
-                    {r.fullName}
-                  </option>
-                ))}
-            </select>
-          </div>
-        </form>
-      </SheetOrDialog>
-
-      {/* Create Subdeck Modal */}
-      <SheetOrDialog
-        open={subdeckParent !== null}
-        onClose={() => {
-          if (!busyModal) setSubdeckParent(null);
-        }}
-        title="하위 덱 만들기"
-        subtitle={subdeckParent ? `상위 덱: ${subdeckParent.fullName}` : undefined}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              disabled={busyModal}
-              onClick={() => setSubdeckParent(null)}
-            >
-              취소
-            </button>
-            <button
-              type="submit"
-              form="amgi-subdeck-form"
-              className="amgi-btn amgi-btn-primary"
-              disabled={busyModal}
-            >
-              {busyModal ? '만드는 중...' : '만들기'}
-            </button>
-          </>
-        }
-      >
-        <form
-          id="amgi-subdeck-form"
-          className="amgi-modal-form"
-          onSubmit={(e) => void handleCreateSubdeck(e)}
-        >
-          <div className="amgi-field-group">
-            <label className="amgi-field-label" htmlFor="subdeck-name-input">
-              하위 덱 이름
-            </label>
-            <input
-              id="subdeck-name-input"
-              type="text"
-              className="amgi-input"
-              autoFocus
-              value={subdeckName}
-              onChange={(e) => setSubdeckName(e.target.value)}
-              placeholder="예: 문법 또는 1단원"
-            />
-          </div>
-        </form>
-      </SheetOrDialog>
-
-      {/* Delete Deck Confirmation Modal */}
-      <SheetOrDialog
-        open={deleteTarget !== null}
-        onClose={() => {
-          if (!busyModal) setDeleteTarget(null);
-        }}
-        title="덱 삭제"
-        subtitle={deleteTarget?.fullName}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              disabled={busyModal}
-              onClick={() => setDeleteTarget(null)}
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-danger"
-              disabled={busyModal}
-              onClick={() => void handleConfirmDelete()}
-            >
-              {busyModal ? '삭제 중...' : '삭제'}
-            </button>
-          </>
-        }
-      >
-        {deleteTarget?.filtered ? (
-          <p className="amgi-prose amgi-sheet-text">
-            &apos;{deleteTarget.fullName}&apos; 맞춤 학습 덱을 삭제합니다. 이 덱의 카드{' '}
-            <strong className="tabular">
-              {deleteTarget.totalIncludingChildren.toLocaleString()}장
-            </strong>
-            은 삭제되지 않고 원래 덱으로 돌아갑니다.
-          </p>
-        ) : (
-          <p className="amgi-prose amgi-sheet-text">
-            &apos;{deleteTarget?.fullName}&apos; 덱과 포함된 카드{' '}
-            <strong className="tabular">
-              {(deleteTarget?.totalIncludingChildren ?? 0).toLocaleString()}장
-            </strong>
-            을 삭제합니다. 되돌리기(Ctrl+Z)로 복구할 수 있습니다.
-          </p>
-        )}
-      </SheetOrDialog>
-
-      {/* Quick Custom Study Modal (from Deck ActionMenu) */}
-      <SheetOrDialog
-        open={customDeck !== null}
-        onClose={() => {
-          if (!busyModal) setCustomDeck(null);
-        }}
-        title="맞춤 학습"
-        subtitle={customDeck?.fullName}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              disabled={busyModal}
-              onClick={() => setCustomDeck(null)}
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary"
-              disabled={busyModal || customLoading}
-              onClick={() => void handleSubmitQuickCustom()}
-            >
-              {busyModal ? '준비 중...' : '맞춤 학습 시작'}
-            </button>
-          </>
-        }
-      >
-        {customLoading ? (
-          <p className="amgi-field-hint">
-            선택지를 불러오는 중입니다...
-          </p>
-        ) : (
-          <div className="amgi-modal-form">
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'newLimitDelta' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('newLimitDelta');
-                setCustomValue('10');
-              }}
-            >
-              <span className="amgi-radio-card-title">오늘 새 카드 더 공부하기</span>
-              <span className="amgi-radio-card-desc">
-                더 공부 가능: {customAvail.newAvail}장
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'reviewLimitDelta' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('reviewLimitDelta');
-                setCustomValue('20');
-              }}
-            >
-              <span className="amgi-radio-card-title">오늘 복습 카드 더 공부하기</span>
-              <span className="amgi-radio-card-desc">
-                더 공부 가능: {customAvail.revAvail}장
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'forgotDays' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('forgotDays');
-                setCustomValue('1');
-              }}
-            >
-              <span className="amgi-radio-card-title">최근 틀린 카드 다시 보기</span>
-              <span className="amgi-radio-card-desc">최근 N일 내 틀린 카드 모아 복습</span>
-            </button>
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'reviewAheadDays' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('reviewAheadDays');
-                setCustomValue('1');
-              }}
-            >
-              <span className="amgi-radio-card-title">미리 복습하기</span>
-              <span className="amgi-radio-card-desc">N일 이내 복습할 카드 당겨서 보기</span>
-            </button>
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'previewDays' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('previewDays');
-                setCustomValue('1');
-              }}
-            >
-              <span className="amgi-radio-card-title">최근 새 카드 미리 보기</span>
-              <span className="amgi-radio-card-desc">일정 변경 없이 새 카드 훑어보기</span>
-            </button>
-
-            <div className="amgi-field-group">
-              <label className="amgi-field-label" htmlFor="quick-cs-val">
-                {customPreset === 'newLimitDelta' || customPreset === 'reviewLimitDelta'
-                  ? '추가할 카드 수'
-                  : '일수 (일)'}
-              </label>
-              <input
-                id="quick-cs-val"
-                type="number"
-                min={1}
-                max={9999}
-                className="amgi-input tabular"
-                value={customValue}
-                onChange={(e) => setCustomValue(e.target.value)}
-              />
-            </div>
-          </div>
-        )}
-      </SheetOrDialog>
-
-      {/* Export .apkg Modal (from Deck ActionMenu) */}
-      <SheetOrDialog
-        open={exportDeck !== null}
-        onClose={() => {
-          if (!busyModal) setExportDeck(null);
-        }}
-        title="덱 내보내기 (.apkg)"
-        subtitle={exportDeck?.fullName}
-        footer={
-          exportResult ? (
-            <>
-              <a
-                className="amgi-btn amgi-btn-primary"
-                href={host.getHostDownloadUrl(exportResult.path, exportResult.name)}
-                download={exportResult.name}
-              >
-                <IconDownload size={16} />
-                <span>파일 저장</span>
-              </a>
-              {info?.platform === 'android' && (
-                <button
-                  type="button"
-                  className="amgi-btn amgi-btn-secondary"
-                  onClick={() => {
-                    void host.host
-                      .platformShare({
-                        path: exportResult.path,
-                        name: exportResult.name,
-                      })
-                      .catch((err) =>
-                        showToast(
-                          err instanceof Error ? err.message : '공유하지 못했습니다.',
-                          'error'
-                        )
-                      );
-                  }}
-                >
-                  공유하기
-                </button>
-              )}
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary"
-                onClick={() => setExportDeck(null)}
-              >
-                닫기
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary"
-                disabled={busyModal}
-                onClick={() => setExportDeck(null)}
-              >
-                취소
-              </button>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-primary"
-                disabled={busyModal}
-                onClick={() => void handleRunExport()}
-              >
-                {busyModal ? '만드는 중...' : '내보내기 파일 만들기'}
-              </button>
-            </>
-          )
-        }
-      >
-        {exportResult ? (
-          <div className="amgi-congrats-box">
-            <div className="amgi-inline-row">
-              <IconCheck size={18} />
-              <strong>{exportResult.name}</strong>
-            </div>
-            <p className="amgi-congrats-sub tabular">
-              노트 {(exportResult.notes ?? 0).toLocaleString()}개 ·{' '}
-              {(exportResult.size / 1024).toFixed(1)} KB
-            </p>
-          </div>
-        ) : (
-          <div className="amgi-modal-form">
-            <div className="amgi-switch-row">
-              <div>
-                <div className="amgi-field-label">학습 기록 포함</div>
-                <div className="amgi-field-hint">복습 날짜와 학습 횟수를 함께 저장합니다</div>
-              </div>
-              <Switch
-                checked={exportScheduling}
-                onChange={setExportScheduling}
-                aria-label="학습 기록 포함"
-              />
-            </div>
-            <div className="amgi-switch-row">
-              <div>
-                <div className="amgi-field-label">사진·음성 포함</div>
-                <div className="amgi-field-hint">카드 안의 이미지와 오디오 파일을 묶습니다</div>
-              </div>
-              <Switch
-                checked={exportMedia}
-                onChange={setExportMedia}
-                aria-label="사진·음성 포함"
-              />
-            </div>
-            <div className="amgi-switch-row">
-              <div>
-                <div className="amgi-field-label">구버전 Anki 호환</div>
-                <div className="amgi-field-hint">오래된 Anki 버전에서도 열 수 있게 저장합니다</div>
-              </div>
-              <Switch
-                checked={exportLegacy}
-                onChange={setExportLegacy}
-                aria-label="구버전 Anki 호환"
-              />
-            </div>
-          </div>
-        )}
-      </SheetOrDialog>
+      {deckActions.element}
 
       {/* Empty State Create Deck Modal */}
       <SheetOrDialog

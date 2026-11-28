@@ -46,6 +46,7 @@
 
 .amgi-home-goal-title {
   margin: 0;
+  overflow-wrap: anywhere;
   font-size: 17px;
   font-weight: 900;
   letter-spacing: -0.02em;
@@ -59,18 +60,6 @@
   font-weight: 700;
   line-height: 1.45;
   color: var(--text-2);
-}
-
-.amgi-home-goal-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.amgi-home-goal-chips .amgi-chip {
-  min-height: 28px;
-  padding: 0 10px;
 }
 
 /* --- 2. Start button ------------------------------------------------------- */
@@ -102,9 +91,10 @@
 
 .amgi-deck-card-main {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 8px 8px 16px;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  padding: 8px 8px 8px 16px;
   cursor: pointer;
   outline-offset: -4px;
   -webkit-tap-highlight-color: transparent;
@@ -113,13 +103,6 @@
 /* With visible children the card itself does not press; the header region gets a fill. */
 .amgi-deck-card.has-children .amgi-deck-card-main:active {
   background: var(--surface-2);
-}
-
-.amgi-deck-card-top {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
 }
 
 .amgi-deck-name-wrap,
@@ -181,40 +164,6 @@
   color: var(--text-3);
 }
 
-.amgi-deck-more-btn.amgi-btn-icon {
-  --btn-h: 40px;
-  flex-shrink: 0;
-}
-
-.amgi-deck-card-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 40px;
-  padding-left: 52px; /* under the name: tile 40 + gap 12 */
-}
-
-.amgi-deck-counts {
-  min-width: 0;
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 5px;
-  font-size: 13px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-
-.amgi-deck-count--new { color: var(--count-new); }
-.amgi-deck-count--learn { color: var(--count-learn); }
-.amgi-deck-count--review { color: var(--count-review); }
-.amgi-deck-count.is-zero { color: var(--text-3); }
-
-.amgi-deck-count-sep {
-  color: var(--text-3);
-}
-
 .amgi-deck-chevron.amgi-btn-icon {
   flex-shrink: 0;
   color: var(--text-2);
@@ -231,8 +180,8 @@
 
 .amgi-deck-chevron-spacer {
   flex-shrink: 0;
-  width: 40px;
-  height: 40px;
+  width: 48px;
+  height: 48px;
 }
 
 /* Expanded children: rows inside the same card */
@@ -243,9 +192,9 @@
 .amgi-deck-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 10px;
   min-height: 48px;
-  padding: 0 4px 0 var(--deck-indent, 16px);
+  padding: 0 8px 0 var(--deck-indent, 16px);
   cursor: pointer;
   outline-offset: -4px;
   -webkit-tap-highlight-color: transparent;
@@ -308,29 +257,21 @@
   color: var(--text-3);
 }
 
-.amgi-deck-row-counts {
+/* A subdeck's due total, centred under the root card's due pill */
+.amgi-deck-row-due {
   flex-shrink: 0;
-  display: flex;
-  font-size: 13px;
-  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  font-size: 15px;
+  font-weight: 900;
   font-variant-numeric: tabular-nums;
+  color: var(--text);
 }
 
-.amgi-deck-row-counts .amgi-deck-count {
-  width: 32px;
-  text-align: center;
-}
-
-.amgi-deck-count-label {
-  display: none;
-}
-
-.amgi-deck-chevron.is-small.amgi-btn-icon {
-  --btn-h: 40px;
-}
-
-.amgi-deck-chevron-spacer.is-small {
-  width: 40px;
+.amgi-deck-row-due.is-zero {
+  color: var(--text-3);
 }
 
 .amgi-deck-empty-search {
@@ -491,9 +432,12 @@
   color: var(--blue-text);
 }
 
-.amgi-overview-settings-btn.amgi-btn-icon {
+.amgi-overview-head-actions {
   flex-shrink: 0;
   align-self: flex-start;
+  display: flex;
+  align-items: center;
+  margin-right: -8px; /* icon buttons are 48px; line the glyph up with the gutter */
 }
 
 .amgi-overview-desc {
@@ -518,6 +462,39 @@
   height: auto;
 }
 
+/* Collapsed text ("더 보기 / 접기") */
+.amgi-clamp {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.amgi-clamp-body {
+  width: 100%;
+  min-width: 0;
+}
+
+.amgi-clamp:not(.is-expanded) .amgi-clamp-body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--clamp-lines, 2);
+  line-clamp: var(--clamp-lines, 2);
+  overflow: hidden;
+  /* Nested blocks (<div>, <p>) escape line-clamp; the height cap still holds them. */
+  max-height: calc(var(--clamp-lines, 2) * 1.6em);
+}
+
+.amgi-clamp-body > :first-child {
+  margin-top: 0;
+}
+
+.amgi-clamp-toggle.amgi-btn {
+  --btn-h: 48px;
+  --btn-text: var(--blue-text);
+  margin: -8px 0 -8px -14px;
+}
+
 /* Three stat tiles */
 .amgi-overview-tiles {
   display: grid;
@@ -529,20 +506,22 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 12px 6px;
+  justify-content: center;
+  gap: 0;
+  min-height: 72px;
+  padding: 8px 6px;
   text-align: center;
 }
 
 .amgi-stat-tile-label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
 
 .amgi-stat-tile-value {
-  font-size: 32px;
+  font-size: 28px;
   font-weight: 900;
   line-height: 1.15;
   letter-spacing: -0.02em;
@@ -607,11 +586,64 @@
   gap: 8px;
 }
 
+/* 자세히 disclosure */
+.amgi-overview-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.amgi-overview-details-toggle.amgi-btn {
+  --btn-h: 48px;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0 12px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.amgi-overview-details-toggle svg {
+  transition: transform 0.18s ease-out;
+}
+
+.amgi-overview-details-toggle.is-open svg {
+  transform: rotate(180deg);
+}
+
+.amgi-overview-details-body.amgi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.amgi-overview-details-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.amgi-overview-details-row strong {
+  font-weight: 900;
+  color: var(--text);
+}
+
 /* 숙련도: one segmented pill bar + legend */
 .amgi-overview-maturity {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.amgi-overview-maturity-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: var(--text-2);
 }
 
 .amgi-overview-maturity-bar {
@@ -665,22 +697,29 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 도구: two-column grid of secondary buttons */
-.amgi-overview-tools {
+/* One compact row of three secondary actions */
+.amgi-overview-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
-.amgi-overview-tool-btn.amgi-btn {
-  justify-content: flex-start;
+.amgi-overview-action-btn.amgi-btn {
+  --btn-h: 48px;
   min-width: 0;
-  padding: 0 14px;
+  padding: 0 6px;
+  gap: 4px;
 }
 
-.amgi-overview-tool-btn.amgi-btn > span {
+.amgi-overview-action-btn.amgi-btn > svg {
+  flex-shrink: 0;
+}
+
+.amgi-overview-action-btn.amgi-btn > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -822,18 +861,31 @@
 /* ==========================================================================
    E-ink (§11): count labels, shapes; no motion (global rule)
    ========================================================================== */
-:root[data-theme="eink"] .amgi-deck-count-label {
-  display: inline;
-  margin-right: 1px;
-}
-
-:root[data-theme="eink"] .amgi-deck-row-counts .amgi-deck-count {
-  width: auto;
-  min-width: 40px;
-}
-
 :root[data-theme="eink"] .amgi-deck-row {
   min-height: 56px;
+}
+
+:root[data-theme="eink"] .amgi-deck-card-main {
+  min-height: 72px;
+}
+
+:root[data-theme="eink"] .amgi-deck-chevron-spacer {
+  width: 52px;
+}
+
+:root[data-theme="eink"] .amgi-overview-action-btn.amgi-btn,
+:root[data-theme="eink"] .amgi-overview-details-toggle.amgi-btn,
+:root[data-theme="eink"] .amgi-clamp-toggle.amgi-btn {
+  --btn-h: 56px;
+}
+
+:root[data-theme="eink"] .amgi-clamp-toggle.amgi-btn,
+:root[data-theme="eink"] .amgi-overview-details-toggle.amgi-btn > span {
+  text-decoration: underline;
+}
+
+:root[data-theme="eink"] .amgi-overview-details-toggle.amgi-btn {
+  border: var(--outline) solid var(--line);
 }
 
 :root[data-theme="eink"] .amgi-deck-due.is-zero {
@@ -894,7 +946,8 @@
     opacity: 0.5;
   }
 
-  .amgi-deck-chevron svg {
+  .amgi-deck-chevron svg,
+  .amgi-overview-details-toggle svg {
     transition: none;
   }
 }

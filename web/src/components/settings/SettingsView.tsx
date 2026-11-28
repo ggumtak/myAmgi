@@ -29,8 +29,18 @@ import { TagManagerSheet } from '../shared/TagManagerSheet';
 import { EmptyCardsSummary } from '../shared/EmptyCardsSummary';
 import { resolveTwoButtonMode } from '../../studyPrefs';
 import { copyText } from '../../clipboard';
-import { SETTINGS_UPDATE_HASH } from '../../useStartupUpdateCheck';
 import { formatSyncTime, SyncCard } from '../sync/SyncCard';
+import { countBoundKeys, resolveBindings, resolveVolumeKeysEnabled } from '../../keybindings';
+import { KeyBindingsPage } from './KeyBindingsPage';
+import { SettingsHome, type SettingsCategorySummary } from './SettingsHome';
+import {
+  backToSettingsList,
+  markEnteredFromList,
+  parseSettingsSubPath,
+  settingsPageHash,
+  type SettingsPageId,
+} from './settingsPages';
+import { backupSummary, syncSummary } from './settingsSummary';
 import './settings.css';
 
 const FONT_SCALES = [0.9, 1.0, 1.15, 1.3] as const;
@@ -41,11 +51,11 @@ const LINE_HEIGHT_OPTIONS = [
   { value: 1.9, label: '넓게 (1.9)' },
 ] as const;
 
-const THEME_OPTIONS: Array<{ value: PrefTheme; label: string; desc: string }> = [
-  { value: 'auto', label: '자동 (기기 설정)', desc: '기기의 밝음/어두움 설정을 따라갑니다' },
-  { value: 'light', label: '밝은 화면', desc: '낮 시간에 보기 좋은 깔끔한 흰 배경' },
-  { value: 'dark', label: '어두운 화면', desc: '밤에도 눈이 편한 어두운 배경' },
-  { value: 'eink', label: '전자책 흑백', desc: '전자잉크 화면에 맞춘 선명한 흑백 대비' },
+const THEME_OPTIONS: Array<{ value: PrefTheme; label: string }> = [
+  { value: 'auto', label: '자동' },
+  { value: 'light', label: '밝음' },
+  { value: 'dark', label: '어둠' },
+  { value: 'eink', label: '흑백' },
 ];
 
 const BACKUP_KEEP_OPTIONS = [
@@ -118,7 +128,12 @@ function getFlavorLabel(flavor: string | undefined, platform: string | undefined
   return flavor || '기본';
 }
 
-export const SettingsView: React.FC = () => {
+export interface SettingsViewProps {
+  /** Path after `/settings/` (`sync`, `about`, `update`, …); empty = the category list. */
+  subPath?: string;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   const {
     info,
     prefs,
@@ -128,7 +143,10 @@ export const SettingsView: React.FC = () => {
     syncStatus,
     bumpCollection,
     updateProgress,
+    navigate,
+    registerBackHandler,
   } = useApp();
+  const { page, openUpdate } = parseSettingsSubPath(subPath);
   const { showToast } = useToast();
 
   const isEinkTheme = resolvedTheme === 'eink';
@@ -426,10 +444,7 @@ export const SettingsView: React.FC = () => {
   const twoButtonMode = resolveTwoButtonMode(prefs, info);
   const leftHandedMode = prefs['study.leftHanded'] === true;
   const tapToFlip = prefs['study.tapToFlip'] === true;
-  const volumeKeys =
-    typeof prefs['study.volumeKeys'] === 'boolean'
-      ? (prefs['study.volumeKeys'] as boolean)
-      : Boolean(info?.eink);
+  const volumeKeys = resolveVolumeKeysEnabled(prefs, info);
   const autoPlayAudio = prefs['study.autoPlayAudio'] !== false;
   const hanjaTap = prefs['study.hanjaTap'] !== false;
 
@@ -746,18 +761,39 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  // `#/settings/update` (e.g. from the startup update toast) opens the update sheet.
+  // `#/settings/update` (e.g. from the startup update toast) = the 정보 page with the
+  // update sheet open, once per visit of that hash.
   const openedFromHashRef = useRef(false);
   useEffect(() => {
-    if (openedFromHashRef.current) return;
-    if (window.location.hash !== SETTINGS_UPDATE_HASH) return;
-    if (!updateStatus) return;
+    if (!openUpdate) {
+      openedFromHashRef.current = false;
+      return;
+    }
+    if (openedFromHashRef.current || !updateStatus) return;
     openedFromHashRef.current = true;
     if (updateStatus.available) {
       setUpdateMessage(`새 버전(${updateStatus.version || '최신'})이 준비되었습니다.`);
     }
     setUpdateSheetOpen(true);
-  }, [updateStatus]);
+  }, [openUpdate, updateStatus]);
+
+  // Back from a category page returns to the list, also when the page was deep-linked
+  // (then there is no list entry in history to go back to). Open sheets close first.
+  useEffect(() => {
+    if (!page) return;
+    return registerBackHandler(() => {
+      backToSettingsList();
+      return true;
+    });
+  }, [page, registerBackHandler]);
+
+  const openCategory = useCallback(
+    (id: SettingsPageId) => {
+      navigate(settingsPageHash(id));
+      markEnteredFromList();
+    },
+    [navigate]
+  );
 
   const handleCopyErrorLog = async () => {
     if (copyingLog) return;
@@ -802,466 +838,366 @@ export const SettingsView: React.FC = () => {
   const appVersionLabel = info?.appVersion || '—';
   const engineVersionLabel = info?.backendVersion || '—';
   const uiVersionLabel = info?.uiVersion || '내장 버전';
+  const updateAvailable = info?.platform === 'android' && Boolean(updateStatus?.available);
+  const updateKnownLatest =
+    info?.platform === 'android' &&
+    !updateUnsupported &&
+    updateStatus !== null &&
+    updateStatus.supported !== false &&
+    !updateStatus.available;
+  const lastBackup = backupSummary(backups);
+
+  const summaries: Record<SettingsPageId, SettingsCategorySummary> = {
+    sync: syncSummary(syncStatus),
+    study: {
+      text: `${twoButtonMode ? '2버튼' : '4버튼'} · 탭해서 뒤집기 ${tapToFlip ? '켬' : '끔'}`,
+    },
+    keys: {
+      text: `단축키 ${countBoundKeys(resolveBindings(prefs))}개${volumeKeys ? ' · 볼륨 키 켬' : ''}`,
+    },
+    display: {
+      text: `${THEME_OPTIONS.find((o) => o.value === prefTheme)?.label ?? '자동'} · 글자 ${fontScalePct}%`,
+    },
+    backup: lastBackup,
+    tools: { text: '태그 · 점검 · 정리' },
+    about: updateAvailable
+      ? { text: `v${appVersionLabel} · 업데이트 있음`, alert: true }
+      : { text: `v${appVersionLabel}${updateKnownLatest ? ' · 최신' : ''}` },
+  };
+
+  const chevron = <IconChevronRight size={18} />;
+  const valueTrigger = (text: string) => (
+    <span className="amgi-setting-value-trigger">
+      <span className="amgi-setting-value-text">{text}</span>
+      {chevron}
+    </span>
+  );
+
+  const switchRow = (
+    id: string,
+    label: string,
+    checked: boolean,
+    onChange: (next: boolean) => void,
+    description?: string
+  ) => (
+    <SettingRow
+      label={label}
+      description={description}
+      htmlFor={id}
+      control={<Switch id={id} checked={checked} onChange={onChange} />}
+    />
+  );
 
   return (
     <div className="amgi-settings-page">
-      {/* 동기화 */}
-      <SectionCard title="동기화">
-        <SyncCard />
-      </SectionCard>
+      {page === null && <SettingsHome summaries={summaries} onOpen={openCategory} />}
 
-      {/* 학습 */}
-      <SectionCard title="학습">
-        <SettingRow
-          label="2버튼 학습 모드"
-          description="켜면 '모름'과 '암기 완료' 2개 버튼만으로 빠르게 학습합니다"
-          htmlFor="pref-study-twobutton"
-          control={
-            <Switch
-              id="pref-study-twobutton"
-              checked={twoButtonMode}
-              onChange={(next) => void setPref('study.twoButton', next)}
-            />
-          }
-        />
-        <SettingRow
-          label="왼손잡이 한손 모드"
-          description="추가 버튼과 2버튼 학습 배치를 왼손 엄지에 맞게 반대로 배치합니다"
-          htmlFor="pref-study-lefthanded"
-          control={
-            <Switch
-              id="pref-study-lefthanded"
-              checked={leftHandedMode}
-              onChange={(next) => void setPref('study.leftHanded', next)}
-            />
-          }
-        />
-        <SettingRow
-          label="화면 탭해서 뒤집기"
-          description="카드의 빈 곳을 누르면 바로 정답을 확인합니다"
-          htmlFor="pref-study-taptoflip"
-          control={
-            <Switch
-              id="pref-study-taptoflip"
-              checked={tapToFlip}
-              onChange={(next) => void setPref('study.tapToFlip', next)}
-            />
-          }
-        />
-        <SettingRow
-          label="볼륨 키로 학습"
-          description="볼륨 아래로 정답/암기 완료, 위로 모름을 선택합니다"
-          htmlFor="pref-study-volumekeys"
-          control={
-            <Switch
-              id="pref-study-volumekeys"
-              checked={volumeKeys}
-              onChange={(next) => void setPref('study.volumeKeys', next)}
-            />
-          }
-        />
-        <SettingRow
-          label="소리 자동 재생"
-          description="카드를 열 때 녹음된 음성이나 발음을 바로 들려줍니다"
-          htmlFor="pref-study-autoplay"
-          control={
-            <Switch
-              id="pref-study-autoplay"
-              checked={autoPlayAudio}
-              onChange={(next) => void setPref('study.autoPlayAudio', next)}
-            />
-          }
-        />
-        <SettingRow
-          label="답변 시 오디오 즉시 중단"
-          description="정답 버튼을 누르면 재생 중인 카드 음성을 바로 멈춥니다"
-          htmlFor="pref-anki-interrupt-audio"
-          control={
-            <Switch
-              id="pref-anki-interrupt-audio"
-              checked={interruptAudio}
-              onChange={(next) =>
-                void updateAnkiReviewingPref({ interruptAudioWhenAnswering: next })
-              }
-            />
-          }
-        />
-        <SettingRow
-          label="한자 바로보기 연결"
-          description="카드 속 한자를 누르면 한자 사전으로 바로 이동합니다"
-          htmlFor="pref-study-hanjatap"
-          control={
-            <Switch
-              id="pref-study-hanjatap"
-              checked={hanjaTap}
-              onChange={(next) => void setPref('study.hanjaTap', next)}
-            />
-          }
-        />
-        <SettingRow
-          label="버튼 위 복습 간격"
-          description="답변 버튼 위에 '1일', '4일' 같은 다음 복습 날짜를 표시합니다"
-          htmlFor="pref-anki-intervals"
-          control={
-            <Switch
-              id="pref-anki-intervals"
-              checked={showIntervals}
-              onChange={(next) =>
-                void updateAnkiReviewingPref({ showIntervalsOnButtons: next })
-              }
-            />
-          }
-        />
-        <SettingRow
-          label="남은 카드 수 표시"
-          description="학습 화면 위쪽에 남은 새 카드·학습·복습 개수를 보여줍니다"
-          htmlFor="pref-anki-remaining"
-          control={
-            <Switch
-              id="pref-anki-remaining"
-              checked={showRemaining}
-              onChange={(next) =>
-                void updateAnkiReviewingPref({ showRemainingDueCounts: next })
-              }
-            />
-          }
-        />
-        <SettingRow
-          label="하루 시작 시각"
-          description="다음 날 복습 카드가 새로 열리는 시간입니다 (기본 새벽 4시)"
-          onClick={() => {
-            setRolloverCustomOpen(false);
-            setRolloverSheetOpen(true);
-          }}
-          control={
-            <span className="amgi-setting-value-trigger">
-              <span className="amgi-setting-value-text">
-                {formatRolloverLabel(rolloverHour)}
-              </span>
-              <IconChevronRight size={18} />
-            </span>
-          }
-        />
-        <SettingRow
-          label="미리 학습 제한 (Learn Ahead)"
-          description="남은 카드가 없을 때 몇 분 뒤 예정된 학습 카드까지 미리 볼지 정합니다"
-          onClick={() => setLearnAheadMenuOpen(true)}
-          control={
-            <span className="amgi-setting-value-trigger">
-              <span className="amgi-setting-value-text">
-                {learnAheadMins <= 0 ? '미리 보지 않음' : `${learnAheadMins}분`}
-              </span>
-              <IconChevronRight size={18} />
-            </span>
-          }
-        />
-        <SettingRow
-          label="새 카드와 복습 순서"
-          description="전체 컬렉션의 기본 새 카드·복습 카드 섞기 순서입니다"
-          onClick={() => setNewMixMenuOpen(true)}
-          control={
-            <span className="amgi-setting-value-trigger">
-              <span className="amgi-setting-value-text">{newReviewMixLabel}</span>
-              <IconChevronRight size={18} />
-            </span>
-          }
-        />
-        <SettingRow
-          label="하루 이상 학습 카드 우선"
-          description="날짜를 넘긴 학습 카드를 일반 복습 카드보다 먼저 보여줍니다"
-          htmlFor="pref-anki-daylearn"
-          control={
-            <Switch
-              id="pref-anki-daylearn"
-              checked={dayLearnFirst}
-              onChange={(next) =>
-                void updateAnkiSchedulingPref({ dayLearnFirst: next })
-              }
-            />
-          }
-        />
-      </SectionCard>
+      {page === 'sync' && (
+        <SectionCard>
+          <SyncCard />
+        </SectionCard>
+      )}
 
-      {/* 화면 */}
-      <SectionCard title="화면">
-        <div className="amgi-theme-picker-wrap">
-          <div className="amgi-theme-picker-head">
-            <span className="amgi-theme-picker-title">화면 테마</span>
-            <span className="amgi-theme-picker-desc">
-              {THEME_OPTIONS.find((o) => o.value === prefTheme)?.desc}
+      {page === 'study' && (
+        <>
+          <SectionCard title="학습 화면">
+            {switchRow(
+              'pref-study-twobutton',
+              '2버튼 학습',
+              twoButtonMode,
+              (next) => void setPref('study.twoButton', next),
+              '모름 · 암기 완료 두 버튼만 보여요'
+            )}
+            {switchRow(
+              'pref-study-lefthanded',
+              '왼손 모드',
+              leftHandedMode,
+              (next) => void setPref('study.leftHanded', next),
+              '추가 버튼과 2버튼 순서를 반대로'
+            )}
+            {switchRow(
+              'pref-study-taptoflip',
+              '화면 탭해서 뒤집기',
+              tapToFlip,
+              (next) => void setPref('study.tapToFlip', next),
+              '카드 빈 곳을 누르면 정답 보기'
+            )}
+            {switchRow('pref-study-autoplay', '소리 자동 재생', autoPlayAudio, (next) =>
+              void setPref('study.autoPlayAudio', next)
+            )}
+            {switchRow('pref-anki-interrupt-audio', '답하면 소리 멈추기', interruptAudio, (next) =>
+              void updateAnkiReviewingPref({ interruptAudioWhenAnswering: next })
+            )}
+            {switchRow(
+              'pref-study-hanjatap',
+              '한자 바로보기',
+              hanjaTap,
+              (next) => void setPref('study.hanjaTap', next),
+              '카드 속 한자를 누르면 사전 열기'
+            )}
+            {switchRow('pref-anki-intervals', '버튼에 다음 복습 간격', showIntervals, (next) =>
+              void updateAnkiReviewingPref({ showIntervalsOnButtons: next })
+            )}
+            {switchRow('pref-anki-remaining', '남은 카드 수 표시', showRemaining, (next) =>
+              void updateAnkiReviewingPref({ showRemainingDueCounts: next })
+            )}
+          </SectionCard>
+
+          <SectionCard title="일정">
+            <SettingRow
+              label="하루 시작 시각"
+              onClick={() => {
+                setRolloverCustomOpen(false);
+                setRolloverSheetOpen(true);
+              }}
+              control={valueTrigger(formatRolloverLabel(rolloverHour))}
+            />
+            <SettingRow
+              label="미리 학습 (Learn Ahead)"
+              description="남은 카드가 없을 때 앞당겨 볼 시간"
+              onClick={() => setLearnAheadMenuOpen(true)}
+              control={valueTrigger(learnAheadMins <= 0 ? '안 함' : `${learnAheadMins}분`)}
+            />
+            <SettingRow
+              label="새 카드와 복습 순서"
+              onClick={() => setNewMixMenuOpen(true)}
+              control={valueTrigger(newReviewMixLabel)}
+            />
+            {switchRow(
+              'pref-anki-daylearn',
+              '하루 넘긴 학습 카드 먼저',
+              dayLearnFirst,
+              (next) => void updateAnkiSchedulingPref({ dayLearnFirst: next })
+            )}
+          </SectionCard>
+        </>
+      )}
+
+      {page === 'keys' && <KeyBindingsPage />}
+
+      {page === 'display' && (
+        <SectionCard>
+          <div className="amgi-theme-picker-wrap">
+            <span className="amgi-theme-picker-title" id="settings-theme-label">
+              테마
             </span>
-          </div>
-          <div className="amgi-theme-cards" role="radiogroup" aria-label="화면 테마 선택">
-            {(
-              [
-                { value: 'auto' as PrefTheme, label: '자동' },
-                { value: 'light' as PrefTheme, label: '밝음' },
-                { value: 'dark' as PrefTheme, label: '어둠' },
-                { value: 'eink' as PrefTheme, label: '흑백' },
-              ] as const
-            ).map((opt) => {
-              const selected = prefTheme === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  className={`amgi-card amgi-card-flat amgi-theme-card ${selected ? 'active' : ''}`}
-                  onClick={() => void setPref('theme', opt.value)}
-                >
-                  <span
-                    className={`amgi-theme-swatch amgi-theme-swatch--${opt.value}`}
-                    aria-hidden="true"
+            <div
+              className="amgi-theme-cards"
+              role="radiogroup"
+              aria-labelledby="settings-theme-label"
+            >
+              {THEME_OPTIONS.map((opt) => {
+                const selected = prefTheme === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`amgi-card amgi-card-flat amgi-theme-card ${selected ? 'active' : ''}`}
+                    onClick={() => void setPref('theme', opt.value)}
                   >
-                    <span className="amgi-theme-swatch-line" />
-                    <span className="amgi-theme-swatch-line is-short" />
-                    <span className="amgi-theme-swatch-bar" />
-                  </span>
-                  <span className="amgi-theme-card-label">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <SettingRow
-          label="카드 글자 크기"
-          description={`학습할 때 카드 본문 글씨 크기를 조절합니다 (현재 ${fontScalePct}%)`}
-          control={
-            <div className="amgi-scale-stepper">
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-btn-secondary amgi-scale-btn"
-                aria-label="글자 크기 작게"
-                disabled={fontScaleIdx <= 0}
-                onClick={() =>
-                  void setPref('study.fontScale', FONT_SCALES[fontScaleIdx - 1])
-                }
-                data-compact="true"
-              >
-                −
-              </button>
-              <span className="amgi-scale-val">{fontScalePct}%</span>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-btn-secondary amgi-scale-btn"
-                aria-label="글자 크기 크게"
-                disabled={fontScaleIdx >= FONT_SCALES.length - 1}
-                onClick={() =>
-                  void setPref('study.fontScale', FONT_SCALES[fontScaleIdx + 1])
-                }
-                data-compact="true"
-              >
-                +
-              </button>
+                    <span
+                      className={`amgi-theme-swatch amgi-theme-swatch--${opt.value}`}
+                      aria-hidden="true"
+                    >
+                      <span className="amgi-theme-swatch-line" />
+                      <span className="amgi-theme-swatch-line is-short" />
+                      <span className="amgi-theme-swatch-bar" />
+                    </span>
+                    <span className="amgi-theme-card-label">{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
-          }
-        />
-        <SettingRow
-          label="카드 줄 간격"
-          description="문장이나 예문이 긴 카드가 눈에 편하게 들어오도록 조절합니다"
-          onClick={() => setLineHeightMenuOpen(true)}
-          control={
-            <span className="amgi-setting-value-trigger">
-              <span className="amgi-setting-value-text">
-                {getLineHeightLabel(prefs['study.lineHeight'])}
-              </span>
-              <IconChevronRight size={18} />
-            </span>
-          }
-        />
-      </SectionCard>
+          </div>
+          <SettingRow
+            label="카드 글자 크기"
+            control={
+              <div className="amgi-scale-stepper">
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-btn-secondary amgi-scale-btn"
+                  aria-label="글자 크기 작게"
+                  disabled={fontScaleIdx <= 0}
+                  onClick={() => void setPref('study.fontScale', FONT_SCALES[fontScaleIdx - 1])}
+                  data-compact="true"
+                >
+                  −
+                </button>
+                <span className="amgi-scale-val">{fontScalePct}%</span>
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-btn-secondary amgi-scale-btn"
+                  aria-label="글자 크기 크게"
+                  disabled={fontScaleIdx >= FONT_SCALES.length - 1}
+                  onClick={() => void setPref('study.fontScale', FONT_SCALES[fontScaleIdx + 1])}
+                  data-compact="true"
+                >
+                  +
+                </button>
+              </div>
+            }
+          />
+          <SettingRow
+            label="카드 줄 간격"
+            onClick={() => setLineHeightMenuOpen(true)}
+            control={valueTrigger(getLineHeightLabel(prefs['study.lineHeight']))}
+          />
+        </SectionCard>
+      )}
 
-      {/* 백업 */}
-      <SectionCard title="백업">
-        <input
-          ref={colpkgInputRef}
-          type="file"
-          accept=".colpkg"
-          hidden
-          onChange={(e) => void handlePickColpkgFile(e)}
-        />
-        <SettingRow
-          label="지금 백업 만들기"
-          description="현재 모든 카드와 학습 기록을 기기에 안전하게 저장합니다"
-          onClick={() => void handleCreateBackup()}
-          disabled={creatingBackup}
-          control={
-            creatingBackup ? (
-              <span className="amgi-setting-pill">
-                {!isEinkTheme && <IconRefresh size={14} className="amgi-spin" />}
-                <span>저장 중</span>
+      {page === 'backup' && (
+        <SectionCard>
+          <input
+            ref={colpkgInputRef}
+            type="file"
+            accept=".colpkg"
+            hidden
+            onChange={(e) => void handlePickColpkgFile(e)}
+          />
+          <SettingRow
+            label="지금 백업 만들기"
+            description={lastBackup.text}
+            onClick={() => void handleCreateBackup()}
+            disabled={creatingBackup}
+            control={
+              creatingBackup ? (
+                <span className="amgi-setting-pill">
+                  {!isEinkTheme && <IconRefresh size={14} className="amgi-spin" />}
+                  <span>저장 중</span>
+                </span>
+              ) : (
+                chevron
+              )
+            }
+          />
+          <SettingRow
+            label="백업에서 복원"
+            onClick={() => void handleOpenBackupManager()}
+            control={
+              <span className="amgi-setting-value-trigger">
+                <span className="amgi-setting-pill">{backups.length}개</span>
+                {chevron}
               </span>
-            ) : (
-              <IconChevronRight size={18} />
-            )
-          }
-        />
-        <SettingRow
-          label="백업 목록 및 복원"
-          description="저장된 날짜별 백업으로 되돌리거나 보관 개수를 정합니다"
-          onClick={() => void handleOpenBackupManager()}
-          control={
-            <span className="amgi-setting-value-trigger">
-              <span className="amgi-setting-pill">{backups.length}개</span>
-              <IconChevronRight size={18} />
-            </span>
-          }
-        />
-        <SettingRow
-          label="자동 백업 보관 개수"
-          description="오래된 백업을 자동으로 정리하고 최근 개수만 남깁니다"
-          onClick={() => setBackupKeepMenuOpen(true)}
-          control={
-            <span className="amgi-setting-value-trigger">
-              <span className="amgi-setting-value-text">{effectiveBackupKeep}개</span>
-              <IconChevronRight size={18} />
-            </span>
-          }
-        />
-        <SettingRow
-          label=".colpkg로 설정 통째로 가져오기"
-          description="PC Anki의 .colpkg 백업을 불러오면 모든 덱 옵션(FSRS·학습 단계·일일 한도)과 스케줄링 설정이 그대로 적용됩니다"
-          onClick={() => colpkgInputRef.current?.click()}
-          disabled={colpkgBusy}
-          control={
-            colpkgBusy ? (
-              <span className="amgi-setting-pill">불러오는 중</span>
-            ) : (
-              <IconDownload size={20} />
-            )
-          }
-        />
-      </SectionCard>
+            }
+          />
+          <SettingRow
+            label="자동 백업 보관 개수"
+            onClick={() => setBackupKeepMenuOpen(true)}
+            control={valueTrigger(`${effectiveBackupKeep}개`)}
+          />
+          <SettingRow
+            label=".colpkg 통째로 가져오기"
+            description="PC Anki의 카드·덱 옵션·설정 전체"
+            onClick={() => colpkgInputRef.current?.click()}
+            disabled={colpkgBusy}
+            control={
+              colpkgBusy ? (
+                <span className="amgi-setting-pill">불러오는 중</span>
+              ) : (
+                <IconDownload size={20} />
+              )
+            }
+          />
+        </SectionCard>
+      )}
 
-      {/* 도구 */}
-      <SectionCard title="도구">
-        <SettingRow
-          label="태그 관리"
-          description="모든 태그의 이름을 바꾸거나 사용하지 않는 태그를 정리합니다"
-          onClick={() => setTagManagerOpen(true)}
-          control={<IconChevronRight size={18} />}
-        />
-        <SettingRow
-          label="학습 데이터 점검"
-          description="카드 기록에 오류가 없는지 검사하고 불필요한 공간을 줄입니다"
-          onClick={() => void handleCheckDatabase()}
-          disabled={checkingDb}
-          control={
-            checkingDb ? (
-              <span className="amgi-setting-pill">점검 중</span>
-            ) : (
-              <IconChevronRight size={18} />
-            )
-          }
-        />
-        <SettingRow
-          label="안 쓰는 사진·음성 정리"
-          description="카드에서 지워졌지만 남아 있는 파일이나 빠진 파일을 찾습니다"
-          onClick={handleOpenMediaCheck}
-          control={<IconChevronRight size={18} />}
-        />
-        <SettingRow
-          label="빈 카드 정리"
-          description="내용이 비어 있어 더 이상 공부할 필요 없는 카드를 정리합니다"
-          onClick={handleOpenEmptyCards}
-          control={<IconChevronRight size={18} />}
-        />
-        <SettingRow
-          label="Anki 기본 4버튼 적용"
-          description="모든 덱 옵션을 Anki 기본값(4버튼 학습)으로 되돌립니다"
-          onClick={() => void handleApplyAnkiDefaults()}
-          control={<IconSpark size={20} />}
-        />
-        <SettingRow
-          label="붙여넣기 시 서식 제거"
-          description="노트 편집기에 텍스트를 붙여넣을 때 폰트·색상 서식을 지우고 순수 글자만 넣습니다"
-          htmlFor="pref-anki-strip-paste"
-          control={
-            <Switch
-              id="pref-anki-strip-paste"
-              checked={pasteStrips}
-              onChange={(next) =>
-                void updateAnkiEditingPref({ pasteStripsFormatting: next })
+      {page === 'tools' && (
+        <>
+          <SectionCard title="정리">
+            <SettingRow
+              label="태그 관리"
+              onClick={() => setTagManagerOpen(true)}
+              control={chevron}
+            />
+            <SettingRow
+              label="학습 데이터 점검"
+              description="기록 오류 검사와 공간 정리"
+              onClick={() => void handleCheckDatabase()}
+              disabled={checkingDb}
+              control={
+                checkingDb ? <span className="amgi-setting-pill">점검 중</span> : chevron
               }
             />
-          }
-        />
-        <SettingRow
-          label="현재 덱으로 새 노트 추가"
-          description="새 노트를 추가할 때 노트 유형 기본 덱 대신 현재 보고 있는 덱을 선택합니다"
-          htmlFor="pref-anki-add-current"
-          control={
-            <Switch
-              id="pref-anki-add-current"
-              checked={addToCurrentDeck}
-              onChange={(next) =>
-                void updateAnkiEditingPref({ addingDefaultsToCurrentDeck: next })
-              }
+            <SettingRow
+              label="안 쓰는 사진·음성 정리"
+              onClick={handleOpenMediaCheck}
+              control={chevron}
             />
-          }
-        />
-      </SectionCard>
+            <SettingRow label="빈 카드 정리" onClick={handleOpenEmptyCards} control={chevron} />
+            <SettingRow
+              label="Anki 기본 4버튼 적용"
+              description="4버튼으로, 소리 자동 재생 켬"
+              onClick={() => void handleApplyAnkiDefaults()}
+              control={<IconSpark size={20} />}
+            />
+          </SectionCard>
 
-      {/* 정보 */}
-      <SectionCard title="정보">
-        <div className="amgi-setting-row amgi-info-row">
-          <span className="amgi-setting-label">앱 버전</span>
-          <span className="amgi-info-value">
-            {appVersionLabel}
-            {info?.build ? ` (빌드 ${info.build})` : ''}
-          </span>
-        </div>
-        <div className="amgi-setting-row amgi-info-row">
-          <span className="amgi-setting-label">화면 버전</span>
-          <span className="amgi-info-value">{uiVersionLabel}</span>
-        </div>
-        <div className="amgi-setting-row amgi-info-row">
-          <span className="amgi-setting-label">학습 엔진</span>
-          <span className="amgi-info-value">{engineVersionLabel}</span>
-        </div>
-        <div className="amgi-setting-row amgi-info-row">
-          <span className="amgi-setting-label">마지막 동기화</span>
-          <span className="amgi-info-value">{formatSyncTime(syncStatus?.lastSync)}</span>
-        </div>
-        <SettingRow
-          label="업데이트 확인"
-          description={
-            info?.platform === 'android'
-              ? `현재 버전 ${appVersionLabel} · 새 버전이 있는지 확인하고 바로 적용합니다`
-              : `현재 버전 ${appVersionLabel} · 최신 버전은 GitHub 릴리스에서 확인할 수 있습니다`
-          }
-          onClick={() => void handleCheckUpdate()}
-          control={
-            <span className="amgi-setting-value-trigger">
-              {info?.platform === 'android' && updateStatus?.available && (
-                <span className="amgi-setting-pill amgi-setting-pill--accent">새 버전</span>
-              )}
-              <IconChevronRight size={18} />
+          <SectionCard title="노트 편집">
+            {switchRow('pref-anki-strip-paste', '붙여넣을 때 서식 지우기', pasteStrips, (next) =>
+              void updateAnkiEditingPref({ pasteStripsFormatting: next })
+            )}
+            {switchRow(
+              'pref-anki-add-current',
+              '지금 보는 덱에 노트 추가',
+              addToCurrentDeck,
+              (next) => void updateAnkiEditingPref({ addingDefaultsToCurrentDeck: next })
+            )}
+          </SectionCard>
+        </>
+      )}
+
+      {page === 'about' && (
+        <SectionCard>
+          <div className="amgi-setting-row amgi-info-row">
+            <span className="amgi-setting-label">앱 버전</span>
+            <span className="amgi-info-value">
+              {appVersionLabel}
+              {info?.build ? ` (빌드 ${info.build})` : ''}
             </span>
-          }
-        />
-        <SettingRow
-          label="오류 기록 복사"
-          description="문제가 생겼을 때 개발자에게 보낼 수 있도록 최근 기록을 복사합니다"
-          onClick={() => void handleCopyErrorLog()}
-          disabled={copyingLog}
-          control={
-            <span className="amgi-setting-value-trigger">
-              <span className="amgi-setting-value-text">
-                {copyingLog ? '복사 중' : '복사'}
+          </div>
+          <div className="amgi-setting-row amgi-info-row">
+            <span className="amgi-setting-label">화면 버전</span>
+            <span className="amgi-info-value">{uiVersionLabel}</span>
+          </div>
+          <div className="amgi-setting-row amgi-info-row">
+            <span className="amgi-setting-label">학습 엔진</span>
+            <span className="amgi-info-value">{engineVersionLabel}</span>
+          </div>
+          <div className="amgi-setting-row amgi-info-row">
+            <span className="amgi-setting-label">마지막 동기화</span>
+            <span className="amgi-info-value">{formatSyncTime(syncStatus?.lastSync)}</span>
+          </div>
+          <SettingRow
+            label="업데이트 확인"
+            description={
+              info?.platform === 'android' ? undefined : 'GitHub 릴리스에서 받을 수 있어요'
+            }
+            onClick={() => void handleCheckUpdate()}
+            control={
+              <span className="amgi-setting-value-trigger">
+                {updateAvailable && (
+                  <span className="amgi-setting-pill amgi-setting-pill--accent">새 버전</span>
+                )}
+                {chevron}
               </span>
-              <IconChevronRight size={18} />
-            </span>
-          }
-        />
-        <SettingRow
-          label="기기 및 앱 정보"
-          description={`${flavorLabel} · UI ${uiVersionLabel} · 학습 엔진 ${engineVersionLabel}`}
-          onClick={() => setInfoSheetOpen(true)}
-          control={<IconChevronRight size={18} />}
-        />
-      </SectionCard>
+            }
+          />
+          <SettingRow
+            label="오류 기록 복사"
+            onClick={() => void handleCopyErrorLog()}
+            disabled={copyingLog}
+            control={valueTrigger(copyingLog ? '복사 중' : '복사')}
+          />
+          <SettingRow
+            label="기기 및 앱 정보"
+            description={flavorLabel}
+            onClick={() => setInfoSheetOpen(true)}
+            control={chevron}
+          />
+        </SectionCard>
+      )}
 
       {/* Pickers & Modals */}
       <TagManagerSheet open={tagManagerOpen} onClose={() => setTagManagerOpen(false)} />

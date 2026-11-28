@@ -443,9 +443,9 @@ export function VirtualBrowserList({
               // Mobile 2-line clean list row
               const qText = cellText('question') || cellText('noteFld') || '(내용 없음)';
               const aText = cellText('answer');
-              const deckText = cellText('deck');
-              const dueText = cellText('cardDue');
-              const ivlText = cellText('cardIvl');
+              // Phone rows: question + answer only. The right column appears only for a
+              // state the row tint/bar cannot carry alone (중지/숨김 chip, e-ink flag number).
+              const hasMeta = status.flagNum > 0 || status.isSuspended || status.isBuried;
 
               const flagClass = status.flagNum > 0 ? `has-flag flag-${status.flagNum}` : '';
               return (
@@ -526,27 +526,24 @@ export function VirtualBrowserList({
                         </div>
                         <div className="amgi-brow-a">{aText || '—'}</div>
                       </div>
-                      <div className="amgi-brow-meta tabular">
-                        {deckText && <span className="amgi-brow-deck">{deckText}</span>}
-                        <span className="amgi-brow-state">
-                          {status.flagNum > 0 && (
-                            <span
-                              className={`amgi-flag-badge amgi-flag-${status.flagNum} amgi-brow-flagnum`}
-                            >
-                              {status.flagNum}
-                            </span>
-                          )}
-                          {status.isSuspended ? (
-                            <span className="amgi-state-pill suspended">중지</span>
-                          ) : status.isBuried ? (
-                            <span className="amgi-state-pill buried">숨김</span>
-                          ) : (
-                            (dueText || ivlText) && (
-                              <span className="amgi-brow-due">{dueText || ivlText}</span>
-                            )
-                          )}
-                        </span>
-                      </div>
+                      {hasMeta && (
+                        <div className="amgi-brow-meta tabular">
+                          <span className="amgi-brow-state">
+                            {status.flagNum > 0 && (
+                              <span
+                                className={`amgi-flag-badge amgi-flag-${status.flagNum} amgi-brow-flagnum`}
+                              >
+                                {status.flagNum}
+                              </span>
+                            )}
+                            {status.isSuspended ? (
+                              <span className="amgi-state-pill suspended">중지</span>
+                            ) : status.isBuried ? (
+                              <span className="amgi-state-pill buried">숨김</span>
+                            ) : null}
+                          </span>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
