@@ -22,11 +22,16 @@ function emitUiVersionJson(): Plugin {
   let root = '.';
   return {
     name: 'emit-ui-version-json',
+    apply: 'build',
     configResolved(config) {
       outDir = config.build.outDir || 'dist';
       root = config.root || '.';
     },
     async closeBundle() {
+      // Vitest runs build hooks with a throwaway outDir ("dummy-non-existing-folder"); skip it.
+      if ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VITEST) {
+        return;
+      }
       const nodeImport = (specifier: string) => import(/* @vite-ignore */ specifier);
       const { mkdirSync, readFileSync, writeFileSync } = (await nodeImport('node:fs')) as {
         mkdirSync: (p: string, opts?: { recursive?: boolean }) => void;
