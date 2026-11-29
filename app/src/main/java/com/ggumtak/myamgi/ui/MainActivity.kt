@@ -1,6 +1,7 @@
 package com.ggumtak.myamgi.ui
 
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -16,6 +17,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -125,6 +127,10 @@ class MainActivity : AppCompatActivity() {
         cb?.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
     }
 
+    private val focusPrefs by lazy { getSharedPreferences("app-focus", MODE_PRIVATE) }
+    private var focusDialog: AlertDialog? = null
+    private var pendingFocusAccess = false
+
     private var pendingDownloadUrl: String? = null
     private var pendingDownloadName: String = "export.apkg"
     private val saveExportLauncher = registerForActivityResult(
@@ -154,6 +160,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         super.onCreate(savedInstanceState)
+        pendingFocusAccess = savedInstanceState?.getBoolean("pendingFocusAccess") == true
 
         isVolumeKeyStudyEnabled = runCatching {
             server?.api?.prefs?.bool("study.volumeKeys", profile.defaultVolumeKeyStudy)
@@ -250,11 +257,85 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         app.hostPlatform.attachActivity(this)
         webView?.onResume()
+        applyStatusBarPreference()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) AppFocusCondition.foregroundChanged(true)
+        if (pendingFocusAccess) {
+            pendingFocusAccess = false
+            val manager = getSystemService(NotificationManager::class.java)
+            if (manager?.isNotificationPolicyAccessGranted == true) setFocusRule(manager, true)
+            else Toast.makeText(this, "방해 금지 접근이 허용되지 않았어요.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onPause() {
+        AppFocusCondition.foregroundChanged(false)
         webView?.onPause()
         super.onPause()
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        AppFocusCondition.foregroundChanged(isTopResumedActivity)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("pendingFocusAccess", pendingFocusAccess)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun applyStatusBarPreference() {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        if (focusPrefs.getBoolean("hideStatusBar", false)) {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            bars.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+
+    private fun setFocusRule(manager: NotificationManager, enabled: Boolean): Boolean {
+        val saved = runCatching { AppFocusCondition.setEnabled(this, manager, enabled) }.getOrDefault(false)
+        if (!saved) Toast.makeText(this, "방해 금지 설정을 저장하지 못했어요.", Toast.LENGTH_SHORT).show()
+        return saved
+    }
+
+    private fun showFocusDialog() {
+        if (isFinishing || isDestroyed || focusDialog?.isShowing == true || !hasWindowFocus()) return
+        if (Uri.parse(webView?.url ?: return).fragment != "/settings/display") return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val checked = booleanArrayOf(focusPrefs.getBoolean("hideStatusBar", false),
+            runCatching { AppFocusCondition.isEnabled(this, manager) }.getOrDefault(false))
+        focusDialog = AlertDialog.Builder(this)
+            .setTitle("앱 사용 중 집중 모드")
+            .setMultiChoiceItems(arrayOf("상단 상태표시줄 숨기기", "방해 금지 자동 켜기"), checked) { dialog, which, enabled ->
+                when {
+                    which == 0 -> {
+                        focusPrefs.edit().putBoolean("hideStatusBar", enabled).apply()
+                        applyStatusBarPreference()
+                    }
+                    enabled && !manager.isNotificationPolicyAccessGranted -> {
+                        dialog.dismiss()
+                        AlertDialog.Builder(this)
+                            .setTitle("방해 금지 접근 허용")
+                            .setMessage("시스템 설정에서 myAmgi를 허용하면 앱을 사용하는 동안 방해 금지가 켜져요. 기기에 설정한 예외는 그대로 적용돼요.")
+                            .setNegativeButton("취소", null)
+                            .setPositiveButton("설정 열기") { _, _ ->
+                                try {
+                                    pendingFocusAccess = true
+                                    startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                                } catch (_: ActivityNotFoundException) {
+                                    pendingFocusAccess = false
+                                    Toast.makeText(this, "이 기기에서 접근 설정을 열 수 없어요.", Toast.LENGTH_SHORT).show()
+                                }
+                            }.show()
+                    }
+                    !setFocusRule(manager, enabled) -> (dialog as AlertDialog).listView.setItemChecked(which, !enabled)
+                }
+            }
+            .setPositiveButton("완료", null)
+            .setOnDismissListener { focusDialog = null }
+            .show()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -867,6 +948,11 @@ class MainActivity : AppCompatActivity() {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
     inner class AndroidShellBridge {
+        @JavascriptInterface
+        fun openFocusSettings() {
+            runOnUiThread { showFocusDialog() }
+        }
+
         @JavascriptInterface
         fun setSystemBars(bgHex: String, isLight: Boolean) {
             val parsed = runCatching { Color.parseColor(bgHex.trim()) }.getOrNull() ?: return

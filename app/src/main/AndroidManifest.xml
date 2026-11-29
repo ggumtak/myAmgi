@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
     <permission
         android:name="${applicationId}.permission.READ_WRITE_DATABASE"
@@ -67,6 +68,16 @@
                 <data android:scheme="content" android:mimeType="application/apkg" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".ui.AppFocusCondition"
+            android:label="myAmgi 사용 중"
+            android:permission="android.permission.BIND_CONDITION_PROVIDER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.ConditionProviderService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".sync.SyncForegroundService"
