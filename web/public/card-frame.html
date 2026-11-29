@@ -80,7 +80,7 @@
         flex: none;
       }
 
-      :where(.amgi-study-question) #qa[data-prompt-lift] {
+      [data-amgi-prompt-lift] {
         translate: 0 var(--amgi-prompt-offset);
       }
 
@@ -764,33 +764,89 @@
         // text rather than that box, which can extend into the frame's padding.
         var qaElement = document.getElementById('qa');
         var wideReviewer = window.parent.matchMedia('(min-width: 840px)');
+        var liftedPrompt = null;
+        var richContent = 'img, svg, canvas, video, audio, iframe, object, input, textarea, select, button, summary, hr, math, mjx-container';
+
+        function clearQuestionAlignment() {
+          if (liftedPrompt) liftedPrompt.removeAttribute('data-amgi-prompt-lift');
+          liftedPrompt = null;
+        }
+
+        function isPainted(el) {
+          // Text directly inside a display:contents span still paints in its parent.
+          while (getComputedStyle(el).display === 'contents' && el.parentElement) {
+            el = el.parentElement;
+          }
+          if (el.checkVisibility) {
+            return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+          }
+          for (var ancestor = el; ancestor; ancestor = ancestor.parentElement) {
+            var style = getComputedStyle(ancestor);
+            if (style.display === 'none' || style.opacity === '0') return false;
+          }
+          return getComputedStyle(el).visibility === 'visible';
+        }
+
         function alignShortQuestion() {
-          qaElement.removeAttribute('data-prompt-lift');
-          if (!wideReviewer.matches || !document.body.classList.contains('amgi-study-question')) return;
-          if (qaElement.querySelector('img, svg, canvas, video, audio, iframe, object, input, textarea, select, button, hr, table, math, mjx-container')) return;
+          clearQuestionAlignment();
+          if (!wideReviewer.matches || state.side !== 'question' ||
+              state.bodyClass.split(/\s+/).indexOf('amgi-study-question') < 0) return;
+
+          // Imported decks often include a silent audio element, hidden controls, or
+          // a table for layout. Only visible media/controls make this a rich prompt.
+          var richElements = qaElement.querySelectorAll(richContent);
+          for (var media of richElements) {
+            var box = media.getBoundingClientRect();
+            if (box.width && box.height && isPainted(media)) return;
+          }
 
           var range = document.createRange();
           var nodes = document.createTreeWalker(qaElement, NodeFilter.SHOW_TEXT);
           var height = window.innerHeight;
           var top = Infinity;
           var bottom = -Infinity;
+          var lineTop = -Infinity;
+          var lineBottom = Infinity;
+          var first = null;
+          var last = null;
           while (nodes.nextNode()) {
             var node = nodes.currentNode;
             if (!node.textContent.trim()) continue;
             range.selectNodeContents(node);
             var rect = range.getBoundingClientRect();
-            if (!rect.height || !rect.width) continue;
+            if (!rect.height || !rect.width || !isPainted(node.parentElement)) continue;
+            // Ordinary word fragments share a line. Leave multi-line grammar
+            // examples alone; ruby readings may sit above their base text.
+            if (!node.parentElement.closest('rt, rp')) {
+              for (var fragment of range.getClientRects()) {
+                if (!fragment.width || !fragment.height) continue;
+                lineTop = Math.max(lineTop, fragment.top);
+                lineBottom = Math.min(lineBottom, fragment.bottom);
+                if (lineBottom <= lineTop) return;
+              }
+            }
+            if (!first) first = node;
+            last = node;
             top = Math.min(top, rect.top + window.scrollY);
             bottom = Math.max(bottom, rect.bottom + window.scrollY);
             if (bottom - top > height / 3 || top < 0 || bottom > height) return;
           }
 
-          if (bottom <= top) return;
+          if (!first) return;
           var offset = Math.round(height * 0.48 - (top + bottom) / 2);
-          if (offset < 0) {
-            qaElement.style.setProperty('--amgi-prompt-offset', offset + 'px');
-            qaElement.setAttribute('data-prompt-lift', '');
+          if (offset >= 0) return;
+          range.setStart(first, 0);
+          range.setEnd(last, last.length);
+          var target = range.commonAncestorContainer;
+          if (target.nodeType === Node.TEXT_NODE) target = target.parentElement;
+          // Translate the word's own box so full-height or fixed-position wrappers
+          // and their backgrounds keep their original geometry.
+          while (target !== qaElement && /^(inline|contents)$/.test(getComputedStyle(target).display)) {
+            target = target.parentElement;
           }
+          document.documentElement.style.setProperty('--amgi-prompt-offset', offset + 'px');
+          target.setAttribute('data-amgi-prompt-lift', '');
+          liftedPrompt = target;
         }
 
         // Anki updates the question asynchronously, including cards of identical size.
@@ -804,6 +860,7 @@
         }
         new MutationObserver(queueQuestionAlignment).observe(qaElement, {
           childList: true, characterData: true, subtree: true,
+          attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'],
         });
         new ResizeObserver(queueQuestionAlignment).observe(qaElement);
         wideReviewer.addEventListener('change', queueQuestionAlignment);
@@ -813,6 +870,7 @@
         function handleRender(msg) {
           // The card DOM is about to be replaced; removed inputs do not reliably blur.
           setInputFocused(false);
+          clearQuestionAlignment();
           state.side = msg.side === 'answer' ? 'answer' : 'question';
           if (typeof msg.bodyClass === 'string' && msg.bodyClass.trim()) {
             state.bodyClass = msg.bodyClass;
