@@ -42,6 +42,15 @@ export async function describeNextStates(states: SchedulingStates): Promise<stri
 }
 
 /**
+ * The current and the four next scheduling states of one card, computed now. Unlike
+ * `getQueuedCards` this neither builds nor reorders the study queue, so it is safe to call
+ * for a card that is already on screen.
+ */
+export async function getSchedulingStates(cid: number | Long): Promise<SchedulingStates> {
+  return rpc('getSchedulingStates', anki.cards.CardId, anki.scheduler.SchedulingStates, { cid });
+}
+
+/**
  * Answers a card. The Rust backend stores `millisecondsTaken` in the revlog as given
  * (Anki's clients cap it themselves), so pass the deck's "maximum answer seconds"
  * (`DeckConfig.capAnswerTimeToSecs`) as `capSecs` to match Anki.

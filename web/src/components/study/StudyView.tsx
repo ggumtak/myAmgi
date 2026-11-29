@@ -44,6 +44,7 @@ import {
   type StudyActionId,
 } from '../../keybindings';
 import { SessionProgress } from './sessionProgress';
+import { isSameStudyCard, withFreshTopCard } from './shownCard';
 import './study.css';
 
 export interface StudyViewProps {
@@ -187,6 +188,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const revealingRef = useRef(false);
   const answeringRef = useRef(false);
   const currentCardIdRef = useRef<number | null>(null);
+  // The card on screen as the queue handed it out; a background refresh compares against it.
+  const shownCardRef = useRef<NonNullable<anki.QueuedCard['card']> | null>(null);
 
   const cardFrameRef = useRef<CardFrameHandle | null>(null);
   const frameReadyRef = useRef(false);
@@ -443,11 +446,63 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   );
 
   /**
+   * A background refresh while a card is on screen: a sync finished while the Hanja lookup
+   * card or another app covered this one, or an official page was saved. The card under
+   * study is only given up when it was itself rescheduled, buried, suspended, moved or
+   * deleted elsewhere (returns false); otherwise it stays as it is, with fresh scheduling
+   * states for its answer buttons (returns true).
+   *
+   * The study queue is deliberately not asked. A sync makes the backend rebuild it, and the
+   * new queue's top card is rarely the one on screen (new/review mixing restarts, learning
+   * cards have come due), so following it swapped the card under the owner every time a
+   * lookup was closed. A card that is not the rebuilt queue's top can also no longer be
+   * answered ("not at top of queue"), while one shown before the rebuild still can.
+   */
+  const refreshShownCard = useCallback(
+    async (cardId: number, isStale: () => boolean): Promise<boolean> => {
+      const shown = shownCardRef.current;
+      if (!shown) return false;
+      let fresh: anki.Card;
+      try {
+        fresh = await anki.getCard(cardId);
+      } catch (err) {
+        // The backend answered that the card is gone: give it up. Anything else (the host
+        // did not answer) says nothing about the card, so it stays.
+        return !(err instanceof anki.AnkiError);
+      }
+      if (isStale()) return true;
+      if (!isSameStudyCard(shown, fresh)) return false;
+
+      const [states, undoRes] = await Promise.all([
+        anki.getSchedulingStates(cardId).catch(() => null),
+        anki.undoStatus().catch(() => null),
+      ]);
+      const labels = states ? await anki.describeNextStates(states).catch(() => null) : null;
+      if (isStale() || currentCardIdRef.current !== cardId) return true;
+
+      shownCardRef.current = fresh;
+      setQueued((prev) => (prev ? withFreshTopCard(prev, cardId, fresh, states) : prev));
+      if (states && labels) {
+        const intervals = labels.map(stripBidiIsolates);
+        setPrepared((prev) => (prev && prev.cardId === cardId ? { ...prev, intervals } : prev));
+      }
+      setActiveFlag((fresh.flags ?? 0) & 0b111);
+      if (undoRes) {
+        setCanUndo(Boolean(undoRes.undo));
+        setCanRedo(Boolean(undoRes.redo));
+      }
+      return true;
+    },
+    []
+  );
+
+  /**
    * Loads the queue and shows its top card.
    * - `reset`: after an action that changes scheduling (answer, undo, bury, …) or on entry;
    *   the top card is always shown from its question side.
-   * - `quiet`: a background refresh (collection changed elsewhere). When the top card is the
-   *   one on screen, its side, the rendered frame and any typed text are kept.
+   * - `quiet`: a background refresh (collection changed elsewhere). A card that is on screen
+   *   and unchanged stays, with its side, rendered frame and typed text (`refreshShownCard`);
+   *   the queue is only read when there is no such card.
    * Only the most recent call may update state.
    */
   const loadQueueAndActiveCard = useCallback(
@@ -459,6 +514,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         preparedCacheRef.current.clear();
       }
       try {
+        const shownId = currentCardIdRef.current;
+        if (mode === 'quiet' && shownId !== null) {
+          const kept = await refreshShownCard(shownId, isStale);
+          if (kept || isStale()) return;
+        }
         await anki.setCurrentDeck(deckId);
         const fetchLimit = info?.eink ? 2 : 3;
         const [deckObj, prefsRes, qRes, undoRes] = await Promise.all([
@@ -493,6 +553,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           if (isStale()) return;
           applyCommon();
           currentCardIdRef.current = null;
+          shownCardRef.current = null;
           revealingRef.current = false;
           setPrepared(null);
           setShowAnswerSync(false);
@@ -515,6 +576,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         if (mode === 'quiet' && currentCardIdRef.current === firstId) {
           // Same card still on top: keep side, frame, typed text and timer.
           applyCommon();
+          shownCardRef.current = firstCard.card ?? null;
           setActiveFlag((firstCard.card?.flags ?? 0) & 0b111);
           setLoading(false);
           for (let i = 1; i < cards.length; i++) {
@@ -528,6 +590,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
         applyCommon();
         currentCardIdRef.current = firstId;
+        shownCardRef.current = firstCard.card ?? null;
         revealingRef.current = false;
         setPrepared(firstPrepared);
         setShowAnswerSync(false);
@@ -569,6 +632,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       deckId,
       info?.eink,
       prepareQueuedCard,
+      refreshShownCard,
       sendFrontToFrame,
       autoPlayAudio,
       playAvTagList,
@@ -578,7 +642,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   );
 
   // Entry / deck change: full load with the loading screen. A later collection change
-  // (sync finished, an official page saved) refreshes quietly without unmounting the card.
+  // (sync finished, an official page saved) refreshes quietly: the card on screen stays.
   const loadedDeckIdRef = useRef<number | null>(null);
   useEffect(() => {
     deckConfigCacheRef.current.clear();
@@ -775,10 +839,19 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         setProgress(session.snapshot());
         await loadQueueAndActiveCard(true, 'reset', status);
       } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : '답변을 저장하지 못했습니다.',
-          'error'
-        );
+        if (err instanceof anki.AnkiError) {
+          // The backend refused the answer: the card changed under the reviewer (edited or
+          // reviewed elsewhere, the day rolled over). Nothing was saved, so show what the
+          // queue holds now instead of leaving a card that can never be answered.
+          showToast('채점을 저장하지 못해 카드를 다시 불러왔습니다. 한 번 더 채점해 주세요.', 'info');
+          preparedCacheRef.current.delete(anki.toNumber(cid));
+          await loadQueueAndActiveCard(true, 'reset');
+        } else {
+          showToast(
+            err instanceof Error ? err.message : '답변을 저장하지 못했습니다.',
+            'error'
+          );
+        }
       } finally {
         answeringRef.current = false;
         setAnswering(false);
