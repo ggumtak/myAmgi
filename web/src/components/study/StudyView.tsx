@@ -426,6 +426,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     (data: PreparedCardData) => {
       cardFrameRef.current?.render({
         side: 'question',
+        bodyClass: 'card amgi-study-question',
         html: data.qHtml,
         preloadAnswerHtml: data.aHtmlTemplate,
         css: data.css,

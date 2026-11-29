@@ -29,6 +29,10 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
+function isBriefToast(toast: Pick<ToastItem, 'kind' | 'action'>) {
+  return toast.kind !== 'error' && !toast.action;
+}
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const nextId = useRef(1);
@@ -46,8 +50,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const showToast = useCallback(
     (message: string, kind: ToastKind = 'info', action?: ToastAction) => {
       const id = nextId.current++;
-      setToasts((prev) => [...prev.slice(-2), { id, message, kind, action }]);
-      const duration = action ? 5200 : 3200;
+      const toast = { id, message, kind, action };
+      setToasts((prev) => [...prev.filter((item) => !isBriefToast(item)).slice(-2), toast]);
+      const duration = action ? 5200 : isBriefToast(toast) && message.length <= 40 ? 1500 : 3200;
       const timer = window.setTimeout(() => dismiss(id), duration);
       timers.current.set(id, timer);
     },
@@ -71,16 +76,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={toast.id}
             role="status"
             className={`amgi-toast amgi-toast-${toast.kind}`}
+            data-brief={isBriefToast(toast) || undefined}
           >
-            <span className="amgi-toast-icon" aria-hidden="true">
-              {toast.kind === 'success' ? (
-                <IconCheck size={20} />
-              ) : toast.kind === 'error' ? (
-                <IconShield size={20} />
-              ) : (
-                <IconSpark size={20} />
-              )}
-            </span>
+            {!isBriefToast(toast) && (
+              <span className="amgi-toast-icon" aria-hidden="true">
+                {toast.kind === 'success' ? (
+                  <IconCheck size={20} />
+                ) : toast.kind === 'error' ? (
+                  <IconShield size={20} />
+                ) : (
+                  <IconSpark size={20} />
+                )}
+              </span>
+            )}
             <span className="amgi-toast-message">{toast.message}</span>
             {toast.action && (
               <button
@@ -96,15 +104,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 {toast.action.label}
               </button>
             )}
-            <button
-              type="button"
-              className="amgi-toast-close compact"
-              data-compact="true"
-              onClick={() => dismiss(toast.id)}
-              aria-label="알림 닫기"
-            >
-              <IconClose size={18} />
-            </button>
+            {!isBriefToast(toast) && (
+              <button
+                type="button"
+                className="amgi-toast-close compact"
+                data-compact="true"
+                onClick={() => dismiss(toast.id)}
+                aria-label="알림 닫기"
+              >
+                <IconClose size={18} />
+              </button>
+            )}
           </div>
         ))}
       </div>

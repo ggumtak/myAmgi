@@ -1,6 +1,6 @@
 /**
  * Settings is two levels: `#/settings` = the category list, `#/settings/<id>` = one
- * category's page. `#/settings/update` (startup update toast) = the 정보 page with the
+ * category's page. `#/settings/update` (startup update toast) = the settings home with the
  * update sheet open.
  */
 
@@ -25,14 +25,14 @@ export function settingsPageHash(id: SettingsPageId): string {
 export interface SettingsLocation {
   /** null = the category list. */
   page: SettingsPageId | null;
-  /** `#/settings/update`: open the update sheet on the 정보 page. */
+  /** `#/settings/update`: open the update sheet on the settings home. */
   openUpdate: boolean;
 }
 
 /** `sub` = the path after `/settings/` (may be empty or undefined). */
 export function parseSettingsSubPath(sub: string | null | undefined): SettingsLocation {
   const id = (sub ?? '').replace(/^\/+|\/+$/g, '').split('/')[0] ?? '';
-  if (id === 'update') return { page: 'about', openUpdate: true };
+  if (id === 'update') return { page: null, openUpdate: true };
   const known = SETTINGS_PAGES.find((p) => p.id === id);
   return { page: known ? known.id : null, openUpdate: false };
 }

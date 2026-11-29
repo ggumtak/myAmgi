@@ -761,7 +761,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     }
   };
 
-  // `#/settings/update` (e.g. from the startup update toast) = the 정보 page with the
+  // `#/settings/update` (e.g. from the startup update toast) = the settings home with the
   // update sheet open, once per visit of that hash.
   const openedFromHashRef = useRef(false);
   useEffect(() => {
@@ -813,25 +813,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="amgi-settings-page">
-        <LoadingState label="설정을 불러오는 중…" className="amgi-settings-loading" />
-      </div>
-    );
-  }
+  const settingsState = loading ? (
+    <LoadingState label="설정을 불러오는 중…" className="amgi-settings-loading" />
+  ) : loadError ? (
+    <ErrorState
+      title="설정을 불러오지 못했습니다"
+      message={loadError}
+      errorLog={loadErrorLog}
+      onRetry={() => void loadAll()}
+    />
+  ) : null;
 
-  if (loadError) {
-    return (
-      <div className="amgi-settings-page">
-        <ErrorState
-          title="설정을 불러오지 못했습니다"
-          message={loadError}
-          errorLog={loadErrorLog}
-          onRetry={() => void loadAll()}
-        />
-      </div>
-    );
+  if (page !== null && settingsState) {
+    return <div className="amgi-settings-page">{settingsState}</div>;
   }
 
   const flavorLabel = getFlavorLabel(info?.flavor, info?.platform);
@@ -839,12 +833,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   const engineVersionLabel = info?.backendVersion || '—';
   const uiVersionLabel = info?.uiVersion || '내장 버전';
   const updateAvailable = info?.platform === 'android' && Boolean(updateStatus?.available);
-  const updateKnownLatest =
-    info?.platform === 'android' &&
-    !updateUnsupported &&
-    updateStatus !== null &&
-    updateStatus.supported !== false &&
-    !updateStatus.available;
   const lastBackup = backupSummary(backups);
 
   const summaries: Record<SettingsPageId, SettingsCategorySummary> = {
@@ -860,9 +848,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     },
     backup: lastBackup,
     tools: { text: '태그 · 점검 · 정리' },
-    about: updateAvailable
-      ? { text: `v${appVersionLabel} · 업데이트 있음`, alert: true }
-      : { text: `v${appVersionLabel}${updateKnownLatest ? ' · 최신' : ''}` },
+    about: { text: `v${appVersionLabel}` },
   };
 
   const chevron = <IconChevronRight size={18} />;
@@ -890,7 +876,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
   return (
     <div className="amgi-settings-page">
-      {page === null && <SettingsHome summaries={summaries} onOpen={openCategory} />}
+      {page === null && (
+        <>
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-secondary amgi-btn-block"
+            disabled={!info || updateChecking || updateApplying || apkDownloading}
+            onClick={() => void handleCheckUpdate()}
+          >
+            <IconRefresh size={20} aria-hidden="true" />
+            {updateChecking ? '업데이트 확인 중…' : '업데이트 확인'}
+            {updateAvailable && (
+              <span className="amgi-setting-pill amgi-setting-pill--accent">새 버전</span>
+            )}
+          </button>
+          {settingsState ?? <SettingsHome summaries={summaries} onOpen={openCategory} />}
+        </>
+      )}
 
       {page === 'sync' && (
         <SectionCard>
@@ -1169,21 +1171,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             <span className="amgi-setting-label">마지막 동기화</span>
             <span className="amgi-info-value">{formatSyncTime(syncStatus?.lastSync)}</span>
           </div>
-          <SettingRow
-            label="업데이트 확인"
-            description={
-              info?.platform === 'android' ? undefined : 'GitHub 릴리스에서 받을 수 있어요'
-            }
-            onClick={() => void handleCheckUpdate()}
-            control={
-              <span className="amgi-setting-value-trigger">
-                {updateAvailable && (
-                  <span className="amgi-setting-pill amgi-setting-pill--accent">새 버전</span>
-                )}
-                {chevron}
-              </span>
-            }
-          />
           <SettingRow
             label="오류 기록 복사"
             onClick={() => void handleCopyErrorLog()}
