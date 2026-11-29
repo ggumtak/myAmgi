@@ -80,6 +80,10 @@
         flex: none;
       }
 
+      :where(.amgi-study-question) #qa[data-prompt-lift] {
+        translate: 0 var(--amgi-prompt-offset);
+      }
+
       :where(body.card)::before,
       :where(body.card)::after {
         content: '';
@@ -755,6 +759,56 @@
           };
           document.head.appendChild(script);
         }
+
+        // A deck may centre its word in its own full-height box. Measure the printed
+        // text rather than that box, which can extend into the frame's padding.
+        var qaElement = document.getElementById('qa');
+        var wideReviewer = window.parent.matchMedia('(min-width: 840px)');
+        function alignShortQuestion() {
+          qaElement.removeAttribute('data-prompt-lift');
+          if (!wideReviewer.matches || !document.body.classList.contains('amgi-study-question')) return;
+          if (qaElement.querySelector('img, svg, canvas, video, audio, iframe, object, input, textarea, select, button, hr, table, math, mjx-container')) return;
+
+          var range = document.createRange();
+          var nodes = document.createTreeWalker(qaElement, NodeFilter.SHOW_TEXT);
+          var height = window.innerHeight;
+          var top = Infinity;
+          var bottom = -Infinity;
+          while (nodes.nextNode()) {
+            var node = nodes.currentNode;
+            if (!node.textContent.trim()) continue;
+            range.selectNodeContents(node);
+            var rect = range.getBoundingClientRect();
+            if (!rect.height || !rect.width) continue;
+            top = Math.min(top, rect.top + window.scrollY);
+            bottom = Math.max(bottom, rect.bottom + window.scrollY);
+            if (bottom - top > height / 3 || top < 0 || bottom > height) return;
+          }
+
+          if (bottom <= top) return;
+          var offset = Math.round(height * 0.48 - (top + bottom) / 2);
+          if (offset < 0) {
+            qaElement.style.setProperty('--amgi-prompt-offset', offset + 'px');
+            qaElement.setAttribute('data-prompt-lift', '');
+          }
+        }
+
+        // Anki updates the question asynchronously, including cards of identical size.
+        var alignmentFrame = 0;
+        function queueQuestionAlignment() {
+          if (alignmentFrame) return;
+          alignmentFrame = requestAnimationFrame(function () {
+            alignmentFrame = 0;
+            alignShortQuestion();
+          });
+        }
+        new MutationObserver(queueQuestionAlignment).observe(qaElement, {
+          childList: true, characterData: true, subtree: true,
+        });
+        new ResizeObserver(queueQuestionAlignment).observe(qaElement);
+        wideReviewer.addEventListener('change', queueQuestionAlignment);
+        window.addEventListener('resize', queueQuestionAlignment);
+        document.fonts.addEventListener('loadingdone', queueQuestionAlignment);
 
         function handleRender(msg) {
           // The card DOM is about to be replaced; removed inputs do not reliably blur.

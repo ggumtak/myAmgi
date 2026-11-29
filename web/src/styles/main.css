@@ -2654,7 +2654,7 @@ button.amgi-chip {
 }
 
 /* ==========================================================================
-   Toasts: bottom-centre above the tab bar, dark fill, 15/800, radius 16
+   Toasts above navigation and study controls
    ========================================================================== */
 
 .amgi-toast-region {
@@ -2676,6 +2676,11 @@ button.amgi-chip {
   }
 }
 
+body:has(.amgi-answer-bar) .amgi-toast-region {
+  /* Clear the 64px rating row, its 16px footer inset, and a small gap. */
+  bottom: calc(88px + var(--safe-bottom));
+}
+
 .amgi-toast {
   pointer-events: auto;
   max-width: min(440px, 100%);
@@ -2692,6 +2697,28 @@ button.amgi-chip {
   font-weight: 800;
   line-height: 1.4;
   animation: amgi-toast-in 180ms ease-out;
+}
+
+.amgi-toast[data-brief] {
+  pointer-events: none;
+  min-height: 30px;
+  padding: 5px 13px;
+  border-radius: 16px;
+  background: rgb(36 39 42 / 76%);
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 600;
+  animation: amgi-toast-fade-in 100ms ease-out;
+}
+
+:root[data-theme="dark"] .amgi-toast[data-brief],
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-toast[data-brief] {
+  background: rgb(241 247 251 / 82%);
+}
+
+@keyframes amgi-toast-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes amgi-toast-in {
