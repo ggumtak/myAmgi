@@ -494,6 +494,42 @@ describe('Live desktop host RPC integration', () => {
     expect(note.fields.length).toBeGreaterThanOrEqual(2);
   });
 
+  // StudyView keeps the card on screen through a background refresh (a sync finishing while
+  // the Hanja lookup card covers the app) instead of following the rebuilt queue. That rests
+  // on two backend facts, checked here against the real engine.
+  it('keeps a shown card answerable after the backend drops its study queue', async () => {
+    if (!proc) return;
+    const allDeckNames = await decks.getDeckNames();
+    const vocabDeck = allDeckNames.find((d) => d.name === '일본어::어휘');
+    await decks.setCurrentDeck(toNumber(vocabDeck!.id));
+    const queued = await scheduler.getQueuedCards(3);
+    expect(queued.cards.length).toBeGreaterThanOrEqual(2);
+    const shown = queued.cards[0];
+    const behind = queued.cards[1];
+
+    // 1. Fresh states can be read for the shown card without asking the queue.
+    const states = await scheduler.getSchedulingStates(shown.card!.id!);
+    const plain = (m: unknown) => JSON.parse(JSON.stringify(m));
+    expect(plain(states.current)).toEqual(plain(shown.states!.current));
+    expect(await scheduler.describeNextStates(states)).toHaveLength(4);
+
+    // 2. Another card changes behind the reviewer, which makes the backend discard its queue
+    //    (a sync does the same). The shown card is unchanged and is still accepted.
+    await scheduler.buryOrSuspendCards(
+      [toNumber(behind.card!.id)],
+      [],
+      scheduler.BuryOrSuspendMode.SUSPEND
+    );
+    expect(toNumber((await search.getCard(behind.card!.id!)).queue)).toBe(-1);
+    const unchanged = await search.getCard(shown.card!.id!);
+    expect(toNumber(unchanged.reps)).toBe(toNumber(shown.card!.reps));
+    await expect(
+      scheduler.answerCard(shown.card!.id!, states, scheduler.Rating.GOOD, 1200)
+    ).resolves.toBeDefined();
+    const answered = await search.getCard(shown.card!.id!);
+    expect(toNumber(answered.reps)).toBe(toNumber(shown.card!.reps) + 1);
+  });
+
   it('calls search.searchCards(), notetypes.getNotetypeNames(), and stats.graphs()', async () => {
     if (!proc) return;
     const cardIds = await search.searchCards('deck:*');
