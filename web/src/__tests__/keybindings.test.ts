@@ -81,12 +81,13 @@ describe('eventToToken', () => {
     }
   });
 
-  it('keeps keyboard arrows unbound by default (they scroll)', () => {
+  it('scrolls with vertical keyboard and remote arrows', () => {
     expect(eventToToken({ key: 'ArrowRight' })).toBe('ArrowRight');
     expect(eventToToken({ key: 'ArrowLeft', source: 'keyboard' })).toBe('ArrowLeft');
     expect(actionFor({ key: 'ArrowRight' })).toBeUndefined();
     expect(actionFor({ key: 'ArrowLeft' })).toBeUndefined();
-    expect(actionFor({ key: 'ArrowUp', source: 'shell' })).toBeUndefined();
+    expect(actionFor({ key: 'ArrowUp', source: 'shell' })).toBe('scrollUp');
+    expect(actionFor({ key: 'ArrowDown' })).toBe('scrollDown');
     expect(eventToToken({ key: 'ArrowUp', source: 'shell' })).toBe('DpadUp');
     expect(eventToToken({ key: 'dpad_down', source: 'shell' })).toBe('DpadDown');
   });
@@ -152,7 +153,7 @@ describe('resolveBindings', () => {
     const b = resolveBindings({});
     expect(isDefaultBindings(b)).toBe(true);
     for (const id of STUDY_ACTION_IDS) expect(b[id]).toEqual([...DEFAULT_BINDINGS[id]]);
-    expect(countBoundKeys(b)).toBe(32);
+    expect(countBoundKeys(b)).toBe(36);
     expect(hasVolumeBinding(b)).toBe(true);
   });
 

@@ -256,6 +256,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Each prefs write gets a sequence number; only the newest request's response
   // (or recovery fetch) may replace the optimistic state.
   const prefsSeqRef = useRef(0);
+  const prefsWriteTail = useRef(Promise.resolve());
   const setPrefs = useCallback(
     async (patch: Record<string, unknown>) => {
       const seq = ++prefsSeqRef.current;
@@ -271,7 +272,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return next;
       });
       try {
-        const updated = await host.prefsSet(patch);
+        const write = prefsWriteTail.current.then(() => host.prefsSet(patch));
+        prefsWriteTail.current = write.then(() => undefined, () => undefined);
+        const updated = await write;
         if (seq === prefsSeqRef.current) setPrefsState(updated ?? {});
       } catch (err) {
         // Never reject: callers use `void setPref(...)`. Roll back to the host's state.
@@ -707,13 +710,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ]).then(([loadedInfo, loadedPrefs, loadedSync]) => {
       if (cancelled) return;
       if (loadedInfo) setInfo(loadedInfo);
-      if (loadedPrefs) {
+      if (loadedPrefs && prefsSeqRef.current === 0) {
         setPrefsState(loadedPrefs);
         prefsRef.current = loadedPrefs;
       }
       if (loadedSync) {
         applySyncStatus(loadedSync);
-        maybeStartupAutoSync(loadedSync, loadedPrefs);
+        maybeStartupAutoSync(loadedSync, prefsSeqRef.current ? prefsRef.current : loadedPrefs);
       } else {
         retrySyncStatus(0);
       }

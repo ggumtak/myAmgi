@@ -266,7 +266,7 @@ class AndroidPlatform(context: Context) : Platform {
         val activity = activeActivity()
         try {
             if (activity != null) {
-                activity.startActivity(intent)
+                HanjaIntegration.launchLookup(activity, intent)
             } else {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 app.startActivity(intent)

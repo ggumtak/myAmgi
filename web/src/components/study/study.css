@@ -60,11 +60,6 @@
   width: 100%;
 }
 
-/* A started session always shows a visible pill of progress */
-.amgi-study-progress .amgi-progress-fill:not([style*='width: 0%']) {
-  min-width: 16px;
-}
-
 .amgi-study-combo {
   flex-shrink: 0;
   display: inline-flex;

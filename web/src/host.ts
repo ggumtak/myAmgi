@@ -187,6 +187,8 @@ export interface OpenFileEvent {
 }
 
 export interface HostKeyEvent {
+  repeat?: boolean;
+  alt?: boolean;
   key?: string;
   action?: string;
   shift?: boolean;

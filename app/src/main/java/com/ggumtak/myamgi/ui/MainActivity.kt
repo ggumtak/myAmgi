@@ -255,6 +255,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        HanjaIntegration.reviewerResumed(this)
         app.hostPlatform.attachActivity(this)
         webView?.onResume()
         applyStatusBarPreference()
@@ -752,12 +753,20 @@ class MainActivity : AppCompatActivity() {
             event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER
         val isHanjaShortcut = event.keyCode == KeyEvent.KEYCODE_Q || event.keyCode == KeyEvent.KEYCODE_W
 
+        // Physical keyboard arrows use the same binding names as the settings capture sheet.
+        // A remote still arrives through the native D-pad path.
+        if ((event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) &&
+            event.device?.keyboardType == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
+            return super.dispatchKeyEvent(event)
+        }
+        if (isInputFocused || event.isAltPressed) return super.dispatchKeyEvent(event)
+
         if (isVolumeKey) {
             val volActive = resolveVolumeKeyStudyActive(server)
-            if (!volActive || isInputFocused) {
+            if (!volActive) {
                 return super.dispatchKeyEvent(event)
             }
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
                 publishKeyEvent(server, keyName, event)
             }
             // Consume BOTH ACTION_DOWN and ACTION_UP so Android's volume HUD never pops up.
@@ -765,20 +774,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (isPageOrMediaKey) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
                 publishKeyEvent(server, keyName, event)
             }
             return true
         }
 
         if (isDpadKey || isHanjaShortcut) {
-            if (isInputFocused) {
-                return super.dispatchKeyEvent(event)
-            }
             if (event.action == KeyEvent.ACTION_DOWN) {
-                if (event.repeatCount == 0) {
-                    publishKeyEvent(server, keyName, event)
-                }
+                publishKeyEvent(server, keyName, event)
                 return true
             }
             if (event.action == KeyEvent.ACTION_UP) {
@@ -803,6 +807,7 @@ class MainActivity : AppCompatActivity() {
                 mapOf(
                     "key" to JsonPrimitive(keyName),
                     "keyCode" to JsonPrimitive(event.keyCode),
+                    "repeat" to JsonPrimitive(event.repeatCount > 0),
                     "shift" to JsonPrimitive(event.isShiftPressed),
                     "ctrl" to JsonPrimitive(event.isCtrlPressed),
                     "alt" to JsonPrimitive(event.isAltPressed)

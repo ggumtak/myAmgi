@@ -29,6 +29,8 @@ export type StudyActionId =
   | 'easy'
   | 'undo'
   | 'redo'
+  | 'scrollUp'
+  | 'scrollDown'
   | 'replayAudio'
   | 'stopAudio'
   | 'editNote'
@@ -61,6 +63,8 @@ export const STUDY_ACTION_GROUPS: readonly StudyActionGroup[] = [
     id: 'card',
     label: '카드',
     actions: [
+      'scrollUp',
+      'scrollDown',
       'undo',
       'redo',
       'replayAudio',
@@ -93,6 +97,8 @@ export const STUDY_ACTION_LABELS: Record<StudyActionId, string> = {
   hard: '어려움',
   good: '알맞음',
   easy: '쉬움',
+  scrollUp: '카드 위로 스크롤',
+  scrollDown: '카드 아래로 스크롤',
   undo: '되돌리기',
   redo: '다시 실행',
   replayAudio: '소리 다시 듣기',
@@ -135,6 +141,8 @@ export const DEFAULT_BINDINGS: Readonly<Record<StudyActionId, readonly string[]>
   hard: ['2'],
   good: ['3'],
   easy: ['4'],
+  scrollUp: ['ArrowUp', 'DpadUp'],
+  scrollDown: ['ArrowDown', 'DpadDown'],
   undo: ['u', 'Ctrl+z'],
   redo: ['Ctrl+Shift+z', 'Ctrl+y'],
   replayAudio: ['r'],

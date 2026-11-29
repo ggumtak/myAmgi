@@ -560,7 +560,7 @@ function AppShell() {
         }
         return <DeckOverviewPane deckId={route.deckId} standalone />;
       case 'study':
-        return <StudyView deckId={route.deckId} />;
+        return <StudyView key={route.deckId} deckId={route.deckId} />;
       case 'browse':
         return <BrowserView initialQuery={route.query} />;
       case 'noteNew':

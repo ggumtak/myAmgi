@@ -237,8 +237,6 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
     setLoadingSearch(true);
     setSearchError(null);
     try {
-      // CRITICAL: always setActiveBrowserColumns BEFORE browserRowForId can run
-      await anki.setActiveBrowserColumns(effectiveActiveColumns);
 
       let order: anki.SortOrder = { none: {} };
       if (sortColumn) {
@@ -280,7 +278,6 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
     isNotesMode,
     sortColumn,
     sortReverse,
-    effectiveActiveColumns,
     allColumns,
   ]);
 
