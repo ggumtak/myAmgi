@@ -137,6 +137,7 @@ declare global {
   interface Window {
     /** Android WebView bridge (absent on desktop/browser). All members optional. */
     AndroidShell?: {
+      openFocusSettings?: () => void;
       setSystemBars?: (bg: string, light: boolean) => void;
       setStudyState?: (inStudy: boolean, volumeKeyStudy: boolean, isInputFocused: boolean) => void;
       /** Signals that the UI shell mounted (native watchdog). */

@@ -1013,6 +1013,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               })}
             </div>
           </div>
+          {typeof window.AndroidShell?.openFocusSettings === 'function' && (
+            <SettingRow
+              label="집중 모드"
+              description="앱 사용 중 상태표시줄 숨기기 · 방해 금지"
+              onClick={() => window.AndroidShell?.openFocusSettings?.()}
+              control={chevron}
+            />
+          )}
           <SettingRow
             label="카드 글자 크기"
             control={
