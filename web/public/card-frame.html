@@ -635,19 +635,16 @@
               target.closest &&
               target.closest('a[href], button, audio, video, [role="button"]');
             if (activatesTarget) return;
-            if (key === ' ' || key === 'Enter') {
-              // Do not scroll the card; the app decides what Space/Enter do.
+            // A synchronous answer lets one owner consume the physical press before a
+            // deck's Hanja fallback or the browser's default scrolling also acts on it.
+            var detail = { key: key, code: event.code || '', shift: event.shiftKey,
+              ctrl: event.ctrlKey, meta: event.metaKey, alt: event.altKey, repeat: event.repeat };
+            if (window.frameElement && !window.frameElement.dispatchEvent(
+              new CustomEvent('amgi-card-key', { detail: detail, cancelable: true })
+            )) {
               event.preventDefault();
+              event.stopImmediatePropagation();
             }
-            postToParent({
-              type: 'key',
-              key: key,
-              code: event.code || '',
-              shift: !!event.shiftKey,
-              ctrl: !!event.ctrlKey,
-              meta: !!event.metaKey,
-              alt: !!event.altKey,
-            });
           },
           false
         );
@@ -867,6 +864,20 @@
         window.addEventListener('resize', queueQuestionAlignment);
         document.fonts.addEventListener('loadingdone', queueQuestionAlignment);
 
+        function scrollCard(direction, repeating) {
+          var sign = direction === 'up' ? -1 : 1;
+          var root = document.scrollingElement || document.documentElement;
+          var el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+          for (; el && el !== root; el = el.parentElement) {
+            var max = el.scrollHeight - el.clientHeight;
+            if (max > 1 && /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY) &&
+                (sign < 0 ? el.scrollTop > 0 : el.scrollTop < max - 1)) break;
+          }
+          var target = el || root;
+          var step = Math.min(repeating ? 44 : 120, Math.max(24, target.clientHeight * (repeating ? 0.07 : 0.22)));
+          target.scrollBy({ top: sign * step, behavior: 'instant' });
+        }
+
         function handleRender(msg) {
           // The card DOM is about to be replaced; removed inputs do not reliably blur.
           setInputFocused(false);
@@ -960,6 +971,9 @@
               break;
             case 'setLineHeight':
               applyLineHeight(msg.lineHeight);
+              break;
+            case 'scroll':
+              scrollCard(msg.direction, msg.repeat);
               break;
             case 'hanjaKey': {
               var fnName =

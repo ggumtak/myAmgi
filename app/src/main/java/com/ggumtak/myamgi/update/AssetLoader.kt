@@ -1,6 +1,7 @@
 package com.ggumtak.myamgi.update
 
 import android.content.Context
+import java.io.InputStream
 import java.io.File
 import java.security.MessageDigest
 
@@ -30,20 +31,27 @@ object AssetLoader {
         return file.isFile && file.length() > 0L
     }
 
-    fun readBytes(context: Context, assetPath: String): ByteArray {
+    fun open(context: Context, assetPath: String): InputStream {
         val cleanPath = sanitizeRelativePath(assetPath)
         val overrideFile = runCatching { otaFile(context, cleanPath) }.getOrNull()
         if (overrideFile != null && overrideFile.isFile && overrideFile.length() > 0L) {
-            return overrideFile.readBytes()
+            return overrideFile.inputStream()
         }
-        return context.applicationContext.assets.open(cleanPath).use { it.readBytes() }
+        return context.applicationContext.assets.open(cleanPath)
     }
 
     fun readText(context: Context, assetPath: String): String =
-        readBytes(context, assetPath).toString(Charsets.UTF_8)
+        open(context, assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
 
-    fun sha256Hex(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+    fun sha256Hex(input: InputStream): String {
+        val hasher = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            hasher.update(buffer, 0, count)
+        }
+        val digest = hasher.digest()
         val sb = StringBuilder(digest.size * 2)
         for (b in digest) {
             sb.append(HEX_CHARS[(b.toInt() ushr 4) and 0x0F])

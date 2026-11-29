@@ -110,7 +110,7 @@ export interface CardFrameProps {
   onHanjaLookup?: (text: string, sentence?: string) => void;
   onBridgeCommand?: (cmd: string) => void;
   /** A keydown inside the card outside its inputs (the frame forwards it). */
-  onKey?: (ev: CardFrameKeyEvent) => void;
+  onKey?: (ev: CardFrameKeyEvent) => boolean;
   /** An input / textarea / contenteditable inside the card gained or lost focus. */
   onInputFocusChange?: (focused: boolean) => void;
 }
@@ -122,6 +122,7 @@ export interface CardFrameKeyEvent {
   ctrl: boolean;
   meta: boolean;
   alt: boolean;
+  repeat: boolean;
 }
 
 export interface CardFrameHandle {
@@ -129,6 +130,7 @@ export interface CardFrameHandle {
   setTheme: (theme: ResolvedTheme) => void;
   setFontScale: (fontScale: number) => void;
   setLineHeight: (lineHeight: number) => void;
+  scrollCard: (direction: 'up' | 'down', repeat: boolean) => void;
   hanjaKey: (action: 'open' | 'next' | 'prev') => void;
   getTypedAnswer: () => Promise<string>;
 }
@@ -138,6 +140,7 @@ type FrameOutboundMessage =
   | { type: 'setTheme'; theme: ResolvedTheme; colors: FrameThemeColors }
   | { type: 'setFontScale'; fontScale: number }
   | { type: 'setLineHeight'; lineHeight: number }
+  | { type: 'scroll'; direction: 'up' | 'down'; repeat: boolean }
   | { type: 'hanjaKey'; action: 'open' | 'next' | 'prev' }
   | { type: 'getTypedAnswer' };
 
@@ -298,6 +301,7 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
                 ctrl: data.ctrl === true,
                 meta: data.meta === true,
                 alt: data.alt === true,
+                repeat: data.repeat === true,
               });
             }
             break;
@@ -309,8 +313,16 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
         }
       };
 
+      const frame = iframeRef.current;
+      const onFrameKey = (event: Event) => {
+        if (callbacksRef.current.onKey?.((event as CustomEvent<CardFrameKeyEvent>).detail)) {
+          event.preventDefault();
+        }
+      };
+      frame?.addEventListener('amgi-card-key', onFrameKey);
       window.addEventListener('message', onMessage);
       return () => {
+        frame?.removeEventListener('amgi-card-key', onFrameKey);
         window.removeEventListener('message', onMessage);
         // The frame is going away with whatever had focus inside it.
         callbacksRef.current.onInputFocusChange?.(false);
@@ -369,6 +381,9 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
         },
         setLineHeight(nextLineHeight: number) {
           postToFrame({ type: 'setLineHeight', lineHeight: nextLineHeight });
+        },
+        scrollCard(direction, repeat) {
+          postToFrame({ type: 'scroll', direction, repeat });
         },
         hanjaKey(action: 'open' | 'next' | 'prev') {
           postToFrame({ type: 'hanjaKey', action });

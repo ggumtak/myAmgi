@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -9,6 +8,9 @@ import {
 import * as anki from '../../anki';
 import ankiProto from '../../anki/generated';
 import { IconCheck } from '../../ui';
+
+// A previous instance may still be finishing a read while a new browser mounts.
+let rowQueue = Promise.resolve();
 
 export const OVERSCAN = 8;
 export const LRU_CACHE_LIMIT = 1500;
@@ -161,21 +163,18 @@ export function VirtualBrowserList({
   const cacheGenRef = useRef<number>(cacheGeneration);
   const cacheSigRef = useRef<string>('');
   const activeColsReadySigRef = useRef<string>('');
-  const pendingSetColsRef = useRef<Promise<void> | null>(null);
-  const inflightRef = useRef<Set<number>>(new Set());
+  const repaintFrame = useRef(0);
   const fetchTokenRef = useRef(0);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressFiredRef = useRef(false);
 
   if (cacheSigRef.current !== columnSignature) {
     cacheRef.current.clear();
-    inflightRef.current.clear();
     cacheSigRef.current = columnSignature;
     fetchTokenRef.current += 1;
   }
   if (cacheGenRef.current !== cacheGeneration) {
     cacheGenRef.current = cacheGeneration;
-    inflightRef.current.clear();
     fetchTokenRef.current += 1;
   }
   const isFresh = (id: number) => cacheRef.current.get(id)?.gen === cacheGenRef.current;
@@ -216,112 +215,59 @@ export function VirtualBrowserList({
     setScrollTop(el.scrollTop);
   }, [ids, rowHeight]);
 
-  const { startIdx, visibleIds } = useMemo(() => {
-    if (ids.length === 0) {
-      return { startIdx: 0, visibleIds: [] as number[] };
-    }
-    const start = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
-    const end = Math.min(
-      ids.length - 1,
-      Math.ceil((scrollTop + viewportH) / rowHeight) + OVERSCAN
-    );
-    return {
-      startIdx: start,
-      visibleIds: ids.slice(start, end + 1),
-    };
-  }, [ids, scrollTop, viewportH, rowHeight]);
+  const startIdx = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
+  const endIdx = Math.ceil((scrollTop + viewportH) / rowHeight) + OVERSCAN + 1;
+  const visibleIds = useMemo(() => ids.slice(startIdx, endIdx), [ids, startIdx, endIdx]);
 
-  const ensureColumnsSet = useCallback(async (): Promise<void> => {
-    const colKey = `${isNotesMode ? 'N' : 'C'}:${effectiveColumns.join(',')}`;
-    if (activeColsReadySigRef.current === colKey) return;
-    if (pendingSetColsRef.current) {
-      await pendingSetColsRef.current;
-      return;
-    }
-    const task = anki.setActiveBrowserColumns(effectiveColumns).then(() => {
-      activeColsReadySigRef.current = colKey;
-    });
-    pendingSetColsRef.current = task;
-    try {
-      await task;
-    } finally {
-      pendingSetColsRef.current = null;
-    }
-  }, [effectiveColumns, isNotesMode]);
+  useEffect(() => () => {
+    fetchTokenRef.current++;
+    cancelAnimationFrame(repaintFrame.current);
+    repaintFrame.current = 0;
+  }, []);
 
-  // Fetch uncached visible rows through bounded concurrency queue
+  // Anki shares the active columns across all row requests. Finish outstanding reads
+  // before switching columns. Overlapping viewports can reuse reads already in flight.
   useEffect(() => {
-    if (visibleIds.length === 0) return;
-    const missing = visibleIds.filter((id) => !isFresh(id) && !inflightRef.current.has(id));
-    if (missing.length === 0) return;
-
-    const myToken = fetchTokenRef.current;
-    const myGen = cacheGenRef.current;
+    const token = fetchTokenRef.current;
     let cancelled = false;
-    const maxConcurrent = isEink ? 3 : 6;
-    let cursor = 0;
-    let flushScheduled = false;
-
-    const scheduleFlush = () => {
-      if (flushScheduled || cancelled) return;
-      flushScheduled = true;
-      queueMicrotask(() => {
-        flushScheduled = false;
-        if (!cancelled && fetchTokenRef.current === myToken) {
-          setRenderTick((t) => t + 1);
-        }
-      });
-    };
-
     const run = async () => {
-      try {
-        await ensureColumnsSet();
-      } catch {
-        return;
+      if (cancelled) return;
+      const missing = visibleIds.filter((id) => !isFresh(id));
+      if (!missing.length) return;
+      if (activeColsReadySigRef.current !== columnSignature) {
+        await anki.setActiveBrowserColumns(effectiveColumns);
+        activeColsReadySigRef.current = columnSignature;
       }
-      if (cancelled || fetchTokenRef.current !== myToken) return;
-
+      let cursor = 0;
       const worker = async () => {
-        while (!cancelled && fetchTokenRef.current === myToken) {
-          const idx = cursor++;
-          if (idx >= missing.length) break;
-          const id = missing[idx];
-          if (isFresh(id) || inflightRef.current.has(id)) continue;
-          inflightRef.current.add(id);
+        while (!cancelled && cursor < missing.length) {
+          const id = missing[cursor++];
           try {
             const row = await anki.browserRowForId(id);
-            if (!cancelled && fetchTokenRef.current === myToken) {
-              if (!cacheRef.current.has(id) && cacheRef.current.size >= LRU_CACHE_LIMIT) {
-                const oldestKey = cacheRef.current.keys().next().value;
-                if (oldestKey !== undefined) {
-                  cacheRef.current.delete(oldestKey);
-                }
-              }
-              cacheRef.current.delete(id);
-              cacheRef.current.set(id, { row, gen: myGen });
-              scheduleFlush();
+            if (token !== fetchTokenRef.current) return;
+            const cache = cacheRef.current;
+            cache.delete(id);
+            if (cache.size >= LRU_CACHE_LIMIT) {
+              const oldest = cache.keys().next().value;
+              if (oldest !== undefined) cache.delete(oldest);
+            }
+            cache.set(id, { row, gen: cacheGeneration });
+            if (!repaintFrame.current) {
+              repaintFrame.current = requestAnimationFrame(() => {
+                repaintFrame.current = 0;
+                setRenderTick(tick => tick + 1);
+              });
             }
           } catch {
-            // Ignore transient row fetch failures (e.g. deleted row)
-          } finally {
-            inflightRef.current.delete(id);
+            // A row may have been deleted since the search.
           }
         }
       };
-
-      const workers = Array.from(
-        { length: Math.min(maxConcurrent, missing.length) },
-        () => worker()
-      );
-      await Promise.all(workers);
+      await Promise.all(Array.from({length: Math.min(missing.length, isEink ? 3 : 6)}, worker));
     };
-
-    void run();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleIds, ensureColumnsSet, isEink, columnSignature, cacheGeneration]);
+    rowQueue = rowQueue.then(run).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [visibleIds, effectiveColumns, isEink, columnSignature, cacheGeneration]);
 
   const colIndexMap = useMemo(() => {
     const map = new Map<string, number>();

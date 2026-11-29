@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import com.ggumtak.myamgi.update.AssetLoader
+import java.lang.ref.WeakReference
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -103,6 +104,22 @@ object HanjaIntegration {
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
+    // A template URL and a host lookup can arrive before Android pauses the reviewer.
+    // Keep just one lookup above this activity until the reviewer resumes.
+    private var lookupOwner: WeakReference<Activity>? = null
+
+    @Synchronized
+    fun reviewerResumed(activity: Activity) {
+        if (lookupOwner?.get() === activity) lookupOwner = null
+    }
+
+    @Synchronized
+    fun launchLookup(activity: Activity, intent: Intent) {
+        if (lookupOwner?.get() === activity) return
+        activity.startActivity(intent)
+        lookupOwner = WeakReference(activity)
+    }
+
     fun handleIntentUrl(activity: Activity, url: String): Boolean {
         val trimmed = url.trim()
         val isIntentScheme = trimmed.startsWith("intent://", ignoreCase = true)
@@ -129,7 +146,11 @@ object HanjaIntegration {
         }.getOrNull() ?: return false
 
         return try {
-            activity.startActivity(intent)
+            if (intent.`package` == HANJA_PACKAGE && intent.data?.host == "lookup") {
+                launchLookup(activity, intent)
+            } else {
+                activity.startActivity(intent)
+            }
             true
         } catch (_: ActivityNotFoundException) {
             showMissingAppToast(activity)

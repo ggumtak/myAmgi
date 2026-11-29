@@ -43,6 +43,7 @@ import {
   tokenLabel,
   type StudyActionId,
 } from '../../keybindings';
+import { SessionProgress } from './sessionProgress';
 import './study.css';
 
 export interface StudyViewProps {
@@ -52,7 +53,6 @@ export interface StudyViewProps {
 interface PreparedCardData {
   cardId: number;
   rawFront: string;
-  rawBack: string;
   css: string;
   qHtml: string;
   qAvTags: anki.ExtractAvTagsResponse['avTags'];
@@ -60,7 +60,7 @@ interface PreparedCardData {
   aAvTags: anki.ExtractAvTagsResponse['avTags'];
   intervals: string[];
   note: anki.Note;
-  notetype: anki.Notetype;
+  fields: anki.Notetype['fields'];
   deckConfig: anki.DeckConfig['config'] | null;
 }
 
@@ -194,10 +194,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const audioAbortRef = useRef<{ aborted: boolean }>({ aborted: false });
   const ttsActiveRef = useRef(false);
   const cardStartMsRef = useRef<number>(Date.now());
-  const deckConfigCacheRef = useRef<Map<number, anki.DeckConfig['config'] | null>>(
+  const deckConfigCacheRef = useRef<Map<number, Promise<anki.DeckConfig['config'] | null>>>(
     new Map()
   );
-  const preparedCacheRef = useRef<Map<number, PreparedCardData>>(new Map());
+  const preparedCacheRef = useRef<Map<number, { hidePlayBtns: boolean; result: Promise<PreparedCardData> }>>(new Map());
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -209,10 +209,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const [answering, setAnswering] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
-  // One entry per card answered in this session: true = not "again". Its length is the
-  // session's done count; the trailing run of `true` is the combo. Undo pops the last entry.
-  const [sessionAnswers, setSessionAnswers] = useState<boolean[]>([]);
-  const sessionDone = sessionAnswers.length;
+  const [session] = useState(() => new SessionProgress());
+  const [progress, setProgress] = useState(() => session.snapshot());
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeFlag, setActiveFlag] = useState(0);
@@ -345,23 +343,20 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
   const getDeckConfigCached = useCallback(
     async (targetDeckId: number): Promise<anki.DeckConfig['config'] | null> => {
-      if (deckConfigCacheRef.current.has(targetDeckId)) {
-        return deckConfigCacheRef.current.get(targetDeckId) ?? null;
-      }
-      try {
-        const res = await anki.getDeckConfigsForUpdate(targetDeckId);
+      const cached = deckConfigCacheRef.current.get(targetDeckId);
+      if (cached) return cached;
+      const request = anki.getDeckConfigsForUpdate(targetDeckId).then(res => {
         const cfgId = anki.toNumber(res.currentDeck?.configId);
-        const match =
-          res.allConfig?.find((c) => anki.toNumber(c.config?.id) === cfgId)?.config
-            ?.config ??
-          res.defaults?.config ??
-          null;
-        deckConfigCacheRef.current.set(targetDeckId, match);
-        return match;
-      } catch {
-        deckConfigCacheRef.current.set(targetDeckId, null);
+        return res.allConfig?.find(c => anki.toNumber(c.config?.id) === cfgId)?.config?.config
+          ?? res.defaults?.config ?? null;
+      }).catch(() => {
+        if (deckConfigCacheRef.current.get(targetDeckId) === request) {
+          deckConfigCacheRef.current.delete(targetDeckId);
+        }
         return null;
-      }
+      });
+      deckConfigCacheRef.current.set(targetDeckId, request);
+      return request;
     },
     []
   );
@@ -373,51 +368,58 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     ): Promise<PreparedCardData> => {
       const cid = anki.toNumber(qCard.card?.id);
       const cached = preparedCacheRef.current.get(cid);
-      if (cached) return cached;
+      if (cached && cached.hidePlayBtns === hidePlayBtns) return cached.result;
 
-      const noteId = anki.toNumber(qCard.card?.noteId);
-      const cardDeckId = anki.toNumber(qCard.card?.deckId) || deckId;
+      const prepare = async (): Promise<PreparedCardData> => {
+        const noteId = anki.toNumber(qCard.card?.noteId);
+        const cardDeckId = anki.toNumber(qCard.card?.deckId) || deckId;
 
-      const [rendered, note, deckConfig, intervalsRaw] = await Promise.all([
-        anki.renderExistingCard(cid, false, false),
-        anki.getNote(noteId),
-        getDeckConfigCached(cardDeckId),
-        qCard.states
-          ? anki.describeNextStates(qCard.states).catch(() => [])
-          : Promise.resolve([]),
-      ]);
+        const [rendered, note, deckConfig, intervalsRaw] = await Promise.all([
+          anki.renderExistingCard(cid, false, false),
+          anki.getNote(noteId),
+          getDeckConfigCached(cardDeckId),
+          qCard.states
+            ? anki.describeNextStates(qCard.states).catch(() => [])
+            : Promise.resolve([]),
+        ]);
 
-      const notetype = await anki.getNotetype(note.notetypeId);
-      const rawFront = concatTemplateNodes(rendered.questionNodes);
-      const rawBack = concatTemplateNodes(rendered.answerNodes);
+        const rawFront = concatTemplateNodes(rendered.questionNodes);
+        const rawBack = concatTemplateNodes(rendered.answerNodes);
 
-      const [qAv, aAv] = await Promise.all([
-        anki.extractAvTags(rawFront, true),
-        anki.extractAvTags(rawBack, false),
-      ]);
+        const [qAv, aAv, notetype] = await Promise.all([
+          anki.extractAvTags(rawFront, true),
+          anki.extractAvTags(rawBack, false),
+          HAS_TYPEANS_TAG.test(rawBack) ? anki.getNotetype(note.notetypeId) : null,
+        ]);
 
-      const qHtml = replaceFrontTypeInput(
-        replacePlayTags(qAv.text ?? '', hidePlayBtns)
-      );
-      const aHtmlTemplate = replacePlayTags(aAv.text ?? '', hidePlayBtns);
-      const intervals = intervalsRaw.map(stripBidiIsolates);
+        const qHtml = replaceFrontTypeInput(
+          replacePlayTags(qAv.text ?? '', hidePlayBtns)
+        );
+        const aHtmlTemplate = replacePlayTags(aAv.text ?? '', hidePlayBtns);
+        const intervals = intervalsRaw.map(stripBidiIsolates);
 
-      const result: PreparedCardData = {
-        cardId: cid,
-        rawFront,
-        rawBack,
-        css: rendered.css ?? '',
-        qHtml,
-        qAvTags: qAv.avTags ?? [],
-        aHtmlTemplate,
-        aAvTags: aAv.avTags ?? [],
-        intervals,
-        note,
-        notetype,
-        deckConfig,
+        return {
+          cardId: cid,
+          rawFront,
+          css: rendered.css ?? '',
+          qHtml,
+          qAvTags: qAv.avTags ?? [],
+          aHtmlTemplate,
+          aAvTags: aAv.avTags ?? [],
+          intervals,
+          note,
+          fields: notetype?.fields ?? [],
+          deckConfig,
+        };
       };
-      preparedCacheRef.current.set(cid, result);
-      return result;
+      const result = prepare();
+      preparedCacheRef.current.set(cid, { hidePlayBtns, result });
+      try {
+        return await result;
+      } catch (error) {
+        if (preparedCacheRef.current.get(cid)?.result === result) preparedCacheRef.current.delete(cid);
+        throw error;
+      }
     },
     [deckId, getDeckConfigCached]
   );
@@ -449,7 +451,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
    * Only the most recent call may update state.
    */
   const loadQueueAndActiveCard = useCallback(
-    async (preserveCurrentCache = false, mode: LoadMode = 'reset') => {
+    async (preserveCurrentCache = false, mode: LoadMode = 'reset',
+      knownUndoStatus?: Awaited<ReturnType<typeof anki.undoStatus>> | null) => {
       const gen = ++loadGenRef.current;
       const isStale = () => gen !== loadGenRef.current;
       if (!preserveCurrentCache) {
@@ -462,7 +465,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           anki.getDeck(deckId),
           anki.getPreferences().catch(() => null),
           anki.getQueuedCards(fetchLimit, false),
-          anki.undoStatus().catch(() => null),
+          knownUndoStatus === undefined ? anki.undoStatus().catch(() => null) : knownUndoStatus,
         ]);
         if (isStale()) return;
 
@@ -477,6 +480,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         };
 
         const cards = qRes.cards ?? [];
+        session.start((qRes.newCount ?? 0) + (qRes.learningCount ?? 0) + (qRes.reviewCount ?? 0));
+        setProgress(session.snapshot());
         if (cards.length === 0) {
           const [cg, g, studied] = await Promise.all([
             anki.congratsInfo().catch(() => null),
@@ -630,7 +635,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       if (rawMatches.length === 0) return data.aHtmlTemplate;
 
       const card = activeCard?.card;
-      const fields = data.notetype.fields ?? [];
+      const fields = data.fields ?? [];
       const noteFields = data.note.fields ?? [];
       let resultHtml = data.aHtmlTemplate;
 
@@ -764,8 +769,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         // The answered card may come straight back (learning step); it is a new review.
         currentCardIdRef.current = null;
         preparedCacheRef.current.delete(anki.toNumber(cid));
-        setSessionAnswers((prev) => [...prev, rating !== anki.Rating.AGAIN]);
-        await loadQueueAndActiveCard(true, 'reset');
+        // Link to Anki's undo step so undoing a flag or edit never undoes a grade here.
+        const status = await anki.undoStatus().catch(() => null);
+        session.record(anki.toNumber(cid), rating !== anki.Rating.AGAIN, status?.lastStep);
+        setProgress(session.snapshot());
+        await loadQueueAndActiveCard(true, 'reset', status);
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : '답변을 저장하지 못했습니다.',
@@ -786,9 +794,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     stopAudio();
     setAnswering(true);
     try {
-      await anki.undo();
+      const result = await anki.undo();
+      session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
+      setProgress(session.snapshot());
       preparedCacheRef.current.clear();
-      setSessionAnswers((prev) => prev.slice(0, -1));
       showToast('방금 한 작업을 되돌렸습니다.', 'info');
       await loadQueueAndActiveCard(false);
     } catch (err) {
@@ -809,7 +818,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     stopAudio();
     setAnswering(true);
     try {
-      await anki.redo();
+      const result = await anki.redo();
+      session.redo(result.counter, result.newStatus?.lastStep ?? undefined);
+      setProgress(session.snapshot());
       preparedCacheRef.current.clear();
       showToast('작업을 다시 실행했습니다.', 'info');
       await loadQueueAndActiveCard(false);
@@ -829,7 +840,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       label: '되돌리기',
       onClick: async () => {
         try {
-          await anki.undo();
+          const result = await anki.undo();
+          session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
+          setProgress(session.snapshot());
           preparedCacheRef.current.clear();
           await loadQueueAndActiveCard(false);
           showToast('작업을 되돌렸습니다.', 'info');
@@ -1088,6 +1101,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       keyRaw: string,
       opts: {
         code?: string;
+        repeat?: boolean;
         shift?: boolean;
         ctrl?: boolean;
         meta?: boolean;
@@ -1108,13 +1122,19 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       // Fixed: Ctrl+0–7 flags.
       const flag = flagFromToken(token);
       if (flag !== null) {
-        void handleSetFlag(flag);
+        if (!opts.repeat) void handleSetFlag(flag);
         return true;
       }
 
       const action = keyIndex.get(token);
       if (!action) return false;
       if (!volumeKeysEnabled && VOLUME_KEY_TOKENS.includes(token)) return false;
+
+      if (action === 'scrollUp' || action === 'scrollDown') {
+        cardFrameRef.current?.scrollCard(action === 'scrollUp' ? 'up' : 'down', Boolean(opts.repeat));
+        return true;
+      }
+      if (opts.repeat) return true;
 
       // Read the side synchronously so two triggers in one tick agree.
       const revealed = showAnswerRef.current;
@@ -1226,18 +1246,21 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const handleKeyboardShortcut = useCallback(
     (ev: {
       key: string;
+      repeat?: boolean;
+      alt?: boolean;
       code?: string;
       shift?: boolean;
       ctrl?: boolean;
       meta?: boolean;
     }): boolean => {
       if (document.querySelector('[role="dialog"]')) return false;
-      if (!activeCard) return false;
+      if (!activeCard || ev.alt) return false;
       return handleStudyKeyAction(ev.key, {
         code: ev.code,
         shift: ev.shift,
         ctrl: ev.ctrl,
         meta: ev.meta,
+        repeat: ev.repeat,
         source: 'keyboard',
       });
     },
@@ -1260,6 +1283,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       }
       const handled = handleKeyboardShortcut({
         key: e.key,
+        repeat: e.repeat,
+        alt: e.altKey,
         code: e.code,
         shift: e.shiftKey,
         ctrl: e.ctrlKey,
@@ -1279,10 +1304,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     return registerKeyHandler((ev) => {
       if (document.querySelector('[role="dialog"]')) return false;
       const keyStr = ev.action || ev.key || '';
-      if (!keyStr) return false;
+      if (!keyStr || ev.alt) return false;
       return handleStudyKeyAction(keyStr, {
         shift: ev.shift,
         ctrl: ev.ctrl,
+        repeat: ev.repeat,
         source: 'shell',
       });
     });
@@ -1330,31 +1356,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const intervals = prepared?.intervals ?? ['', '', '', ''];
   const isEink = resolvedTheme === 'eink';
 
-  // Session progress = answered ÷ (answered + remaining). Kept from moving backwards while the
-  // session runs (a learning card can re-enter the counts); undo lowers it again.
-  const remainingCount = queued
-    ? (queued.newCount ?? 0) + (queued.learningCount ?? 0) + (queued.reviewCount ?? 0)
-    : 0;
-  const rawProgressPct =
-    sessionDone + remainingCount > 0
-      ? Math.round((sessionDone / (sessionDone + remainingCount)) * 100)
-      : sessionDone > 0
-        ? 100
-        : 0;
-  const progressPeakRef = useRef<{ done: number; pct: number }>({ done: 0, pct: 0 });
-  if (sessionDone < progressPeakRef.current.done) {
-    progressPeakRef.current = { done: sessionDone, pct: rawProgressPct };
-  } else if (rawProgressPct > progressPeakRef.current.pct || sessionDone > progressPeakRef.current.done) {
-    progressPeakRef.current = {
-      done: sessionDone,
-      pct: Math.max(rawProgressPct, progressPeakRef.current.pct),
-    };
-  }
-  const progressPct = Math.min(100, progressPeakRef.current.pct);
-
-  // Combo = consecutive non-"again" answers at the end of this session's history.
-  let combo = 0;
-  for (let i = sessionAnswers.length - 1; i >= 0 && sessionAnswers[i]; i--) combo++;
+  const { passed, goal, combo } = progress;
+  const progressPct = goal ? Math.floor(100 * passed / goal) : 0;
+  const progressLabel = `이번 학습 목표 ${goal}장 중 맞힌 카드 ${passed}장`;
 
   const queueCounts: Array<{ queue: number; label: string; name: string; value: number; tone: string }> =
     queued
@@ -1420,7 +1424,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             <div
               className="amgi-progress amgi-study-progress"
               role="progressbar"
-              aria-label="이번 학습 진행률"
+              aria-label="이번 학습에서 맞힌 카드"
+              aria-valuetext={progressLabel}
+              title={progressLabel}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={progressPct}
@@ -1429,6 +1435,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             </div>
           )}
         </div>
+
+        {activeCard && <span className="amgi-study-counts tabular" aria-hidden="true">{passed}/{goal}</span>}
 
         {combo >= 2 && (
           <span

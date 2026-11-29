@@ -129,7 +129,7 @@ object OtaAssetUpdater {
 
             for (entry in manifest.files) {
                 val currentSha = runCatching {
-                    AssetLoader.sha256Hex(AssetLoader.readBytes(app, entry.path))
+                    AssetLoader.open(app, entry.path).use(AssetLoader::sha256Hex)
                 }.getOrNull()
 
                 if (currentSha != null && currentSha.equals(entry.sha256, ignoreCase = true)) {
@@ -225,7 +225,7 @@ object OtaAssetUpdater {
             }
 
             if (expectedSize > 0 && written != expectedSize) return false
-            val actualSha = AssetLoader.sha256Hex(partFile.readBytes())
+            val actualSha = partFile.inputStream().use(AssetLoader::sha256Hex)
             return actualSha.equals(expectedSha256, ignoreCase = true)
         }
     }
