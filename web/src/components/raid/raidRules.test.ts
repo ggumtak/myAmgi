@@ -115,7 +115,7 @@ describe('stages, monsters and regions', () => {
     expect(killGold(25)).toBe(8 * killGold(24) * (killGold(25) / (8 * killGold(24))));
     expect(killGold(25)).toBe(RAID.bossGoldFactor * Math.round(RAID.goldBase * RAID.goldGrowth ** 24));
     expect(stageBossDust(15)).toBe(0);
-    expect(stageBossDust(20)).toBe(1 + Math.floor(20 / RAID.stageBossDustStep));
+    expect(stageBossDust(20)).toBe(1);
     expect(stageBossDust(21)).toBe(0);
   });
 

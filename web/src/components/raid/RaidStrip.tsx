@@ -206,7 +206,7 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
             key={motion && o && o.pet > 0 ? `pet-${seq}` : 'pet'}
             species={pet}
             stage={petLevel(state, pet).stage}
-            size={26}
+            size={32}
             className={motion && o && o.pet > 0 ? 'raid-fx-pet-hop' : ''}
           />
           {motion && o && o.pet > 0 && (
@@ -234,8 +234,9 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
             </svg>
           )}
           {o.pet > 0 && (
-            <svg className="raid-fx-paw" viewBox="0 0 28 28">
-              <path d="M6 22 22 6M10 24 24 10" />
+            <svg className="raid-fx-paw" viewBox="0 0 34 34">
+              <path className="under" d="M6 20 20 6M10 26 26 10M16 30 30 16" />
+              <path className="over" d="M6 20 20 6M10 26 26 10M16 30 30 16" />
             </svg>
           )}
           {o.crit && (

@@ -51,7 +51,10 @@ export const KIND_NUMBER: Record<GrowthKind, (x: number) => string> = {
 };
 
 /** A piece's main and sub bonus at `level` (level 1 for one not found yet). */
-export const gearEffectText = (g: GearDef, level: number) =>
-  `${KIND_TEXT[g.main.kind](gearValue(g.main.value, Math.max(1, level)))} · ${KIND_TEXT[g.sub.kind](
-    gearValue(g.sub.value, Math.max(1, level))
-  )}`;
+export function gearEffectText(g: GearDef, level: number): string {
+  const main = gearValue(g.main.value, Math.max(1, level));
+  const sub = gearValue(g.sub.value, Math.max(1, level));
+  // A piece whose two bonuses are of one kind (서리 투구: crit twice) reads as their sum.
+  if (g.main.kind === g.sub.kind) return KIND_TEXT[g.main.kind](main + sub);
+  return `${KIND_TEXT[g.main.kind](main)} · ${KIND_TEXT[g.sub.kind](sub)}`;
+}

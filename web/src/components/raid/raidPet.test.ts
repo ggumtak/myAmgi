@@ -3,6 +3,7 @@ import { CHEST, PET, PETS } from './raidItems';
 import {
   activePetOf,
   combatPower,
+  eggCracks,
   eggNeed,
   eggProgress,
   food,
@@ -62,6 +63,12 @@ describe('eggs', () => {
     expect(activePetOf(s)).toBe(PET.hatchOrder[0]);
     expect(s.eggsHatched).toBe(1);
     expect(eggProgress(s)).toBe(0);
+  });
+
+  it('shows a crack more on the egg each quarter of the way', () => {
+    const egg: RaidState = { ...initialRaidState(), eggs: 1, eggStart: 100 };
+    const at = (hits: number) => eggCracks({ ...egg, hits });
+    expect([0, 7, 8, 15, 22, 29].map((h) => at(100 + h))).toEqual([0, 0, 1, 2, 2, 3]);
   });
 
   it('brings each of the 8+ species once, then duplicates turn into XP', () => {

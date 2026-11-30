@@ -59,6 +59,9 @@ export const RAID = {
   // rose 11% per ten answers and outran every weapon (simulated with "buy whenever
   // affordable": 4 answers per monster at the start, 38 after 2,000 and climbing). These keep
   // 7–14 answers through roughly 30,000 Good answers (about the 별빛 검), see raidRules.test.ts.
+  // Stats, gear and pets (§11) add a good share of power on top of the forge, so the curve
+  // climbs faster than before them; otherwise a monster fell every 3–4 answers for most of
+  // the year.
   hpBase: 420,
   hpGrowth: 1.00669,
   // A gentler middle stretch: a player who never raids reaches it while still behind.
@@ -79,7 +82,6 @@ export const RAID = {
   // §9: stage bosses pay ×8 (was ×6) and, from stage 20, a little rune dust.
   bossGoldFactor: 8,
   stageBossDustFrom: 20,
-  stageBossDustStep: 10,
   goldPerHit: 1,
   coresPerBoss: 1,
 
@@ -454,6 +456,8 @@ export function eggSpecies(n: number): number {
 export const incubating = (s: RaidState) => s.eggs > s.eggsHatched;
 /** Damaging answers given to the cracking egg so far. */
 export const eggProgress = (s: RaidState) => (incubating(s) ? Math.max(0, s.hits - s.eggStart) : 0);
+/** Cracks drawn on the cracking egg (0–3), one more each quarter of the way. */
+export const eggCracks = (s: RaidState) => Math.min(3, Math.floor((4 * eggProgress(s)) / eggNeed(s.eggsHatched)));
 
 export const tripProgress = (s: RaidState, t: PetTrip) => Math.min(t.need, Math.max(0, s.hits - t.startHits));
 export const tripBack = (s: RaidState, t: PetTrip) => s.hits - t.startHits >= t.need;
@@ -674,7 +678,7 @@ export function killGold(stage: number): number {
 
 /** Rune dust a stage boss drops: 1 from stage 20, one more every 50 stages. */
 export const stageBossDust = (stage: number) =>
-  isBossStage(stage) && stage >= RAID.stageBossDustFrom ? 1 + Math.floor(stage / RAID.stageBossDustStep) : 0;
+  isBossStage(stage) && stage >= RAID.stageBossDustFrom ? 1 + Math.floor(stage / 50) : 0;
 
 export interface Species {
   id: number;

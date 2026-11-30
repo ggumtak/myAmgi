@@ -13,9 +13,6 @@ import {
   petOwned,
   type RaidState,
 } from './raidRules';
-
-const petNewsCount = (start: RaidState, state: RaidState) =>
-  PETS.filter((p) => petOwned(state, p.id) && (!petOwned(start, p.id) || petLevel(state, p.id).stage > petLevel(start, p.id).stage)).length;
 import { HeroEmblem, RaidBossArt } from './raidArt';
 import { CHESTS, PETS } from './raidItems';
 import { PetArt } from './raidPetArt';
@@ -26,6 +23,12 @@ import type { RaidReviewer } from './useRaidReviewer';
 import './raid.css';
 
 const COUNT_UP_MS = 600;
+
+/** Pets met or evolved between `start` and `state`. */
+const petNews = (start: RaidState, state: RaidState) =>
+  PETS.map((p) => ({ id: p.id, stage: petLevel(state, p.id).stage, fresh: !petOwned(start, p.id) })).filter(
+    (m) => petOwned(state, m.id) && (m.fresh || m.stage > petLevel(start, m.id).stage)
+  );
 
 /** Counts from `from` to `target` once (spec §4); shows the number at once without motion. */
 export function useCountUp(target: number, animate: boolean, from = 0): number {
@@ -103,14 +106,9 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
   const hitsFrom = hitsToKill(start, refStage);
   const hitsTo = hitsToKill(state, refStage);
   const wins = loot.raids.filter((r) => r.won);
-  const big = newJob !== null || lv.level > startLevel || wins.length > 0 || petNewsCount(start, state) > 0;
+  const pets = petNews(start, state);
+  const big = newJob !== null || lv.level > startLevel || wins.length > 0 || pets.length > 0;
   const chestCount = loot.chests.reduce((a, b) => a + b, 0);
-  // Pets met or evolved during this session.
-  const petNews = PETS.map((p) => ({
-    id: p.id,
-    stage: petLevel(state, p.id).stage,
-    fresh: !petOwned(start, p.id),
-  })).filter((m) => petOwned(state, m.id) && (m.fresh || m.stage > petLevel(start, m.id).stage));
   const companion = activePetOf(state);
   const bestChest = [...CHESTS].reverse().find((c) => loot.chests[c.id] > 0)?.id ?? 0;
 
@@ -167,7 +165,7 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
         );
       })}
 
-      {petNews.map((m) => (
+      {pets.map((m, i) => (
         <div key={m.id} className="raid-moment is-win">
           <PetArt species={m.id} stage={m.stage} size={72} />
           <div>
@@ -175,11 +173,17 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
               {m.fresh ? `새 친구! ${PETS[m.id].names[m.stage]}` : `진화! ${PETS[m.id].names[m.stage]}`}
             </p>
             <p className="raid-moment-text">
-              {m.fresh ? '알에서 깨어나 영웅 곁을 지켜요' : `${PETS[m.id].names[m.stage - 1]}에서 진화했어요`}
+              {!m.fresh
+                ? `${PETS[m.id].names[m.stage - 1]}에서 진화했어요`
+                : m.id === companion
+                  ? '알에서 깨어나 영웅 곁을 지켜요'
+                  : '알에서 깨어났어요'}
             </p>
-            <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={() => go('pets')}>
-              펫 보러 가기
-            </button>
+            {i === pets.length - 1 && (
+              <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={() => go('pets')}>
+                펫 보러 가기
+              </button>
+            )}
           </div>
         </div>
       ))}

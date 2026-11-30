@@ -7,13 +7,23 @@ import { ChestArt, DustIcon, GearTile, ShardIcon } from './raidItemArt';
 import { GEAR, GEAR_SLOTS } from './raidItems';
 import { combatPower, equip } from './raidRules';
 import { gearEffectText } from './raidText';
+import { EggArt, FoodIcon } from './raidPetArt';
 import { playRaidSound } from './raidSound';
 
 const BUNDLE_NAMES = ['골드 주머니', '골드 꾸러미', '보물 꾸러미', '영웅의 보물', '전설의 보물'] as const;
 
-export const itemName = (item: ChestItem) => (item.kind === 'gear' ? GEAR[item.gearId].name : BUNDLE_NAMES[item.rarity]);
+export const itemName = (item: ChestItem) =>
+  item.kind === 'gear'
+    ? GEAR[item.gearId].name
+    : item.kind === 'egg'
+      ? '펫 알'
+      : item.kind === 'food'
+        ? '펫 간식'
+        : BUNDLE_NAMES[item.rarity];
 
 export function itemDetail(item: Pick<ChestItem, 'gold' | 'dust' | 'shards' | 'cores'> & Partial<ChestItem>): string {
+  if (item.kind === 'egg') return '카드를 맞힐수록 금이 가고 깨어나요';
+  if (item.kind === 'food') return `간식 +${item.food ?? 0} · 함께하는 펫이 먹고 자라요`;
   if (item.kind === 'gear' && item.gearId !== undefined) {
     const g = GEAR[item.gearId];
     if (item.levelTo === item.levelFrom) return `최대 레벨 · 룬 가루 +${(item.dust ?? 0).toLocaleString()}`;
@@ -34,6 +44,8 @@ export function itemDetail(item: Pick<ChestItem, 'gold' | 'dust' | 'shards' | 'c
 /** The picture of an item: for a bundle, the resources it holds, biggest first. */
 export function ItemArt({ item, size = 48 }: { item: ChestItem; size?: number }) {
   if (item.kind === 'gear') return <GearTile gear={GEAR[item.gearId]} level={item.levelTo} size={Math.round(size * 0.8)} />;
+  if (item.kind === 'egg') return <EggArt size={size} />;
+  if (item.kind === 'food') return <FoodIcon size={size} />;
   const small = Math.round(size * 0.5);
   return (
     <span className="raid-item-art" style={{ width: size, height: size }}>
@@ -51,6 +63,8 @@ interface Reveal {
   seq: number;
   type: number;
   items: ChestItem[];
+  /** 전투력 before → after, when the find changed it (a piece worn at once, a wear tap). */
+  power: { from: number; to: number } | null;
 }
 
 /**
@@ -71,10 +85,15 @@ export function RaidChests({
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const total = chestsWaitingAll(state);
 
+  const powerMove = (next: RaidState) => {
+    const from = combatPower(state);
+    const to = combatPower(next);
+    return to !== from ? { from, to } : null;
+  };
   const show = (next: RaidState, type: number, items: ChestItem[]) => {
     if (items.length === 0) return;
     commit(next);
-    setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, type, items }));
+    setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, type, items, power: powerMove(next) }));
     if (sound) playRaidSound('chest', Math.max(...items.map((i) => i.rarity)));
   };
   const openOne = (type: number) => {
@@ -139,7 +158,11 @@ export function RaidChests({
               <span className="raid-item-name">{itemName(top)}</span>
               <span className="raid-item-detail tabular">{itemDetail(top)}</span>
               {wearGain > 0 && (
-                <button type="button" className="amgi-btn amgi-btn-primary amgi-btn-sm raid-item-wear" onClick={() => commit(equip(state, top.gearId, Date.now()))}>
+                <button type="button" className="amgi-btn amgi-btn-primary amgi-btn-sm raid-item-wear" onClick={() => {
+                    const next = equip(state, top.gearId, Date.now());
+                    commit(next);
+                    setReveal({ ...reveal, power: powerMove(next) });
+                  }}>
                   장착 · 전투력 +{wearGain.toLocaleString()}
                 </button>
               )}
@@ -148,10 +171,24 @@ export function RaidChests({
               )}
             </div>
           </div>
+          {reveal.power && (
+            <p className="raid-power-change tabular" role="status">
+              전투력 {reveal.power.from.toLocaleString()} → {reveal.power.to.toLocaleString()} (
+              {reveal.power.to > reveal.power.from ? '+' : ''}
+              {(reveal.power.to - reveal.power.from).toLocaleString()})
+            </p>
+          )}
           {sorted.length > 1 && (
             <>
               <p className="raid-reveal-sum tabular">
-                상자 {sorted.length}개 · {itemDetail(sum)}
+                {[
+                  `상자 ${sorted.length}개`,
+                  itemDetail(sum),
+                  sorted.some((i) => i.kind === 'egg') ? `펫 알 ${sorted.filter((i) => i.kind === 'egg').length}` : '',
+                  sorted.some((i) => i.kind === 'food') ? `간식 +${sorted.reduce((a, i) => a + i.food, 0)}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
               <ul className="raid-item-list">
                 {sorted.slice(1).map((i) => (
