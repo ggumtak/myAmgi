@@ -249,3 +249,36 @@ Separate from the endless stage ladder.
 
 ### Undo
 Raid-boss damage, expedition counting and their rewards follow the same exact undo/redo rule.
+
+## 9. Addendum v1.3 (owner, 2026-11-30): beat something new often
+
+The owner's correction to §8: three months without beating a boss is far too slow. The feeling
+"I could not beat this, and now I can" must come OFTEN. This overrides the raid boss numbers
+and the tuning target of §8.
+
+- Roster: at least 40 raid bosses in v1 (data-driven as before). HP grows about ×1.35–1.5 per
+  boss, not ×3. Use ~12 distinct boss designs and reuse them in tiers with a clear visual
+  change per tier (colour scheme, crown/horns/aura, name suffix: "…", "분노한 …", "고대의 …",
+  "심연의 …") so a reused design still reads as a new, stronger enemy.
+- Cadence target (simulation test, 150 cards/day, 85% Good, spending sensibly):
+  boss 1 on day 1; a new first clear every 2–4 days on average through the whole roster, and
+  never more than 7 days between two first clears; the last boss falls around day 100–140.
+  Report the simulated first-clear day of every 5th boss and the longest gap.
+- There is always a "next" boss just out of reach: after a first clear, the boss card of the
+  next one shows the best result and the power gap, and the home card names it
+  ("다음 목표: 고대의 골렘 · 최고 78%").
+- Generous rewards, every time:
+  - First clear: rune dust, cores, memory shards and gold together worth roughly 2–3 days of
+    normal income at that point, plus the relic if the boss has one (a relic at least every
+    4th boss; later relic unlocks may add levels/caps to existing relics rather than only new
+    ones). The session-end screen shows the haul as its own block.
+  - Repeat clear: about 30–40% of the first-clear dust and gold, so farming a beaten boss is a
+    real, worthwhile way to grow, not a consolation.
+  - A failed attempt still pays a small consolation scaled by the damage fraction
+    (e.g. up to 10% of the repeat reward), so trying a too-strong boss never feels wasted.
+- Stage bosses (every 5th stage) also get a visible reward bump (the ×6 gold of §2 becomes ×8,
+  plus a small amount of rune dust from stage 20 on).
+- Keep the long tail without stalling: when the roster is exhausted, the last tier repeats as
+  "무한 레이드 N단계" with HP ×1.4 per step and the repeat-clear rewards scaling with it.
+- Art stays original inline SVG (no downloaded asset packs: licences vary and the bundle must
+  stay small and consistent with UI_SPEC).

@@ -7,6 +7,8 @@
  * into damage, gold and XP after the backend has saved it.
  */
 
+import { EXPEDITION, RAID_BOSSES, RELICS, RELIC_COST, RUNES, RUNE_COST, type GrowthKind } from './raidBosses';
+
 export const RAID = {
   rating: { again: 0, hard: 0.6, good: 1, easy: 1.25 },
   comboStep: 0.02,
@@ -77,6 +79,38 @@ export interface RaidState {
   /** Level per skill id (0 = not learned). */
   skills: number[];
   skillResets: number;
+  /** Level per rune id. */
+  runes: number[];
+  /** Levels bought per relic, beyond the first level a boss's first clear gives. */
+  relics: number[];
+  dustEarned: number;
+  dustSpent: number;
+  shardsEarned: number;
+  shardsSpent: number;
+  /** Per raid boss: best damage fraction × 1000. */
+  raidBest: number[];
+  /** Per raid boss: number of clears. */
+  raidClears: number[];
+  challenge: RaidChallenge | null;
+  /** `startedAt` of the last challenge that ended, so a merge never revives it. */
+  challengeClosed: number;
+  expedition: Expedition;
+}
+
+/** An armed raid-boss challenge (spec §8). */
+export interface RaidChallenge {
+  bossId: number;
+  answersLeft: number;
+  damage: number;
+  startedAt: number;
+}
+
+/** 원정 보너스 for one Anki day: decks done, tiers granted, answers so far per unfinished deck. */
+export interface Expedition {
+  day: number;
+  decks: number[];
+  claimed: number;
+  tally: Record<string, number>;
 }
 
 export function initialRaidState(): RaidState {
@@ -97,11 +131,68 @@ export function initialRaidState(): RaidState {
     codex: [speciesOfStage(1).id],
     skills: SKILLS.map(() => 0),
     skillResets: 0,
+    runes: RUNES.map(() => 0),
+    relics: RELICS.map(() => 0),
+    dustEarned: 0,
+    dustSpent: 0,
+    shardsEarned: 0,
+    shardsSpent: 0,
+    raidBest: RAID_BOSSES.map(() => 0),
+    raidClears: RAID_BOSSES.map(() => 0),
+    challenge: null,
+    challengeClosed: 0,
+    expedition: { day: 0, decks: [], claimed: 0, tally: {} },
   };
 }
 
 export const gold = (s: RaidState) => Math.max(0, s.goldEarned - s.goldSpent);
 export const cores = (s: RaidState) => Math.max(0, s.coresEarned - s.coresSpent);
+export const dust = (s: RaidState) => Math.max(0, s.dustEarned - s.dustSpent);
+export const shards = (s: RaidState) => Math.max(0, s.shardsEarned - s.shardsSpent);
+
+// --- Runes and relics (§8) ----------------------------------------------------------------
+
+export const runeLevel = (s: RaidState, id: number) => s.runes[id] ?? 0;
+export const runeCost = (level: number) => Math.round(RUNE_COST.base * RUNE_COST.growth ** level);
+export const canRaiseRune = (s: RaidState, id: number) => dust(s) >= runeCost(runeLevel(s, id));
+
+export function raiseRune(s: RaidState, id: number): RaidState {
+  if (!canRaiseRune(s, id)) return s;
+  const runes = s.runes.slice();
+  const cost = runeCost(runeLevel(s, id));
+  runes[id] = runeLevel(s, id) + 1;
+  return { ...s, runes, dustSpent: s.dustSpent + cost };
+}
+
+/** A relic is unlocked by the first clear of the raid boss that holds it. */
+export const relicUnlocked = (s: RaidState, id: number) =>
+  RAID_BOSSES.some((b) => b.relicId === id && (s.raidClears[b.id] ?? 0) > 0);
+/** Level 1 comes with the unlock; shards buy the rest. */
+export const relicLevel = (s: RaidState, id: number) => (relicUnlocked(s, id) ? 1 + (s.relics[id] ?? 0) : 0);
+export const relicCost = (level: number) => Math.round(RELIC_COST.base * RELIC_COST.growth ** (level - 1));
+export const canRaiseRelic = (s: RaidState, id: number) =>
+  relicUnlocked(s, id) && shards(s) >= relicCost(relicLevel(s, id));
+
+export function raiseRelic(s: RaidState, id: number): RaidState {
+  if (!canRaiseRelic(s, id)) return s;
+  const relics = s.relics.slice();
+  const cost = relicCost(relicLevel(s, id));
+  relics[id] = (relics[id] ?? 0) + 1;
+  return { ...s, relics, shardsSpent: s.shardsSpent + cost };
+}
+
+/** Everything runes and relics add for one kind of effect. */
+export function growthBonus(s: RaidState, kind: GrowthKind): number {
+  let sum = 0;
+  for (const r of RUNES) if (r.kind === kind) sum += r.perLevel * runeLevel(s, r.id);
+  for (const r of RELICS) {
+    if (r.kind !== kind) continue;
+    const lv = relicLevel(s, r.id);
+    // `charge` counts whole steps: one answer less per `perLevel` levels.
+    sum += kind === 'charge' ? Math.floor(lv / r.perLevel) : r.perLevel * lv;
+  }
+  return sum;
+}
 
 // --- Hero ---------------------------------------------------------------------------------
 
@@ -172,9 +263,9 @@ export const LAST_FORM = WEAPON_NAMES.length - 1;
 export const weaponAttack = (form: number, plus: number) =>
   RAID.weaponBase[form] * (1 + RAID.plusStep * plus);
 
-/** Attack before rating, combo and crit: weapon + level. Shown rounded on the raid screen. */
+/** Attack before rating, combo and crit: weapon + level, raised by runes and relics. */
 export const heroAttack = (s: RaidState) =>
-  weaponAttack(s.weaponForm, s.weaponPlus) + levelOf(s.xp) * RAID.attackPerLevel;
+  (weaponAttack(s.weaponForm, s.weaponPlus) + levelOf(s.xp) * RAID.attackPerLevel) * (1 + growthBonus(s, 'attack'));
 
 export const weaponLabel = (s: Pick<RaidState, 'weaponForm' | 'weaponPlus'>) =>
   `${WEAPON_NAMES[s.weaponForm]} +${s.weaponPlus}`;
@@ -235,8 +326,11 @@ export function monsterHp(stage: number): number {
   return isBossStage(stage) ? hp * RAID.bossHpFactor : hp;
 }
 
+/** Gold of a normal kill at this stage (the expedition bonus pays in these). */
+export const normalKillGold = (stage: number) => Math.round(RAID.goldBase * RAID.goldGrowth ** (stage - 1));
+
 export function killGold(stage: number): number {
-  const g = Math.round(RAID.goldBase * RAID.goldGrowth ** (stage - 1));
+  const g = normalKillGold(stage);
   return isBossStage(stage) ? g * RAID.bossGoldFactor : g;
 }
 
@@ -443,6 +537,86 @@ export function resetSkills(s: RaidState): RaidState {
   };
 }
 
+// --- Effective numbers (skills + runes + relics) --------------------------------------------
+
+/** 장기기억 일격 multiplier. */
+export const critFactorFor = (s: RaidState) => critFactorOf(skillLevel(s, SKILL.weakSpot)) + growthBonus(s, 'crit');
+export const comboStepFor = (s: RaidState) => RAID.comboStep + growthBonus(s, 'comboStep');
+export const comboCapFor = (s: RaidState) => comboCapOf(skillLevel(s, SKILL.aura));
+/** 번개 강타 charge needed (0 while the skill is not learned). */
+export function lightningChargeFor(s: RaidState): number {
+  const lv = skillLevel(s, SKILL.lightning);
+  return lv > 0 ? Math.max(5, lightningCharge(lv) - growthBonus(s, 'charge')) : 0;
+}
+export const goldFactorFor = (s: RaidState) =>
+  1 + goldBonus(skillLevel(s, SKILL.goldenHand)) + growthBonus(s, 'gold');
+export const xpFactorFor = (s: RaidState) => 1 + growthBonus(s, 'xp');
+export const damageFactorFor = (s: RaidState) => 1 + growthBonus(s, 'damage');
+export const bossDamageFactorFor = (s: RaidState) => 1 + growthBonus(s, 'bossDamage');
+
+// --- 전투력 (§8) -------------------------------------------------------------------------------
+
+/** Share of answers assumed to be mature reviews when combat power estimates crits. */
+const CP_CRIT_SHARE = 0.3;
+
+/**
+ * 전투력: ten times the expected damage of one damaging answer over a 30-answer raid run,
+ * from the real rules (attack, combo ramp and cap, crit, skills, runes, relics). For display
+ * and the raid boss hints only; damage itself always comes from `resolveAnswer`.
+ */
+export function combatPower(s: RaidState): number {
+  const step = comboStepFor(s);
+  const cap = comboCapFor(s);
+  let combo = 0;
+  for (let c = 0; c < 30; c++) combo += 1 + Math.min(c, cap) * step;
+  combo /= 30;
+  const crit = 1 + CP_CRIT_SHARE * (critFactorFor(s) - 1);
+  const slashLv = skillLevel(s, SKILL.doubleSlash);
+  const slash = slashLv > 0 ? slashPower(slashLv) / SLASH_EVERY : 0;
+  const boltNeed = lightningChargeFor(s);
+  const bolt = boltNeed > 0 ? lightningPower(skillLevel(s, SKILL.lightning)) / (boltNeed + 1) : 0;
+  const dmg = heroAttack(s) * combo * crit * (1 + slash + bolt) * damageFactorFor(s) * bossDamageFactorFor(s);
+  return Math.round(dmg * 10);
+}
+
+/** The combat power at which a boss's challenge is expected to just about succeed. */
+export const recommendedPower = (bossId: number) => {
+  const b = RAID_BOSSES[bossId];
+  return Math.round((b.hp / b.answers) * 10);
+};
+
+// --- 레이드 보스 challenges (§8) -----------------------------------------------------------------
+
+/** The first boss is always open; each clear opens the next one. */
+export const bossOpen = (s: RaidState, id: number) => id === 0 || (s.raidClears[id - 1] ?? 0) > 0;
+export const canChallenge = (s: RaidState, id: number) => !s.challenge && id < RAID_BOSSES.length && bossOpen(s, id);
+
+export function startChallenge(s: RaidState, id: number, now: number): RaidState {
+  if (!canChallenge(s, id)) return s;
+  return {
+    ...s,
+    challenge: {
+      bossId: id,
+      answersLeft: RAID_BOSSES[id].answers,
+      damage: 0,
+      startedAt: Math.max(now, s.challengeClosed + 1),
+    },
+  };
+}
+
+const bestOf = (s: RaidState, id: number, damage: number) => {
+  const best = s.raidBest.slice();
+  best[id] = Math.max(best[id] ?? 0, Math.min(1000, Math.floor((1000 * damage) / RAID_BOSSES[id].hp)));
+  return best;
+};
+
+/** Gives up freely: nothing is lost and the damage so far still counts as a result. */
+export function abandonChallenge(s: RaidState): RaidState {
+  const c = s.challenge;
+  if (!c) return s;
+  return { ...s, challenge: null, challengeClosed: c.startedAt, raidBest: bestOf(s, c.bossId, c.damage) };
+}
+
 // --- One answer -----------------------------------------------------------------------------
 
 /** Per-session gauges (not persisted, spec §7). */
@@ -464,12 +638,33 @@ export interface AnswerInput {
   mature: boolean;
   /** Milliseconds between the card appearing and the answer. */
   ms: number;
+  /** Top-level deck of the card, for 원정 보너스. */
+  deckId?: number;
+  /** Anki day of the answer (collection rollover), for 원정 보너스. */
+  day?: number;
 }
 
 export interface Kill {
   stage: number;
   speciesId: number;
   boss: boolean;
+  gold: number;
+}
+
+export interface RaidHit {
+  bossId: number;
+  /** Boss HP left after this answer. */
+  hpLeft: number;
+  answersLeft: number;
+  won: boolean;
+  /** The answers ran out first. */
+  lost: boolean;
+  firstClear: boolean;
+}
+
+export interface ExpeditionGain {
+  decks: number;
+  shards: number;
   gold: number;
 }
 
@@ -491,8 +686,13 @@ export interface AnswerOutcome {
   storm: boolean;
   damage: number;
   kills: Kill[];
+  /** Set when the answer hit a raid boss instead of the stage monster. */
+  raid: RaidHit | null;
+  expedition: ExpeditionGain | null;
   gold: number;
   cores: number;
+  dust: number;
+  shards: number;
   xp: number;
   levelsGained: number;
 }
@@ -508,8 +708,12 @@ const emptyOutcome = (): AnswerOutcome => ({
   storm: false,
   damage: 0,
   kills: [],
+  raid: null,
+  expedition: null,
   gold: 0,
   cores: 0,
+  dust: 0,
+  shards: 0,
   xp: 0,
   levelsGained: 0,
 });
@@ -518,6 +722,34 @@ export interface AnswerResult {
   state: RaidState;
   gauges: RaidGauges;
   outcome: AnswerOutcome;
+}
+
+/** Counts a damaging answer towards today's expedition and grants the tiers it reaches. */
+function countExpedition(s: RaidState, input: AnswerInput, out: AnswerOutcome): Expedition {
+  if (input.deckId === undefined || input.day === undefined) return s.expedition;
+  const e: Expedition =
+    s.expedition.day === input.day ? s.expedition : { day: input.day, decks: [], claimed: 0, tally: {} };
+  if (e.decks.includes(input.deckId)) return e;
+  const key = String(input.deckId);
+  const n = (e.tally[key] ?? 0) + 1;
+  const done = n >= EXPEDITION.answersPerDeck;
+  const tally = { ...e.tally };
+  if (done) delete tally[key];
+  else tally[key] = n;
+  const decks = done ? [...e.decks, input.deckId] : e.decks;
+  let claimed = e.claimed;
+  const gain: ExpeditionGain = { decks: decks.length, shards: 0, gold: 0 };
+  while (claimed < Math.min(decks.length, EXPEDITION.shards.length)) {
+    gain.shards += EXPEDITION.shards[claimed];
+    gain.gold += EXPEDITION.killsOfGold[claimed] * normalKillGold(s.stage);
+    claimed++;
+  }
+  if (gain.shards > 0) {
+    out.expedition = gain;
+    out.shards += gain.shards;
+    out.gold += gain.gold;
+  }
+  return { day: e.day, decks, claimed, tally };
 }
 
 /** The whole effect of one saved answer. */
@@ -539,15 +771,17 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
     return { state: s, gauges: { ...g, combo: 0, sinceGrit: g.sinceGrit + 1 }, outcome: out };
   }
 
-  const comboFactor = 1 + Math.min(g.combo, comboCapOf(lv(SKILL.aura))) * RAID.comboStep;
+  const comboFactor = 1 + Math.min(g.combo, comboCapFor(s)) * comboStepFor(s);
   out.crit = input.mature;
-  const critFactor = out.crit ? critFactorOf(lv(SKILL.weakSpot)) : 1;
+  const critFactor = out.crit ? critFactorFor(s) : 1;
   const stormLv = lv(SKILL.storm);
   out.storm = stormLv > 0 && g.storm > 0;
   const stormFactor = out.storm ? 1 + stormBonus(stormLv) : 1;
   out.hit = Math.max(
     1,
-    Math.round(heroAttack(s) * RAID.rating[input.rating] * comboFactor * critFactor * stormFactor)
+    Math.round(
+      heroAttack(s) * RAID.rating[input.rating] * comboFactor * critFactor * stormFactor * damageFactorFor(s)
+    )
   );
 
   const combo = g.combo + 1;
@@ -555,10 +789,10 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
   if (slashLv > 0 && combo % SLASH_EVERY === 0) out.slash = Math.round(out.hit * slashPower(slashLv));
 
   let charge = g.charge;
-  const boltLv = lv(SKILL.lightning);
-  if (boltLv > 0) {
-    if (charge >= lightningCharge(boltLv)) {
-      out.lightning = Math.round(out.hit * lightningPower(boltLv));
+  const boltNeed = lightningChargeFor(s);
+  if (boltNeed > 0) {
+    if (charge >= boltNeed) {
+      out.lightning = Math.round(out.hit * lightningPower(lv(SKILL.lightning)));
       charge = 0;
     } else {
       charge++;
@@ -568,26 +802,64 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
 
   let storm = out.storm ? g.storm - 1 : g.storm;
   let stage = s.stage;
-  let stageDamage = s.stageDamage + out.damage;
+  let stageDamage = s.stageDamage;
+  let { challenge, challengeClosed, raidBest, raidClears } = s;
   const codex = new Set(s.codex);
-  const goldFactor = 1 + goldBonus(lv(SKILL.goldenHand));
   out.gold = RAID.goldPerHit;
-  out.xp = RAID.xp[input.rating] + (out.crit ? RAID.xp.crit : 0);
-  for (let hp = monsterHp(stage); stageDamage >= hp; hp = monsterHp(stage)) {
-    stageDamage -= hp;
-    const m = monsterOf(stage);
-    const kill = { stage, speciesId: m.species.id, boss: m.boss, gold: Math.round(killGold(stage) * goldFactor) };
-    out.kills.push(kill);
-    out.gold += kill.gold;
-    out.xp += m.boss ? RAID.xp.bossKill : RAID.xp.kill;
-    if (m.boss) {
-      out.cores += RAID.coresPerBoss;
+  let xp = RAID.xp[input.rating] + (out.crit ? RAID.xp.crit : 0);
+
+  if (challenge) {
+    // A raid boss takes this answer; the stage monster waits.
+    const boss = RAID_BOSSES[challenge.bossId];
+    out.damage = Math.round(out.damage * bossDamageFactorFor(s));
+    const damage = challenge.damage + out.damage;
+    const answersLeft = challenge.answersLeft - 1;
+    const won = damage >= boss.hp;
+    const firstClear = won && (raidClears[boss.id] ?? 0) === 0;
+    out.raid = {
+      bossId: boss.id,
+      hpLeft: Math.max(0, boss.hp - damage),
+      answersLeft,
+      won,
+      lost: !won && answersLeft <= 0,
+      firstClear,
+    };
+    if (won) {
+      out.dust = firstClear ? boss.firstClear.dust : boss.repeatClear.dust;
+      out.cores = firstClear ? boss.firstClear.cores : 0;
+      xp += RAID.xp.bossKill;
+      raidClears = raidClears.slice();
+      raidClears[boss.id] = (raidClears[boss.id] ?? 0) + 1;
       if (stormLv > 0) storm = STORM_ANSWERS;
     }
-    codex.add(m.species.id);
-    stage++;
-    codex.add(monsterOf(stage).species.id);
+    if (won || answersLeft <= 0) {
+      raidBest = bestOf(s, boss.id, damage);
+      challengeClosed = challenge.startedAt;
+      challenge = null;
+    } else {
+      challenge = { ...challenge, answersLeft, damage };
+    }
+  } else {
+    stageDamage += out.damage;
+    const goldFactor = goldFactorFor(s);
+    for (let hp = monsterHp(stage); stageDamage >= hp; hp = monsterHp(stage)) {
+      stageDamage -= hp;
+      const m = monsterOf(stage);
+      const kill = { stage, speciesId: m.species.id, boss: m.boss, gold: Math.round(killGold(stage) * goldFactor) };
+      out.kills.push(kill);
+      out.gold += kill.gold;
+      xp += m.boss ? RAID.xp.bossKill : RAID.xp.kill;
+      if (m.boss) {
+        out.cores += RAID.coresPerBoss;
+        if (stormLv > 0) storm = STORM_ANSWERS;
+      }
+      codex.add(m.species.id);
+      stage++;
+      codex.add(monsterOf(stage).species.id);
+    }
   }
+  const expedition = countExpedition(s, input, out);
+  out.xp = Math.round(xp * xpFactorFor(s));
   out.levelsGained = levelOf(s.xp + out.xp) - levelOf(s.xp);
 
   const bossKills = out.kills.filter((k) => k.boss).length;
@@ -597,12 +869,19 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       xp: s.xp + out.xp,
       goldEarned: s.goldEarned + out.gold,
       coresEarned: s.coresEarned + out.cores,
+      dustEarned: s.dustEarned + out.dust,
+      shardsEarned: s.shardsEarned + out.shards,
       stage,
       stageDamage,
       kills: s.kills + out.kills.length,
       bossKills: s.bossKills + bossKills,
       bestCombo: Math.max(s.bestCombo, combo),
       codex: codex.size === s.codex.length ? s.codex : [...codex].sort((a, b) => a - b),
+      challenge,
+      challengeClosed,
+      raidBest,
+      raidClears,
+      expedition,
     },
     gauges: { combo, charge, sinceGrit: g.sinceGrit + 1, storm },
     outcome: out,
