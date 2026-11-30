@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
+import { useKeptScroll } from './useKeptScroll';
 import {
   EmptyState,
   ErrorState,
@@ -151,6 +152,18 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const [emptyCreateOpen, setEmptyCreateOpen] = useState(false);
   const [emptyDeckName, setEmptyDeckName] = useState('');
   const [busyModal, setBusyModal] = useState(false);
+
+  // Coming back from a deck (study, deck info) shows the list where it was left. The phone
+  // list scrolls in the shell's <main>, the split layout in its left pane.
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  useKeptScroll(
+    isWide ? 'decks/split' : 'decks/page',
+    () =>
+      isWide
+        ? pageRef.current?.querySelector<HTMLElement>('.amgi-deck-split-left') ?? null
+        : pageRef.current?.closest<HTMLElement>('.amgi-main') ?? null,
+    !loading
+  );
 
   // Pull-to-refresh state
   const touchStartYRef = useRef<number | null>(null);
@@ -794,6 +807,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   return (
     <div
+      ref={pageRef}
       className={`amgi-decks-page ${isWide ? 'is-split' : ''}`}
       onTouchStart={(e) => {
         // In the split layout the list scrolls inside .amgi-deck-split-left, not the page.
