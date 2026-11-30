@@ -1135,3 +1135,423 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-strip-m
 .raid-stats .raid-points { padding: 0; }
 .raid-stat { padding-left: 0; padding-right: 0; gap: 8px; }
 .raid-moment-link { margin-top: 8px; }
+
+/* Stat buttons carry the exact gain of their points under the "+1" / "+5". */
+.raid-stat-btn {
+  --btn-h: 48px;
+  flex-direction: column;
+  gap: 0;
+  min-width: 64px;
+  padding: 0 6px;
+  line-height: 1.15;
+}
+.raid-stat-btn-n { font-size: 15px; font-weight: 900; }
+.raid-stat-btn-gain { font-size: 13px; font-weight: 800; color: var(--green-text); white-space: nowrap; }
+.raid-stat-btn:disabled .raid-stat-btn-gain { color: inherit; }
+
+/* --- Rarity (일반 / 고급 / 희귀 / 영웅 / 전설): one colour each, always with its name --------- */
+:root {
+  --rarity-0: #AFAFAF;
+  --rarity-0-soft: var(--surface-2);
+  --rarity-0-text: #777777;
+  --rarity-1: var(--green);
+  --rarity-1-soft: var(--green-soft);
+  --rarity-1-text: var(--green-text);
+  --rarity-2: var(--blue);
+  --rarity-2-soft: var(--blue-soft);
+  --rarity-2-text: var(--blue-text);
+  --rarity-3: var(--purple);
+  --rarity-3-soft: #F4E6FF;
+  --rarity-3-text: #A45AD6;
+  --rarity-4: var(--orange);
+  --rarity-4-soft: var(--orange-soft);
+  --rarity-4-text: var(--orange-text);
+}
+:root[data-theme="dark"],
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
+  --rarity-0: #6B7F8A;
+  --rarity-0-text: #A9B8C0;
+  --rarity-3-soft: rgba(206, 130, 255, 0.16);
+  --rarity-3-text: #D9A6FF;
+}
+:root[data-theme="eink"] {
+  --rarity-0: #000000; --rarity-1: #000000; --rarity-2: #000000; --rarity-3: #000000; --rarity-4: #000000;
+  --rarity-0-soft: #FFFFFF; --rarity-1-soft: #FFFFFF; --rarity-2-soft: #FFFFFF; --rarity-3-soft: #FFFFFF; --rarity-4-soft: #FFFFFF;
+  --rarity-0-text: #000000; --rarity-1-text: #000000; --rarity-2-text: #000000; --rarity-3-text: #000000; --rarity-4-text: #000000;
+}
+.rarity-0 { --r: var(--rarity-0); --r-soft: var(--rarity-0-soft); --r-text: var(--rarity-0-text); }
+.rarity-1 { --r: var(--rarity-1); --r-soft: var(--rarity-1-soft); --r-text: var(--rarity-1-text); }
+.rarity-2 { --r: var(--rarity-2); --r-soft: var(--rarity-2-soft); --r-text: var(--rarity-2-text); }
+.rarity-3 { --r: var(--rarity-3); --r-soft: var(--rarity-3-soft); --r-text: var(--rarity-3-text); }
+.rarity-4 { --r: var(--rarity-4); --r-soft: var(--rarity-4-soft); --r-text: var(--rarity-4-text); }
+
+.raid-rarity-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--r);
+  color: var(--on-color);
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.raid-rarity-tag.rarity-0 { color: #FFFFFF; }
+:root[data-theme="eink"] .raid-rarity-tag { background: #FFFFFF; color: #000000; border: var(--outline) solid #000000; }
+:root[data-theme="eink"] .raid-rarity-tag.rarity-3,
+:root[data-theme="eink"] .raid-rarity-tag.rarity-4 { background: #000000; color: #FFFFFF; }
+
+/* --- Chests -------------------------------------------------------------------------- */
+.raid-art .c-dust { fill: var(--purple); }
+.raid-art .c-dust-tie { fill: var(--yellow); }
+.raid-art .c-shard { fill: #BFE8FF; }
+.raid-art .c-shard-face { fill: none; stroke-width: 1px; }
+:root[data-theme="eink"] .raid-art .c-dust,
+:root[data-theme="eink"] .raid-art .c-dust-tie,
+:root[data-theme="eink"] .raid-art .c-shard { fill: #FFFFFF; }
+
+.raid-chest .raid-chest-plank { stroke-width: 1px; opacity: 0.45; }
+.raid-chest .raid-chest-lid { transform-origin: 6px 24px; }
+.raid-chest.is-open .raid-chest-lid { transform: translate(-1px, -8px) rotate(-9deg); }
+.raid-chest .raid-chest-glow { fill: none; stroke: var(--r, var(--yellow)); stroke-width: 3px; stroke-linecap: round; }
+:root[data-theme="eink"] .raid-chest .raid-chest-glow { stroke: #000000; stroke-width: 2px; }
+
+.raid-chest-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.raid-chest-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 2px 6px;
+  border: var(--outline) solid var(--line);
+  border-bottom-width: var(--edge);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.raid-chest-tile:active:not(:disabled) { transform: translateY(2px); border-bottom-width: 2px; }
+.raid-chest-tile:disabled { cursor: default; background: var(--surface-2); }
+.raid-chest-tile:disabled .raid-art { opacity: 0.45; }
+.raid-chest-tile.has-chest { border-color: var(--orange); background: var(--orange-soft); }
+.raid-chest-name { font-size: 13px; font-weight: 800; white-space: nowrap; letter-spacing: -0.02em; }
+.raid-chest-count { font-size: 15px; font-weight: 900; }
+.raid-chest-tile:disabled .raid-chest-count,
+.raid-chest-tile:disabled .raid-chest-name { color: var(--text-3); }
+:root[data-theme="eink"] .raid-chest-tile.has-chest { border-color: #000000; background: #FFFFFF; border-width: 3px; border-bottom-width: var(--edge); }
+.raid-chest-all { margin-top: 12px; }
+
+.raid-reveal { margin-top: 14px; }
+.raid-reveal-stage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  border: var(--outline) solid var(--r);
+  border-bottom-width: var(--edge);
+  background: var(--r-soft);
+}
+.raid-item-card {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "tag tag" "art name" "art detail";
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+}
+.raid-item-card .raid-rarity-tag { grid-area: tag; justify-self: start; margin-bottom: 4px; }
+.raid-item-card .raid-item-art { grid-area: art; }
+.raid-item-name { grid-area: name; font-size: 17px; font-weight: 900; color: var(--r-text); word-break: keep-all; }
+.raid-item-card .raid-item-detail { grid-area: detail; }
+.raid-item-detail { font-size: 13px; font-weight: 700; color: var(--text-2); word-break: keep-all; }
+.raid-item-art { position: relative; display: inline-flex; flex-shrink: 0; }
+.raid-item-art-extra { position: absolute; right: -6px; bottom: -4px; display: flex; }
+.raid-item-art-extra .raid-art + .raid-art { margin-left: -6px; }
+
+.raid-reveal-sum { margin: 10px 0 6px; font-size: 13px; font-weight: 800; color: var(--text); }
+.raid-item-list { list-style: none; margin: 0; padding: 0; }
+.raid-item-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 0 6px 10px;
+  border-top: var(--outline) solid var(--line);
+  border-left: 4px solid var(--r);
+}
+.raid-item-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.raid-item-row-name { font-size: 15px; font-weight: 800; color: var(--r-text); }
+
+/* Opening: the chest jolts, the lid pops, the find springs out (about 650 ms in all). */
+.raid-chest.is-opening { animation: raid-chest-jolt 180ms ease-out; }
+.raid-chest.is-opening .raid-chest-lid { animation: raid-chest-lid 240ms cubic-bezier(.3, 1.6, .5, 1) 160ms backwards; }
+.raid-chest.is-opening .raid-chest-glow { animation: raid-chest-glow 300ms ease-out 260ms backwards; }
+.raid-item-card.is-popping { animation: raid-item-pop 300ms cubic-bezier(.3, 1.5, .5, 1) 320ms backwards; }
+@keyframes raid-chest-jolt {
+  30% { transform: rotate(-5deg) scale(0.96); }
+  65% { transform: rotate(4deg) scale(1.02); }
+}
+@keyframes raid-chest-lid {
+  from { transform: none; }
+}
+@keyframes raid-chest-glow {
+  from { opacity: 0; transform: scale(0.6); transform-origin: 24px 24px; }
+}
+@keyframes raid-item-pop {
+  from { opacity: 0; transform: scale(0.6); }
+}
+
+/* Home card: a chest waits to be opened. */
+.raid-home-chest { display: inline-flex; align-items: center; gap: 2px; color: var(--orange-text); font-weight: 900; }
+.raid-home-left { display: inline-flex; align-items: center; gap: 10px; }
+.raid-home-chest .raid-art { margin: -4px 0; }
+.raid-moment.is-chest { background: var(--orange-soft); }
+
+/* --- Gear -------------------------------------------------------------------------------- */
+.raid-art .raid-motif { stroke-width: 1.5px; }
+.raid-art .m-leaf { fill: var(--green); }
+.raid-art .m-frost { fill: none; stroke: #FFFFFF; stroke-width: 2px; }
+.raid-art .m-flame { fill: var(--yellow); }
+.raid-art .m-star { fill: var(--yellow); }
+.raid-art .raid-gear-chain { fill: none; stroke: var(--p2); stroke-width: 3px; stroke-dasharray: 2 2.5; }
+.raid-art .raid-gear-cord { stroke-width: 2.5px; }
+.raid-art .raid-gear-rays { fill: none; stroke: var(--yellow); }
+.raid-art .raid-gear-glow { fill: none; stroke: var(--rarity-4); stroke-width: 3px; stroke-linecap: round; opacity: 0.55; }
+.raid-art .raid-gear-sparkle { fill: #FFFFFF; stroke: var(--raid-ink); stroke-width: 1px; }
+:root[data-theme="eink"] .raid-art .raid-motif,
+:root[data-theme="eink"] .raid-art .raid-gear-sparkle { fill: #FFFFFF; stroke: #000000; }
+:root[data-theme="eink"] .raid-art .raid-gear-chain,
+:root[data-theme="eink"] .raid-art .raid-gear-rays,
+:root[data-theme="eink"] .raid-art .raid-gear-glow { stroke: #000000; }
+
+.raid-gear-tile {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  padding: 3px;
+  border: var(--outline) solid var(--r);
+  border-bottom-width: var(--edge);
+  border-radius: var(--r-sm);
+  background: var(--r-soft);
+}
+.raid-gear-tile.rarity-3 { outline: 2px solid var(--r); outline-offset: 2px; }
+.raid-gear-tile.rarity-4 { outline: 2px dashed var(--r); outline-offset: 2px; }
+.raid-gear-tile.rarity-4::before,
+.raid-gear-tile.rarity-4::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  width: 8px;
+  height: 8px;
+  background: var(--r);
+  border: 1.5px solid var(--raid-ink);
+  transform: rotate(45deg);
+}
+.raid-gear-tile.rarity-4::before { left: -6px; }
+.raid-gear-tile.rarity-4::after { right: -6px; }
+.raid-gear-tile.is-unknown { --r: var(--line); --r-soft: var(--surface-2); outline: none; }
+.raid-gear-tile.is-unknown::before,
+.raid-gear-tile.is-unknown::after { display: none; }
+.raid-gear-lv {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  min-width: 20px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--surface);
+  background: var(--r);
+  color: var(--on-color);
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 17px;
+  text-align: center;
+}
+:root[data-theme="eink"] .raid-gear-lv { background: #000000; color: #FFFFFF; }
+
+.raid-loadout {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.raid-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 0 6px;
+  border: var(--outline) solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.raid-slot.is-active { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-text); }
+.raid-slot-empty {
+  width: 50px;
+  height: 52px;
+  border: var(--outline) dashed var(--line-strong);
+  border-radius: var(--r-sm);
+}
+.raid-slot-name { font-size: 13px; font-weight: 800; white-space: nowrap; }
+.raid-gear-sum { margin-top: 12px; padding-top: 12px; border-top: var(--outline) solid var(--line); }
+.raid-gear-sum-row { margin: 0; font-size: 15px; font-weight: 800; color: var(--text); word-break: keep-all; }
+.raid-gear-set { margin: 6px 0 0; font-size: 13px; font-weight: 700; color: var(--text-3); word-break: keep-all; }
+.raid-gear-set strong { color: var(--text); font-weight: 900; }
+.raid-gear-set .is-on { color: var(--green-text); font-weight: 900; }
+.raid-gear-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.raid-gear-actions .raid-sub { margin: 0; }
+.raid-gear-slot-title { margin: 16px 0 6px; font-size: 17px; font-weight: 900; }
+.raid-gear-row { padding-right: 0; }
+.raid-gear-row.is-worn { background: var(--r-soft); }
+.raid-item-row-name .raid-rarity-tag { margin-left: 6px; vertical-align: 1px; }
+.raid-badge.is-worn { margin: 0; background: var(--green); white-space: nowrap; }
+.raid-equip-btn { flex-direction: column; gap: 0; --btn-h: 48px; min-width: 64px; padding: 0 8px; line-height: 1.15; }
+.raid-equip-gain { font-size: 13px; font-weight: 900; color: var(--green-text); }
+.raid-equip-gain.is-down { color: var(--text-3); }
+.raid-gear-unknown { margin-top: 10px; }
+.raid-gear-unknown-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.raid-gear-unknown-item { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }
+.raid-rarity-dot { font-size: 13px; font-weight: 900; color: var(--r-text); }
+.raid-item-wear { grid-column: 1 / -1; margin-top: 8px; justify-self: start; }
+.raid-item-worn { grid-column: 1 / -1; margin-top: 6px; font-size: 13px; font-weight: 900; color: var(--green-text); }
+:root[data-theme="eink"] .raid-slot.is-active { border-color: #000000; background: #FFFFFF; border-width: 3px; }
+
+/* --- Pets ----------------------------------------------------------------------------- */
+.raid-art .raid-pet-star { fill: var(--yellow); stroke-width: 1.2px; }
+.raid-art .c1-line { fill: none; stroke: var(--p1); }
+.raid-art .raid-pet-feather { stroke-width: 1.2px; }
+.raid-art .raid-pet-trunk { fill: none; stroke: #7A4B2A; stroke-width: 3px; }
+.raid-art .raid-pet-shell { stroke-width: 1.5px; }
+.raid-art .raid-pet-halo { fill: none; stroke: var(--blue); stroke-width: 2px; stroke-dasharray: 4 3; }
+.raid-art .raid-pet-bolt { fill: none; stroke: var(--yellow); stroke-width: 2.5px; }
+.raid-art .raid-pet-rainbow { fill: none; stroke: var(--blue); stroke-width: 3px; }
+.raid-art .raid-pet-mouth { fill: none; stroke: #FFFFFF; stroke-width: 1.5px; }
+.raid-art .c-egg { fill: #FFF6E0; }
+.raid-art .c-egg-spot { fill: var(--blue); opacity: 0.55; }
+.raid-art .c-food { fill: #F3DDB6; }
+:root[data-theme="dark"] .raid-art .c-egg,
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-art .c-egg { fill: #F4E8CC; }
+:root[data-theme="eink"] .raid-art .raid-pet-star,
+:root[data-theme="eink"] .raid-art .c-egg,
+:root[data-theme="eink"] .raid-art .c-food { fill: #FFFFFF; }
+:root[data-theme="eink"] .raid-art .c-egg-spot { fill: #000000; opacity: 1; }
+:root[data-theme="eink"] .raid-art .c1-line,
+:root[data-theme="eink"] .raid-art .raid-pet-halo,
+:root[data-theme="eink"] .raid-art .raid-pet-bolt,
+:root[data-theme="eink"] .raid-art .raid-pet-rainbow,
+:root[data-theme="eink"] .raid-art .raid-pet-trunk { stroke: #000000; }
+:root[data-theme="eink"] .raid-art .raid-pet-mouth { stroke: #000000; }
+
+.raid-pet-main { display: flex; align-items: center; gap: 12px; }
+.raid-pet-body { flex: 1; min-width: 0; }
+.raid-pet-name { margin: 0; font-size: 20px; font-weight: 900; letter-spacing: -0.02em; }
+.raid-pet-line { margin: 4px 0 0; font-size: 13px; font-weight: 700; color: var(--text-2); word-break: keep-all; }
+.raid-pet-xp { margin-top: 6px; }
+.raid-pet-xp .amgi-progress-fill { --progress-color: var(--pink); }
+.raid-pet-food { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.raid-pet-food-count { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; font-size: 15px; font-weight: 900; }
+.raid-egg-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: var(--outline) solid var(--line); }
+.raid-egg-row .raid-pet-name { font-size: 15px; }
+.raid-egg-bar { margin-top: 6px; }
+.raid-egg-bar .amgi-progress-fill { --progress-color: var(--orange); }
+.raid-pet-list-title { margin-top: 14px; }
+.raid-pet-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  padding: 6px 0 6px 6px;
+  border-top: var(--outline) solid var(--line);
+}
+.raid-pet-row.is-active { background: var(--pink-soft, #FFE6F4); }
+.raid-pet-unknown { padding: 4px; border-radius: var(--r-sm); background: var(--surface-2); }
+.raid-pet-row.is-back { background: var(--green-soft); }
+.raid-pet-row > .raid-art { flex-shrink: 0; }
+.raid-pet-row-name { font-size: 15px; font-weight: 900; word-break: keep-all; }
+.raid-pet-row .raid-pet-line { margin: 2px 0 0; }
+.raid-pet-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.raid-pet-actions .amgi-btn { min-width: 52px; padding: 0 10px; }
+.raid-pet-row > .amgi-btn, .raid-pet-row > .raid-badge { flex-shrink: 0; margin-right: 6px; }
+.raid-pet-trip { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; font-size: 13px; font-weight: 800; color: var(--blue-text); }
+.raid-pet-trip-bar { position: relative; width: 100%; max-width: 160px; height: 6px; border-radius: var(--radius-pill); background: var(--line); overflow: hidden; }
+.raid-pet-trip-bar span { position: absolute; inset: 0 auto 0 0; background: var(--blue); }
+.raid-pet.is-away { opacity: 0.45; }
+.raid-egg.is-wobbling { animation: raid-egg-wobble 900ms ease-in-out infinite; transform-origin: 24px 44px; }
+@keyframes raid-egg-wobble {
+  0%, 60%, 100% { transform: rotate(0); }
+  70% { transform: rotate(-6deg); }
+  85% { transform: rotate(6deg); }
+}
+:root[data-theme="dark"] .raid-pet-row.is-active,
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-pet-row.is-active { background: rgba(255, 134, 208, 0.16); }
+:root[data-theme="eink"] .raid-pet-row.is-active,
+:root[data-theme="eink"] .raid-pet-row.is-back { background: #FFFFFF; box-shadow: inset 4px 0 0 #000000; }
+:root[data-theme="eink"] .raid-pet-trip-bar span { background: #000000; }
+@media (prefers-reduced-motion: reduce) { .raid-egg.is-wobbling { animation: none; } }
+
+/* The pet at the hero's side in the strip: it hops when it strikes, three claw marks cross
+   the monster and its own number pops up beside it. Thinner outlines keep it readable small. */
+.raid-strip-pet { position: relative; width: 32px; height: 32px; flex-shrink: 0; }
+.raid-strip-pet > .raid-art { position: absolute; inset: 0; }
+.raid-strip-pet .raid-art .o { stroke-width: 1.5px; }
+.raid-fx-pet-hop { animation: raid-pet-hop 320ms ease-out; }
+@keyframes raid-pet-hop {
+  35% { transform: translate(-6px, -5px) rotate(-12deg) scale(1.15); }
+  70% { transform: translate(-2px, 0) scale(0.95); }
+}
+.raid-fx-petnum {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  font-size: 13px;
+  font-weight: 900;
+  color: #D63C9B;
+  white-space: nowrap;
+  -webkit-text-stroke: 3px var(--surface);
+  paint-order: stroke fill;
+  opacity: 0;
+  z-index: 3;
+  animation: raid-float-pet 450ms ease-out 80ms;
+}
+@keyframes raid-float-pet {
+  0% { opacity: 1; transform: translate(-50%, 10px); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -2px); }
+}
+:root[data-theme="dark"] .raid-fx-petnum,
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-fx-petnum { color: var(--pink); }
+.raid-fx-paw {
+  position: absolute;
+  left: 2px;
+  top: 4px;
+  width: 34px;
+  height: 34px;
+  fill: none;
+  stroke-linecap: round;
+  opacity: 0;
+  animation: raid-paw 300ms ease-out 60ms;
+}
+.raid-fx-paw .under { stroke: var(--raid-ink); stroke-width: 5; }
+.raid-fx-paw .over { stroke: var(--pink); stroke-width: 3; }
+@keyframes raid-paw {
+  15% { opacity: 1; transform: translate(4px, -4px); }
+  100% { opacity: 0; transform: translate(-3px, 3px); }
+}
+.raid-strip-meta.is-pet { color: #D63C9B; }
+:root[data-theme="dark"] .raid-strip-meta.is-pet,
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-strip-meta.is-pet { color: var(--pink); }
+.raid-home-pet { color: #D63C9B; }
+.raid-home-egg { margin: -4px 0; flex-shrink: 0; }

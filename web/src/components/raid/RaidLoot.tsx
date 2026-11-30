@@ -1,12 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 import { STAT_POINTS_PER_LEVEL } from './raidBosses';
-import { JOBS, bossDef, combatPower, hitsToKill, isBossStage, jobTier, levelInfo } from './raidRules';
+import {
+  JOBS,
+  activePetOf,
+  bossDef,
+  combatPower,
+  hitsToKill,
+  isBossStage,
+  jobTier,
+  levelInfo,
+  petLevel,
+  petOwned,
+  type RaidState,
+} from './raidRules';
 import { HeroEmblem, RaidBossArt } from './raidArt';
+import { CHESTS, PETS } from './raidItems';
+import { PetArt } from './raidPetArt';
+import { ChestArt } from './raidItemArt';
 import { playRaidSound } from './raidSound';
+import { requestRaidSection } from './raidStore';
 import type { RaidReviewer } from './useRaidReviewer';
 import './raid.css';
 
 const COUNT_UP_MS = 600;
+
+/** Pets met or evolved between `start` and `state`. */
+const petNews = (start: RaidState, state: RaidState) =>
+  PETS.map((p) => ({ id: p.id, stage: petLevel(state, p.id).stage, fresh: !petOwned(start, p.id) })).filter(
+    (m) => petOwned(state, m.id) && (m.fresh || m.stage > petLevel(start, m.id).stage)
+  );
 
 /** Counts from `from` to `target` once (spec §4); shows the number at once without motion. */
 export function useCountUp(target: number, animate: boolean, from = 0): number {
@@ -69,6 +91,10 @@ const haul = (r: { gold: number; dust: number; shards: number; cores: number }) 
  * the big moments (level-up, 전직, raid clears) with larger art and a fanfare.
  */
 export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () => void }) {
+  const go = (section: string) => {
+    requestRaidSection(section);
+    onForge();
+  };
   const { loot, motion, sound, state, start } = raid;
   const lv = levelInfo(state.xp);
   const startLevel = levelInfo(start.xp).level;
@@ -80,7 +106,11 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
   const hitsFrom = hitsToKill(start, refStage);
   const hitsTo = hitsToKill(state, refStage);
   const wins = loot.raids.filter((r) => r.won);
-  const big = newJob !== null || lv.level > startLevel || wins.length > 0;
+  const pets = petNews(start, state);
+  const big = newJob !== null || lv.level > startLevel || wins.length > 0 || pets.length > 0;
+  const chestCount = loot.chests.reduce((a, b) => a + b, 0);
+  const companion = activePetOf(state);
+  const bestChest = [...CHESTS].reverse().find((c) => loot.chests[c.id] > 0)?.id ?? 0;
 
   const playedRef = useRef(false);
   useEffect(() => {
@@ -104,7 +134,7 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
             <p className="raid-moment-haul tabular">
               스탯 포인트 +{STAT_POINTS_PER_LEVEL * (lv.level - startLevel)} · 스킬 포인트 +{lv.level - startLevel}
             </p>
-            <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={onForge}>
+            <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={() => go('hero')}>
               영웅 키우러 가기
             </button>
           </div>
@@ -135,6 +165,46 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
         );
       })}
 
+      {pets.map((m, i) => (
+        <div key={m.id} className="raid-moment is-win">
+          <PetArt species={m.id} stage={m.stage} size={72} />
+          <div>
+            <p className="raid-moment-title">
+              {m.fresh ? `새 친구! ${PETS[m.id].names[m.stage]}` : `진화! ${PETS[m.id].names[m.stage]}`}
+            </p>
+            <p className="raid-moment-text">
+              {!m.fresh
+                ? `${PETS[m.id].names[m.stage - 1]}에서 진화했어요`
+                : m.id === companion
+                  ? '알에서 깨어나 영웅 곁을 지켜요'
+                  : '알에서 깨어났어요'}
+            </p>
+            {i === pets.length - 1 && (
+              <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={() => go('pets')}>
+                펫 보러 가기
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+
+      {chestCount > 0 && (
+        <div className="raid-moment is-chest">
+          <ChestArt type={bestChest} size={56} />
+          <div>
+            <p className="raid-moment-title tabular">상자 {chestCount}개 획득!</p>
+            <p className="raid-moment-text">
+              {CHESTS.filter((c) => loot.chests[c.id] > 0)
+                .map((c) => `${c.name} ${loot.chests[c.id]}`)
+                .join(' · ')}
+            </p>
+            <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={() => go('chests')}>
+              상자 열러 가기
+            </button>
+          </div>
+        </div>
+      )}
+
       <h3 className="raid-loot-title">오늘의 전리품</h3>
       <div className="raid-loot-grid">
         <Stat label="입힌 피해" value={loot.damage} animate={motion} />
@@ -158,6 +228,12 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
           <p className="raid-growth-row">
             <span>같은 몬스터 처치</span>
             <Before from={hitsFrom} to={hitsTo} animate={motion} unit="타" />
+          </p>
+        )}
+        {companion >= 0 && petOwned(start, companion) && petLevel(state, companion).level > petLevel(start, companion).level && (
+          <p className="raid-growth-row">
+            <span>{PETS[companion].names[petLevel(state, companion).stage]} 레벨</span>
+            <Before from={petLevel(start, companion).level} to={petLevel(state, companion).level} animate={motion} unit="" />
           </p>
         )}
         {(loot.expeditionDecks > 0 || loot.dailyClaimed > 0) && (
@@ -193,7 +269,7 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
           <div className="amgi-progress-fill" style={{ width: `${(100 * lv.into) / lv.need}%` }} />
         </div>
       </div>
-      <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-block" onClick={onForge}>
+      <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-block" onClick={() => go('forge')}>
         대장간 가기
       </button>
     </section>

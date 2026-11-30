@@ -16,7 +16,10 @@ export type RaidSound =
   | 'coins'
   | 'levelup'
   | 'reward'
-  | 'raid';
+  | 'raid'
+  | 'chest'
+  | 'pet'
+  | 'hatch';
 
 const MASTER_GAIN = 0.14;
 /** C major from C6: the hit blip climbs one step per combo, up to 12 steps. */
@@ -121,8 +124,12 @@ function noise(
 
 const semis = (n: number) => C6 * 2 ** (n / 12);
 
-/** Plays one sound if a context exists (after the first gesture) and nothing is ducking it. */
-export function playRaidSound(kind: RaidSound, combo = 0): void {
+/**
+ * Plays one sound if a context exists (after the first gesture) and nothing is ducking it.
+ * `level` is the combo for 'hit' and the rarity (0–4) for 'chest'.
+ */
+export function playRaidSound(kind: RaidSound, level = 0): void {
+  const combo = level;
   const c = ctx;
   if (!c || !master || ducked) return;
   if (c.state === 'suspended') void c.resume().catch(() => undefined);
@@ -185,5 +192,30 @@ export function playRaidSound(kind: RaidSound, combo = 0): void {
       [0, 4, 7, 12].forEach((n) => tone(c, out, 'triangle', semis(n - 12), t + 0.22, 0.28, 0.22));
       noise(c, out, t + 0.22, 0.25, 0.2, 'highpass', 6000, 3000);
       break;
+    case 'pet':
+      // The pet's own little hit: a quick upward chirp.
+      tone(c, out, 'triangle', semis(12), t, 0.06, 0.25, semis(19));
+      tone(c, out, 'sine', semis(19), t + 0.05, 0.07, 0.18);
+      break;
+    case 'hatch':
+      noise(c, out, t, 0.05, 0.35, 'highpass', 2500, 1500);
+      noise(c, out, t + 0.09, 0.05, 0.35, 'highpass', 2500, 1500);
+      [7, 12, 16, 19].forEach((n, i) => tone(c, out, 'sine', semis(n), t + 0.18 + i * 0.07, 0.14, 0.3));
+      break;
+    case 'chest': {
+      // The lid: a wooden knock and a latch click; then a run that climbs higher the rarer the
+      // find, and from 영웅 up a shimmer on top.
+      const rarity = Math.min(Math.max(level, 0), 4);
+      tone(c, out, 'sine', 180, t, 0.1, 0.6, 90);
+      noise(c, out, t + 0.12, 0.03, 0.3, 'highpass', 3500, 2500);
+      const run = [0, 4, 7, 12, 16, 19].slice(0, 2 + rarity);
+      run.forEach((n, i) => tone(c, out, 'triangle', semis(n - 12), t + 0.18 + i * 0.06, 0.12, 0.35));
+      if (rarity >= 3) {
+        const end = t + 0.18 + run.length * 0.06;
+        tone(c, out, 'sine', semis(rarity === 4 ? 24 : 19), end, 0.3, 0.22);
+        noise(c, out, end, 0.3, 0.12, 'highpass', 7000, 4000);
+      }
+      break;
+    }
   }
 }

@@ -1,4 +1,5 @@
 import { RAID_BOSSES, RELICS, RUNES, STATS } from './raidBosses';
+import { CHESTS, GEAR, GEAR_SLOTS, PETS } from './raidItems';
 import {
   LAST_FORM,
   SKILLS,
@@ -11,6 +12,7 @@ import {
   statPointsSpent,
   type Daily,
   type Expedition,
+  type PetTrip,
   type RaidChallenge,
   type RaidState,
 } from './raidRules';
@@ -63,6 +65,37 @@ function mergeDaily(a: Daily, b: Daily): Daily {
   return { day: a.day, hits: Math.max(a.hits, b.hits), claimed: Math.max(a.claimed, b.claimed) };
 }
 
+function normalizeTrips(v: unknown): PetTrip[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((t): t is Record<string, unknown> => Boolean(t) && typeof t === 'object')
+    .map((t) => ({ species: count(t.species), startHits: count(t.startHits), need: count(t.need, 1), n: count(t.n, 1) }))
+    .filter((t) => t.species < PETS.length);
+}
+
+/**
+ * One trip per pet: the later start wins; trips already claimed (n ≤ tripsDone) and pets not
+ * hatched or at the hero's side drop out.
+ */
+function cleanTrips(trips: PetTrip[], s: Pick<RaidState, 'tripsDone' | 'petHatched' | 'activePet'>): PetTrip[] {
+  const by = new Map<number, PetTrip>();
+  for (const t of trips) {
+    if (t.n <= (s.tripsDone[t.species] ?? 0) || (s.petHatched[t.species] ?? 0) === 0 || t.species === s.activePet) continue;
+    const had = by.get(t.species);
+    if (!had || t.startHits > had.startHits || (t.startHits === had.startHits && t.n > had.n)) by.set(t.species, t);
+  }
+  return [...by.values()].sort((a, b) => a.species - b.species);
+}
+
+/** Per slot: a piece of that slot that is owned, else −1. */
+function normalizeEquipped(v: unknown, gear: number[]): number[] {
+  const arr = Array.isArray(v) ? v : [];
+  return GEAR_SLOTS.map((_, slot) => {
+    const id = arr[slot];
+    return Number.isInteger(id) && GEAR[id]?.slot === slot && (gear[id] ?? 0) > 0 ? (id as number) : -1;
+  });
+}
+
 /** A stored value made safe to use; `null` when it is not a raid record at all. */
 export function normalizeRaidState(raw: unknown): RaidState | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -104,7 +137,26 @@ export function normalizeRaidState(raw: unknown): RaidState | null {
     hits: count(r.hits),
     speciesKills: counts(r.speciesKills, SPECIES.length),
     daily: normalizeDaily(r.daily),
+    chestsEarned: counts(r.chestsEarned, CHESTS.length),
+    chestsOpened: counts(r.chestsOpened, CHESTS.length),
+    gear: counts(r.gear, GEAR.length),
+    equipped: [],
+    equippedAt: count(r.equippedAt),
+    eggs: count(r.eggs),
+    eggsHatched: count(r.eggsHatched),
+    eggStart: count(r.eggStart),
+    petHatched: counts(r.petHatched, PETS.length),
+    petXp: counts(r.petXp, PETS.length),
+    activePet: Number.isInteger(r.activePet) && (r.activePet as number) < PETS.length ? Math.max(-1, r.activePet as number) : -1,
+    activePetAt: count(r.activePetAt),
+    foodEarned: count(r.foodEarned),
+    foodSpent: count(r.foodSpent),
+    petTrips: [],
+    tripsDone: counts(r.tripsDone, PETS.length),
   };
+  state.eggsHatched = Math.min(state.eggsHatched, state.eggs);
+  state.petTrips = cleanTrips(normalizeTrips(r.petTrips), state);
+  state.equipped = normalizeEquipped(r.equipped, state.gear);
   return trimSkills(state);
 }
 
@@ -185,7 +237,38 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
     hits: Math.max(a.hits, b.hits),
     speciesKills: maxEach(a.speciesKills, b.speciesKills),
     daily: mergeDaily(a.daily, b.daily),
+    chestsEarned: maxEach(a.chestsEarned, b.chestsEarned),
+    chestsOpened: maxEach(a.chestsOpened, b.chestsOpened),
+    gear: maxEach(a.gear, b.gear),
+    // The later choice of loadout wins as a whole (spec §11).
+    equipped: (b.equippedAt !== a.equippedAt
+      ? b.equippedAt > a.equippedAt
+      : JSON.stringify(b.equipped) > JSON.stringify(a.equipped)
+    )
+      ? b.equipped.slice()
+      : a.equipped.slice(),
+    equippedAt: Math.max(a.equippedAt, b.equippedAt),
+    ...mergePets(a, b),
   });
+}
+
+/** Pets: counters by max, the egg as an ordered pair, the later choice of companion, trips united. */
+function mergePets(a: RaidState, b: RaidState) {
+  const [eggsHatched, eggStart] = pairMax([a.eggsHatched, a.eggStart], [b.eggsHatched, b.eggStart]);
+  const companion = b.activePetAt !== a.activePetAt ? (b.activePetAt > a.activePetAt ? b : a) : b.activePet > a.activePet ? b : a;
+  const merged = {
+    eggs: Math.max(a.eggs, b.eggs),
+    eggsHatched,
+    eggStart,
+    petHatched: maxEach(a.petHatched, b.petHatched),
+    petXp: maxEach(a.petXp, b.petXp),
+    activePet: companion.activePet,
+    activePetAt: Math.max(a.activePetAt, b.activePetAt),
+    foodEarned: Math.max(a.foodEarned, b.foodEarned),
+    foodSpent: Math.max(a.foodSpent, b.foodSpent),
+    tripsDone: maxEach(a.tripsDone, b.tripsDone),
+  };
+  return { ...merged, petTrips: cleanTrips([...a.petTrips, ...b.petTrips], merged) };
 }
 
 /** Spent points above the earned ones come off the highest skill ids first (spec §7). */
@@ -218,7 +301,19 @@ export const raidStatesEqual = (a: RaidState, b: RaidState) => JSON.stringify(a)
 // --- Taking one answer back -----------------------------------------------------------------
 
 /** Counters an answer only adds to: undo subtracts, redo adds again. */
-const ADDED = ['xp', 'goldEarned', 'coresEarned', 'dustEarned', 'shardsEarned', 'kills', 'bossKills', 'hits'] as const;
+const ADDED = [
+  'xp',
+  'goldEarned',
+  'coresEarned',
+  'dustEarned',
+  'shardsEarned',
+  'kills',
+  'bossKills',
+  'hits',
+  'eggsHatched',
+] as const;
+/** Arrays an answer only adds to, element by element (a chest opened meanwhile stays opened). */
+const ADDED_EACH = ['chestsEarned', 'petXp', 'petHatched'] as const;
 /** Fields an answer replaces: undo puts the old value back if nothing else changed them since. */
 const REPLACED = [
   'bestCombo',
@@ -230,6 +325,9 @@ const REPLACED = [
   'expedition',
   'speciesKills',
   'daily',
+  'eggStart',
+  'activePet',
+  'activePetAt',
 ] as const;
 type Replaced = (typeof REPLACED)[number];
 
@@ -239,6 +337,7 @@ type Replaced = (typeof REPLACED)[number];
  */
 export interface RaidDelta {
   added: Record<(typeof ADDED)[number], number>;
+  addedEach: Record<(typeof ADDED_EACH)[number], number[]>;
   replaced: Array<{ key: Replaced; from: string; to: string }>;
   stageFrom: [number, number];
   stageTo: [number, number];
@@ -250,8 +349,11 @@ const json = (v: unknown) => JSON.stringify(v);
 export function answerDelta(before: RaidState, after: RaidState): RaidDelta {
   const added = {} as RaidDelta['added'];
   for (const k of ADDED) added[k] = after[k] - before[k];
+  const addedEach = {} as RaidDelta['addedEach'];
+  for (const k of ADDED_EACH) addedEach[k] = after[k].map((x, i) => x - (before[k][i] ?? 0));
   return {
     added,
+    addedEach,
     replaced: REPLACED.filter((k) => json(before[k]) !== json(after[k])).map((key) => ({
       key,
       from: json(before[key]),
@@ -268,6 +370,7 @@ const samePair = (s: RaidState, p: [number, number]) => s.stage === p[0] && s.st
 function swap(s: RaidState, d: RaidDelta, sign: 1 | -1): RaidState {
   const next: RaidState = { ...s };
   for (const k of ADDED) next[k] = Math.max(0, s[k] + sign * d.added[k]);
+  for (const k of ADDED_EACH) next[k] = s[k].map((x, i) => Math.max(0, x + sign * (d.addedEach[k][i] ?? 0)));
   for (const r of d.replaced) {
     const [expect, put] = sign < 0 ? [r.to, r.from] : [r.from, r.to];
     // A value another device or action set meanwhile is not this answer's to change.

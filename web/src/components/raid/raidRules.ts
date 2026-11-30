@@ -23,10 +23,27 @@ import {
   RUNE_COST,
   STATS,
   STAT_POINTS_PER_LEVEL,
+  statEffectValue,
   type GrowthKind,
   type RaidBossDef,
   type RaidReward,
 } from './raidBosses';
+import {
+  CHEST,
+  CHESTS,
+  DAILY_CHESTS,
+  EXPEDITION_CHEST_DECKS,
+  GEAR,
+  GEAR_FAMILIES,
+  GEAR_LEVEL_STEP,
+  GEAR_MAX_LEVEL,
+  GEAR_SLOTS,
+  HERO_CHEST_LEVELS,
+  PET,
+  PETS,
+  type GearDef,
+  type PetDef,
+} from './raidItems';
 
 export const RAID = {
   rating: { again: 0, hard: 0.6, good: 1, easy: 1.25 },
@@ -42,10 +59,16 @@ export const RAID = {
   // rose 11% per ten answers and outran every weapon (simulated with "buy whenever
   // affordable": 4 answers per monster at the start, 38 after 2,000 and climbing). These keep
   // 7–14 answers through roughly 30,000 Good answers (about the 별빛 검), see raidRules.test.ts.
+  // Stats, gear and pets (§11) add a good share of power on top of the forge, so the curve
+  // climbs faster than before them; otherwise a monster fell every 3–4 answers for most of
+  // the year.
   hpBase: 420,
-  hpGrowth: 1.0048,
-  hpGrowthLate: 1.0015,
-  hpLateFrom: 1200,
+  hpGrowth: 1.00669,
+  // A gentler middle stretch: a player who never raids reaches it while still behind.
+  hpGrowthMid: 1.0046,
+  hpMidFrom: 574,
+  hpGrowthLate: 1.00163,
+  hpLateFrom: 1150,
   bossEvery: 5,
   bossHpFactor: 4,
   // The first stages are easier, so a new hero kills several monsters in his first 30 answers
@@ -147,6 +170,37 @@ export interface RaidState {
   speciesKills: number[];
   /** 일일 누적 보상 for one Anki day. */
   daily: Daily;
+  /** Chests earned and opened per chest type (용사의 상자 earned derives from the level). */
+  chestsEarned: number[];
+  chestsOpened: number[];
+  /** Copies owned per gear piece (0 = not found; the level is the copies, up to the top). */
+  gear: number[];
+  /** Gear id worn per slot, −1 for none; the record with the later `equippedAt` wins. */
+  equipped: number[];
+  equippedAt: number;
+  /** Eggs found and hatched; the egg after the hatched ones cracks from `eggStart` (in `hits`). */
+  eggs: number;
+  eggsHatched: number;
+  eggStart: number;
+  /** Per pet species: eggs of it hatched (0 = not met yet) and its XP. */
+  petHatched: number[];
+  petXp: number[];
+  /** The pet at the hero's side (−1 none); the record with the later `activePetAt` wins. */
+  activePet: number;
+  activePetAt: number;
+  foodEarned: number;
+  foodSpent: number;
+  /** Pets out exploring, measured in the owner's damaging answers (`hits`). */
+  petTrips: PetTrip[];
+  /** Trips claimed per species; trip `n` of a species is the (n)th, so it is never paid twice. */
+  tripsDone: number[];
+}
+
+export interface PetTrip {
+  species: number;
+  startHits: number;
+  need: number;
+  n: number;
 }
 
 /** Today's damaging answers and how many thresholds were paid. */
@@ -209,6 +263,22 @@ export function initialRaidState(): RaidState {
     hits: 0,
     speciesKills: SPECIES.map(() => 0),
     daily: { day: 0, hits: 0, claimed: 0 },
+    chestsEarned: CHESTS.map(() => 0),
+    chestsOpened: CHESTS.map(() => 0),
+    gear: GEAR.map(() => 0),
+    equipped: GEAR_SLOTS.map(() => -1),
+    equippedAt: 0,
+    eggs: 0,
+    eggsHatched: 0,
+    eggStart: 0,
+    petHatched: PETS.map(() => 0),
+    petXp: PETS.map(() => 0),
+    activePet: -1,
+    activePetAt: 0,
+    foodEarned: 0,
+    foodSpent: 0,
+    petTrips: [],
+    tripsDone: PETS.map(() => 0),
   };
 }
 
@@ -216,6 +286,13 @@ export const gold = (s: RaidState) => Math.max(0, s.goldEarned - s.goldSpent);
 export const cores = (s: RaidState) => Math.max(0, s.coresEarned - s.coresSpent);
 export const dust = (s: RaidState) => Math.max(0, s.dustEarned - s.dustSpent);
 export const shards = (s: RaidState) => Math.max(0, s.shardsEarned - s.shardsSpent);
+
+/** Chests of a type earned so far; 용사의 상자 come from the level, one per 5 levels. */
+export const chestsEarnedOf = (s: RaidState, type: number) =>
+  type === CHEST.hero ? Math.floor(levelOf(s.xp) / HERO_CHEST_LEVELS) : s.chestsEarned[type] ?? 0;
+export const chestsWaiting = (s: RaidState, type: number) =>
+  Math.max(0, chestsEarnedOf(s, type) - (s.chestsOpened[type] ?? 0));
+export const chestsWaitingAll = (s: RaidState) => CHESTS.reduce((a, c) => a + chestsWaiting(s, c.id), 0);
 
 // --- Runes and relics (§8) ----------------------------------------------------------------
 
@@ -251,6 +328,142 @@ export function raiseRelic(s: RaidState, id: number): RaidState {
   return { ...s, relics, shardsSpent: s.shardsSpent + cost };
 }
 
+// --- Gear (§11) ----------------------------------------------------------------------------------
+
+export const gearLevel = (s: RaidState, id: number) => Math.min(GEAR_MAX_LEVEL, s.gear[id] ?? 0);
+/** A piece's bonus at `level`: each level past the first adds `GEAR_LEVEL_STEP` of it. */
+export const gearValue = (value: number, level: number) => value * (1 + GEAR_LEVEL_STEP * Math.max(0, level - 1));
+
+/** Pieces worn per family, for the 2- and 4-piece set bonuses. */
+export function setCounts(s: RaidState): number[] {
+  const n = GEAR_FAMILIES.map(() => 0);
+  for (const id of s.equipped) if (id >= 0 && GEAR[id]) n[GEAR[id].family]++;
+  return n;
+}
+
+/** What the worn gear and its set bonuses add for one kind of effect. */
+export function gearBonus(s: RaidState, kind: GrowthKind): number {
+  let sum = 0;
+  for (const id of s.equipped) {
+    const g: GearDef | undefined = id >= 0 ? GEAR[id] : undefined;
+    if (!g) continue;
+    const lv = gearLevel(s, id);
+    if (g.main.kind === kind) sum += gearValue(g.main.value, lv);
+    if (g.sub.kind === kind) sum += gearValue(g.sub.value, lv);
+  }
+  setCounts(s).forEach((n, f) => {
+    for (const set of GEAR_FAMILIES[f].sets) {
+      if (n < set.pieces) continue;
+      for (const b of set.bonus) if (b.kind === kind) sum += b.value;
+    }
+  });
+  return sum;
+}
+
+export const canEquip = (s: RaidState, id: number) => (s.gear[id] ?? 0) > 0 && s.equipped[GEAR[id].slot] !== id;
+
+/** Wears piece `id` in its slot; `now` orders this choice against the other device's. */
+export function equip(s: RaidState, id: number, now: number): RaidState {
+  if (!canEquip(s, id)) return s;
+  const equipped = s.equipped.slice();
+  equipped[GEAR[id].slot] = id;
+  return { ...s, equipped, equippedAt: Math.max(now, s.equippedAt + 1) };
+}
+
+/**
+ * The loadout with the highest 전투력 among owned pieces: slot by slot, twice round, so a set
+ * bonus that needs two slots to agree is found too.
+ */
+export function bestLoadout(s: RaidState): number[] {
+  let cur = s;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let slot = 0; slot < GEAR_SLOTS.length; slot++) {
+      const options = GEAR.filter((g) => g.slot === slot && (cur.gear[g.id] ?? 0) > 0);
+      let best = cur;
+      let bestCp = combatPower(cur);
+      for (const g of options) {
+        if (cur.equipped[slot] === g.id) continue;
+        const equipped = cur.equipped.slice();
+        equipped[slot] = g.id;
+        const t = { ...cur, equipped };
+        const cp = combatPower(t);
+        if (cp > bestCp) {
+          best = t;
+          bestCp = cp;
+        }
+      }
+      cur = best;
+    }
+  }
+  return cur.equipped;
+}
+
+/** "최고로 장착": the best loadout, or the same record when it is already worn. */
+export function equipBest(s: RaidState, now: number): RaidState {
+  const equipped = bestLoadout(s);
+  if (equipped.every((id, i) => id === s.equipped[i])) return s;
+  return { ...s, equipped, equippedAt: Math.max(now, s.equippedAt + 1) };
+}
+
+// --- Pets (§11) ----------------------------------------------------------------------------------
+
+export interface PetLevel {
+  level: number;
+  into: number;
+  need: number;
+  /** Evolution stage 0–2. */
+  stage: number;
+}
+
+export const petXpToNext = (level: number) => PET.xpBase + PET.xpStep * level;
+
+export function petLevelInfo(xp: number): PetLevel {
+  let level = 1;
+  let rest = Math.max(0, xp);
+  while (rest >= petXpToNext(level)) rest -= petXpToNext(level++);
+  return { level, into: rest, need: petXpToNext(level), stage: petStage(level) };
+}
+
+export const petStage = (level: number) => PET.stageLevels.filter((l) => level >= l).length;
+export const petOwned = (s: RaidState, id: number) => (s.petHatched[id] ?? 0) > 0;
+export const petLevel = (s: RaidState, id: number) => petLevelInfo(s.petXp[id] ?? 0);
+export const petName = (s: RaidState, id: number) => PETS[id].names[petLevel(s, id).stage];
+export const activePetOf = (s: RaidState) => (s.activePet >= 0 && petOwned(s, s.activePet) ? s.activePet : -1);
+export const food = (s: RaidState) => Math.max(0, s.foodEarned - s.foodSpent);
+
+/** A pet's passive at `level`; 번개 다람쥐's charge counts whole answers, one more per stage. */
+export function petPassive(def: PetDef, level: number): number {
+  const stage = petStage(level);
+  if (def.passive.kind === 'charge') return def.passive.base + stage;
+  return def.passive.base * (1 + PET.passiveStep * (level - 1)) * PET.stagePower[stage];
+}
+
+/** The pet's own hit as a share of hero attack. */
+export const petStrikeFactor = (level: number) =>
+  (PET.strikeBase + PET.strikeStep * (level - 1)) * PET.stagePower[petStage(level)];
+
+/** Damaging answers egg `n` (0-based) needs to hatch. */
+export const eggNeed = (n: number) => (n === 0 ? PET.firstEggHits : PET.eggHits);
+
+/** The species in egg `n`: each species once in a fixed order, then a deterministic draw. */
+export function eggSpecies(n: number): number {
+  if (n < PET.hatchOrder.length) return PET.hatchOrder[n];
+  let t = Math.imul(n + 0x9e37, 0x85ebca6b) >>> 0;
+  t = Math.imul(t ^ (t >>> 13), 0xc2b2ae35) >>> 0;
+  return ((t ^ (t >>> 16)) >>> 0) % PETS.length;
+}
+
+export const incubating = (s: RaidState) => s.eggs > s.eggsHatched;
+/** Damaging answers given to the cracking egg so far. */
+export const eggProgress = (s: RaidState) => (incubating(s) ? Math.max(0, s.hits - s.eggStart) : 0);
+/** Cracks drawn on the cracking egg (0–3), one more each quarter of the way. */
+export const eggCracks = (s: RaidState) => Math.min(3, Math.floor((4 * eggProgress(s)) / eggNeed(s.eggsHatched)));
+
+export const tripProgress = (s: RaidState, t: PetTrip) => Math.min(t.need, Math.max(0, s.hits - t.startHits));
+export const tripBack = (s: RaidState, t: PetTrip) => s.hits - t.startHits >= t.need;
+export const tripOf = (s: RaidState, id: number) => s.petTrips.find((t) => t.species === id) ?? null;
+export const tripsBackCount = (s: RaidState) => s.petTrips.filter((t) => tripBack(s, t)).length;
+
 // --- 숙련도 and 도감 보너스 (§10) --------------------------------------------------------------
 
 export interface MasteryInfo {
@@ -274,11 +487,13 @@ export const codexKind = (speciesId: number) => CODEX_BONUS.kinds[speciesId % CO
 export const codexMilestones = (kills: number) => CODEX_MILESTONES.filter((m) => kills >= m).length;
 export const nextCodexMilestone = (kills: number) => CODEX_MILESTONES.find((m) => kills < m) ?? null;
 
-/** Everything runes, relics, mastery and the codex add for one kind of effect. */
+/** Everything stats, gear, runes, relics, mastery and the codex add for one kind of effect. */
 export function growthBonus(s: RaidState, kind: GrowthKind): number {
-  let sum = 0;
+  let sum = gearBonus(s, kind);
+  const pet = activePetOf(s);
+  if (pet >= 0 && PETS[pet].passive.kind === kind) sum += petPassive(PETS[pet], petLevel(s, pet).level);
   for (const st of STATS) {
-    for (const e of st.effects) if (e.kind === kind) sum += e.perPoint * (s.stats[st.id] ?? 0);
+    for (const e of st.effects) if (e.kind === kind) sum += statEffectValue(e, s.stats[st.id] ?? 0);
   }
   if (kind === 'attack') sum += MASTERY.attack * masteryInfo(s.hits).level;
   s.speciesKills.forEach((k, id) => {
@@ -443,9 +658,13 @@ export function monsterHp(stage: number): number {
   const ramp =
     stage >= RAID.earlyStages ? 1 : RAID.earlyHpShare + ((1 - RAID.earlyHpShare) * (stage - 1)) / (RAID.earlyStages - 1);
   // After `hpLateFrom` the curve flattens, so months of play keep the same pace.
-  const early = Math.min(stage, RAID.hpLateFrom) - 1;
+  const early = Math.min(stage, RAID.hpMidFrom) - 1;
+  const mid = Math.max(0, Math.min(stage, RAID.hpLateFrom) - RAID.hpMidFrom);
   const late = Math.max(0, stage - RAID.hpLateFrom);
-  const hp = Math.max(1, Math.round(RAID.hpBase * RAID.hpGrowth ** early * RAID.hpGrowthLate ** late * ramp));
+  const hp = Math.max(
+    1,
+    Math.round(RAID.hpBase * RAID.hpGrowth ** early * RAID.hpGrowthMid ** mid * RAID.hpGrowthLate ** late * ramp)
+  );
   return isBossStage(stage) ? hp * RAID.bossHpFactor : hp;
 }
 
@@ -713,7 +932,9 @@ export function combatPower(s: RaidState): number {
   const boltNeed = lightningChargeFor(s);
   const bolt = boltNeed > 0 ? lightningPower(skillLevel(s, SKILL.lightning)) / (boltNeed + 1) : 0;
   const skills = (slash + bolt) * (1 + growthBonus(s, 'skillDamage'));
-  const dmg = heroAttack(s) * combo * crit * (1 + skills) * damageFactorFor(s) * bossDamageFactorFor(s);
+  const pet = activePetOf(s);
+  const petHit = pet >= 0 ? petStrikeFactor(petLevel(s, pet).level) / PET.strikeEvery : 0;
+  const dmg = heroAttack(s) * (combo * crit * (1 + skills) + petHit) * damageFactorFor(s) * bossDamageFactorFor(s);
   return Math.round(dmg * 10);
 }
 
@@ -925,6 +1146,17 @@ export interface AnswerOutcome {
   shards: number;
   xp: number;
   levelsGained: number;
+  /** Chests this answer earned, per type (all zero when none). */
+  chests: number[];
+  /** The pet's own hit (0 when it did not strike) and which pet. */
+  pet: number;
+  petId: number;
+  /** An egg hatched: its species, and whether it was one already met (XP instead). */
+  hatched: { species: number; duplicate: boolean } | null;
+  /** A pet reached a new evolution stage. */
+  evolved: { species: number; stage: number } | null;
+  /** Pets whose trip this answer completed. */
+  tripsBack: number[];
 }
 
 const emptyOutcome = (): AnswerOutcome => ({
@@ -947,6 +1179,12 @@ const emptyOutcome = (): AnswerOutcome => ({
   shards: 0,
   xp: 0,
   levelsGained: 0,
+  chests: CHESTS.map(() => 0),
+  pet: 0,
+  petId: -1,
+  hatched: null,
+  evolved: null,
+  tripsBack: [],
 });
 
 export interface AnswerResult {
@@ -974,6 +1212,7 @@ function countExpedition(s: RaidState, input: AnswerInput, out: AnswerOutcome): 
     gain.shards += EXPEDITION.shards[claimed];
     gain.gold += EXPEDITION.killsOfGold[claimed] * normalKillGold(s.stage);
     claimed++;
+    if (EXPEDITION_CHEST_DECKS.includes(claimed)) out.chests[CHEST.silver]++;
   }
   if (gain.shards > 0) {
     out.expedition = gain;
@@ -994,6 +1233,8 @@ function countDaily(s: RaidState, input: AnswerInput, out: AnswerOutcome): Daily
     gain.gold += (2 + claimed) * normalKillGold(s.stage);
     gain.dust += 3 + 2 * claimed;
     gain.shards += 1 + Math.floor(claimed / 2);
+    if (claimed >= DAILY_CHESTS.silverFrom) out.chests[CHEST.silver]++;
+    else if (DAILY_CHESTS.wood.includes(claimed)) out.chests[CHEST.wood]++;
     claimed++;
   }
   if (claimed > d.claimed) {
@@ -1004,6 +1245,50 @@ function countDaily(s: RaidState, input: AnswerInput, out: AnswerOutcome): Daily
     out.shards += gain.shards;
   }
   return { day: d.day, hits, claimed };
+}
+
+/**
+ * A damaging answer's effect on the pets: XP for the one at the hero's side, the cracking egg
+ * hatching, trips coming home. Egg cracks and trip progress are counted in `hits`, so taking the
+ * answer back takes them back too.
+ */
+function petsAfterHit(
+  s: RaidState,
+  out: AnswerOutcome
+): Pick<RaidState, 'petXp' | 'petHatched' | 'eggsHatched' | 'eggStart' | 'activePet' | 'activePetAt'> {
+  const hits = s.hits + 1;
+  let { petXp, petHatched, eggsHatched, eggStart, activePet, activePetAt } = s;
+  const stages = PETS.map((p) => (petOwned(s, p.id) ? petLevel(s, p.id).stage : -1));
+  const active = activePetOf(s);
+  if (active >= 0) {
+    petXp = petXp.slice();
+    petXp[active] += PET.xpPerHit;
+  }
+  if (incubating(s) && hits - eggStart >= eggNeed(eggsHatched)) {
+    const species = eggSpecies(eggsHatched);
+    const duplicate = (petHatched[species] ?? 0) > 0;
+    petHatched = petHatched.slice();
+    petHatched[species]++;
+    if (duplicate) {
+      petXp = petXp === s.petXp ? petXp.slice() : petXp;
+      petXp[species] += PET.duplicateXp;
+    }
+    out.hatched = { species, duplicate };
+    eggsHatched++;
+    eggStart = hits;
+    // The first pet comes straight to the hero's side.
+    if (active < 0) {
+      activePet = species;
+      activePetAt = s.activePetAt + 1;
+    }
+  }
+  for (const p of PETS) {
+    if (stages[p.id] >= 0 && petLevelInfo(petXp[p.id]).stage > stages[p.id]) {
+      out.evolved = { species: p.id, stage: petLevelInfo(petXp[p.id]).stage };
+    }
+  }
+  out.tripsBack = s.petTrips.filter((t) => t.startHits + t.need === hits).map((t) => t.species);
+  return { petXp, petHatched, eggsHatched, eggStart, activePet, activePetAt };
 }
 
 /** The whole effect of one saved answer. */
@@ -1053,7 +1338,13 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       charge++;
     }
   }
-  out.damage = out.hit + out.slash + out.lightning;
+  // The pet at the hero's side strikes on every 3rd damaging answer.
+  const pet = activePetOf(s);
+  if (pet >= 0 && (s.hits + 1) % PET.strikeEvery === 0) {
+    out.petId = pet;
+    out.pet = Math.max(1, Math.round(heroAttack(s) * petStrikeFactor(petLevel(s, pet).level) * damageFactorFor(s)));
+  }
+  out.damage = out.hit + out.slash + out.lightning + out.pet;
 
   let storm = out.storm ? g.storm - 1 : g.storm;
   let stage = s.stage;
@@ -1102,6 +1393,7 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
     out.cores += reward.cores;
     if (won) {
       xp += RAID.xp.bossKill;
+      if (firstClear) out.chests[boss.wall ? CHEST.gold : CHEST.silver]++;
       if (inRoster) {
         raidClears = raidClears.slice();
         raidClears[boss.id] = (raidClears[boss.id] ?? 0) + 1;
@@ -1128,6 +1420,7 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       out.gold += kill.gold;
       xp += m.boss ? RAID.xp.bossKill : RAID.xp.kill;
       if (m.boss) {
+        out.chests[CHEST.wood]++;
         out.cores += RAID.coresPerBoss;
         out.dust += stageBossDust(stage);
         if (stormLv > 0) storm = STORM_ANSWERS;
@@ -1143,6 +1436,10 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
   const daily = countDaily(s, input, out);
   out.xp = Math.round(xp * xpFactorFor(s));
   out.levelsGained = levelOf(s.xp + out.xp) - levelOf(s.xp);
+  const pets = petsAfterHit(s, out);
+  // 용사의 상자 derive from the level; reported here so the strip can announce them.
+  out.chests[CHEST.hero] =
+    Math.floor(levelOf(s.xp + out.xp) / HERO_CHEST_LEVELS) - Math.floor(levelOf(s.xp) / HERO_CHEST_LEVELS);
 
   const bossKills = out.kills.filter((k) => k.boss).length;
   return {
@@ -1168,6 +1465,10 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       hits: s.hits + 1,
       speciesKills,
       daily,
+      chestsEarned: out.chests.some((n, t) => n > 0 && t !== CHEST.hero)
+        ? s.chestsEarned.map((n, t) => (t === CHEST.hero ? n : n + out.chests[t]))
+        : s.chestsEarned,
+      ...pets,
     },
     gauges: { combo, charge, sinceGrit: g.sinceGrit + 1, storm },
     outcome: out,

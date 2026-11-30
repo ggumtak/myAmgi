@@ -7,6 +7,7 @@ import {
   type RaidHit,
   type RaidState,
 } from './raidRules';
+import { CHESTS } from './raidItems';
 import { StepLedger, answerDelta, reapplyDelta, revertDelta, type RaidDelta } from './raidState';
 
 /** What one reviewer session brought in, for "오늘의 전리품". */
@@ -26,6 +27,8 @@ export interface RaidLoot {
   /** Expedition decks reached today and daily thresholds passed, as of the last answer. */
   expeditionDecks: number;
   dailyClaimed: number;
+  /** Chests earned per type. */
+  chests: number[];
 }
 
 const emptyLoot = (): RaidLoot => ({
@@ -42,6 +45,7 @@ const emptyLoot = (): RaidLoot => ({
   raids: [],
   expeditionDecks: 0,
   dailyClaimed: 0,
+  chests: CHESTS.map(() => 0),
 });
 
 interface LedgerEntry {
@@ -94,6 +98,7 @@ export class RaidSession {
       raids: o.raid && (o.raid.won || o.raid.lost) ? [...lootBefore.raids, o.raid] : lootBefore.raids,
       expeditionDecks: o.expedition ? o.expedition.decks : lootBefore.expeditionDecks,
       dailyClaimed: o.daily ? o.daily.claimed : lootBefore.dailyClaimed,
+      chests: lootBefore.chests.map((n, t) => n + (o.chests[t] ?? 0)),
     };
     ledger.record(
       {

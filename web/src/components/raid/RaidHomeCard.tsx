@@ -11,7 +11,14 @@ import {
   canLearn,
   canRaiseRelic,
   canRaiseRune,
+  chestsWaiting,
+  chestsWaitingAll,
   combatPower,
+  equipBest,
+  eggCracks,
+  incubating,
+  petLevel,
+  tripBack,
   dailyThreshold,
   jobTier,
   levelOf,
@@ -19,6 +26,9 @@ import {
   statPointsFree,
 } from './raidRules';
 import { HeroEmblem, WeaponArt } from './raidArt';
+import { CHESTS } from './raidItems';
+import { ChestArt } from './raidItemArt';
+import { EggArt, PetArt } from './raidPetArt';
 import { raidSettings, useRaidSnapshot, useReducedMotion } from './raidStore';
 import { ankiDay } from './useRaidReviewer';
 import './raid.css';
@@ -57,7 +67,8 @@ export function RaidHomeCard() {
     RUNES.some((r) => canRaiseRune(state, r.id)) ||
     RELICS.some((r) => canRaiseRelic(state, r.id)) ||
     SKILLS.some((s) => canLearn(state, s.id)) ||
-    statPointsFree(state) > 0;
+    statPointsFree(state) > 0 ||
+    equipBest(state, 0) !== state;
   const nextId = nextBossId(state);
   const next = bossDef(nextId);
   const best = state.raidBest[nextId] ?? 0;
@@ -68,6 +79,12 @@ export function RaidHomeCard() {
   const goal = dailyThreshold(claimed);
   const prevGoal = claimed > 0 ? dailyThreshold(claimed - 1) : 0;
   const power = combatPower(state);
+  const chests = chestsWaitingAll(state);
+  // A pet back from its trip waits to be greeted.
+  const back = state.petTrips.find((t) => tripBack(state, t))?.species ?? -1;
+  // The cracking egg, so each session's answers are seen bringing the next pet closer.
+  const egg = incubating(state) ? eggCracks(state) : -1;
+  const bestChest = [...CHESTS].reverse().find((c) => chestsWaiting(state, c.id) > 0)?.id ?? 0;
   const target = state.challenge
     ? `${bossDef(state.challenge.bossId).name} 도전 중 · 남은 공격 ${state.challenge.answersLeft}`
     : `다음 목표: ${next.name}${best > 0 ? ` · 최고 ${Math.floor(best / 10)}%` : ''}`;
@@ -77,8 +94,9 @@ export function RaidHomeCard() {
       type="button"
       className="amgi-card amgi-card-pressable raid-home"
       aria-label={`기억 레이드: Lv ${level} ${JOBS[job]}, 전투력 ${power}, ${target}, 원정 ${decks}덱, 오늘 ${hits}장${
-        growReady ? ', 강화할 수 있는 것이 있어요' : ''
-      }`}
+        chests > 0 ? `, 열 상자 ${chests}개` : ''
+      }${egg >= 0 ? ', 알이 깨어나는 중' : ''}${back >= 0 ? ', 여행에서 돌아온 펫이 있어요' : ''
+      }${growReady ? ', 강화할 수 있는 것이 있어요' : ''}`}
       onClick={() => navigate('#/raid')}
     >
       <span className="raid-home-top">
@@ -97,10 +115,24 @@ export function RaidHomeCard() {
         <IconChevronRight size={20} className="raid-home-chevron" aria-hidden="true" />
       </span>
       <span className="raid-home-today tabular" aria-hidden="true">
-        <span className="raid-pips">
-          {EXPEDITION.shards.map((_, i) => (
-            <i key={i} className={i < decks ? 'is-on' : ''} />
-          ))}
+        <span className="raid-home-left">
+          <span className="raid-pips">
+            {EXPEDITION.shards.map((_, i) => (
+              <i key={i} className={i < decks ? 'is-on' : ''} />
+            ))}
+          </span>
+          {egg >= 0 && <EggArt cracks={egg} size={22} className="raid-home-egg" />}
+          {back >= 0 && (
+            <span className="raid-home-chest raid-home-pet">
+              <PetArt species={back} stage={petLevel(state, back).stage} size={22} />!
+            </span>
+          )}
+          {chests > 0 && (
+            <span className="raid-home-chest">
+              <ChestArt type={bestChest} size={22} />
+              {chests}
+            </span>
+          )}
         </span>
         <span className="raid-home-daily">
           오늘 {hits}장 · 다음 {goal}
