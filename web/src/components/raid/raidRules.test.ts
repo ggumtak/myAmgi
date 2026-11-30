@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAID_BOSSES, RELICS, RUNES, isWallBoss } from './raidBosses';
+import { RAID_BOSSES, RELICS, RUNES, STATS, isWallBoss } from './raidBosses';
 import {
   AURA_MIN_COMBO,
   RAID,
@@ -26,13 +26,17 @@ import {
   newGauges,
   nextBossId,
   raiseRelic,
+  raiseStat,
   regionOf,
   relicCap,
   relicLevel,
   resetSkills,
+  resetStats,
   resolveAnswer,
   stageBossDust,
   startChallenge,
+  statPointsEarned,
+  statPointsFree,
   upgradeCost,
   weaponAttack,
   xpToNext,
@@ -393,5 +397,39 @@ describe('pacing (spec §2)', () => {
     const kept = run(true).windows;
     const neglected = run(false).windows;
     expect(neglected[neglected.length - 1]).toBeGreaterThan(1.2 * kept[kept.length - 1]);
+  });
+});
+
+describe('stats (§11)', () => {
+  it('earns 3 points per level gained and spends them one stat at a time', () => {
+    const s: RaidState = { ...initialRaidState(), xp: xpForLevel(11) };
+    expect(statPointsEarned(s)).toBe(30);
+    const strong = raiseStat(s, 0, 10);
+    expect(statPointsFree(strong)).toBe(20);
+    expect(raiseStat(strong, 1, 99).stats).toEqual([10, 20, 0, 0]);
+    expect(raiseStat({ ...s, stats: [30, 0, 0, 0] }, 2)).toEqual({ ...s, stats: [30, 0, 0, 0] });
+  });
+
+  it('feeds each stat into its effects', () => {
+    const s: RaidState = { ...initialRaidState(), xp: xpForLevel(101) };
+    const base = { ...s };
+    expect(heroAttack({ ...s, stats: [100, 0, 0, 0] })).toBeCloseTo(heroAttack(base) * (1 + 100 * STATS[0].effects[0].perPoint));
+    const lucky = { ...s, stats: [0, 0, 0, 100] };
+    expect(hit(lucky, newGauges(), { mature: true }).outcome.hit).toBeGreaterThan(hit(base, newGauges(), { mature: true }).outcome.hit);
+    const smart = withSkills({ ...s, stats: [0, 0, 100, 0] }, { [SKILL.doubleSlash]: 5 });
+    const plain = withSkills(s, { [SKILL.doubleSlash]: 5 });
+    const g = { ...newGauges(), combo: 4 };
+    expect(hit(smart, g).outcome.slash).toBeGreaterThan(hit(plain, g).outcome.slash);
+    expect(hit(smart, g).outcome.hit).toBe(hit(plain, g).outcome.hit);
+    expect(combatPower({ ...s, stats: [100, 0, 0, 0] })).toBeGreaterThan(combatPower(base));
+  });
+
+  it('resets for gold and refunds every point', () => {
+    const s: RaidState = { ...initialRaidState(), xp: xpForLevel(11), goldEarned: 1e6, stats: [5, 5, 5, 5] };
+    const r = resetStats(s);
+    expect(r.stats).toEqual([0, 0, 0, 0]);
+    expect(r.statResets).toBe(1);
+    expect(statPointsFree(r)).toBe(30);
+    expect(gold(r)).toBeLessThan(gold(s));
   });
 });

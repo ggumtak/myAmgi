@@ -43,7 +43,7 @@ export const RAID = {
   // affordable": 4 answers per monster at the start, 38 after 2,000 and climbing). These keep
   // 7–14 answers through roughly 30,000 Good answers (about the 별빛 검), see raidRules.test.ts.
   hpBase: 420,
-  hpGrowth: 1.0045,
+  hpGrowth: 1.0048,
   hpGrowthLate: 1.0015,
   hpLateFrom: 1200,
   bossEvery: 5,

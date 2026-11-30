@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { JOBS, bossDef, combatPower, hitsToKill, jobTier, levelInfo } from './raidRules';
+import { STAT_POINTS_PER_LEVEL } from './raidBosses';
+import { JOBS, bossDef, combatPower, hitsToKill, isBossStage, jobTier, levelInfo } from './raidRules';
 import { HeroEmblem, RaidBossArt } from './raidArt';
 import { playRaidSound } from './raidSound';
 import type { RaidReviewer } from './useRaidReviewer';
@@ -74,8 +75,10 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
   const newJob = jobTier(lv.level) > jobTier(startLevel) ? jobTier(lv.level) : null;
   const powerFrom = combatPower(start);
   const powerTo = combatPower(state);
-  const hitsFrom = hitsToKill(start, state.stage);
-  const hitsTo = hitsToKill(state, state.stage);
+  // An ordinary monster of the current stage (a stage boss has 4× HP and would skew it).
+  const refStage = isBossStage(state.stage) ? state.stage + 1 : state.stage;
+  const hitsFrom = hitsToKill(start, refStage);
+  const hitsTo = hitsToKill(state, refStage);
   const wins = loot.raids.filter((r) => r.won);
   const big = newJob !== null || lv.level > startLevel || wins.length > 0;
 
@@ -98,6 +101,12 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
               Lv {startLevel} → Lv {lv.level}
               {newJob !== null ? ' · 새 스킬을 배울 수 있어요' : ''}
             </p>
+            <p className="raid-moment-haul tabular">
+              스탯 포인트 +{STAT_POINTS_PER_LEVEL * (lv.level - startLevel)} · 스킬 포인트 +{lv.level - startLevel}
+            </p>
+            <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={onForge}>
+              영웅 키우러 가기
+            </button>
           </div>
         </div>
       )}

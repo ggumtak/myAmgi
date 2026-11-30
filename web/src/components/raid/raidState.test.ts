@@ -6,6 +6,7 @@ import {
   initialRaidState,
   monsterHp,
   startChallenge,
+  statPointsFree,
   xpToNext,
   type RaidState,
 } from './raidRules';
@@ -81,6 +82,33 @@ describe('merge of two devices', () => {
     const y: RaidState = { ...initialRaidState(), xp: lv7, skills: [1, 0, 0, 0, 0, 0, 2] };
     expect(mergeRaidStates(x, y).skills).toEqual([3, 0, 0, 0, 0, 0, 1]);
     expect(trimSkills({ ...x, skills: [3, 1, 0, 0, 0, 0, 1] }).skills).toEqual([3, 1, 0, 0, 0, 0, 0]);
+  });
+
+  it('merges stats like skills, honouring a reset, and trims points beyond those earned', () => {
+    const lv = xpForLevel(5); // 12 stat points
+    const a: RaidState = { ...initialRaidState(), xp: lv, stats: [8, 0, 0, 4] };
+    const b: RaidState = { ...initialRaidState(), xp: lv, stats: [2, 6, 0, 0] };
+    expect(mergeRaidStates(a, b).stats).toEqual([8, 4, 0, 0]);
+    const reset: RaidState = { ...b, statResets: 1, stats: [0, 0, 3, 0] };
+    expect(mergeRaidStates(a, reset).stats).toEqual([0, 0, 3, 0]);
+  });
+
+  it('upgrades a phase-1 record without losing anything', () => {
+    const phase1 = {
+      v: 1, xp: xpForLevel(12), goldEarned: 500, goldSpent: 100, coresEarned: 3, coresSpent: 1,
+      weaponForm: 1, weaponPlus: 4, stage: 40, stageDamage: 7, kills: 33, bossKills: 7, bestCombo: 20,
+      codex: [0, 1, 2], skills: [2, 0, 0, 0, 0, 0, 0], skillResets: 0, runes: [1, 0, 0],
+      relics: [0], dustEarned: 30, dustSpent: 0, shardsEarned: 4, shardsSpent: 0,
+      raidBest: [1000], raidClears: [1], raidAttempts: [1], endless: 0, challenge: null, challengeClosed: 9,
+      expedition: { day: 3, decks: [1], claimed: 1, tally: {} }, hits: 300, speciesKills: [5, 4, 3],
+      daily: { day: 3, hits: 40, claimed: 1 },
+    };
+    const s = normalizeRaidState(JSON.parse(JSON.stringify(phase1)))!;
+    expect(s.xp).toBe(phase1.xp);
+    expect([s.weaponForm, s.weaponPlus, s.stage, s.goldEarned, s.kills]).toEqual([1, 4, 40, 500, 33]);
+    expect(s.skills[0]).toBe(2);
+    expect(s.stats).toEqual([0, 0, 0, 0]);
+    expect(statPointsFree(s)).toBe(33);
   });
 
   it('lets the later challenge win and never revives one that ended', () => {

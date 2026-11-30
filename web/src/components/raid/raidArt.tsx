@@ -218,6 +218,78 @@ const SPECIES_SHAPES: Record<number, React.ReactNode> = {
   ),
 };
 
+/** 관문 보스: their own larger-than-life shapes (ids match the roster's wall designs). */
+const WALL_SHAPES: Record<number, React.ReactNode> = {
+  // 고대 용: a horned head with a long snout, a fierce eye and a row of teeth.
+  100: (
+    <>
+      <path className="o c2" d="M12 14 6 2l12 8zM30 10l8-9 2 14z" />
+      <path className="o c1" d="M6 30c0-11 8-19 19-19 8 0 14 4 17 10l4 2-1 6-6 1c-2 7-8 12-16 12H14c-5 0-8-5-8-12z" />
+      <path className="o w" d="M18 38l2 4 2-4 2 4 2-4 2 4 2-4" />
+      <path className="o c3" d="M28 22c2-3 6-3 7 0-2 2-5 2-7 0z" />
+      <circle className="k" cx="31.5" cy="22" r="1.5" />
+      <path className="o k-line" d="M27 18l8-2" />
+      <circle className="k" cx="43" cy="26" r="1" />
+      <path className="o c2-line" d="M10 26c3-1 5 0 7 2M9 32c3-1 5 0 7 2" />
+    </>
+  ),
+  // 성채 골렘: a walking fortress with battlements, a gate mouth and one glowing eye slit.
+  101: (
+    <>
+      <path className="o c1" d="M8 14h5v-4h5v4h4v-4h5v4h4v-4h5v4h4v28H8z" />
+      <rect className="o c1" x="2" y="22" width="7" height="14" rx="2" />
+      <rect className="o c1" x="39" y="22" width="7" height="14" rx="2" />
+      <rect className="o c3" x="14" y="20" width="20" height="5" rx="2.5" />
+      <path className="w" d="M17 22.5h14" stroke="#fff" strokeWidth="1.5" />
+      <path className="o c2" d="M18 42V34c0-4 3-6 6-6s6 2 6 6v8z" />
+      <path className="o k-line" d="M21 42v-7M24 42v-8M27 42v-7" />
+      <path className="o c2-line" d="M12 30h4M32 30h4M12 36h3M33 36h3" />
+    </>
+  ),
+  // 심해 크라켄: a huge domed head over a crown of curling tentacles.
+  102: (
+    <>
+      <path className="o c1" d="M6 34c-4 4-2 10 3 9M14 36c-3 5 0 9 4 8M34 36c3 5 0 9-4 8M42 34c4 4 2 10-3 9" />
+      <path className="o c1" d="M20 37c-1 4 1 8 4 8s5-4 4-8" />
+      <path className="o c1" d="M7 26C7 13 14 4 24 4s17 9 17 22c0 6-4 11-17 11S7 32 7 26z" />
+      <circle className="o c3" cx="15" cy="12" r="2" />
+      <circle className="o c3" cx="31" cy="9" r="2.5" />
+      <circle className="o c3" cx="35" cy="17" r="1.6" />
+      <ellipse className="o w" cx="17" cy="25" rx="4" ry="4.5" />
+      <ellipse className="o w" cx="31" cy="25" rx="4" ry="4.5" />
+      <circle className="k" cx="18" cy="26" r="2" />
+      <circle className="k" cx="30" cy="26" r="2" />
+      <path className="o c2" d="M20 32q4 3 8 0z" />
+    </>
+  ),
+  // 망각의 흑기사: a great helm with a visor slit, a plume and pauldrons.
+  103: (
+    <>
+      <path className="o c2" d="M24 5c6-4 14-2 16 4-5-1-9 0-13 3z" />
+      <path className="o c1" d="M4 40c0-6 4-10 10-10h20c6 0 10 4 10 10v4H4z" />
+      <path className="o c1" d="M12 30V18c0-7 5-12 12-12s12 5 12 12v12c0 3-3 5-6 5H18c-3 0-6-2-6-5z" />
+      <path className="o c3" d="M14 20h20v4H14z" />
+      <path className="k" d="M16 21.2h16v1.6H16z" />
+      <path className="o c2-line" d="M24 26v7M20 28v4M28 28v4" />
+      <circle className="o c3" cx="9" cy="38" r="2" />
+      <circle className="o c3" cx="39" cy="38" r="2" />
+    </>
+  ),
+  // 별의 눈: an eye the size of a moon, held up by feathered wings and star points.
+  104: (
+    <>
+      <path className="o c2" d="M10 24C2 22 0 14 2 8c4 4 8 5 12 6M38 24c8-2 10-10 8-16-4 4-8 5-12 6" />
+      <path className="o c2" d="M6 32c-4 2-5 7-3 10 3-2 6-3 9-6M42 32c4 2 5 7 3 10-3-2-6-3-9-6" />
+      <path className="o c3" d="M24 0l2 6 6 1-5 3 2 6-5-4-5 4 2-6-5-3 6-1z" />
+      <circle className="o c1" cx="24" cy="28" r="15" />
+      <ellipse className="o w" cx="24" cy="28" rx="10" ry="7" />
+      <circle className="o c2" cx="24" cy="28" r="5" />
+      <circle className="k" cx="24" cy="28" r="2.4" />
+      <circle className="w" cx="25.5" cy="26.5" r="1" />
+    </>
+  ),
+};
+
 export function MonsterArt({
   speciesId,
   tier = 0,
@@ -279,7 +351,7 @@ export function RaidBossArt({
     >
       {art.mark === 3 && <circle className="o raid-boss-aura" cx="24" cy="26" r="27" />}
       {wall && <rect className="o raid-boss-frame" x="-4" y="-6" width="56" height="56" rx="10" />}
-      {SPECIES_SHAPES[art.shape] ?? SPECIES_SHAPES[0]}
+      {WALL_SHAPES[art.shape] ?? SPECIES_SHAPES[art.shape] ?? SPECIES_SHAPES[0]}
       {art.mark === 1 && <path className="o c3" d="M10 14 4 -2l12 10zM38 14l6-16-12 10z" />}
       {art.mark >= 2 && <path className="o raid-crown" d="M14 6 12 -6l6 5 6-7 6 7 6-5-2 12z" />}
     </svg>
