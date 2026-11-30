@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
 import { RAID, SKILL, skillLevel, type AnswerOutcome, type RaidGauges, type RaidRating, type RaidState } from './raidRules';
-import { RaidSession, type RaidLoot } from './raidSession';
+import { RaidSession, getRaidGauges, type RaidLoot } from './raidSession';
 import { playRaidSound, primeRaidSound, setRaidSoundDucked } from './raidSound';
 import {
   commitRaid,
@@ -151,7 +151,7 @@ export function useRaidReviewer({
       active && session
         ? {
             state: snapshot.state,
-            gauges: session.gauges,
+            gauges: getRaidGauges(),
             loot: session.loot,
             startLevel: session.startLevel,
             fx,

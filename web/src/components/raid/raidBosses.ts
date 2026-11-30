@@ -36,7 +36,12 @@ export interface RaidBossDef {
   region: string;
   firstClear: RaidReward;
   repeatClear: RaidReward;
-  /** The relic its first clear unlocks, if any. */
+  /** 관문 보스: a bigger step, a bigger frame and a bigger first-clear haul (§10). */
+  wall: boolean;
+  /**
+   * The relic its first clear unlocks; a relic that is already unlocked gets its level cap
+   * raised by `RELIC_CAP_STEP` instead.
+   */
   relicId?: number;
 }
 
@@ -84,10 +89,25 @@ const TIERS = [
   { prefix: '심연의 ', mark: 3, recolor: '#3B2E5A' },
 ] as const;
 
+export const RELICS: readonly RelicDef[] = [
+  { id: 0, name: '투지의 깃발', kind: 'bossDamage', perLevel: 0.05 },
+  { id: 1, name: '현자의 책', kind: 'xp', perLevel: 0.03 },
+  { id: 2, name: '용사의 반지', kind: 'attack', perLevel: 0.02 },
+  { id: 3, name: '리듬의 북', kind: 'comboStep', perLevel: 0.002 },
+  { id: 4, name: '수호자의 방패', kind: 'bossDamage', perLevel: 0.04 },
+  { id: 5, name: '달빛 렌즈', kind: 'crit', perLevel: 0.03 },
+  { id: 6, name: '번개 피뢰침', kind: 'charge', perLevel: 5 },
+  { id: 7, name: '거인 사냥꾼의 창', kind: 'bossDamage', perLevel: 0.04 },
+  { id: 8, name: '별의 파편', kind: 'attack', perLevel: 0.02 },
+  { id: 9, name: '깨달음의 촛대', kind: 'xp', perLevel: 0.03 },
+  { id: 10, name: '천둥 북', kind: 'charge', perLevel: 5 },
+  { id: 11, name: '기억의 왕관', kind: 'damage', perLevel: 0.03 },
+];
+
 /**
- * HP of boss 1 … 48. Not a fixed ratio: each boss is set to fall about 2.6 days after the last
- * for the simulated player of raidRules.test.ts (150 cards a day, 85% Good), following that
- * player's real power curve, which rises fast in the first weeks and slower later.
+ * HP of boss 1 … 48, solved boss by boss against the simulated player of raidSim.ts (an
+ * ordinary player at 150 cards a day, 85% Good, spending sensibly) so that a new boss falls
+ * every couple of days and each 관문 보스 holds him a while; see raidSim.test.ts.
  */
 const BOSS_HP: readonly number[] = [
   500, 900, 1300, 1700, 2100, 2500, 2900, 3300, 3700, 4100, 4500, 4900,
@@ -96,21 +116,36 @@ const BOSS_HP: readonly number[] = [
   14900, 15300, 15700, 16100, 16500, 16900, 17300, 17700, 18100, 18500, 18900, 19300,
 ];
 
+/** Every 5th boss is a 관문 보스. */
+export const isWallBoss = (i: number) => (i + 1) % 5 === 0;
+/** A 관문 보스 pays this much more on its first clear. */
+export const WALL_REWARD = 3;
+
 /** First-clear rewards grow with the roster; a repeat clear pays this share of dust and gold. */
 export const REPEAT_SHARE = 0.35;
 /** A failed attempt pays up to this share of the repeat reward, scaled by the damage dealt. */
 export const CONSOLATION_SHARE = 0.1;
 
 function firstClearOf(i: number): RaidReward {
+  const f = isWallBoss(i) ? WALL_REWARD : 1;
   return {
-    dust: Math.round(25 * 1.06 ** i),
-    shards: 4 + Math.floor(i / 6),
-    cores: 1 + Math.floor(i / 8),
-    goldKills: 90,
+    dust: Math.round(25 * 1.06 ** i * f),
+    shards: (4 + Math.floor(i / 6)) * f,
+    cores: (1 + Math.floor(i / 8)) * f,
+    goldKills: 90 * f,
   };
 }
 
+/** Relic slots: every 관문 보스 and every 4th boss; past the 12 relics a slot raises a cap. */
+function relicOf(i: number, slot: number): number | undefined {
+  if (!isWallBoss(i) && i % 4 !== 0) return undefined;
+  return slot % RELICS.length;
+}
+
+let relicSlot = 0;
 export const RAID_BOSSES: readonly RaidBossDef[] = BOSS_HP.map((hp, i) => {
+  const relicId = relicOf(i, relicSlot);
+  if (relicId !== undefined) relicSlot++;
   const design = DESIGNS[i % DESIGNS.length];
   const tier = TIERS[Math.floor(i / DESIGNS.length) % TIERS.length];
   const first = firstClearOf(i);
@@ -132,28 +167,14 @@ export const RAID_BOSSES: readonly RaidBossDef[] = BOSS_HP.map((hp, i) => {
       cores: 0,
       goldKills: Math.round(first.goldKills * REPEAT_SHARE),
     },
-    // A relic at every 4th boss.
-    relicId: i % 4 === 0 ? i / 4 : undefined,
+    wall: isWallBoss(i),
+    relicId,
   };
 });
 
 /** After the roster: "무한 레이드 N단계", the last boss again with HP ×1.4 per step. */
 export const ENDLESS = { hpGrowth: 1.4, rewardGrowth: 1.4 } as const;
 
-export const RELICS: readonly RelicDef[] = [
-  { id: 0, name: '투지의 깃발', kind: 'bossDamage', perLevel: 0.05 },
-  { id: 1, name: '현자의 책', kind: 'xp', perLevel: 0.03 },
-  { id: 2, name: '용사의 반지', kind: 'attack', perLevel: 0.02 },
-  { id: 3, name: '리듬의 북', kind: 'comboStep', perLevel: 0.002 },
-  { id: 4, name: '수호자의 방패', kind: 'bossDamage', perLevel: 0.04 },
-  { id: 5, name: '달빛 렌즈', kind: 'crit', perLevel: 0.03 },
-  { id: 6, name: '번개 피뢰침', kind: 'charge', perLevel: 5 },
-  { id: 7, name: '거인 사냥꾼의 창', kind: 'bossDamage', perLevel: 0.04 },
-  { id: 8, name: '별의 파편', kind: 'attack', perLevel: 0.02 },
-  { id: 9, name: '깨달음의 촛대', kind: 'xp', perLevel: 0.03 },
-  { id: 10, name: '천둥 북', kind: 'charge', perLevel: 5 },
-  { id: 11, name: '기억의 왕관', kind: 'damage', perLevel: 0.03 },
-];
 
 export const RUNES: readonly RuneDef[] = [
   { id: 0, name: '힘의 룬', kind: 'attack', perLevel: 0.03 },
@@ -165,6 +186,21 @@ export const RUNES: readonly RuneDef[] = [
 export const RUNE_COST = { base: 40, growth: 1.18 } as const;
 /** Memory shards for relic level `level` → `level + 1` (level 1 comes with the first clear). */
 export const RELIC_COST = { base: 5, growth: 1.25 } as const;
+/** Levels a relic can reach per boss cleared that holds it. */
+export const RELIC_CAP_STEP = 10;
+
+/** 숙련도: hits for mastery level L → L + 1 are `base + step × L`; each level is +1% attack. */
+export const MASTERY = { base: 40, step: 10, attack: 0.01 } as const;
+
+/** 도감 보너스: kill milestones per species, each worth `bonus` of the species' kind. */
+export const CODEX_MILESTONES: readonly number[] = [10, 50, 200, 1000];
+export const CODEX_BONUS = { kinds: ['attack', 'gold', 'xp'] as const, bonus: 0.01 };
+
+/**
+ * 일일 누적 보상: today's damaging answers pass these, then every `after` more, without end.
+ * Tier t pays (2 + t) normal kills of gold, 3 + 2t dust and 1 + ⌊t/2⌋ shards.
+ */
+export const DAILY = { thresholds: [30, 60, 100, 150, 200, 300] as readonly number[], after: 100 } as const;
 
 /** 원정 보너스: rewards on the 1st … 5th deck of the day (spec §8). */
 export const EXPEDITION = {

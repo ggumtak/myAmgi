@@ -2,9 +2,11 @@ import { RAID_BOSSES, RELICS, RUNES } from './raidBosses';
 import {
   LAST_FORM,
   SKILLS,
+  SPECIES,
   bossDef,
   monsterOf,
   skillPointsEarned,
+  type Daily,
   type Expedition,
   type RaidChallenge,
   type RaidState,
@@ -47,6 +49,17 @@ function normalizeExpedition(v: unknown): Expedition {
   return { day: count(e.day), decks: [...new Set(ids(e.decks))], claimed: count(e.claimed), tally };
 }
 
+function normalizeDaily(v: unknown): Daily {
+  const d = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+  return { day: count(d.day), hits: count(d.hits), claimed: count(d.claimed) };
+}
+
+/** The newer day wins; the same day keeps the larger counts. */
+function mergeDaily(a: Daily, b: Daily): Daily {
+  if (a.day !== b.day) return a.day > b.day ? a : b;
+  return { day: a.day, hits: Math.max(a.hits, b.hits), claimed: Math.max(a.claimed, b.claimed) };
+}
+
 /** A stored value made safe to use; `null` when it is not a raid record at all. */
 export function normalizeRaidState(raw: unknown): RaidState | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -82,6 +95,9 @@ export function normalizeRaidState(raw: unknown): RaidState | null {
     challenge: normalizeChallenge(r.challenge),
     challengeClosed: count(r.challengeClosed),
     expedition: normalizeExpedition(r.expedition),
+    hits: count(r.hits),
+    speciesKills: counts(r.speciesKills, SPECIES.length),
+    daily: normalizeDaily(r.daily),
   };
   return trimSkills(state);
 }
@@ -156,6 +172,9 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
     challenge: mergeChallenge(a, b),
     challengeClosed: Math.max(a.challengeClosed, b.challengeClosed),
     expedition: mergeExpedition(a.expedition, b.expedition),
+    hits: Math.max(a.hits, b.hits),
+    speciesKills: maxEach(a.speciesKills, b.speciesKills),
+    daily: mergeDaily(a.daily, b.daily),
   });
 }
 
@@ -177,9 +196,19 @@ export const raidStatesEqual = (a: RaidState, b: RaidState) => JSON.stringify(a)
 // --- Taking one answer back -----------------------------------------------------------------
 
 /** Counters an answer only adds to: undo subtracts, redo adds again. */
-const ADDED = ['xp', 'goldEarned', 'coresEarned', 'dustEarned', 'shardsEarned', 'kills', 'bossKills'] as const;
+const ADDED = ['xp', 'goldEarned', 'coresEarned', 'dustEarned', 'shardsEarned', 'kills', 'bossKills', 'hits'] as const;
 /** Fields an answer replaces: undo puts the old value back if nothing else changed them since. */
-const REPLACED = ['bestCombo', 'raidBest', 'raidClears', 'endless', 'challenge', 'challengeClosed', 'expedition'] as const;
+const REPLACED = [
+  'bestCombo',
+  'raidBest',
+  'raidClears',
+  'endless',
+  'challenge',
+  'challengeClosed',
+  'expedition',
+  'speciesKills',
+  'daily',
+] as const;
 type Replaced = (typeof REPLACED)[number];
 
 /**

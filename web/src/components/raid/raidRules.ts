@@ -8,9 +8,14 @@
  */
 
 import {
+  CODEX_BONUS,
+  CODEX_MILESTONES,
   CONSOLATION_SHARE,
+  DAILY,
   ENDLESS,
   EXPEDITION,
+  MASTERY,
+  RELIC_CAP_STEP,
   RAID_BOSSES,
   RELICS,
   RELIC_COST,
@@ -35,8 +40,8 @@ export const RAID = {
   // rose 11% per ten answers and outran every weapon (simulated with "buy whenever
   // affordable": 4 answers per monster at the start, 38 after 2,000 and climbing). These keep
   // 7–14 answers through roughly 30,000 Good answers (about the 별빛 검), see raidRules.test.ts.
-  hpBase: 400,
-  hpGrowth: 1.003,
+  hpBase: 420,
+  hpGrowth: 1.007,
   bossEvery: 5,
   bossHpFactor: 4,
 
@@ -111,6 +116,19 @@ export interface RaidState {
   /** `startedAt` of the last challenge that ended, so a merge never revives it. */
   challengeClosed: number;
   expedition: Expedition;
+  /** Damaging answers ever (숙련도). */
+  hits: number;
+  /** Stage kills per species (도감 보너스). */
+  speciesKills: number[];
+  /** 일일 누적 보상 for one Anki day. */
+  daily: Daily;
+}
+
+/** Today's damaging answers and how many thresholds were paid. */
+export interface Daily {
+  day: number;
+  hits: number;
+  claimed: number;
 }
 
 /** An armed raid-boss challenge (spec §8). */
@@ -159,6 +177,9 @@ export function initialRaidState(): RaidState {
     challenge: null,
     challengeClosed: 0,
     expedition: { day: 0, decks: [], claimed: 0, tally: {} },
+    hits: 0,
+    speciesKills: SPECIES.map(() => 0),
+    daily: { day: 0, hits: 0, claimed: 0 },
   };
 }
 
@@ -181,14 +202,17 @@ export function raiseRune(s: RaidState, id: number): RaidState {
   return { ...s, runes, dustSpent: s.dustSpent + cost };
 }
 
-/** A relic is unlocked by the first clear of the raid boss that holds it. */
-export const relicUnlocked = (s: RaidState, id: number) =>
-  RAID_BOSSES.some((b) => b.relicId === id && (s.raidClears[b.id] ?? 0) > 0);
-/** Level 1 comes with the unlock; shards buy the rest. */
-export const relicLevel = (s: RaidState, id: number) => (relicUnlocked(s, id) ? 1 + (s.relics[id] ?? 0) : 0);
+/** Cleared bosses that hold relic `id`: the first unlocks it, each one raises its cap. */
+const relicHolders = (s: RaidState, id: number) =>
+  RAID_BOSSES.filter((b) => b.relicId === id && (s.raidClears[b.id] ?? 0) > 0).length;
+export const relicUnlocked = (s: RaidState, id: number) => relicHolders(s, id) > 0;
+export const relicCap = (s: RaidState, id: number) => relicHolders(s, id) * RELIC_CAP_STEP;
+/** Level 1 comes with the unlock; shards buy the rest, up to the cap. */
+export const relicLevel = (s: RaidState, id: number) =>
+  relicUnlocked(s, id) ? Math.min(relicCap(s, id), 1 + (s.relics[id] ?? 0)) : 0;
 export const relicCost = (level: number) => Math.round(RELIC_COST.base * RELIC_COST.growth ** (level - 1));
 export const canRaiseRelic = (s: RaidState, id: number) =>
-  relicUnlocked(s, id) && shards(s) >= relicCost(relicLevel(s, id));
+  relicUnlocked(s, id) && relicLevel(s, id) < relicCap(s, id) && shards(s) >= relicCost(relicLevel(s, id));
 
 export function raiseRelic(s: RaidState, id: number): RaidState {
   if (!canRaiseRelic(s, id)) return s;
@@ -198,9 +222,36 @@ export function raiseRelic(s: RaidState, id: number): RaidState {
   return { ...s, relics, shardsSpent: s.shardsSpent + cost };
 }
 
-/** Everything runes and relics add for one kind of effect. */
+// --- 숙련도 and 도감 보너스 (§10) --------------------------------------------------------------
+
+export interface MasteryInfo {
+  level: number;
+  into: number;
+  need: number;
+}
+
+export function masteryInfo(hits: number): MasteryInfo {
+  let level = 0;
+  let rest = Math.max(0, hits);
+  for (let need = MASTERY.base; rest >= need; need = MASTERY.base + MASTERY.step * level) {
+    rest -= need;
+    level++;
+  }
+  return { level, into: rest, need: MASTERY.base + MASTERY.step * level };
+}
+
+/** The kind of bonus a species' kill milestones give. */
+export const codexKind = (speciesId: number) => CODEX_BONUS.kinds[speciesId % CODEX_BONUS.kinds.length];
+export const codexMilestones = (kills: number) => CODEX_MILESTONES.filter((m) => kills >= m).length;
+export const nextCodexMilestone = (kills: number) => CODEX_MILESTONES.find((m) => kills < m) ?? null;
+
+/** Everything runes, relics, mastery and the codex add for one kind of effect. */
 export function growthBonus(s: RaidState, kind: GrowthKind): number {
   let sum = 0;
+  if (kind === 'attack') sum += MASTERY.attack * masteryInfo(s.hits).level;
+  s.speciesKills.forEach((k, id) => {
+    if (codexKind(id) === kind) sum += CODEX_BONUS.bonus * codexMilestones(k);
+  });
   for (const r of RUNES) if (r.kind === kind) sum += r.perLevel * runeLevel(s, r.id);
   for (const r of RELICS) {
     if (r.kind !== kind) continue;
@@ -674,7 +725,7 @@ export function abandonChallenge(s: RaidState): RaidState {
 
 // --- One answer -----------------------------------------------------------------------------
 
-/** Per-session gauges (not persisted, spec §7). */
+/** Gauges of the running app (not persisted, spec §7). */
 export interface RaidGauges {
   combo: number;
   /** 번개 강타 charge. */
@@ -725,6 +776,20 @@ export interface ExpeditionGain {
   gold: number;
 }
 
+export interface DailyGain {
+  /** Thresholds passed today, after this answer. */
+  claimed: number;
+  gold: number;
+  dust: number;
+  shards: number;
+}
+
+/** The n-th threshold of 일일 누적 보상 (0-based), without end. */
+export function dailyThreshold(n: number): number {
+  const t = DAILY.thresholds;
+  return n < t.length ? t[n] : t[t.length - 1] + DAILY.after * (n - t.length + 1);
+}
+
 export interface AnswerOutcome {
   /** Too fast: nothing happened. */
   ignored: boolean;
@@ -746,6 +811,7 @@ export interface AnswerOutcome {
   /** Set when the answer hit a raid boss instead of the stage monster. */
   raid: RaidHit | null;
   expedition: ExpeditionGain | null;
+  daily: DailyGain | null;
   gold: number;
   cores: number;
   dust: number;
@@ -767,6 +833,7 @@ const emptyOutcome = (): AnswerOutcome => ({
   kills: [],
   raid: null,
   expedition: null,
+  daily: null,
   gold: 0,
   cores: 0,
   dust: 0,
@@ -807,6 +874,29 @@ function countExpedition(s: RaidState, input: AnswerInput, out: AnswerOutcome): 
     out.gold += gain.gold;
   }
   return { day: e.day, decks, claimed, tally };
+}
+
+/** Counts a damaging answer towards today's 일일 누적 보상 and pays each threshold it passes. */
+function countDaily(s: RaidState, input: AnswerInput, out: AnswerOutcome): Daily {
+  if (input.day === undefined) return s.daily;
+  const d: Daily = s.daily.day === input.day ? s.daily : { day: input.day, hits: 0, claimed: 0 };
+  const hits = d.hits + 1;
+  let claimed = d.claimed;
+  const gain: DailyGain = { claimed, gold: 0, dust: 0, shards: 0 };
+  while (hits >= dailyThreshold(claimed)) {
+    gain.gold += (2 + claimed) * normalKillGold(s.stage);
+    gain.dust += 3 + 2 * claimed;
+    gain.shards += 1 + Math.floor(claimed / 2);
+    claimed++;
+  }
+  if (claimed > d.claimed) {
+    gain.claimed = claimed;
+    out.daily = gain;
+    out.gold += gain.gold;
+    out.dust += gain.dust;
+    out.shards += gain.shards;
+  }
+  return { day: d.day, hits, claimed };
 }
 
 /** The whole effect of one saved answer. */
@@ -862,6 +952,7 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
   let stageDamage = s.stageDamage;
   let { challenge, challengeClosed, raidBest, raidClears, endless } = s;
   const codex = new Set(s.codex);
+  let speciesKills = s.speciesKills;
   out.gold = RAID.goldPerHit;
   let xp = RAID.xp[input.rating] + (out.crit ? RAID.xp.crit : 0);
 
@@ -924,11 +1015,14 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
         if (stormLv > 0) storm = STORM_ANSWERS;
       }
       codex.add(m.species.id);
+      speciesKills = speciesKills === s.speciesKills ? speciesKills.slice() : speciesKills;
+      speciesKills[m.species.id] = (speciesKills[m.species.id] ?? 0) + 1;
       stage++;
       codex.add(monsterOf(stage).species.id);
     }
   }
   const expedition = countExpedition(s, input, out);
+  const daily = countDaily(s, input, out);
   out.xp = Math.round(xp * xpFactorFor(s));
   out.levelsGained = levelOf(s.xp + out.xp) - levelOf(s.xp);
 
@@ -953,6 +1047,9 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       raidClears,
       endless,
       expedition,
+      hits: s.hits + 1,
+      speciesKills,
+      daily,
     },
     gauges: { combo, charge, sinceGrit: g.sinceGrit + 1, storm },
     outcome: out,

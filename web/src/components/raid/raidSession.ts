@@ -44,15 +44,21 @@ interface LedgerEntry {
 /**
  * One ledger for the app run, not per reviewer: Anki's undo history outlives the reviewer, so
  * an answer given in one session and undone after reopening the deck still gives its reward
- * back. Gauges and loot belong to the session that recorded the entry and are only restored
- * there.
+ * back. Loot belongs to the reviewer session that recorded the entry and is only restored there.
  */
 const ledger = new StepLedger<LedgerEntry>();
 let nextSessionId = 1;
 
+/**
+ * The gauges (combo, 번개 charge, 끈기, 폭풍) live for the app run, not per reviewer, so a
+ * challenge armed on `#/raid` with a full charge or an active storm takes them into the fight
+ * (spec §10 timing). Not persisted (§7).
+ */
+let gauges: RaidGauges = newGauges();
+export const getRaidGauges = (): RaidGauges => gauges;
+
 export class RaidSession {
   readonly id = nextSessionId++;
-  gauges: RaidGauges = newGauges();
   loot: RaidLoot = emptyLoot();
   /** Hero level when the session began, for the job advancement line at the end. */
   readonly startLevel: number;
@@ -63,7 +69,7 @@ export class RaidSession {
 
   /** Applies a saved answer; `step` is Anki's undo step of that answer. */
   answer(state: RaidState, input: AnswerInput, step?: number): AnswerResult {
-    const res = resolveAnswer(state, this.gauges, input);
+    const res = resolveAnswer(state, gauges, input);
     if (res.outcome.ignored) return res;
     const lootBefore = this.loot;
     const o = res.outcome;
@@ -82,14 +88,14 @@ export class RaidSession {
       {
         sessionId: this.id,
         delta: answerDelta(state, res.state),
-        gaugesBefore: this.gauges,
+        gaugesBefore: gauges,
         gaugesAfter: res.gauges,
         lootBefore,
         lootAfter: this.loot,
       },
       step
     );
-    this.gauges = res.gauges;
+    gauges = res.gauges;
     return res;
   }
 
@@ -97,20 +103,16 @@ export class RaidSession {
   undo(state: RaidState, step: number, inverseStep?: number): RaidState | null {
     const entry = ledger.undo(step, inverseStep);
     if (!entry) return null;
-    if (entry.sessionId === this.id) {
-      this.gauges = entry.gaugesBefore;
-      this.loot = entry.lootBefore;
-    }
+    gauges = entry.gaugesBefore;
+    if (entry.sessionId === this.id) this.loot = entry.lootBefore;
     return revertDelta(state, entry.delta);
   }
 
   redo(state: RaidState, step: number, inverseStep?: number): RaidState | null {
     const entry = ledger.redo(step, inverseStep);
     if (!entry) return null;
-    if (entry.sessionId === this.id) {
-      this.gauges = entry.gaugesAfter;
-      this.loot = entry.lootAfter;
-    }
+    gauges = entry.gaugesAfter;
+    if (entry.sessionId === this.id) this.loot = entry.lootAfter;
     return reapplyDelta(state, entry.delta);
   }
 }
