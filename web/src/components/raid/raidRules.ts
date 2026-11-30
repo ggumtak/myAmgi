@@ -60,12 +60,12 @@ export const RAID = {
   // affordable": 4 answers per monster at the start, 38 after 2,000 and climbing). These keep
   // 7–14 answers through roughly 30,000 Good answers (about the 별빛 검), see raidRules.test.ts.
   hpBase: 420,
-  hpGrowth: 1.00655,
+  hpGrowth: 1.00669,
   // A gentler middle stretch: a player who never raids reaches it while still behind.
-  hpGrowthMid: 1.0045,
-  hpMidFrom: 620,
-  hpGrowthLate: 1.0017,
-  hpLateFrom: 1200,
+  hpGrowthMid: 1.0046,
+  hpMidFrom: 574,
+  hpGrowthLate: 1.00163,
+  hpLateFrom: 1150,
   bossEvery: 5,
   bossHpFactor: 4,
   // The first stages are easier, so a new hero kills several monsters in his first 30 answers
@@ -448,7 +448,7 @@ export function eggSpecies(n: number): number {
   if (n < PET.hatchOrder.length) return PET.hatchOrder[n];
   let t = Math.imul(n + 0x9e37, 0x85ebca6b) >>> 0;
   t = Math.imul(t ^ (t >>> 13), 0xc2b2ae35) >>> 0;
-  return (t ^ (t >>> 16)) % PETS.length;
+  return ((t ^ (t >>> 16)) >>> 0) % PETS.length;
 }
 
 export const incubating = (s: RaidState) => s.eggs > s.eggsHatched;

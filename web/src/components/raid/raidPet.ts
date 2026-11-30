@@ -1,4 +1,4 @@
-import { CHEST, PET } from './raidItems';
+import { CHEST, PET, PETS } from './raidItems';
 import { chestRoll } from './raidChest';
 import {
   activePetOf,
@@ -8,6 +8,7 @@ import {
   petOwned,
   tripBack,
   tripOf,
+  tripsBackCount,
   type PetTrip,
   type RaidState,
 } from './raidRules';
@@ -89,3 +90,9 @@ export function claimTrip(s: RaidState, id: number): { state: RaidState; loot: T
     loot,
   };
 }
+
+/** Something to do on 펫: a pet back from a trip, food for the companion, or a pet idling. */
+export const petsReady = (s: RaidState) =>
+  tripsBackCount(s) > 0 ||
+  (activePetOf(s) >= 0 && food(s) > 0) ||
+  PETS.some((p) => canSendTrip(s, p.id));

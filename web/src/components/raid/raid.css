@@ -1428,3 +1428,122 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 .raid-item-wear { grid-column: 1 / -1; margin-top: 8px; justify-self: start; }
 .raid-item-worn { grid-column: 1 / -1; margin-top: 6px; font-size: 13px; font-weight: 900; color: var(--green-text); }
 :root[data-theme="eink"] .raid-slot.is-active { border-color: #000000; background: #FFFFFF; border-width: 3px; }
+
+/* --- Pets ----------------------------------------------------------------------------- */
+.raid-art .raid-pet-star { fill: var(--yellow); stroke-width: 1.2px; }
+.raid-art .c1-line { fill: none; stroke: var(--p1); }
+.raid-art .raid-pet-feather { stroke-width: 1.2px; }
+.raid-art .raid-pet-trunk { fill: none; stroke: #7A4B2A; stroke-width: 3px; }
+.raid-art .raid-pet-shell { stroke-width: 1.5px; }
+.raid-art .raid-pet-halo { fill: none; stroke: var(--blue); stroke-width: 2px; stroke-dasharray: 4 3; }
+.raid-art .raid-pet-bolt { fill: none; stroke: var(--yellow); stroke-width: 2.5px; }
+.raid-art .raid-pet-rainbow { fill: none; stroke: var(--blue); stroke-width: 3px; }
+.raid-art .raid-pet-mouth { fill: none; stroke: #FFFFFF; stroke-width: 1.5px; }
+.raid-art .c-egg { fill: #FFF6E0; }
+.raid-art .c-egg-spot { fill: var(--blue); opacity: 0.55; }
+.raid-art .c-food { fill: #F3DDB6; }
+:root[data-theme="dark"] .raid-art .c-egg,
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-art .c-egg { fill: #F4E8CC; }
+:root[data-theme="eink"] .raid-art .raid-pet-star,
+:root[data-theme="eink"] .raid-art .c-egg,
+:root[data-theme="eink"] .raid-art .c-food { fill: #FFFFFF; }
+:root[data-theme="eink"] .raid-art .c-egg-spot { fill: #000000; opacity: 1; }
+:root[data-theme="eink"] .raid-art .c1-line,
+:root[data-theme="eink"] .raid-art .raid-pet-halo,
+:root[data-theme="eink"] .raid-art .raid-pet-bolt,
+:root[data-theme="eink"] .raid-art .raid-pet-rainbow,
+:root[data-theme="eink"] .raid-art .raid-pet-trunk { stroke: #000000; }
+:root[data-theme="eink"] .raid-art .raid-pet-mouth { stroke: #000000; }
+
+.raid-pet-main { display: flex; align-items: center; gap: 12px; }
+.raid-pet-body { flex: 1; min-width: 0; }
+.raid-pet-name { margin: 0; font-size: 20px; font-weight: 900; letter-spacing: -0.02em; }
+.raid-pet-line { margin: 4px 0 0; font-size: 13px; font-weight: 700; color: var(--text-2); word-break: keep-all; }
+.raid-pet-xp { margin-top: 6px; }
+.raid-pet-xp .amgi-progress-fill { --progress-color: var(--pink); }
+.raid-pet-food { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.raid-pet-food-count { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; font-size: 15px; font-weight: 900; }
+.raid-egg-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: var(--outline) solid var(--line); }
+.raid-egg-row .raid-pet-name { font-size: 15px; }
+.raid-egg-bar { margin-top: 6px; }
+.raid-egg-bar .amgi-progress-fill { --progress-color: var(--orange); }
+.raid-pet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.raid-pet-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  text-align: center;
+}
+.raid-pet-tile.is-active { background: var(--pink-soft, #FFE6F4); outline: var(--outline) solid var(--pink); }
+.raid-pet-tile-name { font-size: 15px; font-weight: 900; word-break: keep-all; }
+.raid-pet-tile.is-unknown .raid-pet-tile-name { color: var(--text-3); }
+.raid-pet-tile-lv { font-size: 13px; font-weight: 800; color: var(--text-2); }
+.raid-pet-actions { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.raid-pet-actions .amgi-btn { width: 100%; }
+.raid-pet-trip { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; font-size: 13px; font-weight: 800; color: var(--blue-text); }
+.raid-pet-trip-bar { position: relative; width: 80%; height: 6px; border-radius: var(--radius-pill); background: var(--line); overflow: hidden; }
+.raid-pet-trip-bar span { position: absolute; inset: 0 auto 0 0; background: var(--blue); }
+.raid-pet.is-away { opacity: 0.45; }
+.raid-egg.is-wobbling { animation: raid-egg-wobble 900ms ease-in-out infinite; transform-origin: 24px 44px; }
+@keyframes raid-egg-wobble {
+  0%, 60%, 100% { transform: rotate(0); }
+  70% { transform: rotate(-6deg); }
+  85% { transform: rotate(6deg); }
+}
+:root[data-theme="dark"] .raid-pet-tile.is-active,
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-pet-tile.is-active { background: rgba(255, 134, 208, 0.16); }
+:root[data-theme="eink"] .raid-pet-tile { border: var(--outline) solid #000000; }
+:root[data-theme="eink"] .raid-pet-tile.is-active { background: #FFFFFF; outline: 3px solid #000000; }
+:root[data-theme="eink"] .raid-pet-trip-bar span { background: #000000; }
+@media (prefers-reduced-motion: reduce) { .raid-egg.is-wobbling { animation: none; } }
+
+/* The pet at the hero's side in the strip: it hops when it strikes and its number pops up. */
+.raid-strip-pet { position: relative; width: 26px; height: 26px; flex-shrink: 0; }
+.raid-strip-pet > .raid-art { position: absolute; inset: 0; }
+.raid-fx-pet-hop { animation: raid-pet-hop 320ms ease-out; }
+@keyframes raid-pet-hop {
+  35% { transform: translate(-6px, -6px) rotate(-12deg) scale(1.15); }
+  70% { transform: translate(-2px, 0) scale(0.95); }
+}
+.raid-fx-petnum {
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  font-size: 13px;
+  font-weight: 900;
+  color: #D63C9B;
+  white-space: nowrap;
+  -webkit-text-stroke: 3px var(--surface);
+  paint-order: stroke fill;
+  opacity: 0;
+  z-index: 3;
+  animation: raid-float 450ms ease-out 80ms;
+}
+:root[data-theme="dark"] .raid-fx-petnum,
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-fx-petnum { color: var(--pink); }
+.raid-fx-paw {
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: var(--pink);
+  stroke-width: 3;
+  stroke-linecap: round;
+  opacity: 0;
+  animation: raid-cross 300ms ease-out 60ms;
+}
+.raid-strip-meta.is-pet { color: #D63C9B; }
+:root[data-theme="dark"] .raid-strip-meta.is-pet,
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-strip-meta.is-pet { color: var(--pink); }
+.raid-home-pet { color: #D63C9B; }

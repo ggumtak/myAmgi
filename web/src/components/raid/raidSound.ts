@@ -17,7 +17,9 @@ export type RaidSound =
   | 'levelup'
   | 'reward'
   | 'raid'
-  | 'chest';
+  | 'chest'
+  | 'pet'
+  | 'hatch';
 
 const MASTER_GAIN = 0.14;
 /** C major from C6: the hit blip climbs one step per combo, up to 12 steps. */
@@ -189,6 +191,16 @@ export function playRaidSound(kind: RaidSound, level = 0): void {
       [0, 4, 7].forEach((n, i) => tone(c, out, 'square', semis(n - 12), t + i * 0.07, 0.08, 0.18));
       [0, 4, 7, 12].forEach((n) => tone(c, out, 'triangle', semis(n - 12), t + 0.22, 0.28, 0.22));
       noise(c, out, t + 0.22, 0.25, 0.2, 'highpass', 6000, 3000);
+      break;
+    case 'pet':
+      // The pet's own little hit: a quick upward chirp.
+      tone(c, out, 'triangle', semis(12), t, 0.06, 0.25, semis(19));
+      tone(c, out, 'sine', semis(19), t + 0.05, 0.07, 0.18);
+      break;
+    case 'hatch':
+      noise(c, out, t, 0.05, 0.35, 'highpass', 2500, 1500);
+      noise(c, out, t + 0.09, 0.05, 0.35, 'highpass', 2500, 1500);
+      [7, 12, 16, 19].forEach((n, i) => tone(c, out, 'sine', semis(n), t + 0.18 + i * 0.07, 0.14, 0.3));
       break;
     case 'chest': {
       // The lid: a wooden knock and a latch click; then a run that climbs higher the rarer the

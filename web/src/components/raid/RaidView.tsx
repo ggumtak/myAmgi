@@ -76,6 +76,8 @@ import {
 import { useCountUp } from './RaidLoot';
 import { RaidChests } from './RaidChests';
 import { RaidGear } from './RaidGear';
+import { RaidPets } from './RaidPets';
+import { petsReady } from './raidPet';
 import { KIND_NUMBER, KIND_SHORT, KIND_TEXT } from './raidText';
 import './raid.css';
 
@@ -83,6 +85,7 @@ const SECTIONS = [
   { id: 'hero', label: '영웅' },
   { id: 'forge', label: '대장간' },
   { id: 'gear', label: '장비' },
+  { id: 'pets', label: '펫' },
   { id: 'chests', label: '상자' },
   { id: 'relics', label: '유물' },
   { id: 'skills', label: '스킬' },
@@ -194,6 +197,7 @@ export function RaidView() {
     hero: statPointsFree(state) > 0,
     forge: forgeOk || runeOk,
     gear: equipBest(state, 0) !== state,
+    pets: petsReady(state),
     chests: chestsWaitingAll(state) > 0,
     relics: relicOk,
     skills: SKILLS.some((s) => canLearn(state, s.id)),
@@ -502,6 +506,9 @@ export function RaidView() {
 
         <h2 className="amgi-section-label" id="raid-gear">장비</h2>
         <RaidGear state={state} commit={(next) => grow(next, null)} />
+
+        <h2 className="amgi-section-label" id="raid-pets">펫</h2>
+        <RaidPets state={state} sound={settings.sound} commit={(next) => grow(next, null)} />
 
         <h2 className="amgi-section-label" id="raid-chests">상자</h2>
         <RaidChests state={state} motion={motion} sound={settings.sound} commit={(next) => grow(next, null)} />

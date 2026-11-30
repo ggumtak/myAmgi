@@ -15,6 +15,8 @@ import {
   chestsWaitingAll,
   combatPower,
   equipBest,
+  petLevel,
+  tripBack,
   dailyThreshold,
   jobTier,
   levelOf,
@@ -24,6 +26,7 @@ import {
 import { HeroEmblem, WeaponArt } from './raidArt';
 import { CHESTS } from './raidItems';
 import { ChestArt } from './raidItemArt';
+import { PetArt } from './raidPetArt';
 import { raidSettings, useRaidSnapshot, useReducedMotion } from './raidStore';
 import { ankiDay } from './useRaidReviewer';
 import './raid.css';
@@ -75,6 +78,8 @@ export function RaidHomeCard() {
   const prevGoal = claimed > 0 ? dailyThreshold(claimed - 1) : 0;
   const power = combatPower(state);
   const chests = chestsWaitingAll(state);
+  // A pet back from its trip waits to be greeted.
+  const back = state.petTrips.find((t) => tripBack(state, t))?.species ?? -1;
   const bestChest = [...CHESTS].reverse().find((c) => chestsWaiting(state, c.id) > 0)?.id ?? 0;
   const target = state.challenge
     ? `${bossDef(state.challenge.bossId).name} 도전 중 · 남은 공격 ${state.challenge.answersLeft}`
@@ -86,6 +91,7 @@ export function RaidHomeCard() {
       className="amgi-card amgi-card-pressable raid-home"
       aria-label={`기억 레이드: Lv ${level} ${JOBS[job]}, 전투력 ${power}, ${target}, 원정 ${decks}덱, 오늘 ${hits}장${
         chests > 0 ? `, 열 상자 ${chests}개` : ''
+      }${back >= 0 ? ', 여행에서 돌아온 펫이 있어요' : ''
       }${growReady ? ', 강화할 수 있는 것이 있어요' : ''}`}
       onClick={() => navigate('#/raid')}
     >
@@ -111,6 +117,11 @@ export function RaidHomeCard() {
               <i key={i} className={i < decks ? 'is-on' : ''} />
             ))}
           </span>
+          {back >= 0 && (
+            <span className="raid-home-chest raid-home-pet">
+              <PetArt species={back} stage={petLevel(state, back).stage} size={22} />!
+            </span>
+          )}
           {chests > 0 && (
             <span className="raid-home-chest">
               <ChestArt type={bestChest} size={22} />

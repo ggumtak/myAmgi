@@ -85,12 +85,14 @@ function playFor(o: AnswerOutcome, state: RaidState, combo: number) {
   }
   playRaidSound(o.lightning ? 'thunder' : o.crit ? 'crit' : 'hit', combo);
   if (o.slash) playRaidSound('slash');
+  if (o.pet) playRaidSound('pet');
   if (o.raid?.won) playRaidSound('raid');
   else if (o.kills.length > 0) {
     playRaidSound(o.kills.some((k) => k.boss) ? 'boss' : 'kill');
     if (skillLevel(state, SKILL.goldenHand) > 0) playRaidSound('coins');
   }
-  if (o.levelsGained > 0) playRaidSound('levelup');
+  if (o.hatched || o.evolved) playRaidSound('hatch');
+  else if (o.levelsGained > 0) playRaidSound('levelup');
   else if (o.expedition || o.daily) playRaidSound('reward');
 }
 

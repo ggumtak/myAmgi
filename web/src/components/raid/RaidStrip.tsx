@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import {
   AURA_MIN_COMBO,
   SKILL,
+  activePetOf,
   bossDef,
   levelOf,
+  petLevel,
   lightningChargeFor,
   monsterOf,
   regionOf,
@@ -12,7 +14,8 @@ import {
   type AnswerOutcome,
 } from './raidRules';
 import { MonsterArt, RaidBossArt, WeaponArt } from './raidArt';
-import { CHESTS } from './raidItems';
+import { CHESTS, PET, PETS } from './raidItems';
+import { PetArt } from './raidPetArt';
 import type { RaidReviewer } from './useRaidReviewer';
 import './raid.css';
 
@@ -20,7 +23,7 @@ const NOTICE_MS = 2000;
 
 interface Notice {
   text: string;
-  tone: 'gold' | 'raid' | 'level';
+  tone: 'gold' | 'raid' | 'level' | 'pet';
 }
 
 /**
@@ -42,6 +45,12 @@ function noticesOf(o: AnswerOutcome, levelNow: number): Notice[] {
   if (o.levelsGained > 0) out.push({ text: `레벨 업! Lv ${levelNow}`, tone: 'level' });
   if (o.expedition) out.push({ text: `원정 ${o.expedition.decks}덱째 · 기억 조각 +${o.expedition.shards}`, tone: 'gold' });
   if (o.daily) out.push({ text: `오늘의 보상 · 골드 +${o.daily.gold.toLocaleString()} · 가루 +${o.daily.dust}`, tone: 'gold' });
+  if (o.hatched) {
+    const name = PETS[o.hatched.species].names[0];
+    out.push({ text: o.hatched.duplicate ? `알에서 ${name} · 경험치 +${PET.duplicateXp}` : `알이 깨어났어요! ${name}`, tone: 'pet' });
+  }
+  if (o.evolved) out.push({ text: `진화! ${PETS[o.evolved.species].names[o.evolved.stage]}`, tone: 'pet' });
+  for (const id of o.tripsBack) out.push({ text: `${PETS[id].names[0].split(' ').pop()} 귀환! 보물을 가져왔어요`, tone: 'pet' });
   // One quiet line for any chests; they are opened on #/raid, never here.
   const chests = CHESTS.filter((c) => o.chests[c.id] > 0).map((c) => `${c.name} +${o.chests[c.id]}`);
   if (chests.length) out.push({ text: chests.join(' · '), tone: 'gold' });
@@ -69,6 +78,7 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
   const boltNeed = lightningChargeFor(state);
   const auraOn = skillLevel(state, SKILL.aura) > 0 && gauges.combo >= AURA_MIN_COMBO;
   const stormOn = skillLevel(state, SKILL.storm) > 0 && gauges.storm > 0;
+  const pet = activePetOf(state);
 
   const o = fx?.kind === 'answer' ? fx.outcome : null;
   const killed = o && o.kills.length > 0 ? o.kills[o.kills.length - 1] : null;
@@ -190,6 +200,23 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
         </span>
       )}
 
+      {pet >= 0 && (
+        <div className="raid-strip-pet">
+          <PetArt
+            key={motion && o && o.pet > 0 ? `pet-${seq}` : 'pet'}
+            species={pet}
+            stage={petLevel(state, pet).stage}
+            size={26}
+            className={motion && o && o.pet > 0 ? 'raid-fx-pet-hop' : ''}
+          />
+          {motion && o && o.pet > 0 && (
+            <span key={`pn-${seq}`} className="raid-fx-petnum tabular">
+              +{o.pet.toLocaleString()}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className={`raid-strip-weapon ${auraOn ? 'has-aura' : ''}`}>
         <WeaponArt form={state.weaponForm} plus={state.weaponPlus} size={26} />
         <span className="raid-strip-plus tabular">+{state.weaponPlus}</span>
@@ -204,6 +231,11 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
               <path d="M6 28C16 16 28 9 44 6" />
               {slashTier >= 1 && <path d="M14 42C26 28 38 18 58 14" />}
               {slashTier >= 2 && <path d="M4 20C14 10 24 4 38 3" />}
+            </svg>
+          )}
+          {o.pet > 0 && (
+            <svg className="raid-fx-paw" viewBox="0 0 28 28">
+              <path d="M6 22 22 6M10 24 24 10" />
             </svg>
           )}
           {o.crit && (
