@@ -92,16 +92,16 @@ const TIERS = [
 export const RELICS: readonly RelicDef[] = [
   { id: 0, name: '투지의 깃발', kind: 'bossDamage', perLevel: 0.05 },
   { id: 1, name: '현자의 책', kind: 'xp', perLevel: 0.03 },
-  { id: 2, name: '용사의 반지', kind: 'attack', perLevel: 0.02 },
+  { id: 2, name: '용사의 반지', kind: 'attack', perLevel: 0.01 },
   { id: 3, name: '리듬의 북', kind: 'comboStep', perLevel: 0.002 },
   { id: 4, name: '수호자의 방패', kind: 'bossDamage', perLevel: 0.04 },
   { id: 5, name: '달빛 렌즈', kind: 'crit', perLevel: 0.03 },
   { id: 6, name: '번개 피뢰침', kind: 'charge', perLevel: 5 },
   { id: 7, name: '거인 사냥꾼의 창', kind: 'bossDamage', perLevel: 0.04 },
-  { id: 8, name: '별의 파편', kind: 'attack', perLevel: 0.02 },
+  { id: 8, name: '별의 파편', kind: 'attack', perLevel: 0.01 },
   { id: 9, name: '깨달음의 촛대', kind: 'xp', perLevel: 0.03 },
   { id: 10, name: '천둥 북', kind: 'charge', perLevel: 5 },
-  { id: 11, name: '기억의 왕관', kind: 'damage', perLevel: 0.03 },
+  { id: 11, name: '기억의 왕관', kind: 'damage', perLevel: 0.015 },
 ];
 
 /**
@@ -110,12 +110,12 @@ export const RELICS: readonly RelicDef[] = [
  * every couple of days and each 관문 보스 holds him a while; see raidSim.test.ts.
  */
 const BOSS_HP: readonly number[] = [
-  400, 1_970, 2_530, 3_340, 4_860, 6_860, 7_970, 8_750,
-  9_890, 13_500, 15_100, 15_600, 19_100, 25_000, 36_200, 41_800,
-  42_800, 45_800, 46_300, 48_900, 71_700, 85_000, 92_300, 104_700,
-  124_600, 132_500, 133_700, 142_900, 144_900, 150_800, 211_000, 246_400,
-  278_300, 300_900, 475_500, 539_600, 546_300, 558_000, 601_900, 618_400,
-  640_900, 708_900, 781_800, 883_400, 1_069_100, 1_119_600, 1_260_200, 1_286_500,
+  340, 1_260, 1_960, 2_560, 4_270, 4_870, 6_040, 6_790,
+  8_170, 12_400, 14_500, 18_300, 20_000, 23_800, 35_400, 38_300,
+  46_700, 47_700, 51_500, 75_700, 75_800, 87_200, 100_600, 111_600,
+  172_100, 184_200, 204_200, 208_400, 216_300, 292_300, 371_200, 449_800,
+  557_700, 565_400, 666_000, 783_100, 861_800, 971_000, 1_198_500, 1_448_300,
+  1_448_400, 1_456_600, 1_494_800, 1_553_400, 1_754_600, 1_923_500, 1_924_100, 2_222_200,
 ];
 
 /** Every 5th boss is a 관문 보스. */
@@ -131,10 +131,10 @@ export const CONSOLATION_SHARE = 0.1;
 function firstClearOf(i: number): RaidReward {
   const f = isWallBoss(i) ? WALL_REWARD : 1;
   return {
-    dust: Math.round(25 * 1.06 ** i * f),
+    dust: Math.round(15 * 1.06 ** i * f),
     shards: (4 + Math.floor(i / 6)) * f,
     cores: (1 + Math.floor(i / 8)) * f,
-    goldKills: 90 * f,
+    goldKills: 20 * f,
   };
 }
 
@@ -175,7 +175,7 @@ export const RAID_BOSSES: readonly RaidBossDef[] = BOSS_HP.map((hp, i) => {
 });
 
 /** After the roster: "무한 레이드 N단계", the last boss again with HP ×1.4 per step. */
-export const ENDLESS = { hpGrowth: 1.4, rewardGrowth: 1.4 } as const;
+export const ENDLESS = { hpGrowth: 1.4, rewardGrowth: 1.1 } as const;
 
 
 export const RUNES: readonly RuneDef[] = [

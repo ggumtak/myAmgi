@@ -6,6 +6,7 @@ import {
   bossDef,
   monsterOf,
   skillPointsEarned,
+  skillPointsSpent,
   type Daily,
   type Expedition,
   type RaidChallenge,
@@ -182,13 +183,11 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
 
 /** Spent points above the earned ones come off the highest skill ids first (spec §7). */
 export function trimSkills(s: RaidState): RaidState {
-  let excess = s.skills.reduce((x, y) => x + y, 0) - skillPointsEarned(s);
-  if (excess <= 0) return s;
+  const earned = skillPointsEarned(s);
+  if (skillPointsSpent(s) <= earned) return s;
   const skills = s.skills.slice();
-  for (let i = skills.length - 1; i >= 0 && excess > 0; i--) {
-    const cut = Math.min(skills[i], excess);
-    skills[i] -= cut;
-    excess -= cut;
+  for (let i = skills.length - 1; i >= 0; i--) {
+    while (skills[i] > 0 && skillPointsSpent({ ...s, skills }) > earned) skills[i]--;
   }
   return { ...s, skills };
 }

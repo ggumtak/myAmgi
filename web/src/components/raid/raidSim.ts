@@ -9,6 +9,7 @@ import {
   forge,
   initialRaidState,
   learn,
+  levelOf,
   newGauges,
   nextBossId,
   raiseRelic,
@@ -76,15 +77,24 @@ export interface PlayerRun {
   power: number[];
   /** Average answers per normal stage monster, per 10 days. */
   answersPerMonster: number[];
+  /** Day each level was reached (index = level). */
+  levelDay: number[];
   state: RaidState;
 }
 
 /**
  * An ordinary player: `perDay` cards a day in three decks, 85% Good, 30% mature reviews. Each
  * day he tries the next boss once (again at once after a win) and, after a loss, farms the
- * highest boss he has beaten once.
+ * highest boss he has beaten once. With `raids` false he never visits the raid. `shift` moves
+ * the pattern of Again and mature answers, for a second opinion on luck.
  */
-export function simulatePlayer(days: number, perDay = 150, stopAfterBoss = -1): PlayerRun {
+export function simulatePlayer(
+  days: number,
+  perDay = 150,
+  stopAfterBoss = -1,
+  raids = true,
+  shift = 0
+): PlayerRun {
   let s = initialRaidState();
   let g = newGauges();
   const firstClear: (number | undefined)[] = [];
@@ -93,10 +103,11 @@ export function simulatePlayer(days: number, perDay = 150, stopAfterBoss = -1): 
   let sinceKill = 0;
   let triedNew = 0;
   let farmed = 0;
+  const levelDay: number[] = [0, 1];
   for (let i = 0; i < days * perDay; i++) {
     const day = Math.floor(i / perDay) + 1;
     const j = i % perDay;
-    if (!s.challenge) {
+    if (raids && !s.challenge) {
       const next = nextBossId(s);
       if (triedNew !== day) {
         s = startChallenge(s, next, i + 1);
@@ -106,10 +117,10 @@ export function simulatePlayer(days: number, perDay = 150, stopAfterBoss = -1): 
         farmed = day;
       }
     }
-    const again = (i * 7) % 20 < 3;
+    const again = ((i + shift) * 7) % 20 < 3;
     const res = resolveAnswer(s, g, {
       rating: again ? 'again' : 'good',
-      mature: i % 10 < 3,
+      mature: (i + shift) % 10 < 3,
       ms: 5000,
       deckId: Math.floor(j / (perDay / 3)),
       day,
@@ -131,14 +142,28 @@ export function simulatePlayer(days: number, perDay = 150, stopAfterBoss = -1): 
       if (o.raid.bossId === stopAfterBoss) break;
     }
     s = spendSensibly(s);
+    for (let l = levelDay.length; l <= levelOf(s.xp); l++) levelDay[l] = day;
     if (j === perDay - 1) power.push(combatPower(s));
   }
   return {
     firstClear,
     power,
     answersPerMonster: perMonster.map((a) => a.reduce((x, y) => x + y, 0) / a.length),
+    levelDay,
     state: s,
   };
+}
+
+/** Answer patterns the cadence is judged over, so one lucky or unlucky run decides nothing. */
+export const CADENCE_SHIFTS: readonly number[] = [0, 7, 13];
+
+/** Median first-clear day of each boss over `CADENCE_SHIFTS`. */
+export function medianFirstClears(days: number, stopAfterBoss = -1): (number | undefined)[] {
+  const runs = CADENCE_SHIFTS.map((shift) => simulatePlayer(days, 150, stopAfterBoss, true, shift).firstClear);
+  return RAID_BOSSES.map((_, i) => {
+    const d = runs.map((r) => r[i] ?? Infinity).sort((a, b) => a - b)[Math.floor(runs.length / 2)];
+    return Number.isFinite(d) ? d : undefined;
+  });
 }
 
 // --- One challenge ------------------------------------------------------------------------------

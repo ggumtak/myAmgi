@@ -48,7 +48,7 @@ const xpForLevel = (level: number) => {
   for (let l = 1; l < level; l++) xp += xpToNext(l);
   return xp;
 };
-const withSkills = (s: RaidState, skills: Partial<Record<number, number>>, level = 120): RaidState => ({
+const withSkills = (s: RaidState, skills: Partial<Record<number, number>>, level = 130): RaidState => ({
   ...s,
   xp: xpForLevel(level),
   skills: s.skills.map((_, i) => skills[i] ?? 0),
@@ -61,15 +61,15 @@ describe('damage of one answer', () => {
 
   it('follows attack × rating × combo × crit', () => {
     const attack = heroAttack(base);
-    expect(attack).toBe(10 + 2);
-    expect(hit(base, newGauges()).outcome.hit).toBe(12);
-    expect(hit(base, newGauges(), { rating: 'hard' }).outcome.hit).toBe(Math.round(12 * 0.6));
-    expect(hit(base, newGauges(), { rating: 'easy' }).outcome.hit).toBe(15);
-    expect(hit(base, { ...newGauges(), combo: 10 }).outcome.hit).toBe(Math.round(12 * 1.2));
-    expect(hit(base, { ...newGauges(), combo: 99 }).outcome.hit).toBe(Math.round(12 * 1.6));
+    expect(attack).toBe(10 + RAID.attackPerLevel);
+    expect(hit(base, newGauges()).outcome.hit).toBe(Math.round(attack));
+    expect(hit(base, newGauges(), { rating: 'hard' }).outcome.hit).toBe(Math.round(attack * 0.6));
+    expect(hit(base, newGauges(), { rating: 'easy' }).outcome.hit).toBe(Math.round(attack * 1.25));
+    expect(hit(base, { ...newGauges(), combo: 10 }).outcome.hit).toBe(Math.round(attack * 1.2));
+    expect(hit(base, { ...newGauges(), combo: 99 }).outcome.hit).toBe(Math.round(attack * 1.6));
     const crit = hit(base, newGauges(), { mature: true }).outcome;
     expect(crit.crit).toBe(true);
-    expect(crit.hit).toBe(24);
+    expect(crit.hit).toBe(Math.round(attack * 2));
   });
 
   it('blocks Again without any loss and resets the combo', () => {
@@ -94,7 +94,7 @@ describe('damage of one answer', () => {
     const r = hit(s, newGauges());
     expect(r.outcome.kills).toHaveLength(1);
     expect(r.state.stage).toBe(2);
-    expect(r.state.stageDamage).toBe(12 - 1);
+    expect(r.state.stageDamage).toBe(r.outcome.hit - 1);
     expect(r.outcome.gold).toBe(1 + killGold(1));
     expect(r.outcome.xp).toBe(10 + 15);
     expect(r.state.codex).toContain(monsterOf(2).species.id);
@@ -128,13 +128,18 @@ describe('stages, monsters and regions', () => {
 });
 
 describe('hero and forge', () => {
-  it('levels on 80 × L^1.6 without a cap, with titles and job tiers', () => {
+  it('levels on a straight XP line without a cap, with titles and job tiers', () => {
     expect(xpToNext(1)).toBe(80);
+    expect(xpToNext(10)).toBe(RAID.levelXpBase + 10 * RAID.levelXpStep);
     expect(levelInfo(79).level).toBe(1);
     expect(levelInfo(80).level).toBe(2);
-    expect(levelInfo(xpForLevel(150)).level).toBe(150);
+    for (const l of [2, 3, 57, 150, 999]) {
+      expect(levelInfo(xpForLevel(l)).level).toBe(l);
+      expect(levelInfo(xpForLevel(l) - 1).level).toBe(l - 1);
+    }
     expect(heroTitle(150)).toMatch(/단$/);
-    expect([1, 9, 10, 29, 30, 60, 100, 300].map(jobTier)).toEqual([0, 0, 1, 1, 2, 3, 4, 4]);
+    const [, a, b, c, d] = RAID.jobLevels;
+    expect([1, a - 1, a, b, c, d, 999].map(jobTier)).toEqual([0, 0, 1, 2, 3, 4, 4]);
   });
 
   it('upgrades for gold and evolves at +10 with cores', () => {
@@ -142,12 +147,15 @@ describe('hero and forge', () => {
     expect(upgradeCost(1, 3)).toBe(Math.round(400 * 1.9 * 1.22 ** 3));
     expect(upgradeCost(0, 0)).toBe(Math.round(400 * RAID.earlyUpgradeShare[0]));
     const at10: RaidState = { ...initialRaidState(), weaponPlus: 10, goldEarned: 1e9 };
-    expect(forgeAction(at10)).toEqual({ kind: 'evolve', gold: 3 * upgradeCost(0, 9), cores: 1 });
+    expect(forgeAction(at10)).toEqual({ kind: 'evolve', gold: RAID.evolveGoldFactor * upgradeCost(0, 9), cores: 1 });
     expect(canForge(at10)).toBe(false);
     const evolved = forge({ ...at10, coresEarned: 1 });
     expect([evolved.weaponForm, evolved.weaponPlus, evolved.coresSpent]).toEqual([1, 0, 1]);
     const last: RaidState = { ...initialRaidState(), weaponForm: 5, weaponPlus: 10, goldEarned: 1e12 };
     expect(forge(last).weaponPlus).toBe(11);
+    // Past +10 of the last form each plus multiplies attack and cost.
+    expect(weaponAttack(5, 12) / weaponAttack(5, 11)).toBeCloseTo(RAID.lastFormPlusGrowth);
+    expect(upgradeCost(5, 12) / upgradeCost(5, 11)).toBeCloseTo(RAID.lastFormCostGrowth, 2);
   });
 
   it('raises 전투력 with every growth step', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RAID_BOSSES } from './raidBosses';
 import {
+  RAID,
   SKILL,
   initialRaidState,
   monsterHp,
@@ -73,12 +74,13 @@ describe('merge of two devices', () => {
     const old: RaidState = { ...initialRaidState(), xp: lv, skills: [3, 0, 0, 0, 0, 0, 0] };
     const reset: RaidState = { ...initialRaidState(), xp: lv, skillResets: 1, skills: [0, 0, 0, 0, 0, 0, 0] };
     expect(mergeRaidStates(old, reset).skills).toEqual(reset.skills);
-    // Same reset count: element-wise max, then the highest ids give way.
-    const x: RaidState = { ...initialRaidState(), xp: lv, skills: [3, 0, 0, 0, 0, 0, 0] };
-    const y: RaidState = { ...initialRaidState(), xp: lv, skills: [1, 0, 0, 0, 0, 0, 2] };
-    const m = mergeRaidStates(x, y);
-    expect(m.skills).toEqual([3, 0, 0, 0, 0, 0, 0]);
-    expect(trimSkills({ ...x, skills: [2, 1, 0, 0, 0, 0, 1] }).skills).toEqual([2, 1, 0, 0, 0, 0, 0]);
+    // Same reset count: element-wise max, then the highest ids give way. Level 7 earns 7
+    // points; a skill at level n holds 1 + 2 + … + n.
+    const lv7 = xpForLevel(7);
+    const x: RaidState = { ...initialRaidState(), xp: lv7, skills: [3, 0, 0, 0, 0, 0, 0] };
+    const y: RaidState = { ...initialRaidState(), xp: lv7, skills: [1, 0, 0, 0, 0, 0, 2] };
+    expect(mergeRaidStates(x, y).skills).toEqual([3, 0, 0, 0, 0, 0, 1]);
+    expect(trimSkills({ ...x, skills: [3, 1, 0, 0, 0, 0, 1] }).skills).toEqual([3, 1, 0, 0, 0, 0, 0]);
   });
 
   it('lets the later challenge win and never revives one that ended', () => {
@@ -131,7 +133,7 @@ describe('undo and redo of an answer', () => {
   });
 
   it('takes raid boss damage, the 번개 charge and a 끈기 use back', () => {
-    const lv = xpForLevel(70);
+    const lv = xpForLevel(RAID.jobLevels[3]);
     let s: RaidState = { ...initialRaidState(), xp: lv, skills: [1, 0, 0, 0, 10, 10, 0] };
     s = startChallenge(s, 0, 50);
     const session = new RaidSession();

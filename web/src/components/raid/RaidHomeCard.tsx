@@ -79,31 +79,34 @@ export function RaidHomeCard() {
       }`}
       onClick={() => navigate('#/raid')}
     >
-      <HeroEmblem job={job} size={44} />
-      <span className="raid-home-body">
-        <span className="raid-home-title tabular">
-          Lv {level} {JOBS[job]} · 전투력 {power.toLocaleString()}
+      <span className="raid-home-top">
+        <HeroEmblem job={job} size={44} />
+        <span className="raid-home-body">
+          <span className="raid-home-title tabular">
+            Lv {level} {JOBS[job]}
+          </span>
+          <span className="raid-home-sub tabular">전투력 {power.toLocaleString()}</span>
+          <span className="raid-home-target">{target}</span>
         </span>
-        <span className="raid-home-sub">{target}</span>
-        <span className="raid-home-today tabular" aria-hidden="true">
-          <span className="raid-pips">
-            {EXPEDITION.shards.map((_, i) => (
-              <i key={i} className={i < decks ? 'is-on' : ''} />
-            ))}
-          </span>
-          <span className="raid-home-daily">
-            <span className="raid-home-dailybar">
-              <span style={{ width: `${Math.min(100, (100 * (hits - prevGoal)) / (goal - prevGoal))}%` }} />
-            </span>
-            오늘 {hits}장 · 다음 보상 {goal}
-          </span>
+        <span className="raid-home-forge">
+          <WeaponArt form={state.weaponForm} plus={state.weaponPlus} size={30} />
+          {growReady && <span className="raid-dot" aria-hidden="true" />}
+        </span>
+        <IconChevronRight size={20} className="raid-home-chevron" aria-hidden="true" />
+      </span>
+      <span className="raid-home-today tabular" aria-hidden="true">
+        <span className="raid-pips">
+          {EXPEDITION.shards.map((_, i) => (
+            <i key={i} className={i < decks ? 'is-on' : ''} />
+          ))}
+        </span>
+        <span className="raid-home-daily">
+          오늘 {hits}장 · 다음 {goal}
+        </span>
+        <span className="raid-home-dailybar">
+          <span style={{ width: `${Math.min(100, (100 * (hits - prevGoal)) / (goal - prevGoal))}%` }} />
         </span>
       </span>
-      <span className="raid-home-forge">
-        <WeaponArt form={state.weaponForm} plus={state.weaponPlus} size={30} />
-        {growReady && <span className="raid-dot" aria-hidden="true" />}
-      </span>
-      <IconChevronRight size={20} className="raid-home-chevron" aria-hidden="true" />
     </button>
   );
 }

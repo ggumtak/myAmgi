@@ -1,20 +1,17 @@
 import anki from './generated';
-import { AnkiError, decodeJsonBytes, encodeJsonBytes, rpc } from './rpc';
+import { decodeJsonBytes, encodeJsonBytes, rpc } from './rpc';
 
 /**
  * A JSON value stored in the collection config under `key`, or `undefined` when the key has
- * never been set. The backend answers a missing key with an error whose text names it ("No
- * such value"); any other failure is rethrown so a caller never mistakes "could not read" for
- * "nothing there".
+ * never been set. Read through the whole config (a few KB) rather than `getConfigJson`: the
+ * backend answers a missing key with an error, and the host logs every failed RPC in the error
+ * log the owner copies ("데이터베이스가 일관적이지 않습니다 … No such value"), which a first
+ * launch must not leave behind.
  */
 export async function getConfigJson<T = unknown>(key: string): Promise<T | undefined> {
-  try {
-    const res = await rpc('getConfigJson', anki.generic.String, anki.generic.Json, { val: key });
-    return decodeJsonBytes<T>(res.json);
-  } catch (err) {
-    if (err instanceof AnkiError && /no such value/i.test(err.message)) return undefined;
-    throw err;
-  }
+  const res = await rpc('getAllConfig', anki.generic.Empty, anki.generic.Json, {});
+  const all = decodeJsonBytes<Record<string, unknown> | null>(res.json);
+  return all && key in all ? (all[key] as T) : undefined;
 }
 
 /**

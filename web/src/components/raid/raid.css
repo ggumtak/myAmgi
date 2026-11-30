@@ -316,9 +316,10 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 .raid-fx-number.is-crit { color: #E0A800; }
 
 .raid-fx-gold {
-  left: 0;
+  left: auto;
+  right: 0;
   bottom: auto;
-  top: -14px;
+  top: -17px;
   transform: none;
   color: #B07F00;
   animation-name: raid-float-gold;
@@ -326,7 +327,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 }
 
 @keyframes raid-float-gold {
-  0% { opacity: 1; transform: translateY(8px); }
+  0% { opacity: 1; transform: translateY(2px); }
   70% { opacity: 1; }
   100% { opacity: 0; transform: translateY(-4px); }
 }
@@ -546,17 +547,25 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 }
 
 /* --- Home card ---------------------------------------------------------------- */
+/* Nothing here may be cut off at 360–412px: lines wrap instead of ending in "…". */
 .raid-home {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   width: 100%;
-  min-height: 64px;
   padding: 10px 12px 10px 14px;
   text-align: left;
   font: inherit;
   color: inherit;
   cursor: pointer;
+}
+
+.raid-home-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 
 .raid-home-body {
@@ -570,31 +579,27 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 .raid-home-title {
   font-size: 15px;
   font-weight: 900;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.raid-home-sub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.raid-home-sub,
+.raid-home-target {
   font-size: 13px;
   font-weight: 700;
   color: var(--text-2);
-  white-space: nowrap;
-  overflow: hidden;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.raid-home-sub {
+  color: var(--orange-text);
+  font-weight: 900;
 }
 
 .raid-home-forge {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
   flex-shrink: 0;
-  font-size: 13px;
-  font-weight: 900;
-  color: var(--text);
 }
 
 .raid-dot {
@@ -1078,31 +1083,32 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-strip-m
 
 .raid-codex-kills { font-size: 13px; font-weight: 700; color: var(--text-2); }
 
-/* --- Home card: expedition pips and the daily bar ------------------------------------ */
+/* --- Home card: expedition pips left, today's count right, a thin bar under both ------- */
 .raid-home-today {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto 1fr;
   align-items: center;
-  gap: 10px;
-  margin-top: 4px;
+  column-gap: 10px;
+  row-gap: 4px;
+  padding-top: 8px;
+  border-top: var(--outline) solid var(--line);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 800;
   color: var(--text-2);
-  min-width: 0;
 }
-.raid-pips { display: inline-flex; gap: 3px; flex-shrink: 0; }
+.raid-pips { display: inline-flex; gap: 4px; }
 .raid-pips i {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   border: 2px solid var(--line-strong);
 }
 .raid-pips i.is-on { background: var(--green); border-color: var(--green-edge); }
-.raid-home-daily { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.raid-home-daily { justify-self: end; white-space: nowrap; }
 .raid-home-dailybar {
+  grid-column: 1 / -1;
   position: relative;
-  width: 40px;
   height: 4px;
-  flex-shrink: 0;
   border-radius: var(--radius-pill);
   background: var(--line);
   overflow: hidden;

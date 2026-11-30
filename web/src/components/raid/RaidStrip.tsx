@@ -17,21 +17,31 @@ import './raid.css';
 
 const NOTICE_MS = 2000;
 
-/** The one quiet line a reward gets in the strip for 2 s; the biggest news wins. */
-function noticeOf(o: AnswerOutcome, levelNow: number): { text: string; tone: 'gold' | 'raid' | 'level' } | null {
+interface Notice {
+  text: string;
+  tone: 'gold' | 'raid' | 'level';
+}
+
+/**
+ * The one-line announcements an answer earned, biggest first. Each takes over the sub-label
+ * line for 2 s in turn, so two in one answer (a kill that levels up) never overlap.
+ */
+function noticesOf(o: AnswerOutcome, levelNow: number): Notice[] {
+  const out: Notice[] = [];
   const r = o.raid;
   if (r?.won) {
     const name = bossDef(r.bossId).name;
-    return { text: r.firstClear ? `레이드 승리! ${name} 첫 처치` : `레이드 승리! ${name}`, tone: 'raid' };
+    out.push({ text: r.firstClear ? `레이드 승리! ${name} 첫 처치` : `레이드 승리! ${name}`, tone: 'raid' });
+  } else if (r?.lost) {
+    out.push({ text: `레이드 종료 · ${bossDef(r.bossId).name} 다음에 다시`, tone: 'raid' });
   }
-  if (r?.lost) return { text: `레이드 종료 · ${bossDef(r.bossId).name} 다음에 다시`, tone: 'raid' };
   if (o.kills.some((k) => k.boss)) {
-    return { text: `보스 처치! 코어 +${o.cores}${o.dust > 0 ? ` · 룬 가루 +${o.dust}` : ''}`, tone: 'gold' };
+    out.push({ text: `보스 처치! 코어 +${o.cores}${o.dust > 0 ? ` · 룬 가루 +${o.dust}` : ''}`, tone: 'gold' });
   }
-  if (o.levelsGained > 0) return { text: `레벨 업! Lv ${levelNow}`, tone: 'level' };
-  if (o.expedition) return { text: `원정 ${o.expedition.decks}덱째 · 기억 조각 +${o.expedition.shards}`, tone: 'gold' };
-  if (o.daily) return { text: `오늘의 보상 · 골드 +${o.daily.gold.toLocaleString()} · 가루 +${o.daily.dust}`, tone: 'gold' };
-  return null;
+  if (o.levelsGained > 0) out.push({ text: `레벨 업! Lv ${levelNow}`, tone: 'level' });
+  if (o.expedition) out.push({ text: `원정 ${o.expedition.decks}덱째 · 기억 조각 +${o.expedition.shards}`, tone: 'gold' });
+  if (o.daily) out.push({ text: `오늘의 보상 · 골드 +${o.daily.gold.toLocaleString()} · 가루 +${o.daily.dust}`, tone: 'gold' });
+  return out;
 }
 
 /** Skill effects grow at levels 5, 10 and 20, so investing is seen. */
@@ -59,20 +69,25 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
   const o = fx?.kind === 'answer' ? fx.outcome : null;
   const killed = o && o.kills.length > 0 ? o.kills[o.kills.length - 1] : null;
   const raidEnded = Boolean(o?.raid && (o.raid.won || o.raid.lost));
-  const notice = o ? noticeOf(o, level) : null;
 
   // The HP the bar showed before this hit, for the white "lag" segment.
   const sameTarget = o && !killed && !raidEnded && (boss ? Boolean(o.raid) : !o.raid);
   const lagFrom = sameTarget && o ? Math.min(100, (100 * (hp + o.damage)) / maxHp) : hpPct;
 
-  const [shownNotice, setShownNotice] = useState<{ seq: number; text: string; tone: string } | null>(null);
+  // Announcements queue on the sub-label line, one at a time.
+  const [queue, setQueue] = useState<Array<Notice & { key: string }>>([]);
   useEffect(() => {
-    if (!notice || !fx) return;
-    setShownNotice({ seq: fx.seq, ...notice });
-    const id = window.setTimeout(() => setShownNotice(null), NOTICE_MS);
-    return () => window.clearTimeout(id);
-    // `notice` derives from `fx`; a new event is the only trigger.
+    if (!fx || fx.kind !== 'answer' || !fx.outcome) return;
+    const fresh = noticesOf(fx.outcome, level).map((n, i) => ({ ...n, key: `${fx.seq}-${i}` }));
+    if (fresh.length) setQueue((q) => [...q, ...fresh]);
+    // `level` is read for the text only; a new event is the only trigger.
   }, [fx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shownNotice = queue[0] ?? null;
+  useEffect(() => {
+    if (!shownNotice) return;
+    const id = window.setTimeout(() => setQueue((q) => q.slice(1)), NOTICE_MS);
+    return () => window.clearTimeout(id);
+  }, [shownNotice?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const seq = fx?.seq ?? 0;
   const name = boss ? boss.name : monster.name;
@@ -136,11 +151,13 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
       </div>
 
       <div className="raid-strip-bar">
+        {/* Gold rises on the right, next to the weapon; damage rises from the monster. */}
         {motion && gained > 0 && (
           <span key={`gold-${seq}`} className="raid-fx-gold tabular">
             +{gained.toLocaleString()} G
           </span>
         )}
+
         {eink || !motion ? (
           <span className="raid-strip-hptext tabular">
             HP {hp.toLocaleString()}/{maxHp.toLocaleString()}
@@ -172,6 +189,7 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
       <div className={`raid-strip-weapon ${auraOn ? 'has-aura' : ''}`}>
         <WeaponArt form={state.weaponForm} plus={state.weaponPlus} size={26} />
         <span className="raid-strip-plus tabular">+{state.weaponPlus}</span>
+
       </div>
 
       {motion && o && (

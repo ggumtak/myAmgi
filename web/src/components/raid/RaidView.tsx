@@ -46,6 +46,7 @@ import {
   runeLevel,
   shards,
   skillLevel,
+  skillLevelCost,
   skillPointsFree,
   skillPointsSpent,
   startChallenge,
@@ -510,6 +511,7 @@ export function RaidView() {
                         : level > 0
                           ? `${skill.describe(level)} → 다음 ${skill.describe(level + 1)}`
                           : skill.describe(1)}
+                    {!locked && level < RAID.skillMaxLevel ? ` · ${skillLevelCost(level + 1)}포인트` : ''}
                     {!locked && [5, 10, 20].includes(level + 1) ? ' · 다음 레벨에 효과가 커져요' : ''}
                   </span>
                 </span>

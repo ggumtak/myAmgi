@@ -41,7 +41,9 @@ export const RAID = {
   // affordable": 4 answers per monster at the start, 38 after 2,000 and climbing). These keep
   // 7–14 answers through roughly 30,000 Good answers (about the 별빛 검), see raidRules.test.ts.
   hpBase: 420,
-  hpGrowth: 1.007,
+  hpGrowth: 1.0045,
+  hpGrowthLate: 1.0015,
+  hpLateFrom: 1200,
   bossEvery: 5,
   bossHpFactor: 4,
   // The first stages are easier, so a new hero kills several monsters in his first 30 answers
@@ -59,9 +61,13 @@ export const RAID = {
   coresPerBoss: 1,
 
   xp: { hard: 6, good: 10, easy: 12, crit: 10, kill: 15, bossKill: 80 },
-  levelXpBase: 80,
-  levelXpExp: 1.6,
-  attackPerLevel: 2,
+  // Level L → L + 1 needs base + step × L XP (80 for the first, as in §2). The spec's
+  // 80 × L^1.6 put 마검사 and 기억의 군주 years away; a straight line keeps a level every day or
+  // two all year (owner's fun-first rule, 2026-11-30).
+  levelXpBase: 60,
+  levelXpStep: 20,
+  // Levels come every day or two now; the spec's +2 per level outgrew the monsters.
+  attackPerLevel: 0.5,
 
   weaponBase: [10, 26, 62, 140, 310, 680],
   plusStep: 0.12,
@@ -72,10 +78,15 @@ export const RAID = {
   upgradeFormGrowth: 1.9,
   upgradePlusGrowth: 1.22,
   evolveCores: [1, 2, 3, 5, 8],
-  evolveGoldFactor: 3,
+  /** Past +10 of 별빛 검: attack ×this per plus, cost ×`lastFormCostGrowth` per plus. */
+  lastFormPlusGrowth: 1.05,
+  lastFormCostGrowth: 1.12,
+  // The spec's 3× held a player on +10 for weeks in the middle forms.
+  evolveGoldFactor: 2,
 
   regionStages: 20,
-  jobLevels: [1, 10, 30, 60, 100],
+  // 전직 levels, retuned with the XP curve so each job comes within the owner's first months.
+  jobLevels: [1, 10, 50, 80, 125],
   skillMaxLevel: 20,
   /** Skill reset: round(base × level^exp) gold. */
   resetBase: 20,
@@ -276,7 +287,11 @@ export function growthBonus(s: RaidState, kind: GrowthKind): number {
 // --- Hero ---------------------------------------------------------------------------------
 
 /** XP needed to go from level `level` to `level + 1`. */
-export const xpToNext = (level: number) => Math.round(RAID.levelXpBase * level ** RAID.levelXpExp);
+export const xpToNext = (level: number) => RAID.levelXpBase + RAID.levelXpStep * level;
+
+/** XP needed to reach `level` from level 1. */
+const xpForLevel = (level: number) =>
+  RAID.levelXpBase * (level - 1) + (RAID.levelXpStep * (level - 1) * level) / 2;
 
 export interface LevelInfo {
   level: number;
@@ -287,13 +302,13 @@ export interface LevelInfo {
 }
 
 export function levelInfo(xp: number): LevelInfo {
-  let level = 1;
-  let rest = Math.max(0, xp);
-  for (let need = xpToNext(level); rest >= need; need = xpToNext(level)) {
-    rest -= need;
-    level++;
-  }
-  return { level, into: rest, need: xpToNext(level) };
+  const x = Math.max(0, xp);
+  // Solve xpForLevel(L) <= x for the largest L, then correct for rounding.
+  const b = RAID.levelXpBase + RAID.levelXpStep / 2;
+  let level = Math.max(1, Math.floor(1 + (-b + Math.sqrt(b * b + 2 * RAID.levelXpStep * x)) / RAID.levelXpStep));
+  while (xpForLevel(level + 1) <= x) level++;
+  while (level > 1 && xpForLevel(level) > x) level--;
+  return { level, into: x - xpForLevel(level), need: xpToNext(level) };
 }
 
 export const levelOf = (xp: number) => levelInfo(xp).level;
@@ -339,8 +354,14 @@ export function jobTier(level: number): number {
 export const WEAPON_NAMES = ['나무 검', '청동 검', '강철 검', '룬 검', '용의 검', '별빛 검'] as const;
 export const LAST_FORM = WEAPON_NAMES.length - 1;
 
-export const weaponAttack = (form: number, plus: number) =>
-  RAID.weaponBase[form] * (1 + RAID.plusStep * plus);
+/**
+ * Beyond +10 of the last form each plus multiplies the attack: the spec's straight line could
+ * not keep up with the monsters after months, and the long game stalled.
+ */
+export function weaponAttack(form: number, plus: number): number {
+  const steps = form === LAST_FORM ? Math.min(plus, RAID.maxPlus) : plus;
+  return RAID.weaponBase[form] * (1 + RAID.plusStep * steps) * RAID.lastFormPlusGrowth ** (plus - steps);
+}
 
 /** Attack before rating, combo and crit: weapon + level, raised by runes and relics. */
 export const heroAttack = (s: RaidState) =>
@@ -349,13 +370,16 @@ export const heroAttack = (s: RaidState) =>
 export const weaponLabel = (s: Pick<RaidState, 'weaponForm' | 'weaponPlus'>) =>
   `${WEAPON_NAMES[s.weaponForm]} +${s.weaponPlus}`;
 
-export const upgradeCost = (form: number, plus: number) =>
-  Math.round(
+export function upgradeCost(form: number, plus: number): number {
+  const steps = form === LAST_FORM ? Math.min(plus, RAID.maxPlus) : plus;
+  return Math.round(
     RAID.upgradeBase *
       RAID.upgradeFormGrowth ** form *
-      RAID.upgradePlusGrowth ** plus *
+      RAID.upgradePlusGrowth ** steps *
+      RAID.lastFormCostGrowth ** (plus - steps) *
       (form === 0 ? RAID.earlyUpgradeShare[plus] ?? 1 : 1)
   );
+}
 
 export type ForgeAction =
   | { kind: 'upgrade'; gold: number }
@@ -408,7 +432,10 @@ export const isBossStage = (stage: number) => stage % RAID.bossEvery === 0;
 export function monsterHp(stage: number): number {
   const ramp =
     stage >= RAID.earlyStages ? 1 : RAID.earlyHpShare + ((1 - RAID.earlyHpShare) * (stage - 1)) / (RAID.earlyStages - 1);
-  const hp = Math.max(1, Math.round(RAID.hpBase * RAID.hpGrowth ** (stage - 1) * ramp));
+  // After `hpLateFrom` the curve flattens, so months of play keep the same pace.
+  const early = Math.min(stage, RAID.hpLateFrom) - 1;
+  const late = Math.max(0, stage - RAID.hpLateFrom);
+  const hp = Math.max(1, Math.round(RAID.hpBase * RAID.hpGrowth ** early * RAID.hpGrowthLate ** late * ramp));
   return isBossStage(stage) ? hp * RAID.bossHpFactor : hp;
 }
 
@@ -591,7 +618,15 @@ export const SKILLS: readonly SkillDef[] = [
 
 /** Skill points earned: one per level gained, plus the starter point in 연속 베기. */
 export const skillPointsEarned = (s: RaidState) => levelOf(s.xp) - 1 + STARTER_SKILL_POINTS;
-export const skillPointsSpent = (s: RaidState) => s.skills.reduce((a, b) => a + b, 0);
+/**
+ * Points a skill level costs: level n takes n points (the spec's 1 per level). With levels now
+ * coming every day or two, a flat cost maxed every skill within weeks and the hero outgrew the
+ * monsters; a rising cost spreads skill growth over the year and makes the build a choice.
+ */
+export const skillLevelCost = (level: number) => level;
+/** Points held by a skill at `level`. */
+export const skillPointsIn = (level: number) => (level * (level + 1)) / 2;
+export const skillPointsSpent = (s: RaidState) => s.skills.reduce((a, lv) => a + skillPointsIn(lv), 0);
 export const skillPointsFree = (s: RaidState) => Math.max(0, skillPointsEarned(s) - skillPointsSpent(s));
 
 /** A skill's level as it acts in battle: 0 while its job tier is not reached. */
@@ -601,7 +636,7 @@ export function skillLevel(s: RaidState, id: number): number {
 
 export function canLearn(s: RaidState, id: number): boolean {
   return (
-    skillPointsFree(s) > 0 &&
+    skillPointsFree(s) >= skillLevelCost((s.skills[id] ?? 0) + 1) &&
     jobTier(levelOf(s.xp)) >= SKILLS[id].tier &&
     (s.skills[id] ?? 0) < RAID.skillMaxLevel
   );
@@ -676,11 +711,13 @@ export function bossDef(id: number): RaidBossDef {
   if (id < RAID_BOSSES.length) return RAID_BOSSES[id];
   const last = RAID_BOSSES[RAID_BOSSES.length - 1];
   const step = id - RAID_BOSSES.length + 1;
+  // Gold is paid in kills of the hero's own stage, so it already grows with him; growing it per
+  // step as well fed a runaway in the long game.
   const scale = (r: RaidReward, f: number): RaidReward => ({
     dust: Math.round(r.dust * f),
     shards: Math.round(r.shards * f),
     cores: Math.round(r.cores * f),
-    goldKills: Math.round(r.goldKills * f),
+    goldKills: r.goldKills,
   });
   const reward = scale(last.repeatClear, ENDLESS.rewardGrowth ** step);
   return {

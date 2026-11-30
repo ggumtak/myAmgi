@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RAID_BOSSES, isWallBoss } from './raidBosses';
-import { SKILL, newGauges, type RaidState } from './raidRules';
-import { attemptDamage, attemptRatios, powerBands, referenceHero, rng, simulatePlayer } from './raidSim';
+import { RAID, SKILL, newGauges, type RaidState } from './raidRules';
+import { attemptDamage, attemptRatios, medianFirstClears, powerBands, referenceHero, rng, simulatePlayer } from './raidSim';
 
 /*
  * Internal tuning tests (spec §9, §10). They check the cadence the owner should feel without
@@ -9,8 +9,9 @@ import { attemptDamage, attemptRatios, powerBands, referenceHero, rng, simulateP
  */
 
 describe('raid boss cadence for an ordinary player (150 cards a day, 85% Good)', () => {
+  // The median over several answer patterns, so one lucky run decides nothing.
+  const days = medianFirstClears(150);
   const run = simulatePlayer(150);
-  const days = run.firstClear;
 
   it('beats boss 1 on day 1 and the whole roster within the target window', () => {
     expect(days[0]).toBe(1);
@@ -55,7 +56,7 @@ describe('최소 / 권장 전투력', () => {
 });
 
 describe('strategy is real', () => {
-  const hero = referenceHero(70);
+  const hero = referenceHero(130);
   const ordinary = { mature: 0.3, again: 0.15, gauges: newGauges() };
   const average = (s: RaidState, style: typeof ordinary, seed = 3) => {
     const rand = rng(seed);
@@ -85,4 +86,35 @@ describe('strategy is real', () => {
     expect(average(critBuild, oldDeck)).toBeGreaterThan(average(boltBuild, oldDeck));
   });
 
+});
+
+describe('a year of play', () => {
+  const raider = simulatePlayer(365);
+  const skipper = simulatePlayer(365, 150, -1, false);
+
+  it('keeps 6–14 answers per normal monster for a raiding player all year', () => {
+    const windows = raider.answersPerMonster.slice(1);
+    expect(windows.length).toBeGreaterThanOrEqual(36);
+    expect(Math.min(...windows)).toBeGreaterThanOrEqual(6);
+    expect(Math.max(...raider.answersPerMonster)).toBeLessThanOrEqual(14);
+  });
+
+  it('keeps a player who never raids under 20 answers per monster all year', () => {
+    expect(Math.max(...skipper.answersPerMonster)).toBeLessThan(20);
+  });
+
+  it('brings each job within the first months and a level every few days all year', () => {
+    const [, swordsman, knight, mageKnight, lord] = RAID.jobLevels.map((l) => raider.levelDay[l]);
+    expect(swordsman).toBeLessThanOrEqual(3);
+    expect(knight).toBeLessThanOrEqual(18);
+    expect(mageKnight).toBeLessThanOrEqual(35);
+    expect(lord).toBeGreaterThanOrEqual(55);
+    expect(lord).toBeLessThanOrEqual(95);
+    for (let l = 2; l < raider.levelDay.length; l++) {
+      expect(raider.levelDay[l] - raider.levelDay[l - 1]).toBeLessThanOrEqual(3);
+    }
+    for (let l = 2; l < skipper.levelDay.length; l++) {
+      expect(skipper.levelDay[l] - skipper.levelDay[l - 1]).toBeLessThanOrEqual(3);
+    }
+  });
 });

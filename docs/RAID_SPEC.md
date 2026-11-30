@@ -375,3 +375,5 @@ and go exploring. Build these AFTER §1–10 are solid; anything unfinished stay
 전투력 includes stats, gear and the active pet. `#/raid` sections become:
 영웅(스탯) · 대장간 · 장비 · 펫 · 상자 · 유물 · 스킬 · 레이드 · 도감, as a horizontally
 scrollable tab bar with dots where something can be done. The home card stays one compact card.
+
+_Implementation note (2026-11-30, polish round): job advancement is tuned to levels 10 / 50 / 80 / 125 on a straight XP line (level L needs 60 + 20L XP), so 검사, 기사, 마검사 and 기억의 군주 come within the first months; the live numbers are in `web/src/components/raid/raidRules.ts`._
