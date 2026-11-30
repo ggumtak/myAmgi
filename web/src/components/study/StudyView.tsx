@@ -47,6 +47,10 @@ import {
 import { SessionProgress } from './sessionProgress';
 import { isSameStudyCard, withFreshTopCard } from './shownCard';
 import { POMODORO_ENABLED_PREF, pomodoroSettings, usePomodoro } from './pomodoro';
+import { RaidLoot } from '../raid/RaidLoot';
+import { RaidStrip } from '../raid/RaidStrip';
+import { RAID_ENABLED_PREF, raidEnabled } from '../raid/raidStore';
+import { useRaidReviewer } from '../raid/useRaidReviewer';
 import './study.css';
 
 export interface StudyViewProps {
@@ -694,6 +698,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       'info'
     );
   }, [pomodoroPrefs, setPref, showToast]);
+  // 기억 레이드: null while it is off, and then the reviewer is exactly as without it.
+  const raid = useRaidReviewer({ canRedo, cardAudioPlaying: isAudioPlaying });
+  const raidOn = raidEnabled(prefs, info);
+
   // The card was not being looked at during the break: its time starts over.
   const wasOnBreakRef = useRef(false);
   useEffect(() => {
@@ -868,6 +876,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         const status = await anki.undoStatus().catch(() => null);
         session.record(anki.toNumber(cid), rating !== anki.Rating.AGAIN, status?.lastStep);
         setProgress(session.snapshot());
+        raid?.answer(activeCard.card, rating, msTaken, status?.lastStep);
         await loadQueueAndActiveCard(true, 'reset', status);
       } catch (err) {
         if (err instanceof anki.AnkiError) {
@@ -888,7 +897,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         setAnswering(false);
       }
     },
-    [activeCard, prepared, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity]
+    [activeCard, prepared, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity, raid]
   );
 
   const handleUndo = useCallback(async () => {
@@ -901,6 +910,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       const result = await anki.undo();
       session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
       setProgress(session.snapshot());
+      raid?.undo(result.counter, result.newStatus?.lastStep ?? undefined);
       preparedCacheRef.current.clear();
       showToast('방금 한 작업을 되돌렸습니다.', 'info');
       await loadQueueAndActiveCard(false);
@@ -913,7 +923,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       answeringRef.current = false;
       setAnswering(false);
     }
-  }, [canUndo, stopAudio, loadQueueAndActiveCard, showToast]);
+  }, [canUndo, stopAudio, loadQueueAndActiveCard, showToast, raid]);
 
   const handleRedo = useCallback(async () => {
     if (!canRedo || answeringRef.current) return;
@@ -925,6 +935,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       const result = await anki.redo();
       session.redo(result.counter, result.newStatus?.lastStep ?? undefined);
       setProgress(session.snapshot());
+      raid?.redo(result.counter, result.newStatus?.lastStep ?? undefined);
       preparedCacheRef.current.clear();
       showToast('작업을 다시 실행했습니다.', 'info');
       await loadQueueAndActiveCard(false);
@@ -937,7 +948,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       answeringRef.current = false;
       setAnswering(false);
     }
-  }, [canRedo, stopAudio, loadQueueAndActiveCard, showToast]);
+  }, [canRedo, stopAudio, loadQueueAndActiveCard, showToast, raid]);
 
   const undoToastAction = useMemo(
     () => ({
@@ -947,6 +958,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           const result = await anki.undo();
           session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
           setProgress(session.snapshot());
+          raid?.undo(result.counter, result.newStatus?.lastStep ?? undefined);
           preparedCacheRef.current.clear();
           await loadQueueAndActiveCard(false);
           showToast('작업을 되돌렸습니다.', 'info');
@@ -955,7 +967,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         }
       },
     }),
-    [loadQueueAndActiveCard, showToast]
+    [loadQueueAndActiveCard, showToast, raid]
   );
 
   const handleSetFlag = useCallback(
@@ -1467,7 +1479,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const intervals = prepared?.intervals ?? ['', '', '', ''];
   const isEink = resolvedTheme === 'eink';
 
-  const { passed, goal, combo } = progress;
+  const { passed, goal } = progress;
+  // With the raid on, its combo (which 끈기 can keep through an Again) is the one shown.
+  const combo = raid ? raid.gauges.combo : progress.combo;
+  const gritSeq = raid?.fx?.outcome?.grit ? raid.fx.seq : 0;
   const progressPct = goal ? Math.floor(100 * passed / goal) : 0;
   const progressLabel = `이번 학습 목표 ${goal}장 중 맞힌 카드 ${passed}장`;
 
@@ -1551,8 +1566,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
         {combo >= 2 && (
           <span
-            key={combo}
-            className="amgi-study-combo tabular"
+            key={`${combo}-${gritSeq}`}
+            className={`amgi-study-combo tabular ${gritSeq ? 'raid-grit' : ''}`}
             aria-label={`${combo}장 연속 정답`}
             title={`${combo}장 연속 정답`}
           >
@@ -1724,6 +1739,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               </button>
             )}
 
+            {raid && <RaidLoot raid={raid} onForge={() => navigate('#/raid')} />}
+
             <div className="amgi-study-congrats-actions">
               <button
                 type="button"
@@ -1745,6 +1762,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         </div>
       ) : (
         <>
+          {raid && <RaidStrip raid={raid} />}
           <main className="amgi-study-stage">
             <div
               className={`amgi-card amgi-study-card ${activeFlag > 0 ? 'has-flag' : ''}`}
@@ -2042,6 +2060,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             description: `${pomodoroPrefs.focusMin}분 집중 · ${pomodoroPrefs.breakMin}분 휴식 (설정 › 학습에서 변경)`,
             icon: <IconClock size={18} />,
             onSelect: togglePomodoro,
+          },
+          {
+            id: 'toggle-raid',
+            label: raidOn ? '레이드 표시 끄기' : '레이드 표시 켜기',
+            description: '답할 때마다 몬스터를 공격하는 기억 레이드',
+            icon: <IconSpark size={18} />,
+            onSelect: () => void setPref(RAID_ENABLED_PREF, !raidOn),
           },
           {
             id: 'shortcuts-help',

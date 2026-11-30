@@ -27,6 +27,7 @@ import { useDeckActions } from './DeckActions';
 import { type FlatDeckRow, flattenDeckTree } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
+import { RaidHomeCard } from '../raid/RaidHomeCard';
 import './decks.css';
 
 export interface DeckListViewProps {
@@ -509,6 +510,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             )}
           </div>
         </section>
+
+        <RaidHomeCard />
 
         <button
           type="button"
