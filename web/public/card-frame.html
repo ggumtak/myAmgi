@@ -760,7 +760,6 @@
         // A deck may centre its word in its own full-height box. Measure the printed
         // text rather than that box, which can extend into the frame's padding.
         var qaElement = document.getElementById('qa');
-        var wideReviewer = window.parent.matchMedia('(min-width: 840px)');
         var liftedPrompt = null;
         var richContent = 'img, svg, canvas, video, audio, iframe, object, input, textarea, select, button, summary, hr, math, mjx-container';
 
@@ -786,7 +785,9 @@
 
         function alignShortQuestion() {
           clearQuestionAlignment();
-          if (!wideReviewer.matches || state.side !== 'question' ||
+          // Phones too (2026-11-30): a deck that centres its word in its own full-height box
+          // printed it below the middle of the screen, as on tablets before.
+          if (state.side !== 'question' ||
               state.bodyClass.split(/\s+/).indexOf('amgi-study-question') < 0) return;
 
           // Imported decks often include a silent audio element, hidden controls, or
@@ -806,21 +807,30 @@
           var lineBottom = Infinity;
           var first = null;
           var last = null;
+          var paragraph = null;
+          var severalLines = false;
+          var severalParagraphs = false;
           while (nodes.nextNode()) {
             var node = nodes.currentNode;
             if (!node.textContent.trim()) continue;
             range.selectNodeContents(node);
             var rect = range.getBoundingClientRect();
             if (!rect.height || !rect.width || !isPainted(node.parentElement)) continue;
-            // Ordinary word fragments share a line. Leave multi-line grammar
-            // examples alone; ruby readings may sit above their base text.
+            // Ordinary word fragments share a line; ruby readings may sit above their
+            // base text. Several lines are judged after the walk.
             if (!node.parentElement.closest('rt, rp')) {
               for (var fragment of range.getClientRects()) {
                 if (!fragment.width || !fragment.height) continue;
                 lineTop = Math.max(lineTop, fragment.top);
                 lineBottom = Math.min(lineBottom, fragment.bottom);
-                if (lineBottom <= lineTop) return;
+                if (lineBottom <= lineTop) severalLines = true;
               }
+              var block = node.parentElement;
+              while (block !== qaElement && /^(inline|contents|ruby)/.test(getComputedStyle(block).display)) {
+                block = block.parentElement;
+              }
+              if (paragraph && block !== paragraph) severalParagraphs = true;
+              paragraph = block;
             }
             if (!first) first = node;
             last = node;
@@ -830,6 +840,9 @@
           }
 
           if (!first) return;
+          // One long word that a narrow phone wraps is still one prompt. Lines the deck
+          // wrote itself (grammar examples: <br>, separate blocks) are left alone.
+          if (severalLines && (severalParagraphs || !paragraph || paragraph.querySelector('br'))) return;
           var offset = Math.round(height * 0.48 - (top + bottom) / 2);
           if (offset >= 0) return;
           range.setStart(first, 0);
@@ -860,7 +873,6 @@
           attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'],
         });
         new ResizeObserver(queueQuestionAlignment).observe(qaElement);
-        wideReviewer.addEventListener('change', queueQuestionAlignment);
         window.addEventListener('resize', queueQuestionAlignment);
         document.fonts.addEventListener('loadingdone', queueQuestionAlignment);
 
