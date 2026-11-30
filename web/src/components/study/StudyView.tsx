@@ -173,6 +173,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     resolvedTheme,
     collectionVersion,
     bumpCollection,
+    markLocalActivity,
     navigate,
     goBack,
     registerBackHandler,
@@ -830,6 +831,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           msTaken,
           prepared?.deckConfig?.capAnswerTimeToSecs
         );
+        // A review to upload: the automatic sync on hide uses its short interval again.
+        markLocalActivity();
         // The answered card may come straight back (learning step); it is a new review.
         currentCardIdRef.current = null;
         preparedCacheRef.current.delete(anki.toNumber(cid));
@@ -857,7 +860,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         setAnswering(false);
       }
     },
-    [activeCard, prepared, stopAudio, loadQueueAndActiveCard, showToast]
+    [activeCard, prepared, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity]
   );
 
   const handleUndo = useCallback(async () => {

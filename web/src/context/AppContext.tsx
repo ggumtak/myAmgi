@@ -57,6 +57,11 @@ export interface AppContextValue {
   addSheetOpen: boolean;
   collectionVersion: number;
   bumpCollection: () => void;
+  /**
+   * Something was studied or edited on this device: the next time the app is hidden, the
+   * automatic sync uploads it after the short interval instead of the long one.
+   */
+  markLocalActivity: () => void;
   navigate: (hash: string) => void;
   /**
    * Android/app back. Registered back handlers run first (top-most first) unless
@@ -88,6 +93,17 @@ function isNetworkError(err: unknown): boolean {
 
 const HIDDEN_SYNC_MIN_INTERVAL_MS = 10 * 60_000;
 const HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS = 60_000;
+/** Coming back to the app fetches what other devices changed, at most this often. */
+const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
+
+/**
+ * Screens where a sync on return is welcome: the deck list and a deck's page, where the
+ * owner looks at counts and opens deck options. Not the reviewer (a sync discards Anki's
+ * undo history) and not an editor with unsaved text.
+ */
+function isResumeSyncScreen(hash: string): boolean {
+  return /^(#\/?|#\/decks|#\/deck\/\d+)?$/.test(hash);
+}
 
 const AppContext = createContext<AppContextValue | null>(null);
 
@@ -167,6 +183,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const bumpCollection = useCallback(() => {
     localActivityRef.current = true;
     setCollectionVersion((v) => v + 1);
+  }, []);
+
+  const markLocalActivity = useCallback(() => {
+    localActivityRef.current = true;
   }, []);
 
   /*
@@ -473,6 +493,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     wasMediaRunningRef.current = Boolean(syncStatus?.mediaRunning);
   }, [syncStatus?.running, syncStatus?.mediaRunning]);
 
+  // Set below, once runAutoSync exists.
+  const resumeSyncRef = useRef<(st: SyncStatus) => void>(() => undefined);
   useEffect(() => {
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
@@ -481,6 +503,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .then((st) => {
           applySyncStatus(st);
           reconcileSyncTransition(st);
+          resumeSyncRef.current(st);
         })
         .catch(() => undefined);
     };
@@ -656,6 +679,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
   }, [observeLastSync, refreshSyncStatus, showToast]);
 
+  /*
+   * Deck options are part of the collection, so they reach the owner's other devices with
+   * the ordinary AnkiWeb sync; what was missing was a sync at the right moments.
+   * - Saving deck options uploads them at once (whenever logged in, "sync.auto" or not):
+   *   closing the app soon after no longer leaves them on this device only.
+   * - Coming back to an app that was left running fetches what the other devices changed
+   *   ("sync.auto" only). Until now a running app synced only when it was hidden.
+   */
+  const syncDeckOptionsNow = useCallback(
+    (attempt = 0) => {
+      const st = syncStatusRef.current;
+      if (!st || !st.loggedIn || st.needsFullSync) return;
+      if (st.running || syncInFlightRef.current) {
+        // A sync that started before the save may not carry it: go again once it is done.
+        if (attempt < 10) window.setTimeout(() => syncDeckOptionsNow(attempt + 1), 3000);
+        return;
+      }
+      runAutoSync();
+    },
+    [runAutoSync]
+  );
+
+  resumeSyncRef.current = (st: SyncStatus) => {
+    if (prefsRef.current['sync.auto'] !== true) return;
+    if (!st.loggedIn || st.running || st.needsFullSync || syncInFlightRef.current) return;
+    if (!isResumeSyncScreen(window.location.hash || '')) return;
+    const lastAt = Math.max(lastAutoSyncAtRef.current, st.lastSync ?? 0);
+    if (Date.now() - lastAt < RESUME_SYNC_MIN_INTERVAL_MS) return;
+    runAutoSync();
+  };
+
   const maybeStartupAutoSync = useCallback(
     (st: SyncStatus, loadedPrefs: HostPrefs) => {
       if (autoSyncAttemptedRef.current) return;
@@ -828,7 +882,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       ankiPage: (ev) => {
         if (ev.close) {
+          localActivityRef.current = true;
           setCollectionVersion((v) => v + 1);
+          // Sent for our own deck options screen and for Anki's official page alike.
+          if (ev.method === 'updateDeckConfigs') syncDeckOptionsNow();
         }
         for (const fn of Array.from(ankiPageSubscribersRef.current)) {
           try {
@@ -853,7 +910,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
 
     return unsubscribe;
-  }, [applySyncStatus, goBack, navigate, reconcileSyncTransition, refreshSyncStatus]);
+  }, [
+    applySyncStatus,
+    goBack,
+    navigate,
+    reconcileSyncTransition,
+    refreshSyncStatus,
+    syncDeckOptionsNow,
+  ]);
 
   const handleConfirmColpkg = async () => {
     if (!pendingColpkg || colpkgReplacing) return;
@@ -905,6 +969,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addSheetOpen,
       collectionVersion,
       bumpCollection,
+      markLocalActivity,
       navigate,
       goBack,
       registerBackHandler,
@@ -938,6 +1003,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addSheetOpen,
       collectionVersion,
       bumpCollection,
+      markLocalActivity,
       navigate,
       goBack,
       registerBackHandler,
