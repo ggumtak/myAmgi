@@ -1,0 +1,131 @@
+# 기억 레이드 (Memory Raid) — design spec v1 (2026-11-30)
+
+Owner's wish: the app should feel like raising a character and raiding monsters that grow with
+him, with a weapon he upgrades. This is a layer ON TOP of Anki. It never changes scheduling,
+never blocks or delays a review, and never punishes.
+
+## 1. The loop
+
+1. Answering a card makes the hero strike the monster on screen (a slim strip in the reviewer).
+2. Monsters die every ~8–12 good answers. Every 5th stage is a boss (~35–45 answers).
+3. Kills drop gold; bosses also drop a core. Reviews give hero XP.
+4. Between sessions the owner spends gold in the forge to strengthen the weapon; at +10 the
+   weapon evolves into its next form with boss cores.
+5. A stronger weapon and a higher hero level let him push to higher stages, where monsters are
+   tougher and drop more. The stage number, hero level, weapon form and the monster codex are
+   the long-term growth he sees.
+
+## 2. Rules (all numbers live in one tunable table, `raidRules.ts`)
+
+### Damage of one answer
+`damage = round(attack × ratingFactor × comboFactor × critFactor)`
+- `attack = weaponAttack(form, plus) + heroLevel × 2`
+- ratingFactor: Again 0 (the monster blocks; combo resets), Hard 0.6, Good 1.0, Easy 1.25.
+  Two-button mode: 모름 = Again, 암기 완료 = Good.
+- comboFactor: `1 + min(combo, 30) × 0.02` (max ×1.6). Combo = consecutive non-Again answers.
+- critFactor: ×2 when the answered card was a mature review (interval ≥ 21 days before the
+  answer) and the rating is not Again: "장기기억 일격".
+- Anti-farming: an answer given less than 1.2 s after the card appeared gives no damage, no XP
+  and no gold, and does not raise the combo (it does not reset it either).
+- Again is never a loss: no HP for the hero, nothing taken away.
+
+### Stage and monster
+- Stage `s` starts at 1. Monster HP: `hp(s) = round(60 × 1.11^(s-1))`, boss stages
+  (`s % 5 == 0`) × 4.
+- Killing the monster of the highest stage reached advances the stage by 1. Overkill damage
+  carries into the next monster.
+- Pacing guard: the forge prices and HP curve are tuned so a monster takes roughly 8–12
+  ordinary Good answers when the weapon is kept roughly up to date, and noticeably more when
+  it is neglected (that is the reason to forge). Add a unit test that simulates 2,000 Good
+  answers with "buy whenever affordable" and asserts the average answers per normal monster
+  stays within 6–14 across the run.
+- Roster: 10 normal monster species + 5 bosses, cycling by stage with a tier colour/label
+  every full cycle (e.g. "슬라임", "슬라임 Ⅱ"). Korean names, playful and short.
+
+### Rewards
+- Gold: normal kill `round(12 × 1.08^(s-1))`, boss kill × 6, plus 1 gold per damaging answer.
+- Core: 1 per boss kill.
+- Hero XP: Hard 6, Good 10, Easy 12, crit +10, kill +15, boss kill +80.
+  Level `L` needs `round(80 × L^1.6)` XP to reach `L+1`. Titles every 5 levels (Korean, fun).
+
+### Forge
+- Weapon forms (6): 나무 검 → 청동 검 → 강철 검 → 룬 검 → 용의 검 → 별빛 검.
+- Each form has plus 0–10. `weaponAttack(form, plus) = base[form] × (1 + 0.12 × plus)`,
+  base = [10, 26, 62, 140, 310, 680].
+- Upgrade +1: gold cost `round(40 × 1.9^form × 1.22^plus)`. Never fails.
+- Evolve at +10: needs cores `[1, 2, 3, 5, 8]` (form 0→1 … 4→5) and gold = 3 × the last
+  upgrade cost. Resets plus to 0. After the last form, plus has no cap (cost keeps growing).
+
+## 3. State, sync and honesty
+
+- One record, all fields monotonic counters so two devices can be merged without loss:
+  `{ v: 1, xp, goldEarned, goldSpent, coresEarned, coresSpent, weaponForm, weaponPlus,
+  stage, stageDamage, kills, bossKills, bestCombo, codex: number[] (species ids seen/killed) }`.
+  Derived: gold = earned − spent, level from xp.
+  Merge rule: field-wise max, except `(weaponForm, weaponPlus)` and `(stage, stageDamage)`
+  which compare as ordered pairs; codex = union.
+- Stored in the Anki collection config under key `myamgi.raid` (JSON), so it travels with the
+  ordinary AnkiWeb sync on the owner's one account, and mirrored in host prefs (`raid.state`)
+  as the local copy. On load and after every sync: merge the two, write back if changed.
+  Verify first that `getConfigJson`/`setConfigJson` work through `/_anki/` on the dev host and
+  survive a sync between two hosts (tools for that are described in the brief); if col config
+  cannot be used, fall back to host prefs only and say so in the report.
+- Writes are debounced (at most one col-config write per 20 s while studying, plus one when the
+  reviewer is left / the page is hidden) so reviewing never waits on them. A col-config write
+  must NOT discard the backend's study queue or undo history; verify that the reviewer's undo
+  still works after a raid save, and if it does not, save only when leaving the reviewer.
+- Undo of an answer takes its reward back exactly (damage, xp, gold, kill, stage). Redo gives
+  it again. Keep a per-session ledger keyed like `SessionProgress` does (undo step ids).
+
+## 4. Screens
+
+### Reviewer strip (the only thing visible while studying)
+One 44 px row between the info row and the card: `[monster 36px] name · Lv/stage  [HP bar]  ⚔ weapon icon`.
+- On a damaging answer: the monster flinches (120 ms), the HP bar drops with a white "lag"
+  segment, and a damage number floats up from the monster (crit: bigger, yellow, "!" ).
+- On a kill: the monster pops (scale + fade, 260 ms), a small "+12 G" floats, the next monster
+  slides in. No modal, no toast, nothing to tap. A boss kill adds one line in the strip for 2 s:
+  "보스 처치! 코어 +1".
+- Again: the monster shows a small shield blink; nothing else.
+- The strip never changes the card's size mid-card (fixed height) and never steals focus or keys.
+
+### Session end
+The existing congrats screen gains a "오늘의 전리품" block: damage dealt, monsters killed,
+gold, cores, XP gained with a level bar, best combo, and a button "대장간 가기".
+Numbers count up over ~600 ms (not on e-ink).
+
+### Home card
+On the deck list, under the daily goal card: one compact card "기억 레이드":
+hero level + title, weapon name "+N" with its icon, stage, gold, and a chevron to `#/raid`.
+If an upgrade is affordable, a small dot on the forge side.
+
+### `#/raid` screen (own top bar with back)
+Three sections on one scrolling page:
+1. 영웅: level, XP bar, title, totals (kills, bosses, best combo).
+2. 대장간: big weapon art, attack now → attack after, cost, "강화" button (the 3D primary
+   button), and at +10 the "진화" button with its core cost. A successful upgrade plays a short
+   hammer animation + sound; the attack number ticks up.
+3. 도감: grid of monster tiles; unseen ones are silhouettes with "???".
+
+### Settings › 학습 › 기억 레이드
+Switches: 기억 레이드 (master, default ON on `pro`, OFF on e-ink/`comet`), 효과음 (default ON),
+연출 (animations, default ON). Study menu: "레이드 표시 켜기/끄기" toggles the master switch.
+
+## 5. Look and feel
+
+- Follow `docs/UI_SPEC.md` exactly: flat vivid colours, 2 px outlines, 4 px bottom edge, the
+  existing tokens. No new fonts, no images from the network, no emoji as art.
+- Monsters, bosses and weapons are small inline SVGs drawn in that style (simple rounded
+  shapes, 2 px dark outline, 2–3 flat colours, a face with character). Each species must be
+  recognisable as its own creature at 36 px and charming at 120 px. Put them in one module.
+- Sound: Web Audio synthesis only (no files): hit (short soft thump + bright blip whose pitch
+  rises one scale step per combo up to 12 steps, then stays), crit (two-note sparkle), block
+  (low dull thud), kill (quick rising three-note), boss kill (short fanfare), forge (metal
+  ting). Master gain low (pleasant at phone volume), created lazily on first user gesture,
+  never while the card's own audio is playing over it at more than half its level.
+- E-ink theme and `prefers-reduced-motion`: no animation, no floating numbers, no sound by
+  default; the strip shows static monster + HP text ("HP 132/400").
+- Everything off = the reviewer looks and behaves exactly as before this feature.
+
+## 6. Out of scope for v1
+Pets, islands, per-deck eggs, quests, haptics (needs a native build), multiplayer anything.
