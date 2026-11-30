@@ -1,8 +1,12 @@
+import { RAID_BOSSES, RELICS, RUNES } from './raidBosses';
 import {
   LAST_FORM,
   SKILLS,
+  bossDef,
   monsterOf,
   skillPointsEarned,
+  type Expedition,
+  type RaidChallenge,
   type RaidState,
 } from './raidRules';
 
@@ -13,15 +17,42 @@ import {
 
 const count = (v: unknown, min = 0) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.floor(v)) : min;
+const counts = (v: unknown, length: number) => {
+  const arr = Array.isArray(v) ? v : [];
+  return Array.from({ length }, (_, i) => count(arr[i]));
+};
+const ids = (v: unknown) =>
+  Array.isArray(v) ? v.filter((x): x is number => Number.isInteger(x) && x >= 0) : [];
+
+function normalizeChallenge(v: unknown): RaidChallenge | null {
+  if (!v || typeof v !== 'object') return null;
+  const c = v as Record<string, unknown>;
+  const bossId = count(c.bossId);
+  return {
+    bossId,
+    answersLeft: Math.min(count(c.answersLeft, 1), bossDef(bossId).answers),
+    damage: count(c.damage),
+    startedAt: count(c.startedAt),
+  };
+}
+
+function normalizeExpedition(v: unknown): Expedition {
+  const e = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+  const tally: Record<string, number> = {};
+  if (e.tally && typeof e.tally === 'object') {
+    for (const [k, n] of Object.entries(e.tally as Record<string, unknown>)) {
+      if (/^\d+$/.test(k)) tally[k] = count(n);
+    }
+  }
+  return { day: count(e.day), decks: [...new Set(ids(e.decks))], claimed: count(e.claimed), tally };
+}
 
 /** A stored value made safe to use; `null` when it is not a raid record at all. */
 export function normalizeRaidState(raw: unknown): RaidState | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (r.v !== 1) return null;
-  const ids = (v: unknown) =>
-    Array.isArray(v) ? v.filter((x): x is number => Number.isInteger(x) && x >= 0) : [];
-  const skillsRaw = Array.isArray(r.skills) ? r.skills : [];
+  const stage = count(r.stage, 1);
   const state: RaidState = {
     v: 1,
     xp: count(r.xp),
@@ -31,25 +62,59 @@ export function normalizeRaidState(raw: unknown): RaidState | null {
     coresSpent: count(r.coresSpent),
     weaponForm: Math.min(count(r.weaponForm), LAST_FORM),
     weaponPlus: count(r.weaponPlus),
-    stage: count(r.stage, 1),
+    stage,
     stageDamage: count(r.stageDamage),
     kills: count(r.kills),
     bossKills: count(r.bossKills),
     bestCombo: count(r.bestCombo),
-    codex: [...new Set([...ids(r.codex), monsterOf(count(r.stage, 1)).species.id])].sort((a, b) => a - b),
-    skills: SKILLS.map((_, i) => count(skillsRaw[i])),
+    codex: [...new Set([...ids(r.codex), monsterOf(stage).species.id])].sort((a, b) => a - b),
+    skills: counts(r.skills, SKILLS.length),
     skillResets: count(r.skillResets),
+    runes: counts(r.runes, RUNES.length),
+    relics: counts(r.relics, RELICS.length),
+    dustEarned: count(r.dustEarned),
+    dustSpent: count(r.dustSpent),
+    shardsEarned: count(r.shardsEarned),
+    shardsSpent: count(r.shardsSpent),
+    raidBest: counts(r.raidBest, RAID_BOSSES.length).map((x) => Math.min(1000, x)),
+    raidClears: counts(r.raidClears, RAID_BOSSES.length),
+    endless: count(r.endless),
+    challenge: normalizeChallenge(r.challenge),
+    challengeClosed: count(r.challengeClosed),
+    expedition: normalizeExpedition(r.expedition),
   };
   return trimSkills(state);
 }
 
 const pairMax = (a: [number, number], b: [number, number]) =>
   a[0] !== b[0] ? (a[0] > b[0] ? a : b) : a[1] >= b[1] ? a : b;
+const maxEach = (a: number[], b: number[]) => a.map((x, i) => Math.max(x, b[i] ?? 0));
+
+/** The later challenge wins (same one: the further one); one that ended anywhere stays ended. */
+function mergeChallenge(a: RaidState, b: RaidState): RaidChallenge | null {
+  const closed = Math.max(a.challengeClosed, b.challengeClosed);
+  const live = [a.challenge, b.challenge].filter((c): c is RaidChallenge => c !== null && c.startedAt > closed);
+  if (live.length === 0) return null;
+  return live.reduce((x, y) =>
+    y.startedAt > x.startedAt || (y.startedAt === x.startedAt && y.answersLeft < x.answersLeft) ? y : x
+  );
+}
+
+/** The newer day wins; on the same day decks are united and the larger counts kept. */
+function mergeExpedition(a: Expedition, b: Expedition): Expedition {
+  if (a.day !== b.day) return a.day > b.day ? a : b;
+  const decks = [...new Set([...a.decks, ...b.decks])];
+  const tally: Record<string, number> = {};
+  for (const [k, n] of [...Object.entries(a.tally), ...Object.entries(b.tally)]) {
+    if (!decks.includes(Number(k))) tally[k] = Math.max(tally[k] ?? 0, n);
+  }
+  return { day: a.day, decks, claimed: Math.max(a.claimed, b.claimed), tally };
+}
 
 /**
  * Two copies of the record (this device and the synced one) become one without losing
  * progress: counters take the larger value, the weapon and the stage compare as ordered pairs,
- * the codex is the union.
+ * the codex is the union (spec §3, §7, §8).
  *
  * Skills: the copy with more resets wins as a whole, because element-wise max would bring back
  * the levels a reset on the other device paid to clear. With the same reset count the levels
@@ -61,7 +126,7 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
   const skills =
     a.skillResets !== b.skillResets
       ? (a.skillResets > b.skillResets ? a : b).skills.slice()
-      : a.skills.map((lv, i) => Math.max(lv, b.skills[i] ?? 0));
+      : maxEach(a.skills, b.skills);
   return trimSkills({
     v: 1,
     xp: Math.max(a.xp, b.xp),
@@ -79,6 +144,18 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
     codex: [...new Set([...a.codex, ...b.codex])].sort((x, y) => x - y),
     skills,
     skillResets: Math.max(a.skillResets, b.skillResets),
+    runes: maxEach(a.runes, b.runes),
+    relics: maxEach(a.relics, b.relics),
+    dustEarned: Math.max(a.dustEarned, b.dustEarned),
+    dustSpent: Math.max(a.dustSpent, b.dustSpent),
+    shardsEarned: Math.max(a.shardsEarned, b.shardsEarned),
+    shardsSpent: Math.max(a.shardsSpent, b.shardsSpent),
+    raidBest: maxEach(a.raidBest, b.raidBest),
+    raidClears: maxEach(a.raidClears, b.raidClears),
+    endless: Math.max(a.endless, b.endless),
+    challenge: mergeChallenge(a, b),
+    challengeClosed: Math.max(a.challengeClosed, b.challengeClosed),
+    expedition: mergeExpedition(a.expedition, b.expedition),
   });
 }
 
@@ -99,68 +176,66 @@ export const raidStatesEqual = (a: RaidState, b: RaidState) => JSON.stringify(a)
 
 // --- Taking one answer back -----------------------------------------------------------------
 
+/** Counters an answer only adds to: undo subtracts, redo adds again. */
+const ADDED = ['xp', 'goldEarned', 'coresEarned', 'dustEarned', 'shardsEarned', 'kills', 'bossKills'] as const;
+/** Fields an answer replaces: undo puts the old value back if nothing else changed them since. */
+const REPLACED = ['bestCombo', 'raidBest', 'raidClears', 'endless', 'challenge', 'challengeClosed', 'expedition'] as const;
+type Replaced = (typeof REPLACED)[number];
+
 /**
- * What one answer added. Undo subtracts it and redo adds it again, rather than restoring a
+ * What one answer changed. Undo takes it back and redo gives it again, rather than restoring a
  * snapshot, so a forge purchase made between the answer and its undo stays.
  */
 export interface RaidDelta {
-  xp: number;
-  goldEarned: number;
-  coresEarned: number;
-  kills: number;
-  bossKills: number;
+  added: Record<(typeof ADDED)[number], number>;
+  replaced: Array<{ key: Replaced; from: string; to: string }>;
   stageFrom: [number, number];
   stageTo: [number, number];
   codexAdded: number[];
-  bestComboFrom: number;
-  bestComboTo: number;
 }
 
+const json = (v: unknown) => JSON.stringify(v);
+
 export function answerDelta(before: RaidState, after: RaidState): RaidDelta {
+  const added = {} as RaidDelta['added'];
+  for (const k of ADDED) added[k] = after[k] - before[k];
   return {
-    xp: after.xp - before.xp,
-    goldEarned: after.goldEarned - before.goldEarned,
-    coresEarned: after.coresEarned - before.coresEarned,
-    kills: after.kills - before.kills,
-    bossKills: after.bossKills - before.bossKills,
+    added,
+    replaced: REPLACED.filter((k) => json(before[k]) !== json(after[k])).map((key) => ({
+      key,
+      from: json(before[key]),
+      to: json(after[key]),
+    })),
     stageFrom: [before.stage, before.stageDamage],
     stageTo: [after.stage, after.stageDamage],
     codexAdded: after.codex.filter((id) => !before.codex.includes(id)),
-    bestComboFrom: before.bestCombo,
-    bestComboTo: after.bestCombo,
   };
 }
 
 const samePair = (s: RaidState, p: [number, number]) => s.stage === p[0] && s.stageDamage === p[1];
 
-export function revertDelta(s: RaidState, d: RaidDelta): RaidState {
-  return {
-    ...s,
-    xp: Math.max(0, s.xp - d.xp),
-    goldEarned: Math.max(0, s.goldEarned - d.goldEarned),
-    coresEarned: Math.max(0, s.coresEarned - d.coresEarned),
-    kills: Math.max(0, s.kills - d.kills),
-    bossKills: Math.max(0, s.bossKills - d.bossKills),
-    // A stage another device reached meanwhile is not this answer's to take back.
-    ...(samePair(s, d.stageTo) ? { stage: d.stageFrom[0], stageDamage: d.stageFrom[1] } : {}),
-    codex: s.codex.filter((id) => !d.codexAdded.includes(id)),
-    bestCombo: s.bestCombo === d.bestComboTo ? d.bestComboFrom : s.bestCombo,
-  };
+function swap(s: RaidState, d: RaidDelta, sign: 1 | -1): RaidState {
+  const next: RaidState = { ...s };
+  for (const k of ADDED) next[k] = Math.max(0, s[k] + sign * d.added[k]);
+  for (const r of d.replaced) {
+    const [expect, put] = sign < 0 ? [r.to, r.from] : [r.from, r.to];
+    // A value another device or action set meanwhile is not this answer's to change.
+    if (json(s[r.key]) === expect) (next as unknown as Record<Replaced, unknown>)[r.key] = JSON.parse(put);
+  }
+  const [expect, put] = sign < 0 ? [d.stageTo, d.stageFrom] : [d.stageFrom, d.stageTo];
+  if (samePair(s, expect)) {
+    next.stage = put[0];
+    next.stageDamage = put[1];
+  }
+  next.codex =
+    sign < 0
+      ? s.codex.filter((id) => !d.codexAdded.includes(id))
+      : [...new Set([...s.codex, ...d.codexAdded])].sort((a, b) => a - b);
+  return next;
 }
 
-export function reapplyDelta(s: RaidState, d: RaidDelta): RaidState {
-  return {
-    ...s,
-    xp: s.xp + d.xp,
-    goldEarned: s.goldEarned + d.goldEarned,
-    coresEarned: s.coresEarned + d.coresEarned,
-    kills: s.kills + d.kills,
-    bossKills: s.bossKills + d.bossKills,
-    ...(samePair(s, d.stageFrom) ? { stage: d.stageTo[0], stageDamage: d.stageTo[1] } : {}),
-    codex: [...new Set([...s.codex, ...d.codexAdded])].sort((a, b) => a - b),
-    bestCombo: Math.max(s.bestCombo, d.bestComboTo),
-  };
-}
+export const revertDelta = (s: RaidState, d: RaidDelta) => swap(s, d, -1);
+export const reapplyDelta = (s: RaidState, d: RaidDelta) => swap(s, d, 1);
 
 /**
  * Entries linked to Anki's undo steps, the way `SessionProgress` links grades: undoing a flag

@@ -282,3 +282,43 @@ and the tuning target of §8.
   "무한 레이드 N단계" with HP ×1.4 per step and the repeat-clear rewards scaling with it.
 - Art stays original inline SVG (no downloaded asset packs: licences vary and the bundle must
   stay small and consistent with UI_SPEC).
+
+## 10. Addendum v1.4 (owner, 2026-11-30): no spoilers, wall bosses, more study = more reward
+
+- No spoilers: nothing in the app (and nothing the developers tell the owner) says how many
+  days a boss takes. The simulation of §9 stays as an internal test only.
+- Each raid boss card shows two numbers instead: 최소 전투력 and 권장 전투력.
+  - 권장: with this power an ordinary run (no thought given to build or timing) wins with high
+    probability (≥ 85% in simulation).
+  - 최소: the lowest power at which a well-played attempt can still win (≥ 50% in simulation
+    with a good build and good timing). Roughly 70–75% of the recommended power.
+  - Derive both from the same simulation code that the tests use, so they stay true when the
+    numbers are retuned. The card colours the owner's own power against them (below 최소 /
+    between / above 권장) without any time estimate.
+- Strategy must be real, since skills fire on their own: the owner's choices are
+  (a) the build: where skill points, runes and relic shards go (boss-damage vs. crit vs.
+  charge-speed builds must give visibly different raid results, with no single best answer),
+  (b) timing: arming the challenge when the 번개 강타 gauge is nearly full or 기억의 폭풍 is
+  active carries that state into the fight, (c) the deck: crits come from mature cards, so a
+  deck full of old cards hits harder. Say these three briefly in a "공략 팁" line on the 레이드
+  section (general tips, never numbers of days).
+- Wall bosses: every 5th raid boss (5, 10, 15, …) is a marked "관문 보스" with a clearly larger
+  jump (about ×2.2–2.6 HP over the previous instead of ×1.35–1.5), its own bigger art frame,
+  and a first-clear reward about 3× an ordinary boss of that point plus a guaranteed relic
+  unlock or relic cap increase. The ordinary bosses after a wall resume the gentle steps, so a
+  wall is the only place the owner is held for a while (target: under 10 days at 150 cards/day
+  for a sensible spender; the "never more than 7 days" rule of §9 applies to non-wall bosses).
+- More study always pays more: no daily caps on XP, gold, dust or shards from answering;
+  every reward source scales with answers given. Add growth tracks that grow from sheer volume
+  so there is always something rising:
+  - 숙련도 (weapon mastery): total damaging answers ever → mastery levels, each +1% attack,
+    unbounded, shown with a bar under the weapon.
+  - 도감 보너스: every species' kill count has milestones (10 / 50 / 200 / 1000 kills) that each
+    give a small permanent bonus (attack, gold or XP), shown on the codex tile.
+  - 일일 누적 보상: today's damaging answers pass thresholds (30 / 60 / 100 / 150 / 200 / 300 /
+    every +100 after) that pay rising gold + dust + shards; shown as one thin bar on the home
+    card ("오늘 132장 · 다음 보상 150"). It never ends, so the 400th card of a day still pays.
+  All three are monotonic counters or derive from them (mastery from `hits`, codex from
+  `speciesKills[]` with element-wise max merge, daily from `{ day, hits, claimed }` merged like
+  the expedition record).
+- 전투력 includes mastery and codex bonuses.

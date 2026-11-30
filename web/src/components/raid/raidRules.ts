@@ -7,7 +7,19 @@
  * into damage, gold and XP after the backend has saved it.
  */
 
-import { EXPEDITION, RAID_BOSSES, RELICS, RELIC_COST, RUNES, RUNE_COST, type GrowthKind } from './raidBosses';
+import {
+  CONSOLATION_SHARE,
+  ENDLESS,
+  EXPEDITION,
+  RAID_BOSSES,
+  RELICS,
+  RELIC_COST,
+  RUNES,
+  RUNE_COST,
+  type GrowthKind,
+  type RaidBossDef,
+  type RaidReward,
+} from './raidBosses';
 
 export const RAID = {
   rating: { again: 0, hard: 0.6, good: 1, easy: 1.25 },
@@ -30,7 +42,9 @@ export const RAID = {
 
   goldBase: 10,
   goldGrowth: 1.003,
-  bossGoldFactor: 6,
+  // §9: stage bosses pay ×8 (was ×6) and, from stage 20, a little rune dust.
+  bossGoldFactor: 8,
+  stageBossDustFrom: 20,
   goldPerHit: 1,
   coresPerBoss: 1,
 
@@ -91,6 +105,8 @@ export interface RaidState {
   raidBest: number[];
   /** Per raid boss: number of clears. */
   raidClears: number[];
+  /** Steps of 무한 레이드 cleared after the roster. */
+  endless: number;
   challenge: RaidChallenge | null;
   /** `startedAt` of the last challenge that ended, so a merge never revives it. */
   challengeClosed: number;
@@ -139,6 +155,7 @@ export function initialRaidState(): RaidState {
     shardsSpent: 0,
     raidBest: RAID_BOSSES.map(() => 0),
     raidClears: RAID_BOSSES.map(() => 0),
+    endless: 0,
     challenge: null,
     challengeClosed: 0,
     expedition: { day: 0, decks: [], claimed: 0, tally: {} },
@@ -333,6 +350,10 @@ export function killGold(stage: number): number {
   const g = normalKillGold(stage);
   return isBossStage(stage) ? g * RAID.bossGoldFactor : g;
 }
+
+/** Rune dust a stage boss drops: 1 from stage 20, one more every 50 stages. */
+export const stageBossDust = (stage: number) =>
+  isBossStage(stage) && stage >= RAID.stageBossDustFrom ? 1 + Math.floor(stage / 50) : 0;
 
 export interface Species {
   id: number;
@@ -579,17 +600,50 @@ export function combatPower(s: RaidState): number {
   return Math.round(dmg * 10);
 }
 
+/** Boss `id`; ids past the roster are the steps of 무한 레이드. */
+export function bossDef(id: number): RaidBossDef {
+  if (id < RAID_BOSSES.length) return RAID_BOSSES[id];
+  const last = RAID_BOSSES[RAID_BOSSES.length - 1];
+  const step = id - RAID_BOSSES.length + 1;
+  const scale = (r: RaidReward, f: number): RaidReward => ({
+    dust: Math.round(r.dust * f),
+    shards: Math.round(r.shards * f),
+    cores: Math.round(r.cores * f),
+    goldKills: Math.round(r.goldKills * f),
+  });
+  const reward = scale(last.repeatClear, ENDLESS.rewardGrowth ** step);
+  return {
+    ...last,
+    id,
+    name: `무한 레이드 ${step}단계`,
+    art: { ...last.art, mark: 3 },
+    hp: Math.round(last.hp * ENDLESS.hpGrowth ** step),
+    firstClear: reward,
+    repeatClear: reward,
+    relicId: undefined,
+  };
+}
+
 /** The combat power at which a boss's challenge is expected to just about succeed. */
 export const recommendedPower = (bossId: number) => {
-  const b = RAID_BOSSES[bossId];
+  const b = bossDef(bossId);
   return Math.round((b.hp / b.answers) * 10);
 };
 
+/** The boss to beat next: the first uncleared one, then the next 무한 레이드 step. */
+export function nextBossId(s: RaidState): number {
+  const i = RAID_BOSSES.findIndex((b) => (s.raidClears[b.id] ?? 0) === 0);
+  return i >= 0 ? i : RAID_BOSSES.length + s.endless;
+}
+
 // --- 레이드 보스 challenges (§8) -----------------------------------------------------------------
 
-/** The first boss is always open; each clear opens the next one. */
-export const bossOpen = (s: RaidState, id: number) => id === 0 || (s.raidClears[id - 1] ?? 0) > 0;
-export const canChallenge = (s: RaidState, id: number) => !s.challenge && id < RAID_BOSSES.length && bossOpen(s, id);
+/** The first boss is always open; each clear opens the next one; 무한 레이드 goes one step at a time. */
+export function bossOpen(s: RaidState, id: number): boolean {
+  if (id >= RAID_BOSSES.length) return id === nextBossId(s);
+  return id === 0 || (s.raidClears[id - 1] ?? 0) > 0;
+}
+export const canChallenge = (s: RaidState, id: number) => !s.challenge && bossOpen(s, id);
 
 export function startChallenge(s: RaidState, id: number, now: number): RaidState {
   if (!canChallenge(s, id)) return s;
@@ -597,7 +651,7 @@ export function startChallenge(s: RaidState, id: number, now: number): RaidState
     ...s,
     challenge: {
       bossId: id,
-      answersLeft: RAID_BOSSES[id].answers,
+      answersLeft: bossDef(id).answers,
       damage: 0,
       startedAt: Math.max(now, s.challengeClosed + 1),
     },
@@ -605,6 +659,7 @@ export function startChallenge(s: RaidState, id: number, now: number): RaidState
 }
 
 const bestOf = (s: RaidState, id: number, damage: number) => {
+  if (id >= RAID_BOSSES.length) return s.raidBest;
   const best = s.raidBest.slice();
   best[id] = Math.max(best[id] ?? 0, Math.min(1000, Math.floor((1000 * damage) / RAID_BOSSES[id].hp)));
   return best;
@@ -660,6 +715,8 @@ export interface RaidHit {
   /** The answers ran out first. */
   lost: boolean;
   firstClear: boolean;
+  /** Paid by this answer: the clear's haul, or the consolation for a failed attempt. */
+  reward: { gold: number; dust: number; shards: number; cores: number };
 }
 
 export interface ExpeditionGain {
@@ -803,36 +860,48 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
   let storm = out.storm ? g.storm - 1 : g.storm;
   let stage = s.stage;
   let stageDamage = s.stageDamage;
-  let { challenge, challengeClosed, raidBest, raidClears } = s;
+  let { challenge, challengeClosed, raidBest, raidClears, endless } = s;
   const codex = new Set(s.codex);
   out.gold = RAID.goldPerHit;
   let xp = RAID.xp[input.rating] + (out.crit ? RAID.xp.crit : 0);
 
   if (challenge) {
     // A raid boss takes this answer; the stage monster waits.
-    const boss = RAID_BOSSES[challenge.bossId];
+    const boss = bossDef(challenge.bossId);
     out.damage = Math.round(out.damage * bossDamageFactorFor(s));
     const damage = challenge.damage + out.damage;
     const answersLeft = challenge.answersLeft - 1;
     const won = damage >= boss.hp;
-    const firstClear = won && (raidClears[boss.id] ?? 0) === 0;
-    out.raid = {
-      bossId: boss.id,
-      hpLeft: Math.max(0, boss.hp - damage),
-      answersLeft,
-      won,
-      lost: !won && answersLeft <= 0,
-      firstClear,
+    const lost = !won && answersLeft <= 0;
+    const inRoster = boss.id < RAID_BOSSES.length;
+    const firstClear = won && inRoster && (raidClears[boss.id] ?? 0) === 0;
+    const pay = won ? (firstClear ? boss.firstClear : boss.repeatClear) : null;
+    // A failed attempt still pays a little, in proportion to the damage dealt (§9).
+    const consolation = lost ? (CONSOLATION_SHARE * damage) / boss.hp : 0;
+    const reward = {
+      gold: Math.round(
+        (pay ? pay.goldKills : boss.repeatClear.goldKills * consolation) * normalKillGold(stage)
+      ),
+      dust: Math.round(pay ? pay.dust : boss.repeatClear.dust * consolation),
+      shards: pay ? pay.shards : 0,
+      cores: pay ? pay.cores : 0,
     };
+    out.raid = { bossId: boss.id, hpLeft: Math.max(0, boss.hp - damage), answersLeft, won, lost, firstClear, reward };
+    out.gold += reward.gold;
+    out.dust += reward.dust;
+    out.shards += reward.shards;
+    out.cores += reward.cores;
     if (won) {
-      out.dust = firstClear ? boss.firstClear.dust : boss.repeatClear.dust;
-      out.cores = firstClear ? boss.firstClear.cores : 0;
       xp += RAID.xp.bossKill;
-      raidClears = raidClears.slice();
-      raidClears[boss.id] = (raidClears[boss.id] ?? 0) + 1;
+      if (inRoster) {
+        raidClears = raidClears.slice();
+        raidClears[boss.id] = (raidClears[boss.id] ?? 0) + 1;
+      } else {
+        endless = Math.max(endless, boss.id - RAID_BOSSES.length + 1);
+      }
       if (stormLv > 0) storm = STORM_ANSWERS;
     }
-    if (won || answersLeft <= 0) {
+    if (won || lost) {
       raidBest = bestOf(s, boss.id, damage);
       challengeClosed = challenge.startedAt;
       challenge = null;
@@ -851,6 +920,7 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       xp += m.boss ? RAID.xp.bossKill : RAID.xp.kill;
       if (m.boss) {
         out.cores += RAID.coresPerBoss;
+        out.dust += stageBossDust(stage);
         if (stormLv > 0) storm = STORM_ANSWERS;
       }
       codex.add(m.species.id);
@@ -881,6 +951,7 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       challengeClosed,
       raidBest,
       raidClears,
+      endless,
       expedition,
     },
     gauges: { combo, charge, sinceGrit: g.sinceGrit + 1, storm },

@@ -1,8 +1,9 @@
 /**
- * 기억 레이드 content tables (spec §8): raid bosses, relics and runes as plain data. Adding a
- * boss, relic or rune is adding one entry here; the rules in `raidRules.ts` read these tables
- * and never name an entry. A boss's art reuses a monster shape from `raidArt.tsx` (`shape`,
- * a species id) with its own colours and a raid crown.
+ * 기억 레이드 content tables (spec §8, §9): raid bosses, relics and runes as plain data. Adding
+ * a boss is adding a design (or a tier) and its HP; adding a relic or rune is one entry. The
+ * rules in `raidRules.ts` read these tables and never name an entry. A boss design reuses a
+ * monster shape from `raidArt.tsx` (`shape`, a species id) with its own colours; each tier
+ * repaints it and adds horns, a crown or an aura, so a reused design reads as a new enemy.
  */
 
 /** What a relic or rune changes, per level. The rules map each kind to one place. */
@@ -16,18 +17,27 @@ export type GrowthKind =
   | 'comboStep' // combo factor +x per combo per level
   | 'damage'; // all damage +x per level (fraction)
 
+export interface RaidReward {
+  dust: number;
+  shards: number;
+  cores: number;
+  /** Gold as this many normal kills of the stage the hero is on when it is paid. */
+  goldKills: number;
+}
+
 export interface RaidBossDef {
   id: number;
   name: string;
-  art: { shape: number; colors: readonly [string, string, string] };
+  /** Monster shape and colours, plus the tier's mark (0 none, 1 horns, 2 crown, 3 aura). */
+  art: { shape: number; colors: readonly [string, string, string]; mark: number };
   hp: number;
   /** Damaging answers a challenge lasts. */
   answers: number;
   region: string;
-  firstClear: { dust: number; cores: number };
-  repeatClear: { dust: number };
-  /** The relic its first clear unlocks. */
-  relicId: number;
+  firstClear: RaidReward;
+  repeatClear: RaidReward;
+  /** The relic its first clear unlocks, if any. */
+  relicId?: number;
 }
 
 export interface RelicDef {
@@ -44,107 +54,105 @@ export interface RuneDef {
   perLevel: number;
 }
 
-// HP climbs ×2.2 per boss (see raidRules.test.ts for the simulated first-clear days).
-export const RAID_BOSSES: readonly RaidBossDef[] = [
-  {
-    id: 0,
-    name: '잠꾸러기 왕 슬라임',
-    art: { shape: 10, colors: ['var(--blue)', 'var(--yellow)', 'var(--pink)'] },
-    hp: 2_400,
-    answers: 30,
-    region: '잊힌 숲',
-    firstClear: { dust: 30, cores: 1 },
-    repeatClear: { dust: 8 },
-    relicId: 0,
-  },
-  {
-    id: 1,
-    name: '깜빡 버섯 군주',
-    art: { shape: 1, colors: ['var(--purple)', '#F3DDB6', 'var(--yellow)'] },
-    hp: 5_300,
-    answers: 30,
-    region: '잊힌 숲',
-    firstClear: { dust: 45, cores: 1 },
-    repeatClear: { dust: 12 },
-    relicId: 1,
-  },
-  {
-    id: 2,
-    name: '메아리 박쥐 여왕',
-    art: { shape: 3, colors: ['var(--red)', '#F4FAFF', 'var(--yellow)'] },
-    hp: 11_600,
-    answers: 30,
-    region: '메아리 동굴',
-    firstClear: { dust: 70, cores: 2 },
-    repeatClear: { dust: 18 },
-    relicId: 2,
-  },
-  {
-    id: 3,
-    name: '망각의 거신',
-    art: { shape: 11, colors: ['#7D878D', 'var(--red)', 'var(--purple)'] },
-    hp: 25_600,
-    answers: 30,
-    region: '메아리 동굴',
-    firstClear: { dust: 100, cores: 2 },
-    repeatClear: { dust: 26 },
-    relicId: 3,
-  },
-  {
-    id: 4,
-    name: '서리 늑대 황제',
-    art: { shape: 12, colors: ['var(--blue)', 'var(--purple)', '#F4FAFF'] },
-    hp: 56_000,
-    answers: 30,
-    region: '서리 고개',
-    firstClear: { dust: 150, cores: 3 },
-    repeatClear: { dust: 38 },
-    relicId: 4,
-  },
-  {
-    id: 5,
-    name: '용암 거북 대왕',
-    art: { shape: 13, colors: ['var(--red)', 'var(--orange)', 'var(--yellow)'] },
-    hp: 124_000,
-    answers: 30,
-    region: '불씨 화산',
-    firstClear: { dust: 220, cores: 3 },
-    repeatClear: { dust: 55 },
-    relicId: 5,
-  },
-  {
-    id: 6,
-    name: '그믐밤 마녀',
-    art: { shape: 14, colors: ['#3C3C3C', 'var(--purple)', 'var(--yellow)'] },
-    hp: 272_000,
-    answers: 30,
-    region: '별의 회랑',
-    firstClear: { dust: 320, cores: 5 },
-    repeatClear: { dust: 80 },
-    relicId: 6,
-  },
-  {
-    id: 7,
-    name: '기억을 삼킨 별',
-    art: { shape: 9, colors: ['var(--yellow)', 'var(--purple)', 'var(--blue)'] },
-    hp: 600_000,
-    answers: 30,
-    region: '별의 회랑',
-    firstClear: { dust: 480, cores: 8 },
-    repeatClear: { dust: 120 },
-    relicId: 7,
-  },
+interface BossDesign {
+  name: string;
+  shape: number;
+  colors: readonly [string, string, string];
+  region: string;
+}
+
+const DESIGNS: readonly BossDesign[] = [
+  { name: '왕 슬라임', shape: 10, colors: ['var(--blue)', 'var(--yellow)', 'var(--pink)'], region: '잊힌 숲' },
+  { name: '버섯 군주', shape: 1, colors: ['var(--purple)', '#F3DDB6', 'var(--yellow)'], region: '잊힌 숲' },
+  { name: '가시 선인장왕', shape: 5, colors: ['#2F8F5B', 'var(--red)', '#F3DDB6'], region: '잊힌 숲' },
+  { name: '메아리 박쥐', shape: 3, colors: ['var(--red)', '#F4FAFF', 'var(--yellow)'], region: '메아리 동굴' },
+  { name: '거대 두더지', shape: 7, colors: ['#7A4B2A', 'var(--yellow)', '#F3DDB6'], region: '메아리 동굴' },
+  { name: '망각 골렘', shape: 11, colors: ['#7D878D', 'var(--red)', 'var(--purple)'], region: '메아리 동굴' },
+  { name: '눈보라 거인', shape: 8, colors: ['#DDF4FF', 'var(--blue)', '#7A4B2A'], region: '서리 고개' },
+  { name: '서리 늑대왕', shape: 12, colors: ['var(--blue)', 'var(--purple)', '#F4FAFF'], region: '서리 고개' },
+  { name: '심해 해파리', shape: 6, colors: ['var(--purple)', 'var(--blue)', '#F4FAFF'], region: '서리 고개' },
+  { name: '용암 거북', shape: 13, colors: ['var(--red)', 'var(--orange)', 'var(--yellow)'], region: '불씨 화산' },
+  { name: '그믐밤 마녀', shape: 14, colors: ['#3C3C3C', 'var(--purple)', 'var(--yellow)'], region: '별의 회랑' },
+  { name: '별 삼킨 도깨비불', shape: 9, colors: ['var(--yellow)', 'var(--purple)', 'var(--blue)'], region: '별의 회랑' },
 ];
+
+/** Name prefix and look of each pass through the designs. */
+const TIERS = [
+  { prefix: '', mark: 0, recolor: null },
+  { prefix: '분노한 ', mark: 1, recolor: 'var(--red)' },
+  { prefix: '고대의 ', mark: 2, recolor: 'var(--yellow)' },
+  { prefix: '심연의 ', mark: 3, recolor: '#3B2E5A' },
+] as const;
+
+/**
+ * HP of boss 1 … 48. Not a fixed ratio: each boss is set to fall about 2.6 days after the last
+ * for the simulated player of raidRules.test.ts (150 cards a day, 85% Good), following that
+ * player's real power curve, which rises fast in the first weeks and slower later.
+ */
+const BOSS_HP: readonly number[] = [
+  500, 900, 1300, 1700, 2100, 2500, 2900, 3300, 3700, 4100, 4500, 4900,
+  5300, 5700, 6100, 6500, 6900, 7300, 7700, 8100, 8500, 8900, 9300, 9700,
+  10100, 10500, 10900, 11300, 11700, 12100, 12500, 12900, 13300, 13700, 14100, 14500,
+  14900, 15300, 15700, 16100, 16500, 16900, 17300, 17700, 18100, 18500, 18900, 19300,
+];
+
+/** First-clear rewards grow with the roster; a repeat clear pays this share of dust and gold. */
+export const REPEAT_SHARE = 0.35;
+/** A failed attempt pays up to this share of the repeat reward, scaled by the damage dealt. */
+export const CONSOLATION_SHARE = 0.1;
+
+function firstClearOf(i: number): RaidReward {
+  return {
+    dust: Math.round(25 * 1.06 ** i),
+    shards: 4 + Math.floor(i / 6),
+    cores: 1 + Math.floor(i / 8),
+    goldKills: 90,
+  };
+}
+
+export const RAID_BOSSES: readonly RaidBossDef[] = BOSS_HP.map((hp, i) => {
+  const design = DESIGNS[i % DESIGNS.length];
+  const tier = TIERS[Math.floor(i / DESIGNS.length) % TIERS.length];
+  const first = firstClearOf(i);
+  return {
+    id: i,
+    name: `${tier.prefix}${design.name}`,
+    art: {
+      shape: design.shape,
+      colors: tier.recolor ? [tier.recolor, design.colors[1], design.colors[2]] : design.colors,
+      mark: tier.mark,
+    },
+    hp,
+    answers: 30,
+    region: design.region,
+    firstClear: first,
+    repeatClear: {
+      dust: Math.round(first.dust * REPEAT_SHARE),
+      shards: 0,
+      cores: 0,
+      goldKills: Math.round(first.goldKills * REPEAT_SHARE),
+    },
+    // A relic at every 4th boss.
+    relicId: i % 4 === 0 ? i / 4 : undefined,
+  };
+});
+
+/** After the roster: "무한 레이드 N단계", the last boss again with HP ×1.4 per step. */
+export const ENDLESS = { hpGrowth: 1.4, rewardGrowth: 1.4 } as const;
 
 export const RELICS: readonly RelicDef[] = [
   { id: 0, name: '투지의 깃발', kind: 'bossDamage', perLevel: 0.05 },
   { id: 1, name: '현자의 책', kind: 'xp', perLevel: 0.03 },
-  { id: 2, name: '번개 피뢰침', kind: 'charge', perLevel: 5 },
+  { id: 2, name: '용사의 반지', kind: 'attack', perLevel: 0.02 },
   { id: 3, name: '리듬의 북', kind: 'comboStep', perLevel: 0.002 },
-  { id: 4, name: '황금 저울', kind: 'gold', perLevel: 0.03 },
-  { id: 5, name: '별의 파편', kind: 'attack', perLevel: 0.02 },
-  { id: 6, name: '달빛 렌즈', kind: 'crit', perLevel: 0.03 },
-  { id: 7, name: '기억의 왕관', kind: 'damage', perLevel: 0.03 },
+  { id: 4, name: '수호자의 방패', kind: 'bossDamage', perLevel: 0.04 },
+  { id: 5, name: '달빛 렌즈', kind: 'crit', perLevel: 0.03 },
+  { id: 6, name: '번개 피뢰침', kind: 'charge', perLevel: 5 },
+  { id: 7, name: '거인 사냥꾼의 창', kind: 'bossDamage', perLevel: 0.04 },
+  { id: 8, name: '별의 파편', kind: 'attack', perLevel: 0.02 },
+  { id: 9, name: '깨달음의 촛대', kind: 'xp', perLevel: 0.03 },
+  { id: 10, name: '천둥 북', kind: 'charge', perLevel: 5 },
+  { id: 11, name: '기억의 왕관', kind: 'damage', perLevel: 0.03 },
 ];
 
 export const RUNES: readonly RuneDef[] = [
@@ -154,9 +162,9 @@ export const RUNES: readonly RuneDef[] = [
 ];
 
 /** Rune dust for level `level` → `level + 1`. */
-export const RUNE_COST = { base: 10, growth: 1.18 } as const;
+export const RUNE_COST = { base: 40, growth: 1.18 } as const;
 /** Memory shards for relic level `level` → `level + 1` (level 1 comes with the first clear). */
-export const RELIC_COST = { base: 3, growth: 1.25 } as const;
+export const RELIC_COST = { base: 5, growth: 1.25 } as const;
 
 /** 원정 보너스: rewards on the 1st … 5th deck of the day (spec §8). */
 export const EXPEDITION = {
