@@ -44,6 +44,11 @@ export const RAID = {
   hpGrowth: 1.007,
   bossEvery: 5,
   bossHpFactor: 4,
+  // The first stages are easier, so a new hero kills several monsters in his first 30 answers
+  // (the owner's "first five minutes" wish): stage 1 has this share of its HP, rising to the
+  // full curve at `earlyStages`.
+  earlyHpShare: 0.18,
+  earlyStages: 16,
 
   goldBase: 10,
   goldGrowth: 1.003,
@@ -62,6 +67,8 @@ export const RAID = {
   plusStep: 0.12,
   maxPlus: 10,
   upgradeBase: 400,
+  /** The first 나무 검 upgrades cost this share, so two come within the first 30 answers. */
+  earlyUpgradeShare: [0.05, 0.08, 0.18, 0.4, 0.7] as readonly number[],
   upgradeFormGrowth: 1.9,
   upgradePlusGrowth: 1.22,
   evolveCores: [1, 2, 3, 5, 8],
@@ -163,7 +170,8 @@ export function initialRaidState(): RaidState {
     bossKills: 0,
     bestCombo: 0,
     codex: [speciesOfStage(1).id],
-    skills: SKILLS.map(() => 0),
+    // A new hero already knows 연속 베기, so his first combo of five shows a skill at work.
+    skills: SKILLS.map((sk) => (sk.id === SKILL.doubleSlash ? STARTER_SKILL_POINTS : 0)),
     skillResets: 0,
     runes: RUNES.map(() => 0),
     relics: RELICS.map(() => 0),
@@ -339,7 +347,12 @@ export const weaponLabel = (s: Pick<RaidState, 'weaponForm' | 'weaponPlus'>) =>
   `${WEAPON_NAMES[s.weaponForm]} +${s.weaponPlus}`;
 
 export const upgradeCost = (form: number, plus: number) =>
-  Math.round(RAID.upgradeBase * RAID.upgradeFormGrowth ** form * RAID.upgradePlusGrowth ** plus);
+  Math.round(
+    RAID.upgradeBase *
+      RAID.upgradeFormGrowth ** form *
+      RAID.upgradePlusGrowth ** plus *
+      (form === 0 ? RAID.earlyUpgradeShare[plus] ?? 1 : 1)
+  );
 
 export type ForgeAction =
   | { kind: 'upgrade'; gold: number }
@@ -390,7 +403,9 @@ export function nextWeapon(s: RaidState): Pick<RaidState, 'weaponForm' | 'weapon
 export const isBossStage = (stage: number) => stage % RAID.bossEvery === 0;
 
 export function monsterHp(stage: number): number {
-  const hp = Math.round(RAID.hpBase * RAID.hpGrowth ** (stage - 1));
+  const ramp =
+    stage >= RAID.earlyStages ? 1 : RAID.earlyHpShare + ((1 - RAID.earlyHpShare) * (stage - 1)) / (RAID.earlyStages - 1);
+  const hp = Math.max(1, Math.round(RAID.hpBase * RAID.hpGrowth ** (stage - 1) * ramp));
   return isBossStage(stage) ? hp * RAID.bossHpFactor : hp;
 }
 
@@ -500,6 +515,8 @@ export interface SkillDef {
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
+export const STARTER_SKILL_POINTS = 1;
+
 export const SKILL = {
   doubleSlash: 0,
   weakSpot: 1,
@@ -569,8 +586,8 @@ export const SKILLS: readonly SkillDef[] = [
   },
 ];
 
-/** Skill points earned: one per level gained. */
-export const skillPointsEarned = (s: RaidState) => levelOf(s.xp) - 1;
+/** Skill points earned: one per level gained, plus the starter point in 연속 베기. */
+export const skillPointsEarned = (s: RaidState) => levelOf(s.xp) - 1 + STARTER_SKILL_POINTS;
 export const skillPointsSpent = (s: RaidState) => s.skills.reduce((a, b) => a + b, 0);
 export const skillPointsFree = (s: RaidState) => Math.max(0, skillPointsEarned(s) - skillPointsSpent(s));
 
