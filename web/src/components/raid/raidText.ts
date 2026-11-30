@@ -1,5 +1,6 @@
-import { RAID } from './raidRules';
+import { RAID, gearValue } from './raidRules';
 import type { GrowthKind } from './raidBosses';
+import type { GearDef } from './raidItems';
 
 /** How the raid screens word a bonus of each kind. */
 
@@ -48,3 +49,9 @@ export const KIND_NUMBER: Record<GrowthKind, (x: number) => string> = {
   skillDamage: pctText,
   luck: pctText,
 };
+
+/** A piece's main and sub bonus at `level` (level 1 for one not found yet). */
+export const gearEffectText = (g: GearDef, level: number) =>
+  `${KIND_TEXT[g.main.kind](gearValue(g.main.value, Math.max(1, level)))} · ${KIND_TEXT[g.sub.kind](
+    gearValue(g.sub.value, Math.max(1, level))
+  )}`;

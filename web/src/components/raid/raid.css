@@ -1315,3 +1315,116 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 .raid-home-left { display: inline-flex; align-items: center; gap: 10px; }
 .raid-home-chest .raid-art { margin: -4px 0; }
 .raid-moment.is-chest { background: var(--orange-soft); }
+
+/* --- Gear -------------------------------------------------------------------------------- */
+.raid-art .raid-motif { stroke-width: 1.5px; }
+.raid-art .m-leaf { fill: var(--green); }
+.raid-art .m-frost { fill: none; stroke: #FFFFFF; stroke-width: 2px; }
+.raid-art .m-flame { fill: var(--yellow); }
+.raid-art .m-star { fill: var(--yellow); }
+.raid-art .raid-gear-chain { fill: none; stroke: var(--p2); stroke-width: 3px; stroke-dasharray: 2 2.5; }
+.raid-art .raid-gear-cord { stroke-width: 2.5px; }
+.raid-art .raid-gear-rays { fill: none; stroke: var(--yellow); }
+.raid-art .raid-gear-glow { fill: none; stroke: var(--rarity-4); stroke-width: 3px; stroke-linecap: round; opacity: 0.55; }
+.raid-art .raid-gear-sparkle { fill: #FFFFFF; stroke: var(--raid-ink); stroke-width: 1px; }
+:root[data-theme="eink"] .raid-art .raid-motif,
+:root[data-theme="eink"] .raid-art .raid-gear-sparkle { fill: #FFFFFF; stroke: #000000; }
+:root[data-theme="eink"] .raid-art .raid-gear-chain,
+:root[data-theme="eink"] .raid-art .raid-gear-rays,
+:root[data-theme="eink"] .raid-art .raid-gear-glow { stroke: #000000; }
+
+.raid-gear-tile {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  padding: 3px;
+  border: var(--outline) solid var(--r);
+  border-bottom-width: var(--edge);
+  border-radius: var(--r-sm);
+  background: var(--r-soft);
+}
+.raid-gear-tile.rarity-3 { outline: 2px solid var(--r); outline-offset: 2px; }
+.raid-gear-tile.rarity-4 { outline: 2px dashed var(--r); outline-offset: 2px; }
+.raid-gear-tile.rarity-4::before,
+.raid-gear-tile.rarity-4::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  width: 8px;
+  height: 8px;
+  background: var(--r);
+  border: 1.5px solid var(--raid-ink);
+  transform: rotate(45deg);
+}
+.raid-gear-tile.rarity-4::before { left: -6px; }
+.raid-gear-tile.rarity-4::after { right: -6px; }
+.raid-gear-tile.is-unknown { --r: var(--line); --r-soft: var(--surface-2); outline: none; }
+.raid-gear-tile.is-unknown::before,
+.raid-gear-tile.is-unknown::after { display: none; }
+.raid-gear-lv {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  min-width: 20px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--surface);
+  background: var(--r);
+  color: var(--on-color);
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 17px;
+  text-align: center;
+}
+:root[data-theme="eink"] .raid-gear-lv { background: #000000; color: #FFFFFF; }
+
+.raid-loadout {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.raid-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 0 6px;
+  border: var(--outline) solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.raid-slot.is-active { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-text); }
+.raid-slot-empty {
+  width: 50px;
+  height: 52px;
+  border: var(--outline) dashed var(--line-strong);
+  border-radius: var(--r-sm);
+}
+.raid-slot-name { font-size: 13px; font-weight: 800; white-space: nowrap; }
+.raid-gear-sum { margin-top: 12px; padding-top: 12px; border-top: var(--outline) solid var(--line); }
+.raid-gear-sum-row { margin: 0; font-size: 15px; font-weight: 800; color: var(--text); word-break: keep-all; }
+.raid-gear-set { margin: 6px 0 0; font-size: 13px; font-weight: 700; color: var(--text-3); word-break: keep-all; }
+.raid-gear-set strong { color: var(--text); font-weight: 900; }
+.raid-gear-set .is-on { color: var(--green-text); font-weight: 900; }
+.raid-gear-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.raid-gear-actions .raid-sub { margin: 0; }
+.raid-gear-slot-title { margin: 16px 0 6px; font-size: 17px; font-weight: 900; }
+.raid-gear-row { padding-right: 0; }
+.raid-gear-row.is-worn { background: var(--r-soft); }
+.raid-item-row-name .raid-rarity-tag { margin-left: 6px; vertical-align: 1px; }
+.raid-badge.is-worn { margin: 0; background: var(--green); white-space: nowrap; }
+.raid-equip-btn { flex-direction: column; gap: 0; --btn-h: 48px; min-width: 64px; padding: 0 8px; line-height: 1.15; }
+.raid-equip-gain { font-size: 13px; font-weight: 900; color: var(--green-text); }
+.raid-equip-gain.is-down { color: var(--text-3); }
+.raid-gear-unknown { margin-top: 10px; }
+.raid-gear-unknown-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.raid-gear-unknown-item { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }
+.raid-rarity-dot { font-size: 13px; font-weight: 900; color: var(--r-text); }
+.raid-item-wear { grid-column: 1 / -1; margin-top: 8px; justify-self: start; }
+.raid-item-worn { grid-column: 1 / -1; margin-top: 6px; font-size: 13px; font-weight: 900; color: var(--green-text); }
+:root[data-theme="eink"] .raid-slot.is-active { border-color: #000000; background: #FFFFFF; border-width: 3px; }

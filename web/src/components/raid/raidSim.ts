@@ -1,5 +1,7 @@
 import { RAID_BOSSES, RELICS, RUNES } from './raidBosses';
 import { openAllChests } from './raidChest';
+import { PETS } from './raidItems';
+import { canSendTrip, claimTrip, feedPet, sendTrip } from './raidPet';
 import {
   SKILLS,
   bossDef,
@@ -7,8 +9,10 @@ import {
   canRaiseRelic,
   canRaiseRune,
   chestsWaitingAll,
+  activePetOf,
   combatPower,
   equipBest,
+  food,
   forge,
   initialRaidState,
   learn,
@@ -23,6 +27,7 @@ import {
   runeLevel,
   startChallenge,
   statPointsFree,
+  tripBack,
   xpToNext,
   type RaidGauges,
   type RaidState,
@@ -58,6 +63,7 @@ export function spendSensibly(s: RaidState, plan: SkillPlan = ALL_SKILLS): RaidS
     const r = openAllChests(s);
     s = r.items.some((i) => i.kind === 'gear') ? equipBest(r.state, 0) : r.state;
   }
+  s = tendPets(s);
   for (;;) {
     let n = forge(s);
     if (n === s) {
@@ -81,6 +87,16 @@ export function spendSensibly(s: RaidState, plan: SkillPlan = ALL_SKILLS): RaidS
     if (n === s) return s;
     s = n;
   }
+}
+
+/** Pets: greet those back, send the others out, feed all food to the one at the hero's side. */
+export function tendPets(s: RaidState): RaidState {
+  for (const t of s.petTrips) if (tripBack(s, t)) s = claimTrip(s, t.species).state;
+  for (const p of PETS) if (canSendTrip(s, p.id)) s = sendTrip(s, p.id);
+  const active = activePetOf(s);
+  if (active >= 0 && food(s) > 0) s = feedPet(s, active, food(s));
+  if (chestsWaitingAll(s) > 0) s = openAllChests(s).state;
+  return s;
 }
 
 export interface PlayerRun {

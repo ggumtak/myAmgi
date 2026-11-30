@@ -1,8 +1,9 @@
-import { BUNDLES, CHESTS, EPIC, GEAR, GEAR_MAXED_DUST, GEAR_MAX_LEVEL, PITY_EVERY } from './raidItems';
-import { chestsWaiting, gearLevel, growthBonus, normalKillGold, type RaidState } from './raidRules';
+import { BUNDLES, CHEST, CHESTS, EPIC, GEAR, GEAR_MAXED_DUST, GEAR_MAX_LEVEL, PET, PITY_EVERY } from './raidItems';
+import { chestsWaiting, gearLevel, growthBonus, incubating, normalKillGold, type RaidState } from './raidRules';
 
-/** Share of chests that hold a piece of gear; the rest hold a bundle. */
+/** Share of chests that hold a piece of gear, and then pet things (an egg from 희귀 up, else food). */
 export const GEAR_SHARE = 0.5;
+export const PET_SHARE = 0.15;
 
 /**
  * Opening treasure chests (spec §11). What chest #n of a type holds is a pure function of the
@@ -43,7 +44,7 @@ export interface ChestItem {
   rarity: number;
   /** The 영웅+ guarantee lifted this one. */
   pity: boolean;
-  kind: 'bundle' | 'gear';
+  kind: 'bundle' | 'gear' | 'egg' | 'food';
   gold: number;
   dust: number;
   shards: number;
@@ -52,6 +53,8 @@ export interface ChestItem {
   gearId: number;
   levelFrom: number;
   levelTo: number;
+  /** For food: how much. */
+  food: number;
 }
 
 /** What the next chest of `type` holds for this hero. */
@@ -65,8 +68,18 @@ export function nextChestItem(s: RaidState, type: number): ChestItem {
   const lifted = CHESTS[type].pity && (pityCount(s) + 1) % PITY_EVERY === 0 && rarity < EPIC;
   if (lifted) rarity = EPIC;
   const dustScale = 1 + s.stage / 200;
-  // The first chest of each type, and every guaranteed one, is a piece of gear.
-  if (index === 0 || lifted || chestRoll(type, index, 1) < GEAR_SHARE) {
+  const none = { gold: 0, dust: 0, shards: 0, cores: 0, gearId: -1, levelFrom: 0, levelTo: 0, food: 0 };
+  const kindRoll = chestRoll(type, index, 1);
+  // The very first 나무 상자 holds an egg, so a pet comes in the first days.
+  const firstEgg = type === CHEST.wood && index === 0;
+  if (!firstEgg && !lifted && index > 0 && kindRoll >= GEAR_SHARE && kindRoll < GEAR_SHARE + PET_SHARE) {
+    return rarity >= 2
+      ? { type, index, rarity, pity: false, kind: 'egg', ...none }
+      : { type, index, rarity, pity: false, kind: 'food', ...none, food: PET.foodByRarity[rarity] };
+  }
+  if (firstEgg) return { type, index, rarity: Math.max(rarity, 2), pity: false, kind: 'egg', ...none };
+  // The first chest of each other type, and every guaranteed one, is a piece of gear.
+  if (index === 0 || lifted || kindRoll < GEAR_SHARE) {
     const pool = GEAR.filter((g) => g.rarity === rarity);
     const piece = pool[Math.floor(chestRoll(type, index, 2) * pool.length)];
     const from = gearLevel(s, piece.id);
@@ -84,6 +97,7 @@ export function nextChestItem(s: RaidState, type: number): ChestItem {
       gearId: piece.id,
       levelFrom: from,
       levelTo: maxed ? from : from + 1,
+      food: 0,
     };
   }
   const b = BUNDLES[rarity];
@@ -100,6 +114,7 @@ export function nextChestItem(s: RaidState, type: number): ChestItem {
     gearId: -1,
     levelFrom: 0,
     levelTo: 0,
+    food: 0,
   };
 }
 
@@ -128,6 +143,8 @@ export function openChest(s: RaidState, type: number, now = 0): OpenResult {
       equippedAt = Math.max(now, equippedAt + 1);
     }
   }
+  // An egg starts cracking at once unless another one is already cracking.
+  const egg = item.kind === 'egg' ? 1 : 0;
   return {
     state: {
       ...s,
@@ -135,6 +152,9 @@ export function openChest(s: RaidState, type: number, now = 0): OpenResult {
       gear,
       equipped,
       equippedAt,
+      eggs: s.eggs + egg,
+      eggStart: egg && !incubating(s) ? s.hits : s.eggStart,
+      foodEarned: s.foodEarned + item.food,
       goldEarned: s.goldEarned + item.gold,
       dustEarned: s.dustEarned + item.dust,
       shardsEarned: s.shardsEarned + item.shards,

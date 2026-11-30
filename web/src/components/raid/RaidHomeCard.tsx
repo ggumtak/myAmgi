@@ -14,6 +14,7 @@ import {
   chestsWaiting,
   chestsWaitingAll,
   combatPower,
+  equipBest,
   dailyThreshold,
   jobTier,
   levelOf,
@@ -61,7 +62,8 @@ export function RaidHomeCard() {
     RUNES.some((r) => canRaiseRune(state, r.id)) ||
     RELICS.some((r) => canRaiseRelic(state, r.id)) ||
     SKILLS.some((s) => canLearn(state, s.id)) ||
-    statPointsFree(state) > 0;
+    statPointsFree(state) > 0 ||
+    equipBest(state, 0) !== state;
   const nextId = nextBossId(state);
   const next = bossDef(nextId);
   const best = state.raidBest[nextId] ?? 0;

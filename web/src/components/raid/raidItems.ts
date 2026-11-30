@@ -195,3 +195,55 @@ export const GEAR_MAX_LEVEL = 10;
 export const GEAR_LEVEL_STEP = 0.15;
 /** A duplicate of a piece at its top level turns into rune dust: this × (rarity + 1). */
 export const GEAR_MAXED_DUST = 15;
+
+// --- Pets (spec §11) -----------------------------------------------------------------------
+
+export interface PetDef {
+  id: number;
+  /** One name per evolution stage. */
+  names: readonly [string, string, string];
+  /** The passive: `base` at level 1, +`perLevel` of it each level, ×`STAGE_POWER` per stage. */
+  passive: { kind: GrowthKind; base: number };
+}
+
+export const PETS: readonly PetDef[] = [
+  { id: 0, names: ['불씨 여우', '불꽃 여우', '구미호'], passive: { kind: 'attack', base: 0.03 } },
+  { id: 1, names: ['솜털 토끼', '달토끼', '월광 토끼'], passive: { kind: 'xp', base: 0.04 } },
+  { id: 2, names: ['꼬마 용', '비룡', '고룡'], passive: { kind: 'bossDamage', base: 0.05 } },
+  { id: 3, names: ['아기 부엉이', '부엉이 현자', '별 부엉이'], passive: { kind: 'skillDamage', base: 0.06 } },
+  { id: 4, names: ['이끼 거북', '바위 거북', '대지 거북'], passive: { kind: 'gold', base: 0.05 } },
+  { id: 5, names: ['별 고양이', '은하 고양이', '성운 고양이'], passive: { kind: 'crit', base: 0.06 } },
+  { id: 6, names: ['번개 다람쥐', '천둥 다람쥐', '뇌신 다람쥐'], passive: { kind: 'charge', base: 1 } },
+  { id: 7, names: ['구름 양', '뭉게 양', '하늘 양'], passive: { kind: 'comboStep', base: 0.0008 } },
+];
+
+export const PET = {
+  /** Levels at which a pet reaches its 2nd and 3rd stage. */
+  stageLevels: [10, 25] as readonly number[],
+  /** Pet XP for level L → L + 1 is `xpBase + xpStep × L`. */
+  xpBase: 20,
+  xpStep: 6,
+  /** Pet XP per damaging answer for the pet at the hero's side, and per food. */
+  xpPerHit: 1,
+  xpPerFood: 25,
+  /** A duplicate egg hatches as this much XP for the pet it holds. */
+  duplicateXp: 300,
+  /** The pet strikes on every this-many-th damaging answer. */
+  strikeEvery: 3,
+  /** Its hit is hero attack × (strikeBase + strikeStep × (level − 1)) × the stage's power. */
+  strikeBase: 0.25,
+  strikeStep: 0.008,
+  stagePower: [1, 1.2, 1.45] as readonly number[],
+  /** Passive grows by this share of its base per level past the first. */
+  passiveStep: 0.04,
+  /** Damaging answers an egg needs: the first hatches in a first session, later ones take longer. */
+  firstEggHits: 30,
+  eggHits: 120,
+  /** First eggs bring each species once, in this order; later eggs are drawn. */
+  hatchOrder: [0, 2, 5, 1, 6, 3, 7, 4] as readonly number[],
+  /** Exploring: the owner's damaging answers a trip takes, and the XP the pet brings back. */
+  tripHits: 150,
+  tripXp: 30,
+  /** Food per pet-food item by rarity. */
+  foodByRarity: [1, 2, 3, 5, 8] as readonly number[],
+} as const;

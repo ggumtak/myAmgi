@@ -3,14 +3,24 @@ import { CHESTS, PITY_EVERY, RARITIES } from './raidItems';
 import { chestsWaiting, chestsWaitingAll, type RaidState } from './raidRules';
 import { chestsToPity, openAllChests, openChest, type ChestItem } from './raidChest';
 import { CoinIcon, CoreIcon } from './raidArt';
-import { ChestArt, DustIcon, ShardIcon } from './raidItemArt';
+import { ChestArt, DustIcon, GearTile, ShardIcon } from './raidItemArt';
+import { GEAR, GEAR_SLOTS } from './raidItems';
+import { combatPower, equip } from './raidRules';
+import { gearEffectText } from './raidText';
 import { playRaidSound } from './raidSound';
 
 const BUNDLE_NAMES = ['골드 주머니', '골드 꾸러미', '보물 꾸러미', '영웅의 보물', '전설의 보물'] as const;
 
-export const itemName = (item: ChestItem) => BUNDLE_NAMES[item.rarity];
+export const itemName = (item: ChestItem) => (item.kind === 'gear' ? GEAR[item.gearId].name : BUNDLE_NAMES[item.rarity]);
 
-export function itemDetail(item: Pick<ChestItem, 'gold' | 'dust' | 'shards' | 'cores'>): string {
+export function itemDetail(item: Pick<ChestItem, 'gold' | 'dust' | 'shards' | 'cores'> & Partial<ChestItem>): string {
+  if (item.kind === 'gear' && item.gearId !== undefined) {
+    const g = GEAR[item.gearId];
+    if (item.levelTo === item.levelFrom) return `최대 레벨 · 룬 가루 +${(item.dust ?? 0).toLocaleString()}`;
+    return item.levelFrom === 0
+      ? `새 장비! ${GEAR_SLOTS[g.slot]} · ${gearEffectText(g, 1)}`
+      : `Lv ${item.levelFrom} → ${item.levelTo} · ${gearEffectText(g, item.levelTo ?? 1)}`;
+  }
   return [
     item.gold ? `골드 +${item.gold.toLocaleString()}` : '',
     item.dust ? `룬 가루 +${item.dust.toLocaleString()}` : '',
@@ -23,6 +33,7 @@ export function itemDetail(item: Pick<ChestItem, 'gold' | 'dust' | 'shards' | 'c
 
 /** The picture of an item: for a bundle, the resources it holds, biggest first. */
 export function ItemArt({ item, size = 48 }: { item: ChestItem; size?: number }) {
+  if (item.kind === 'gear') return <GearTile gear={GEAR[item.gearId]} level={item.levelTo} size={Math.round(size * 0.8)} />;
   const small = Math.round(size * 0.5);
   return (
     <span className="raid-item-art" style={{ width: size, height: size }}>
@@ -67,17 +78,22 @@ export function RaidChests({
     if (sound) playRaidSound('chest', Math.max(...items.map((i) => i.rarity)));
   };
   const openOne = (type: number) => {
-    const r = openChest(state, type);
+    const r = openChest(state, type, Date.now());
     if (r.item) show(r.state, type, [r.item]);
   };
   const openAll = () => {
-    const r = openAllChests(state);
+    const r = openAllChests(state, Date.now());
     const best = r.items.reduce((a, b) => (b.rarity > a.rarity ? b : a), r.items[0]);
     if (best) show(r.state, best.type, r.items);
   };
 
   const sorted = reveal ? [...reveal.items].sort((a, b) => b.rarity - a.rarity) : [];
   const top = sorted[0];
+  // The find is worth wearing now: offer it right on the card.
+  const wearGain =
+    top?.kind === 'gear' && state.equipped[GEAR[top.gearId].slot] !== top.gearId && (state.gear[top.gearId] ?? 0) > 0
+      ? combatPower(equip(state, top.gearId, 0)) - combatPower(state)
+      : 0;
   const sum = sorted.reduce(
     (a, i) => ({ gold: a.gold + i.gold, dust: a.dust + i.dust, shards: a.shards + i.shards, cores: a.cores + i.cores }),
     { gold: 0, dust: 0, shards: 0, cores: 0 }
@@ -122,6 +138,14 @@ export function RaidChests({
               <ItemArt item={top} size={44} />
               <span className="raid-item-name">{itemName(top)}</span>
               <span className="raid-item-detail tabular">{itemDetail(top)}</span>
+              {wearGain > 0 && (
+                <button type="button" className="amgi-btn amgi-btn-primary amgi-btn-sm raid-item-wear" onClick={() => commit(equip(state, top.gearId, Date.now()))}>
+                  장착 · 전투력 +{wearGain.toLocaleString()}
+                </button>
+              )}
+              {top.kind === 'gear' && state.equipped[GEAR[top.gearId].slot] === top.gearId && (
+                <span className="raid-item-worn">착용 중</span>
+              )}
             </div>
           </div>
           {sorted.length > 1 && (

@@ -1,5 +1,5 @@
 import { RAID_BOSSES, RELICS, RUNES, STATS } from './raidBosses';
-import { CHESTS, GEAR, GEAR_SLOTS } from './raidItems';
+import { CHESTS, GEAR, GEAR_SLOTS, PETS } from './raidItems';
 import {
   LAST_FORM,
   SKILLS,
@@ -12,6 +12,7 @@ import {
   statPointsSpent,
   type Daily,
   type Expedition,
+  type PetTrip,
   type RaidChallenge,
   type RaidState,
 } from './raidRules';
@@ -62,6 +63,28 @@ function normalizeDaily(v: unknown): Daily {
 function mergeDaily(a: Daily, b: Daily): Daily {
   if (a.day !== b.day) return a.day > b.day ? a : b;
   return { day: a.day, hits: Math.max(a.hits, b.hits), claimed: Math.max(a.claimed, b.claimed) };
+}
+
+function normalizeTrips(v: unknown): PetTrip[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((t): t is Record<string, unknown> => Boolean(t) && typeof t === 'object')
+    .map((t) => ({ species: count(t.species), startHits: count(t.startHits), need: count(t.need, 1), n: count(t.n, 1) }))
+    .filter((t) => t.species < PETS.length);
+}
+
+/**
+ * One trip per pet: the later start wins; trips already claimed (n ≤ tripsDone) and pets not
+ * hatched or at the hero's side drop out.
+ */
+function cleanTrips(trips: PetTrip[], s: Pick<RaidState, 'tripsDone' | 'petHatched' | 'activePet'>): PetTrip[] {
+  const by = new Map<number, PetTrip>();
+  for (const t of trips) {
+    if (t.n <= (s.tripsDone[t.species] ?? 0) || (s.petHatched[t.species] ?? 0) === 0 || t.species === s.activePet) continue;
+    const had = by.get(t.species);
+    if (!had || t.startHits > had.startHits || (t.startHits === had.startHits && t.n > had.n)) by.set(t.species, t);
+  }
+  return [...by.values()].sort((a, b) => a.species - b.species);
 }
 
 /** Per slot: a piece of that slot that is owned, else −1. */
@@ -119,7 +142,20 @@ export function normalizeRaidState(raw: unknown): RaidState | null {
     gear: counts(r.gear, GEAR.length),
     equipped: [],
     equippedAt: count(r.equippedAt),
+    eggs: count(r.eggs),
+    eggsHatched: count(r.eggsHatched),
+    eggStart: count(r.eggStart),
+    petHatched: counts(r.petHatched, PETS.length),
+    petXp: counts(r.petXp, PETS.length),
+    activePet: Number.isInteger(r.activePet) && (r.activePet as number) < PETS.length ? Math.max(-1, r.activePet as number) : -1,
+    activePetAt: count(r.activePetAt),
+    foodEarned: count(r.foodEarned),
+    foodSpent: count(r.foodSpent),
+    petTrips: [],
+    tripsDone: counts(r.tripsDone, PETS.length),
   };
+  state.eggsHatched = Math.min(state.eggsHatched, state.eggs);
+  state.petTrips = cleanTrips(normalizeTrips(r.petTrips), state);
   state.equipped = normalizeEquipped(r.equipped, state.gear);
   return trimSkills(state);
 }
@@ -212,7 +248,27 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
       ? b.equipped.slice()
       : a.equipped.slice(),
     equippedAt: Math.max(a.equippedAt, b.equippedAt),
+    ...mergePets(a, b),
   });
+}
+
+/** Pets: counters by max, the egg as an ordered pair, the later choice of companion, trips united. */
+function mergePets(a: RaidState, b: RaidState) {
+  const [eggsHatched, eggStart] = pairMax([a.eggsHatched, a.eggStart], [b.eggsHatched, b.eggStart]);
+  const companion = b.activePetAt !== a.activePetAt ? (b.activePetAt > a.activePetAt ? b : a) : b.activePet > a.activePet ? b : a;
+  const merged = {
+    eggs: Math.max(a.eggs, b.eggs),
+    eggsHatched,
+    eggStart,
+    petHatched: maxEach(a.petHatched, b.petHatched),
+    petXp: maxEach(a.petXp, b.petXp),
+    activePet: companion.activePet,
+    activePetAt: Math.max(a.activePetAt, b.activePetAt),
+    foodEarned: Math.max(a.foodEarned, b.foodEarned),
+    foodSpent: Math.max(a.foodSpent, b.foodSpent),
+    tripsDone: maxEach(a.tripsDone, b.tripsDone),
+  };
+  return { ...merged, petTrips: cleanTrips([...a.petTrips, ...b.petTrips], merged) };
 }
 
 /** Spent points above the earned ones come off the highest skill ids first (spec §7). */
@@ -245,9 +301,19 @@ export const raidStatesEqual = (a: RaidState, b: RaidState) => JSON.stringify(a)
 // --- Taking one answer back -----------------------------------------------------------------
 
 /** Counters an answer only adds to: undo subtracts, redo adds again. */
-const ADDED = ['xp', 'goldEarned', 'coresEarned', 'dustEarned', 'shardsEarned', 'kills', 'bossKills', 'hits'] as const;
+const ADDED = [
+  'xp',
+  'goldEarned',
+  'coresEarned',
+  'dustEarned',
+  'shardsEarned',
+  'kills',
+  'bossKills',
+  'hits',
+  'eggsHatched',
+] as const;
 /** Arrays an answer only adds to, element by element (a chest opened meanwhile stays opened). */
-const ADDED_EACH = ['chestsEarned'] as const;
+const ADDED_EACH = ['chestsEarned', 'petXp', 'petHatched'] as const;
 /** Fields an answer replaces: undo puts the old value back if nothing else changed them since. */
 const REPLACED = [
   'bestCombo',
@@ -259,6 +325,9 @@ const REPLACED = [
   'expedition',
   'speciesKills',
   'daily',
+  'eggStart',
+  'activePet',
+  'activePetAt',
 ] as const;
 type Replaced = (typeof REPLACED)[number];
 
