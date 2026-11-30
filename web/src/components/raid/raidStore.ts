@@ -194,6 +194,17 @@ export function setRaidHold(on: boolean): void {
   if (!on) schedule();
 }
 
+/** The `#/raid` section to open at next (a session-end link names one); read once. */
+let pendingSection: string | null = null;
+export const requestRaidSection = (id: string) => {
+  pendingSection = id;
+};
+export const takeRaidSection = (): string | null => {
+  const id = pendingSection;
+  pendingSection = null;
+  return id;
+};
+
 // --- Switches -------------------------------------------------------------------------------
 
 export interface RaidSettings {

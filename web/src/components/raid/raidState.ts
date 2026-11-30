@@ -1,4 +1,5 @@
 import { RAID_BOSSES, RELICS, RUNES, STATS } from './raidBosses';
+import { CHESTS } from './raidItems';
 import {
   LAST_FORM,
   SKILLS,
@@ -104,6 +105,8 @@ export function normalizeRaidState(raw: unknown): RaidState | null {
     hits: count(r.hits),
     speciesKills: counts(r.speciesKills, SPECIES.length),
     daily: normalizeDaily(r.daily),
+    chestsEarned: counts(r.chestsEarned, CHESTS.length),
+    chestsOpened: counts(r.chestsOpened, CHESTS.length),
   };
   return trimSkills(state);
 }
@@ -185,6 +188,8 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
     hits: Math.max(a.hits, b.hits),
     speciesKills: maxEach(a.speciesKills, b.speciesKills),
     daily: mergeDaily(a.daily, b.daily),
+    chestsEarned: maxEach(a.chestsEarned, b.chestsEarned),
+    chestsOpened: maxEach(a.chestsOpened, b.chestsOpened),
   });
 }
 
@@ -219,6 +224,8 @@ export const raidStatesEqual = (a: RaidState, b: RaidState) => JSON.stringify(a)
 
 /** Counters an answer only adds to: undo subtracts, redo adds again. */
 const ADDED = ['xp', 'goldEarned', 'coresEarned', 'dustEarned', 'shardsEarned', 'kills', 'bossKills', 'hits'] as const;
+/** Arrays an answer only adds to, element by element (a chest opened meanwhile stays opened). */
+const ADDED_EACH = ['chestsEarned'] as const;
 /** Fields an answer replaces: undo puts the old value back if nothing else changed them since. */
 const REPLACED = [
   'bestCombo',
@@ -239,6 +246,7 @@ type Replaced = (typeof REPLACED)[number];
  */
 export interface RaidDelta {
   added: Record<(typeof ADDED)[number], number>;
+  addedEach: Record<(typeof ADDED_EACH)[number], number[]>;
   replaced: Array<{ key: Replaced; from: string; to: string }>;
   stageFrom: [number, number];
   stageTo: [number, number];
@@ -250,8 +258,11 @@ const json = (v: unknown) => JSON.stringify(v);
 export function answerDelta(before: RaidState, after: RaidState): RaidDelta {
   const added = {} as RaidDelta['added'];
   for (const k of ADDED) added[k] = after[k] - before[k];
+  const addedEach = {} as RaidDelta['addedEach'];
+  for (const k of ADDED_EACH) addedEach[k] = after[k].map((x, i) => x - (before[k][i] ?? 0));
   return {
     added,
+    addedEach,
     replaced: REPLACED.filter((k) => json(before[k]) !== json(after[k])).map((key) => ({
       key,
       from: json(before[key]),
@@ -268,6 +279,7 @@ const samePair = (s: RaidState, p: [number, number]) => s.stage === p[0] && s.st
 function swap(s: RaidState, d: RaidDelta, sign: 1 | -1): RaidState {
   const next: RaidState = { ...s };
   for (const k of ADDED) next[k] = Math.max(0, s[k] + sign * d.added[k]);
+  for (const k of ADDED_EACH) next[k] = s[k].map((x, i) => Math.max(0, x + sign * (d.addedEach[k][i] ?? 0)));
   for (const r of d.replaced) {
     const [expect, put] = sign < 0 ? [r.to, r.from] : [r.from, r.to];
     // A value another device or action set meanwhile is not this answer's to change.

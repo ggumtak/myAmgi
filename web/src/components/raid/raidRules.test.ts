@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAID_BOSSES, RELICS, RUNES, STATS, isWallBoss } from './raidBosses';
+import { RAID_BOSSES, RELICS, RUNES, STATS, isWallBoss, statEffectValue } from './raidBosses';
 import {
   AURA_MIN_COMBO,
   RAID,
@@ -115,7 +115,7 @@ describe('stages, monsters and regions', () => {
     expect(killGold(25)).toBe(8 * killGold(24) * (killGold(25) / (8 * killGold(24))));
     expect(killGold(25)).toBe(RAID.bossGoldFactor * Math.round(RAID.goldBase * RAID.goldGrowth ** 24));
     expect(stageBossDust(15)).toBe(0);
-    expect(stageBossDust(20)).toBe(1);
+    expect(stageBossDust(20)).toBe(1 + Math.floor(20 / RAID.stageBossDustStep));
     expect(stageBossDust(21)).toBe(0);
   });
 
@@ -413,7 +413,7 @@ describe('stats (§11)', () => {
   it('feeds each stat into its effects', () => {
     const s: RaidState = { ...initialRaidState(), xp: xpForLevel(101) };
     const base = { ...s };
-    expect(heroAttack({ ...s, stats: [100, 0, 0, 0] })).toBeCloseTo(heroAttack(base) * (1 + 100 * STATS[0].effects[0].perPoint));
+    expect(heroAttack({ ...s, stats: [100, 0, 0, 0] })).toBeCloseTo(heroAttack(base) * (1 + statEffectValue(STATS[0].effects[0], 100)));
     const lucky = { ...s, stats: [0, 0, 0, 100] };
     expect(hit(lucky, newGauges(), { mature: true }).outcome.hit).toBeGreaterThan(hit(base, newGauges(), { mature: true }).outcome.hit);
     const smart = withSkills({ ...s, stats: [0, 0, 100, 0] }, { [SKILL.doubleSlash]: 5 });
@@ -422,6 +422,17 @@ describe('stats (§11)', () => {
     expect(hit(smart, g).outcome.slash).toBeGreaterThan(hit(plain, g).outcome.slash);
     expect(hit(smart, g).outcome.hit).toBe(hit(plain, g).outcome.hit);
     expect(combatPower({ ...s, stats: [100, 0, 0, 0] })).toBeGreaterThan(combatPower(base));
+  });
+
+  it('makes the first points felt, flattens later, and keeps the middle months where 0.2%/point was', () => {
+    const atk = STATS[0].effects[0];
+    const gain = (from: number, n: number) => statEffectValue(atk, from + n) - statEffectValue(atk, from);
+    expect(gain(0, 5)).toBeGreaterThanOrEqual(0.03);
+    expect(statEffectValue(atk, 20)).toBeGreaterThanOrEqual(0.08);
+    for (const from of [0, 20, 100, 300]) expect(gain(from + 5, 5)).toBeLessThan(gain(from, 5));
+    expect(gain(1000, 5)).toBeGreaterThan(0);
+    // About two months of evenly spread points: where the old straight line was.
+    expect(Math.abs(statEffectValue(atk, 93) - 93 * 0.002)).toBeLessThan(0.01);
   });
 
   it('resets for gold and refunds every point', () => {

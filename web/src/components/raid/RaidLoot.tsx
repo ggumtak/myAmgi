@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { STAT_POINTS_PER_LEVEL } from './raidBosses';
 import { JOBS, bossDef, combatPower, hitsToKill, isBossStage, jobTier, levelInfo } from './raidRules';
 import { HeroEmblem, RaidBossArt } from './raidArt';
+import { CHESTS } from './raidItems';
+import { ChestArt } from './raidItemArt';
 import { playRaidSound } from './raidSound';
+import { requestRaidSection } from './raidStore';
 import type { RaidReviewer } from './useRaidReviewer';
 import './raid.css';
 
@@ -69,6 +72,10 @@ const haul = (r: { gold: number; dust: number; shards: number; cores: number }) 
  * the big moments (level-up, 전직, raid clears) with larger art and a fanfare.
  */
 export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () => void }) {
+  const go = (section: string) => {
+    requestRaidSection(section);
+    onForge();
+  };
   const { loot, motion, sound, state, start } = raid;
   const lv = levelInfo(state.xp);
   const startLevel = levelInfo(start.xp).level;
@@ -81,6 +88,8 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
   const hitsTo = hitsToKill(state, refStage);
   const wins = loot.raids.filter((r) => r.won);
   const big = newJob !== null || lv.level > startLevel || wins.length > 0;
+  const chestCount = loot.chests.reduce((a, b) => a + b, 0);
+  const bestChest = [...CHESTS].reverse().find((c) => loot.chests[c.id] > 0)?.id ?? 0;
 
   const playedRef = useRef(false);
   useEffect(() => {
@@ -104,7 +113,7 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
             <p className="raid-moment-haul tabular">
               스탯 포인트 +{STAT_POINTS_PER_LEVEL * (lv.level - startLevel)} · 스킬 포인트 +{lv.level - startLevel}
             </p>
-            <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={onForge}>
+            <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={() => go('hero')}>
               영웅 키우러 가기
             </button>
           </div>
@@ -134,6 +143,23 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
           </div>
         );
       })}
+
+      {chestCount > 0 && (
+        <div className="raid-moment is-chest">
+          <ChestArt type={bestChest} size={56} />
+          <div>
+            <p className="raid-moment-title tabular">상자 {chestCount}개 획득!</p>
+            <p className="raid-moment-text">
+              {CHESTS.filter((c) => loot.chests[c.id] > 0)
+                .map((c) => `${c.name} ${loot.chests[c.id]}`)
+                .join(' · ')}
+            </p>
+            <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-moment-link" onClick={() => go('chests')}>
+              상자 열러 가기
+            </button>
+          </div>
+        </div>
+      )}
 
       <h3 className="raid-loot-title">오늘의 전리품</h3>
       <div className="raid-loot-grid">
@@ -193,7 +219,7 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
           <div className="amgi-progress-fill" style={{ width: `${(100 * lv.into) / lv.need}%` }} />
         </div>
       </div>
-      <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-block" onClick={onForge}>
+      <button type="button" className="amgi-btn amgi-btn-secondary amgi-btn-block" onClick={() => go('forge')}>
         대장간 가기
       </button>
     </section>

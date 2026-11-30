@@ -12,6 +12,7 @@ import {
   type AnswerOutcome,
 } from './raidRules';
 import { MonsterArt, RaidBossArt, WeaponArt } from './raidArt';
+import { CHESTS } from './raidItems';
 import type { RaidReviewer } from './useRaidReviewer';
 import './raid.css';
 
@@ -41,6 +42,9 @@ function noticesOf(o: AnswerOutcome, levelNow: number): Notice[] {
   if (o.levelsGained > 0) out.push({ text: `레벨 업! Lv ${levelNow}`, tone: 'level' });
   if (o.expedition) out.push({ text: `원정 ${o.expedition.decks}덱째 · 기억 조각 +${o.expedition.shards}`, tone: 'gold' });
   if (o.daily) out.push({ text: `오늘의 보상 · 골드 +${o.daily.gold.toLocaleString()} · 가루 +${o.daily.dust}`, tone: 'gold' });
+  // One quiet line for any chests; they are opened on #/raid, never here.
+  const chests = CHESTS.filter((c) => o.chests[c.id] > 0).map((c) => `${c.name} +${o.chests[c.id]}`);
+  if (chests.length) out.push({ text: chests.join(' · '), tone: 'gold' });
   return out;
 }
 

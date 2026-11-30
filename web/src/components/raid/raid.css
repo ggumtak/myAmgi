@@ -1135,3 +1135,182 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-strip-m
 .raid-stats .raid-points { padding: 0; }
 .raid-stat { padding-left: 0; padding-right: 0; gap: 8px; }
 .raid-moment-link { margin-top: 8px; }
+
+/* Stat buttons carry the exact gain of their points under the "+1" / "+5". */
+.raid-stat-btn {
+  --btn-h: 48px;
+  flex-direction: column;
+  gap: 0;
+  min-width: 64px;
+  padding: 0 6px;
+  line-height: 1.15;
+}
+.raid-stat-btn-n { font-size: 15px; font-weight: 900; }
+.raid-stat-btn-gain { font-size: 13px; font-weight: 800; color: var(--green-text); white-space: nowrap; }
+.raid-stat-btn:disabled .raid-stat-btn-gain { color: inherit; }
+
+/* --- Rarity (일반 / 고급 / 희귀 / 영웅 / 전설): one colour each, always with its name --------- */
+:root {
+  --rarity-0: #AFAFAF;
+  --rarity-0-soft: var(--surface-2);
+  --rarity-0-text: #777777;
+  --rarity-1: var(--green);
+  --rarity-1-soft: var(--green-soft);
+  --rarity-1-text: var(--green-text);
+  --rarity-2: var(--blue);
+  --rarity-2-soft: var(--blue-soft);
+  --rarity-2-text: var(--blue-text);
+  --rarity-3: var(--purple);
+  --rarity-3-soft: #F4E6FF;
+  --rarity-3-text: #A45AD6;
+  --rarity-4: var(--orange);
+  --rarity-4-soft: var(--orange-soft);
+  --rarity-4-text: var(--orange-text);
+}
+:root[data-theme="dark"],
+html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
+  --rarity-0: #6B7F8A;
+  --rarity-0-text: #A9B8C0;
+  --rarity-3-soft: rgba(206, 130, 255, 0.16);
+  --rarity-3-text: #D9A6FF;
+}
+:root[data-theme="eink"] {
+  --rarity-0: #000000; --rarity-1: #000000; --rarity-2: #000000; --rarity-3: #000000; --rarity-4: #000000;
+  --rarity-0-soft: #FFFFFF; --rarity-1-soft: #FFFFFF; --rarity-2-soft: #FFFFFF; --rarity-3-soft: #FFFFFF; --rarity-4-soft: #FFFFFF;
+  --rarity-0-text: #000000; --rarity-1-text: #000000; --rarity-2-text: #000000; --rarity-3-text: #000000; --rarity-4-text: #000000;
+}
+.rarity-0 { --r: var(--rarity-0); --r-soft: var(--rarity-0-soft); --r-text: var(--rarity-0-text); }
+.rarity-1 { --r: var(--rarity-1); --r-soft: var(--rarity-1-soft); --r-text: var(--rarity-1-text); }
+.rarity-2 { --r: var(--rarity-2); --r-soft: var(--rarity-2-soft); --r-text: var(--rarity-2-text); }
+.rarity-3 { --r: var(--rarity-3); --r-soft: var(--rarity-3-soft); --r-text: var(--rarity-3-text); }
+.rarity-4 { --r: var(--rarity-4); --r-soft: var(--rarity-4-soft); --r-text: var(--rarity-4-text); }
+
+.raid-rarity-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--r);
+  color: var(--on-color);
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.raid-rarity-tag.rarity-0 { color: #FFFFFF; }
+:root[data-theme="eink"] .raid-rarity-tag { background: #FFFFFF; color: #000000; border: var(--outline) solid #000000; }
+:root[data-theme="eink"] .raid-rarity-tag.rarity-3,
+:root[data-theme="eink"] .raid-rarity-tag.rarity-4 { background: #000000; color: #FFFFFF; }
+
+/* --- Chests -------------------------------------------------------------------------- */
+.raid-art .c-dust { fill: var(--purple); }
+.raid-art .c-dust-tie { fill: var(--yellow); }
+.raid-art .c-shard { fill: #BFE8FF; }
+.raid-art .c-shard-face { fill: none; stroke-width: 1px; }
+:root[data-theme="eink"] .raid-art .c-dust,
+:root[data-theme="eink"] .raid-art .c-dust-tie,
+:root[data-theme="eink"] .raid-art .c-shard { fill: #FFFFFF; }
+
+.raid-chest .raid-chest-plank { stroke-width: 1px; opacity: 0.45; }
+.raid-chest .raid-chest-lid { transform-origin: 6px 24px; }
+.raid-chest.is-open .raid-chest-lid { transform: translate(-1px, -8px) rotate(-9deg); }
+.raid-chest .raid-chest-glow { fill: none; stroke: var(--r, var(--yellow)); stroke-width: 3px; stroke-linecap: round; }
+:root[data-theme="eink"] .raid-chest .raid-chest-glow { stroke: #000000; stroke-width: 2px; }
+
+.raid-chest-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.raid-chest-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 2px 6px;
+  border: var(--outline) solid var(--line);
+  border-bottom-width: var(--edge);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.raid-chest-tile:active:not(:disabled) { transform: translateY(2px); border-bottom-width: 2px; }
+.raid-chest-tile:disabled { cursor: default; background: var(--surface-2); }
+.raid-chest-tile:disabled .raid-art { opacity: 0.45; }
+.raid-chest-tile.has-chest { border-color: var(--orange); background: var(--orange-soft); }
+.raid-chest-name { font-size: 13px; font-weight: 800; white-space: nowrap; letter-spacing: -0.02em; }
+.raid-chest-count { font-size: 15px; font-weight: 900; }
+.raid-chest-tile:disabled .raid-chest-count,
+.raid-chest-tile:disabled .raid-chest-name { color: var(--text-3); }
+:root[data-theme="eink"] .raid-chest-tile.has-chest { border-color: #000000; background: #FFFFFF; border-width: 3px; border-bottom-width: var(--edge); }
+.raid-chest-all { margin-top: 12px; }
+
+.raid-reveal { margin-top: 14px; }
+.raid-reveal-stage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  border: var(--outline) solid var(--r);
+  border-bottom-width: var(--edge);
+  background: var(--r-soft);
+}
+.raid-item-card {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "tag tag" "art name" "art detail";
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+}
+.raid-item-card .raid-rarity-tag { grid-area: tag; justify-self: start; margin-bottom: 4px; }
+.raid-item-card .raid-item-art { grid-area: art; }
+.raid-item-name { grid-area: name; font-size: 17px; font-weight: 900; color: var(--r-text); word-break: keep-all; }
+.raid-item-card .raid-item-detail { grid-area: detail; }
+.raid-item-detail { font-size: 13px; font-weight: 700; color: var(--text-2); word-break: keep-all; }
+.raid-item-art { position: relative; display: inline-flex; flex-shrink: 0; }
+.raid-item-art-extra { position: absolute; right: -6px; bottom: -4px; display: flex; }
+.raid-item-art-extra .raid-art + .raid-art { margin-left: -6px; }
+
+.raid-reveal-sum { margin: 10px 0 6px; font-size: 13px; font-weight: 800; color: var(--text); }
+.raid-item-list { list-style: none; margin: 0; padding: 0; }
+.raid-item-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 0 6px 10px;
+  border-top: var(--outline) solid var(--line);
+  border-left: 4px solid var(--r);
+}
+.raid-item-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.raid-item-row-name { font-size: 15px; font-weight: 800; color: var(--r-text); }
+
+/* Opening: the chest jolts, the lid pops, the find springs out (about 650 ms in all). */
+.raid-chest.is-opening { animation: raid-chest-jolt 180ms ease-out; }
+.raid-chest.is-opening .raid-chest-lid { animation: raid-chest-lid 240ms cubic-bezier(.3, 1.6, .5, 1) 160ms backwards; }
+.raid-chest.is-opening .raid-chest-glow { animation: raid-chest-glow 300ms ease-out 260ms backwards; }
+.raid-item-card.is-popping { animation: raid-item-pop 300ms cubic-bezier(.3, 1.5, .5, 1) 320ms backwards; }
+@keyframes raid-chest-jolt {
+  30% { transform: rotate(-5deg) scale(0.96); }
+  65% { transform: rotate(4deg) scale(1.02); }
+}
+@keyframes raid-chest-lid {
+  from { transform: none; }
+}
+@keyframes raid-chest-glow {
+  from { opacity: 0; transform: scale(0.6); transform-origin: 24px 24px; }
+}
+@keyframes raid-item-pop {
+  from { opacity: 0; transform: scale(0.6); }
+}
+
+/* Home card: a chest waits to be opened. */
+.raid-home-chest { display: inline-flex; align-items: center; gap: 2px; color: var(--orange-text); font-weight: 900; }
+.raid-home-left { display: inline-flex; align-items: center; gap: 10px; }
+.raid-home-chest .raid-art { margin: -4px 0; }

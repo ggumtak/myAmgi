@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { IconArrowLeft, IconPlus, LoadingState, SheetOrDialog } from '../../ui';
-import { RAID_BOSSES, RELICS, RUNES, STATS, type GrowthKind } from './raidBosses';
+import { RAID_BOSSES, RELICS, RUNES, STATS, statEffectValue } from './raidBosses';
 import {
   JOBS,
   RAID,
@@ -18,6 +18,7 @@ import {
   canRaiseRune,
   canResetSkills,
   canResetStats,
+  chestsWaitingAll,
   codexKind,
   codexMilestones,
   combatPower,
@@ -67,15 +68,19 @@ import {
   RAID_JOB_SEEN_PREF,
   commitRaid,
   raidSettings,
+  takeRaidSection,
   useRaidSnapshot,
   useReducedMotion,
 } from './raidStore';
 import { useCountUp } from './RaidLoot';
+import { RaidChests } from './RaidChests';
+import { KIND_NUMBER, KIND_SHORT, KIND_TEXT } from './raidText';
 import './raid.css';
 
 const SECTIONS = [
   { id: 'hero', label: '영웅' },
   { id: 'forge', label: '대장간' },
+  { id: 'chests', label: '상자' },
   { id: 'relics', label: '유물' },
   { id: 'skills', label: '스킬' },
   { id: 'raid', label: '레이드' },
@@ -83,23 +88,6 @@ const SECTIONS = [
 ] as const;
 type SectionId = (typeof SECTIONS)[number]['id'];
 
-/** "+12%", "+1.5%", "+0.24%": small bonuses keep their digits so a point is always seen. */
-const pctText = (x: number) => {
-  const v = x * 100;
-  const digits = v === 0 || v >= 10 ? 0 : v >= 1 ? 1 : 2;
-  return `${Number(v.toFixed(digits))}%`;
-};
-const KIND_TEXT: Record<GrowthKind, (x: number) => string> = {
-  attack: (x) => `공격력 +${pctText(x)}`,
-  crit: (x) => `장기기억 일격 +${Number(x.toFixed(3))}`,
-  gold: (x) => `골드 +${pctText(x)}`,
-  xp: (x) => `경험치 +${pctText(x)}`,
-  bossDamage: (x) => `레이드 보스 피해 +${pctText(x)}`,
-  charge: (x) => `번개 충전 −${x}회`,
-  comboStep: (x) => `콤보 보너스 +${Number((x * 100).toFixed(3))}%/회`,
-  damage: (x) => `모든 피해 +${pctText(x)}`,
-  skillDamage: (x) => `스킬 피해 +${pctText(x)}`,
-};
 const CODEX_KIND_TEXT = { attack: '공격', gold: '골드', xp: '경험치' } as const;
 
 const pct = (x: number) => `${Math.floor(x / 10)}%`;
@@ -135,6 +123,13 @@ export function RaidView() {
     void setPref(RAID_JOB_SEEN_PREF, job);
     if (settings.sound) playRaidSound('levelup');
   }, [ready, settings.enabled, settings.sound, job, seen, setPref]);
+
+  // A session-end link may name the section to open at.
+  useEffect(() => {
+    if (!ready || !settings.enabled) return;
+    const id = takeRaidSection();
+    if (id) bodyRef.current?.querySelector(`#raid-${id}`)?.scrollIntoView({ block: 'start' });
+  }, [ready, settings.enabled]);
 
   const power = combatPower(state);
   const shownPower = useCountUp(power, motion && change !== null, change?.from ?? power);
@@ -175,12 +170,13 @@ export function RaidView() {
     );
   }
 
-  /** Every growth action: commit, sound, and "전투력 A → B (+d)". */
-  const grow = (next: RaidState, sound: 'forge' | 'reward' = 'reward') => {
+  /** Every growth action: commit, its sound (unless the caller plays its own), 전투력 before → after. */
+  const grow = (next: RaidState, sound: 'forge' | 'reward' | null = 'reward') => {
     if (next === state) return;
     commitRaid(next);
-    setChange({ from: power, to: combatPower(next), seq: (change?.seq ?? 0) + 1 });
-    if (settings.sound) playRaidSound(sound);
+    const to = combatPower(next);
+    if (to !== power || sound !== null) setChange({ from: power, to, seq: (change?.seq ?? 0) + 1 });
+    if (settings.sound && sound) playRaidSound(sound);
   };
 
   const action = forgeAction(state);
@@ -194,6 +190,7 @@ export function RaidView() {
   const dots: Record<SectionId, boolean> = {
     hero: statPointsFree(state) > 0,
     forge: forgeOk || runeOk,
+    chests: chestsWaitingAll(state) > 0,
     relics: relicOk,
     skills: SKILLS.some((s) => canLearn(state, s.id)),
     raid: raidOk,
@@ -370,38 +367,40 @@ export function RaidView() {
                 초기화
               </button>
             </div>
-            {STATS.map((st) => (
-              <div key={st.id} className="raid-skill raid-stat">
-                <span className="raid-skill-body">
-                  <span className="raid-skill-name">
-                    {st.name}
-                    <span className="raid-skill-lv tabular">{state.stats[st.id] ?? 0}</span>
+            {STATS.map((st) => {
+              const pts = state.stats[st.id] ?? 0;
+              const main = st.effects[0];
+              const free = statPointsFree(state);
+              // The exact gain of the next points, so a spend is seen before it is made.
+              const gainOf = (n: number) => statEffectValue(main, pts + n) - statEffectValue(main, pts);
+              const gain = (n: number) => KIND_SHORT[main.kind](gainOf(n));
+              return (
+                <div key={st.id} className="raid-skill raid-stat">
+                  <span className="raid-skill-body">
+                    <span className="raid-skill-name">
+                      {st.name}
+                      <span className="raid-skill-lv tabular">{pts}</span>
+                    </span>
+                    <span className="raid-skill-desc tabular">
+                      {st.effects.map((e) => KIND_TEXT[e.kind](statEffectValue(e, pts))).join(' · ')}
+                    </span>
                   </span>
-                  <span className="raid-skill-desc tabular">
-                    {st.effects.map((e) => KIND_TEXT[e.kind](e.perPoint * (state.stats[st.id] ?? 0))).join(' · ')}
-                  </span>
-                </span>
-                {statPointsFree(state) >= 5 && (
-                  <button
-                    type="button"
-                    className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-                    aria-label={`${st.name} 5 올리기`}
-                    onClick={() => grow(raiseStat(state, st.id, 5))}
-                  >
-                    +5
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-btn-icon"
-                  aria-label={`${st.name} 올리기`}
-                  disabled={statPointsFree(state) === 0}
-                  onClick={() => grow(raiseStat(state, st.id))}
-                >
-                  <IconPlus size={20} />
-                </button>
-              </div>
-            ))}
+                  {[1, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className="amgi-btn amgi-btn-secondary amgi-btn-sm raid-stat-btn"
+                      aria-label={`${st.name} ${n} 올리기: ${gain(n)}`}
+                      disabled={free < n}
+                      onClick={() => grow(raiseStat(state, st.id, n))}
+                    >
+                      <span className="raid-stat-btn-n tabular">+{n}</span>
+                      <span className="raid-stat-btn-gain tabular">+{KIND_NUMBER[main.kind](gainOf(n))}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -496,6 +495,9 @@ export function RaidView() {
             ))}
           </div>
         </section>
+
+        <h2 className="amgi-section-label" id="raid-chests">상자</h2>
+        <RaidChests state={state} motion={motion} sound={settings.sound} commit={(next) => grow(next, null)} />
 
         <h2 className="amgi-section-label" id="raid-relics">
           유물 <span className="tabular">· 기억 조각 {shards(state).toLocaleString()}</span>

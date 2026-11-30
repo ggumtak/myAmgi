@@ -16,7 +16,8 @@ export type GrowthKind =
   | 'charge' // 번개 강타 charge −1 answer per x levels
   | 'comboStep' // combo factor +x per combo per level
   | 'damage' // all damage +x per level (fraction)
-  | 'skillDamage'; // 연속 베기 and 번개 강타 hits +x per level (fraction)
+  | 'skillDamage' // 연속 베기 and 번개 강타 hits +x per level (fraction)
+  | 'luck'; // chest weights from 희귀 up ×(1 + x)
 
 export interface RaidReward {
   dust: number;
@@ -120,12 +121,12 @@ export const RELICS: readonly RelicDef[] = [
  * every couple of days and each 관문 보스 holds him a while; see raidSim.test.ts.
  */
 const BOSS_HP: readonly number[] = [
-  340, 1_360, 2_100, 2_690, 4_670, 5_190, 6_850, 7_750,
-  9_440, 14_500, 20_200, 21_800, 23_700, 26_400, 44_800, 53_700,
-  56_200, 64_900, 71_900, 92_800, 110_700, 123_900, 149_200, 198_200,
-  255_500, 255_600, 255_700, 284_300, 347_800, 533_600, 586_100, 685_400,
-  754_700, 754_800, 1_153_800, 1_298_300, 1_535_800, 1_535_900, 1_616_100, 1_894_000,
-  1_981_700, 2_047_400, 2_341_800, 2_341_900, 2_644_500, 2_770_100, 3_003_300, 3_314_700,
+  340, 1_610, 2_420, 3_320, 5_450, 6_320, 9_100, 11_100,
+  12_900, 18_900, 27_600, 29_100, 29_800, 42_700, 70_700, 73_700,
+  81_400, 82_400, 111_600, 148_300, 193_000, 219_800, 255_300, 255_500,
+  345_200, 351_900, 409_200, 426_800, 551_800, 657_600, 714_600, 766_400,
+  911_300, 1_197_200, 1_572_900, 1_699_600, 1_864_400, 2_126_100, 2_244_500, 2_514_700,
+  2_628_500, 2_759_200, 2_759_300, 2_900_300, 3_734_900, 3_750_500, 3_750_600, 3_824_400,
 ];
 
 /** Every 5th boss is a 관문 보스. */
@@ -226,35 +227,51 @@ export const EXPEDITION = {
   killsOfGold: [1, 2, 3, 4, 6],
 } as const;
 
+export interface StatEffect {
+  kind: GrowthKind;
+  /** The front bump: points approach this much, half of it by `STAT_CURVE_HALF` points. */
+  early: number;
+  /** Every point also adds this, without end. */
+  perPoint: number;
+}
+
 export interface StatDef {
   id: number;
   name: string;
-  effects: ReadonlyArray<{ kind: GrowthKind; perPoint: number }>;
+  effects: readonly StatEffect[];
 }
 
 /**
- * Stats (spec §11), 3 points per hero level. The spec's per-point numbers assumed a few
- * levels a month; with a level every day or two they are scaled down so a year of points
- * adds about as much as the other tracks, and speed never pays (민첩 has no time bonus).
+ * Stats (spec §11), 3 points per hero level. The straight line that kept a year of points in
+ * balance made the first spend feel like nothing (+5 힘 ≈ +1%), so each effect is a front
+ * bump (`early × n / (n + half)`) plus a gentler line: the first twenty points are clearly
+ * felt, the middle months land where the old line did, and later points give less each (the
+ * other tracks carry the long game). Speed never pays (민첩 has no time bonus).
  */
 export const STAT_POINTS_PER_LEVEL = 3;
+export const STAT_CURVE_HALF = 15;
 export const STATS: readonly StatDef[] = [
-  { id: 0, name: '힘', effects: [{ kind: 'attack', perPoint: 0.002 }] },
-  { id: 1, name: '민첩', effects: [{ kind: 'comboStep', perPoint: 0.00005 }] },
+  { id: 0, name: '힘', effects: [{ kind: 'attack', early: 0.1227, perPoint: 0.000863 }] },
+  { id: 1, name: '민첩', effects: [{ kind: 'comboStep', early: 0.00307, perPoint: 0.0000216 }] },
   {
     id: 2,
     name: '지능',
     effects: [
-      { kind: 'xp', perPoint: 0.001 },
-      { kind: 'skillDamage', perPoint: 0.002 },
+      { kind: 'xp', early: 0.0613, perPoint: 0.000432 },
+      { kind: 'skillDamage', early: 0.1227, perPoint: 0.000863 },
     ],
   },
   {
     id: 3,
     name: '행운',
     effects: [
-      { kind: 'gold', perPoint: 0.001 },
-      { kind: 'crit', perPoint: 0.002 },
+      { kind: 'gold', early: 0.0613, perPoint: 0.000432 },
+      { kind: 'crit', early: 0.1227, perPoint: 0.000863 },
+      { kind: 'luck', early: 0.15, perPoint: 0.002 },
     ],
   },
 ];
+
+/** What `points` in a stat give for one of its effects. */
+export const statEffectValue = (e: StatEffect, points: number) =>
+  points <= 0 ? 0 : (e.early * points) / (points + STAT_CURVE_HALF) + e.perPoint * points;

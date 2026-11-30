@@ -11,6 +11,8 @@ import {
   canLearn,
   canRaiseRelic,
   canRaiseRune,
+  chestsWaiting,
+  chestsWaitingAll,
   combatPower,
   dailyThreshold,
   jobTier,
@@ -19,6 +21,8 @@ import {
   statPointsFree,
 } from './raidRules';
 import { HeroEmblem, WeaponArt } from './raidArt';
+import { CHESTS } from './raidItems';
+import { ChestArt } from './raidItemArt';
 import { raidSettings, useRaidSnapshot, useReducedMotion } from './raidStore';
 import { ankiDay } from './useRaidReviewer';
 import './raid.css';
@@ -68,6 +72,8 @@ export function RaidHomeCard() {
   const goal = dailyThreshold(claimed);
   const prevGoal = claimed > 0 ? dailyThreshold(claimed - 1) : 0;
   const power = combatPower(state);
+  const chests = chestsWaitingAll(state);
+  const bestChest = [...CHESTS].reverse().find((c) => chestsWaiting(state, c.id) > 0)?.id ?? 0;
   const target = state.challenge
     ? `${bossDef(state.challenge.bossId).name} 도전 중 · 남은 공격 ${state.challenge.answersLeft}`
     : `다음 목표: ${next.name}${best > 0 ? ` · 최고 ${Math.floor(best / 10)}%` : ''}`;
@@ -77,8 +83,8 @@ export function RaidHomeCard() {
       type="button"
       className="amgi-card amgi-card-pressable raid-home"
       aria-label={`기억 레이드: Lv ${level} ${JOBS[job]}, 전투력 ${power}, ${target}, 원정 ${decks}덱, 오늘 ${hits}장${
-        growReady ? ', 강화할 수 있는 것이 있어요' : ''
-      }`}
+        chests > 0 ? `, 열 상자 ${chests}개` : ''
+      }${growReady ? ', 강화할 수 있는 것이 있어요' : ''}`}
       onClick={() => navigate('#/raid')}
     >
       <span className="raid-home-top">
@@ -97,10 +103,18 @@ export function RaidHomeCard() {
         <IconChevronRight size={20} className="raid-home-chevron" aria-hidden="true" />
       </span>
       <span className="raid-home-today tabular" aria-hidden="true">
-        <span className="raid-pips">
-          {EXPEDITION.shards.map((_, i) => (
-            <i key={i} className={i < decks ? 'is-on' : ''} />
-          ))}
+        <span className="raid-home-left">
+          <span className="raid-pips">
+            {EXPEDITION.shards.map((_, i) => (
+              <i key={i} className={i < decks ? 'is-on' : ''} />
+            ))}
+          </span>
+          {chests > 0 && (
+            <span className="raid-home-chest">
+              <ChestArt type={bestChest} size={22} />
+              {chests}
+            </span>
+          )}
         </span>
         <span className="raid-home-daily">
           오늘 {hits}장 · 다음 {goal}

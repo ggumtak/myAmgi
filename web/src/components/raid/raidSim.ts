@@ -1,10 +1,12 @@
 import { RAID_BOSSES, RELICS, RUNES } from './raidBosses';
+import { openAllChests } from './raidChest';
 import {
   SKILLS,
   bossDef,
   canLearn,
   canRaiseRelic,
   canRaiseRune,
+  chestsWaitingAll,
   combatPower,
   forge,
   initialRaidState,
@@ -51,6 +53,7 @@ const ALL_SKILLS: SkillPlan = SKILLS.map((s) => s.id);
  * cheapest rune and relic levels with dust and shards.
  */
 export function spendSensibly(s: RaidState, plan: SkillPlan = ALL_SKILLS): RaidState {
+  if (chestsWaitingAll(s) > 0) s = openAllChests(s).state;
   for (;;) {
     let n = forge(s);
     if (n === s) {

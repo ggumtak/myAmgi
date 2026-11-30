@@ -23,10 +23,12 @@ import {
   RUNE_COST,
   STATS,
   STAT_POINTS_PER_LEVEL,
+  statEffectValue,
   type GrowthKind,
   type RaidBossDef,
   type RaidReward,
 } from './raidBosses';
+import { CHEST, CHESTS, DAILY_CHESTS, EXPEDITION_CHEST_DECKS, HERO_CHEST_LEVELS } from './raidItems';
 
 export const RAID = {
   rating: { again: 0, hard: 0.6, good: 1, easy: 1.25 },
@@ -43,8 +45,11 @@ export const RAID = {
   // affordable": 4 answers per monster at the start, 38 after 2,000 and climbing). These keep
   // 7–14 answers through roughly 30,000 Good answers (about the 별빛 검), see raidRules.test.ts.
   hpBase: 420,
-  hpGrowth: 1.0048,
-  hpGrowthLate: 1.0015,
+  hpGrowth: 1.0055,
+  // A gentler middle stretch: a player who never raids reaches it while still behind.
+  hpGrowthMid: 1.0035,
+  hpMidFrom: 850,
+  hpGrowthLate: 1.00155,
   hpLateFrom: 1200,
   bossEvery: 5,
   bossHpFactor: 4,
@@ -59,6 +64,7 @@ export const RAID = {
   // §9: stage bosses pay ×8 (was ×6) and, from stage 20, a little rune dust.
   bossGoldFactor: 8,
   stageBossDustFrom: 20,
+  stageBossDustStep: 10,
   goldPerHit: 1,
   coresPerBoss: 1,
 
@@ -147,6 +153,9 @@ export interface RaidState {
   speciesKills: number[];
   /** 일일 누적 보상 for one Anki day. */
   daily: Daily;
+  /** Chests earned and opened per chest type (용사의 상자 earned derives from the level). */
+  chestsEarned: number[];
+  chestsOpened: number[];
 }
 
 /** Today's damaging answers and how many thresholds were paid. */
@@ -209,6 +218,8 @@ export function initialRaidState(): RaidState {
     hits: 0,
     speciesKills: SPECIES.map(() => 0),
     daily: { day: 0, hits: 0, claimed: 0 },
+    chestsEarned: CHESTS.map(() => 0),
+    chestsOpened: CHESTS.map(() => 0),
   };
 }
 
@@ -216,6 +227,13 @@ export const gold = (s: RaidState) => Math.max(0, s.goldEarned - s.goldSpent);
 export const cores = (s: RaidState) => Math.max(0, s.coresEarned - s.coresSpent);
 export const dust = (s: RaidState) => Math.max(0, s.dustEarned - s.dustSpent);
 export const shards = (s: RaidState) => Math.max(0, s.shardsEarned - s.shardsSpent);
+
+/** Chests of a type earned so far; 용사의 상자 come from the level, one per 5 levels. */
+export const chestsEarnedOf = (s: RaidState, type: number) =>
+  type === CHEST.hero ? Math.floor(levelOf(s.xp) / HERO_CHEST_LEVELS) : s.chestsEarned[type] ?? 0;
+export const chestsWaiting = (s: RaidState, type: number) =>
+  Math.max(0, chestsEarnedOf(s, type) - (s.chestsOpened[type] ?? 0));
+export const chestsWaitingAll = (s: RaidState) => CHESTS.reduce((a, c) => a + chestsWaiting(s, c.id), 0);
 
 // --- Runes and relics (§8) ----------------------------------------------------------------
 
@@ -278,7 +296,7 @@ export const nextCodexMilestone = (kills: number) => CODEX_MILESTONES.find((m) =
 export function growthBonus(s: RaidState, kind: GrowthKind): number {
   let sum = 0;
   for (const st of STATS) {
-    for (const e of st.effects) if (e.kind === kind) sum += e.perPoint * (s.stats[st.id] ?? 0);
+    for (const e of st.effects) if (e.kind === kind) sum += statEffectValue(e, s.stats[st.id] ?? 0);
   }
   if (kind === 'attack') sum += MASTERY.attack * masteryInfo(s.hits).level;
   s.speciesKills.forEach((k, id) => {
@@ -443,9 +461,13 @@ export function monsterHp(stage: number): number {
   const ramp =
     stage >= RAID.earlyStages ? 1 : RAID.earlyHpShare + ((1 - RAID.earlyHpShare) * (stage - 1)) / (RAID.earlyStages - 1);
   // After `hpLateFrom` the curve flattens, so months of play keep the same pace.
-  const early = Math.min(stage, RAID.hpLateFrom) - 1;
+  const early = Math.min(stage, RAID.hpMidFrom) - 1;
+  const mid = Math.max(0, Math.min(stage, RAID.hpLateFrom) - RAID.hpMidFrom);
   const late = Math.max(0, stage - RAID.hpLateFrom);
-  const hp = Math.max(1, Math.round(RAID.hpBase * RAID.hpGrowth ** early * RAID.hpGrowthLate ** late * ramp));
+  const hp = Math.max(
+    1,
+    Math.round(RAID.hpBase * RAID.hpGrowth ** early * RAID.hpGrowthMid ** mid * RAID.hpGrowthLate ** late * ramp)
+  );
   return isBossStage(stage) ? hp * RAID.bossHpFactor : hp;
 }
 
@@ -459,7 +481,7 @@ export function killGold(stage: number): number {
 
 /** Rune dust a stage boss drops: 1 from stage 20, one more every 50 stages. */
 export const stageBossDust = (stage: number) =>
-  isBossStage(stage) && stage >= RAID.stageBossDustFrom ? 1 + Math.floor(stage / 50) : 0;
+  isBossStage(stage) && stage >= RAID.stageBossDustFrom ? 1 + Math.floor(stage / RAID.stageBossDustStep) : 0;
 
 export interface Species {
   id: number;
@@ -925,6 +947,8 @@ export interface AnswerOutcome {
   shards: number;
   xp: number;
   levelsGained: number;
+  /** Chests this answer earned, per type (all zero when none). */
+  chests: number[];
 }
 
 const emptyOutcome = (): AnswerOutcome => ({
@@ -947,6 +971,7 @@ const emptyOutcome = (): AnswerOutcome => ({
   shards: 0,
   xp: 0,
   levelsGained: 0,
+  chests: CHESTS.map(() => 0),
 });
 
 export interface AnswerResult {
@@ -974,6 +999,7 @@ function countExpedition(s: RaidState, input: AnswerInput, out: AnswerOutcome): 
     gain.shards += EXPEDITION.shards[claimed];
     gain.gold += EXPEDITION.killsOfGold[claimed] * normalKillGold(s.stage);
     claimed++;
+    if (EXPEDITION_CHEST_DECKS.includes(claimed)) out.chests[CHEST.silver]++;
   }
   if (gain.shards > 0) {
     out.expedition = gain;
@@ -994,6 +1020,8 @@ function countDaily(s: RaidState, input: AnswerInput, out: AnswerOutcome): Daily
     gain.gold += (2 + claimed) * normalKillGold(s.stage);
     gain.dust += 3 + 2 * claimed;
     gain.shards += 1 + Math.floor(claimed / 2);
+    if (claimed >= DAILY_CHESTS.silverFrom) out.chests[CHEST.silver]++;
+    else if (DAILY_CHESTS.wood.includes(claimed)) out.chests[CHEST.wood]++;
     claimed++;
   }
   if (claimed > d.claimed) {
@@ -1102,6 +1130,7 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
     out.cores += reward.cores;
     if (won) {
       xp += RAID.xp.bossKill;
+      if (firstClear) out.chests[boss.wall ? CHEST.gold : CHEST.silver]++;
       if (inRoster) {
         raidClears = raidClears.slice();
         raidClears[boss.id] = (raidClears[boss.id] ?? 0) + 1;
@@ -1128,6 +1157,7 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       out.gold += kill.gold;
       xp += m.boss ? RAID.xp.bossKill : RAID.xp.kill;
       if (m.boss) {
+        out.chests[CHEST.wood]++;
         out.cores += RAID.coresPerBoss;
         out.dust += stageBossDust(stage);
         if (stormLv > 0) storm = STORM_ANSWERS;
@@ -1143,6 +1173,9 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
   const daily = countDaily(s, input, out);
   out.xp = Math.round(xp * xpFactorFor(s));
   out.levelsGained = levelOf(s.xp + out.xp) - levelOf(s.xp);
+  // 용사의 상자 derive from the level; reported here so the strip can announce them.
+  out.chests[CHEST.hero] =
+    Math.floor(levelOf(s.xp + out.xp) / HERO_CHEST_LEVELS) - Math.floor(levelOf(s.xp) / HERO_CHEST_LEVELS);
 
   const bossKills = out.kills.filter((k) => k.boss).length;
   return {
@@ -1168,6 +1201,9 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       hits: s.hits + 1,
       speciesKills,
       daily,
+      chestsEarned: out.chests.some((n, t) => n > 0 && t !== CHEST.hero)
+        ? s.chestsEarned.map((n, t) => (t === CHEST.hero ? n : n + out.chests[t]))
+        : s.chestsEarned,
     },
     gauges: { combo, charge, sinceGrit: g.sinceGrit + 1, storm },
     outcome: out,
