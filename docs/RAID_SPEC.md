@@ -186,3 +186,66 @@ highest-id skills down until it fits.
 ### Screens
 - `#/raid` order: 영웅 (with job emblem, region) → 대장간 → 스킬 → 도감.
 - Home card: add the job name next to the level; show a dot when skill points are unspent.
+
+## 8. Addendum v1.2 (owner, 2026-11-30): several ways to grow, raid bosses you grow into
+
+Reference feel: Korean "…키우기" idle RPGs centred on raids and skills (Soul Weapon style):
+many small growth tracks that all feed one number, and bosses that are out of reach today and
+fall next week. Extends §1–7; overrides them where it conflicts.
+
+### 전투력 (combat power)
+One headline number shown on the home card, `#/raid` and the session-end screen:
+a deterministic function of everything that makes the hero hit harder (attack, crit, combo cap,
+skill levels, runes, relics). Every growth action shows "전투력 12,340 → 12,910 (+570)".
+It is for display and for the raid boss hints; damage still comes from the real rules.
+
+### More growth tracks (each has its own currency, so there is always something to raise)
+1. 강화 (gold) and 진화 (cores): as in §2.
+2. 룬 (rune dust, from raid bosses): three runes on the weapon, each level 0–∞, cost in dust
+   growing ~×1.18 per level: 힘의 룬 (attack +3%/level), 예리의 룬 (crit multiplier
+   +0.05/level), 재물의 룬 (gold +3%/level).
+3. 유물 (memory shards, from the daily expedition bonus): permanent relics. A relic is unlocked
+   by the first clear of a specific raid boss and then levelled with shards (cost ~×1.25 per
+   level). Each has one clear effect (e.g. boss damage +5%/level, XP +3%/level, charge gauge
+   −1 answer per 5 levels, combo factor +0.2%/level per combo). At least 6 relics in v1.
+4. 스킬 (skill points): as in §7.
+`#/raid` gets tabs or anchored sections: 영웅 · 대장간(강화/진화/룬) · 유물 · 스킬 · 레이드 · 도감.
+A track with something affordable shows a dot, on its tab and on the home card.
+
+### 원정 보너스: several decks in one day
+- A deck counts for today once 10 damaging answers were given in it (top-level deck of the
+  card; anti-farm rule of §2 applies). "Today" = Anki's day (use the collection's rollover,
+  i.e. the same day number the scheduler uses).
+- Rewards on reaching 1 / 2 / 3 / 4 / 5 decks today: memory shards 1 / 2 / 3 / 5 / 8 and gold
+  equal to 1 / 2 / 3 / 4 / 6 normal kills of the current stage. Granted automatically, shown as
+  one quiet line in the strip for 2 s ("원정 2덱째 · 기억 조각 +2") and listed on the
+  session-end screen. The home card shows today's count as small pips (●●○○○).
+- State: `expedition: { day, decks: number[], claimed }`; merge: newer `day` wins, same day =
+  union of decks and max of claimed; the shards/gold themselves are in the earned counters.
+
+### 레이드 보스: out of reach first, beaten later
+Separate from the endless stage ladder.
+- A data-driven roster in ONE file (`raidBosses.ts`): `{ id, name, art, hp, answers, region,
+  recommendedPower, firstClear: {...}, repeatClear: {...}, relicId? }`. Adding a boss later is
+  adding one entry (plus its SVG). Ship 8 bosses in v1 whose HP spans from "beatable in the
+  first week" to "months away" (roughly ×3 HP per boss).
+- A challenge is armed on `#/raid` › 레이드 ("도전"). The next `answers` damaging answers
+  (default 30) in any deck then hit the raid boss instead of the stage monster; the strip shows
+  the boss, its HP and "남은 공격 18". Stage progress pauses meanwhile; XP still accrues.
+- Win (HP reaches 0 within the answers): first clear gives rune dust, cores, and unlocks its
+  relic; repeat clears give a smaller dust reward. Lose: nothing is lost; the best result is
+  recorded ("최고 기록 62%") and shown on the boss card with the gap to the recommended power,
+  so the owner sees himself closing in. One challenge at a time; it can be abandoned freely;
+  an unfinished challenge continues in the next session.
+- The win is announced on the session-end screen (and a 2 s line in the strip), never a modal.
+- State: `raidBest: number[]` (best damage fraction per boss ×1000, merge = max),
+  `raidClears: number[]` (merge = max), `relics: number[]` (level per relic, 0 = locked but
+  unlocked flag derives from raidClears; merge = max), `runes: number[]` (max),
+  `dustEarned/dustSpent`, `shardsEarned/shardsSpent`, and the armed challenge
+  `{ bossId, answersLeft, damage, startedAt }` (merge: the one with the later `startedAt`).
+- Tune with a simulation test: a player answering 150 cards/day at 85% Good who spends
+  everything sensibly first beats boss 1 within days 2–5, boss 4 within days 20–45, and has
+  not beaten boss 8 by day 90. Report the simulated first-clear days.
+
+### Undo
+Raid-boss damage, expedition counting and their rewards follow the same exact undo/redo rule.
