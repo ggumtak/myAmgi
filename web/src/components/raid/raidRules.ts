@@ -117,6 +117,8 @@ export interface RaidState {
   raidBest: number[];
   /** Per raid boss: number of clears. */
   raidClears: number[];
+  /** Per raid boss: challenges started, so a first clear can say "3번째 도전". */
+  raidAttempts: number[];
   /** Steps of 무한 레이드 cleared after the roster. */
   endless: number;
   challenge: RaidChallenge | null;
@@ -181,6 +183,7 @@ export function initialRaidState(): RaidState {
     shardsSpent: 0,
     raidBest: RAID_BOSSES.map(() => 0),
     raidClears: RAID_BOSSES.map(() => 0),
+    raidAttempts: RAID_BOSSES.map(() => 0),
     endless: 0,
     challenge: null,
     challengeClosed: 0,
@@ -692,6 +695,11 @@ export function bossDef(id: number): RaidBossDef {
   };
 }
 
+/** Expected hits to fell the monster of `stage` with this hero (the "N타" of the session end). */
+export function hitsToKill(s: RaidState, stage: number): number {
+  return Math.max(1, Math.ceil(monsterHp(stage) / Math.max(1, combatPower(s) / 10)));
+}
+
 /** The combat power at which a boss's challenge is expected to just about succeed. */
 export const recommendedPower = (bossId: number) => {
   const b = bossDef(bossId);
@@ -715,8 +723,11 @@ export const canChallenge = (s: RaidState, id: number) => !s.challenge && bossOp
 
 export function startChallenge(s: RaidState, id: number, now: number): RaidState {
   if (!canChallenge(s, id)) return s;
+  const raidAttempts = s.raidAttempts.slice();
+  if (id < RAID_BOSSES.length) raidAttempts[id] = (raidAttempts[id] ?? 0) + 1;
   return {
     ...s,
+    raidAttempts,
     challenge: {
       bossId: id,
       answersLeft: bossDef(id).answers,
@@ -783,6 +794,9 @@ export interface RaidHit {
   /** The answers ran out first. */
   lost: boolean;
   firstClear: boolean;
+  /** Best result (×1000) before this attempt, and how many attempts this was. */
+  prevBest: number;
+  attempt: number;
   /** Paid by this answer: the clear's haul, or the consolation for a failed attempt. */
   reward: { gold: number; dust: number; shards: number; cores: number };
 }
@@ -994,7 +1008,17 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
       shards: pay ? pay.shards : 0,
       cores: pay ? pay.cores : 0,
     };
-    out.raid = { bossId: boss.id, hpLeft: Math.max(0, boss.hp - damage), answersLeft, won, lost, firstClear, reward };
+    out.raid = {
+      bossId: boss.id,
+      hpLeft: Math.max(0, boss.hp - damage),
+      answersLeft,
+      won,
+      lost,
+      firstClear,
+      prevBest: inRoster ? s.raidBest[boss.id] ?? 0 : 0,
+      attempt: inRoster ? s.raidAttempts[boss.id] ?? 0 : 0,
+      reward,
+    };
     out.gold += reward.gold;
     out.dust += reward.dust;
     out.shards += reward.shards;

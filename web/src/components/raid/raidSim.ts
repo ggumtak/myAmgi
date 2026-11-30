@@ -186,7 +186,7 @@ export function referenceHero(level = 40): RaidState {
 
 const ORDINARY: Omit<AttemptStyle, 'gauges'> = { mature: 0.3, again: 0.15 };
 /** Well played: an old deck (more crits) and armed with the gauges up. */
-const WELL_PLAYED: Omit<AttemptStyle, 'gauges'> = { mature: 0.5, again: 0.1 };
+const WELL_PLAYED: Omit<AttemptStyle, 'gauges'> = { mature: 0.4, again: 0.12 };
 const RUNS = 300;
 
 function quantile(sorted: number[], q: number): number {
@@ -201,7 +201,7 @@ export function attemptRatios(seed = 7): { ordinary: number[]; well: number[] } 
   const hero = referenceHero();
   const cp = combatPower(hero);
   const rand = rng(seed);
-  const carried: RaidGauges = { combo: 20, charge: 99, sinceGrit: 99, storm: 10 };
+  const carried: RaidGauges = { combo: 8, charge: 99, sinceGrit: 99, storm: 10 };
   const ordinary: number[] = [];
   const well: number[] = [];
   for (let i = 0; i < RUNS; i++) {

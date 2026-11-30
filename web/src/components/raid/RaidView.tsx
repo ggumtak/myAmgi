@@ -1,33 +1,60 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { IconArrowLeft, IconPlus, LoadingState, SheetOrDialog } from '../../ui';
+import { RAID_BOSSES, RELICS, RUNES, type GrowthKind } from './raidBosses';
 import {
   JOBS,
   RAID,
+  SKILL,
   SKILLS,
   SPECIES,
+  WEAPON_NAMES,
+  abandonChallenge,
+  bossDef,
+  canChallenge,
   canForge,
   canLearn,
+  canRaiseRelic,
+  canRaiseRune,
   canResetSkills,
+  codexKind,
+  codexMilestones,
+  combatPower,
   cores,
+  dust,
   forge,
   forgeAction,
   gold,
-  heroAttack,
   heroTitle,
   jobTier,
   learn,
   levelInfo,
-  nextWeapon,
+  lightningChargeFor,
+  masteryInfo,
+  nextBossId,
+  nextCodexMilestone,
+  raiseRelic,
+  raiseRune,
   regionOf,
+  relicCap,
+  relicCost,
+  relicLevel,
+  relicUnlocked,
   resetCost,
   resetSkills,
+  runeCost,
+  runeLevel,
+  shards,
+  skillLevel,
   skillPointsFree,
   skillPointsSpent,
-  weaponAttack,
+  startChallenge,
   weaponLabel,
+  type RaidState,
 } from './raidRules';
-import { CoinIcon, CoreIcon, HeroEmblem, MonsterArt, SkillIcon, WeaponArt } from './raidArt';
+import { CoinIcon, CoreIcon, HeroEmblem, MonsterArt, RaidBossArt, SkillIcon, WeaponArt } from './raidArt';
+import { powerBands } from './raidSim';
+import { getRaidGauges } from './raidSession';
 import { playRaidSound, primeRaidSound } from './raidSound';
 import {
   RAID_ENABLED_PREF,
@@ -37,35 +64,34 @@ import {
   useRaidSnapshot,
   useReducedMotion,
 } from './raidStore';
+import { useCountUp } from './RaidLoot';
 import './raid.css';
 
-const TICK_MS = 400;
+const SECTIONS = [
+  { id: 'hero', label: '영웅' },
+  { id: 'forge', label: '대장간' },
+  { id: 'relics', label: '유물' },
+  { id: 'skills', label: '스킬' },
+  { id: 'raid', label: '레이드' },
+  { id: 'codex', label: '도감' },
+] as const;
+type SectionId = (typeof SECTIONS)[number]['id'];
 
-/** A number that ticks from its last value to the new one (static without motion). */
-function Ticking({ value, animate }: { value: number; animate: boolean }) {
-  const [shown, setShown] = useState(value);
-  const fromRef = useRef(value);
-  useEffect(() => {
-    const from = fromRef.current;
-    fromRef.current = value;
-    if (!animate || from === value) {
-      setShown(value);
-      return;
-    }
-    const start = performance.now();
-    let raf = 0;
-    const step = (now: number) => {
-      const t = Math.min(1, (now - start) / TICK_MS);
-      setShown(Math.round(from + (value - from) * t));
-      if (t < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [value, animate]);
-  return <>{shown.toLocaleString()}</>;
-}
+const KIND_TEXT: Record<GrowthKind, (x: number) => string> = {
+  attack: (x) => `공격력 +${Math.round(x * 100)}%`,
+  crit: (x) => `장기기억 일격 +${x.toFixed(2)}`,
+  gold: (x) => `골드 +${Math.round(x * 100)}%`,
+  xp: (x) => `경험치 +${Math.round(x * 100)}%`,
+  bossDamage: (x) => `레이드 보스 피해 +${Math.round(x * 100)}%`,
+  charge: (x) => `번개 충전 −${x}회`,
+  comboStep: (x) => `콤보 보너스 +${(x * 100).toFixed(1)}%/회`,
+  damage: (x) => `모든 피해 +${Math.round(x * 100)}%`,
+};
+const CODEX_KIND_TEXT = { attack: '공격', gold: '골드', xp: '경험치' } as const;
 
-/** `#/raid`: 영웅 → 대장간 → 스킬 → 도감 (spec §4, §7). */
+const pct = (x: number) => `${Math.floor(x / 10)}%`;
+
+/** `#/raid`: 영웅 · 대장간(강화/진화/룬) · 유물 · 스킬 · 레이드 · 도감 (spec §4, §7, §8, §10). */
 export function RaidView() {
   const { prefs, info, resolvedTheme, setPref, goBack } = useApp();
   const reduced = useReducedMotion();
@@ -74,7 +100,10 @@ export function RaidView() {
   const motion = settings.motion && !eink && !reduced;
   const { state, ready } = useRaidSnapshot();
   const [hammerSeq, setHammerSeq] = useState(0);
+  const [evolvedFrom, setEvolvedFrom] = useState<number | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+  const [change, setChange] = useState<{ from: number; to: number; seq: number } | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (settings.enabled && settings.sound) return primeRaidSound();
@@ -90,17 +119,16 @@ export function RaidView() {
     if (!ready || !settings.enabled || job <= seen) return;
     setAnnounce(job);
     void setPref(RAID_JOB_SEEN_PREF, job);
-  }, [ready, settings.enabled, job, seen, setPref]);
+    if (settings.sound) playRaidSound('levelup');
+  }, [ready, settings.enabled, settings.sound, job, seen, setPref]);
+
+  const power = combatPower(state);
+  const shownPower = useCountUp(power, motion && change !== null, change?.from ?? power);
 
   const topbar = (
     <header className="amgi-topbar has-back">
       <div className="amgi-topbar-left">
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-ghost amgi-btn-icon"
-          aria-label="뒤로 가기"
-          onClick={() => goBack('#/decks')}
-        >
+        <button type="button" className="amgi-btn amgi-btn-ghost amgi-btn-icon" aria-label="뒤로 가기" onClick={() => goBack('#/decks')}>
           <IconArrowLeft size={24} />
         </button>
         <h1 className="amgi-topbar-title">기억 레이드</h1>
@@ -116,11 +144,7 @@ export function RaidView() {
           <div className="amgi-state raid-off">
             <h2 className="amgi-state-title">기억 레이드가 꺼져 있어요</h2>
             <p className="amgi-state-body">켜면 카드를 맞힐 때마다 영웅이 몬스터를 공격해요.</p>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary"
-              onClick={() => void setPref(RAID_ENABLED_PREF, true)}
-            >
+            <button type="button" className="amgi-btn amgi-btn-primary" onClick={() => void setPref(RAID_ENABLED_PREF, true)}>
               기억 레이드 켜기
             </button>
           </div>
@@ -137,42 +161,130 @@ export function RaidView() {
     );
   }
 
+  /** Every growth action: commit, sound, and "전투력 A → B (+d)". */
+  const grow = (next: RaidState, sound: 'forge' | 'reward' = 'reward') => {
+    if (next === state) return;
+    commitRaid(next);
+    setChange({ from: power, to: combatPower(next), seq: (change?.seq ?? 0) + 1 });
+    if (settings.sound) playRaidSound(sound);
+  };
+
+  const action = forgeAction(state);
+  const forgeOk = canForge(state);
+  const runeOk = RUNES.some((r) => canRaiseRune(state, r.id));
+  const relicOk = RELICS.some((r) => canRaiseRelic(state, r.id));
+  const free = skillPointsFree(state);
+  const nextId = nextBossId(state);
+  const nextBands = powerBands(nextId);
+  const raidOk = !state.challenge && power >= nextBands.min;
+  const dots: Record<SectionId, boolean> = {
+    hero: false,
+    forge: forgeOk || runeOk,
+    relics: relicOk,
+    skills: SKILLS.some((s) => canLearn(state, s.id)),
+    raid: raidOk,
+    codex: false,
+  };
   const region = regionOf(state.stage);
   const regionDone = state.stage - region.firstStage;
-  const action = forgeAction(state);
-  const after = nextWeapon(state);
-  const attackNow = Math.round(heroAttack(state));
-  const attackAfter = Math.round(
-    attackNow - weaponAttack(state.weaponForm, state.weaponPlus) + weaponAttack(after.weaponForm, after.weaponPlus)
-  );
-  const affordable = canForge(state);
-  const goldShort = Math.max(0, action.gold - gold(state));
-  const coresShort = action.kind === 'evolve' ? Math.max(0, action.cores - cores(state)) : 0;
-  const free = skillPointsFree(state);
+  const mastery = masteryInfo(state.hits);
+  const gauges = getRaidGauges();
+  const boltNeed = lightningChargeFor(state);
 
   const doForge = () => {
     const next = forge(state);
     if (next === state) return;
-    commitRaid(next);
+    if (next.weaponForm > state.weaponForm) setEvolvedFrom(state.weaponForm);
     setHammerSeq((n) => n + 1);
-    if (settings.sound) playRaidSound('forge');
+    grow(next, 'forge');
   };
+
+  const jump = (id: SectionId) => {
+    const el = bodyRef.current?.querySelector(`#raid-${id}`);
+    el?.scrollIntoView({ behavior: motion ? 'smooth' : 'auto', block: 'start' });
+  };
+
+  const bandTone = (bossId: number) => {
+    const b = powerBands(bossId);
+    return power >= b.recommended ? 'is-above' : power >= b.min ? 'is-between' : 'is-below';
+  };
+  const bandText = { 'is-above': '권장 이상', 'is-between': '도전 가능', 'is-below': '최소 미만' } as const;
+
+  const bossCard = (id: number, featured: boolean) => {
+    const b = bossDef(id);
+    const bands = powerBands(id);
+    const tone = bandTone(id);
+    const clears = id < RAID_BOSSES.length ? state.raidClears[id] ?? 0 : 0;
+    const attempts = id < RAID_BOSSES.length ? state.raidAttempts[id] ?? 0 : 0;
+    const best = id < RAID_BOSSES.length ? state.raidBest[id] ?? 0 : 0;
+    const armed = state.challenge?.bossId === id;
+    return (
+      <div key={id} className={`raid-boss ${featured ? 'is-featured' : ''} ${b.wall ? 'is-wall' : ''}`}>
+        <RaidBossArt art={b.art} wall={b.wall} size={featured ? 88 : 48} />
+        <div className="raid-boss-body">
+          <p className="raid-boss-name">
+            {b.wall && <span className="raid-badge">관문 보스</span>}
+            {b.name}
+          </p>
+          <p className="raid-boss-meta tabular">
+            HP {b.hp.toLocaleString()} · {b.answers}회 공격
+            {clears > 0 ? ` · 처치 ${clears}회` : attempts > 0 ? ` · 도전 ${attempts}회 · 최고 ${pct(best)}` : ''}
+          </p>
+          <p className={`raid-boss-power tabular ${tone}`}>
+            최소 {bands.min.toLocaleString()} · 권장 {bands.recommended.toLocaleString()} · 내 전투력{' '}
+            <strong>{power.toLocaleString()}</strong> <span className="raid-boss-tone">{bandText[tone]}</span>
+          </p>
+          {featured && attempts > 0 && clears === 0 && (
+            <div className="amgi-progress amgi-progress-sm raid-boss-best" aria-label={`최고 기록 ${pct(best)}`}>
+              <div className="amgi-progress-fill" style={{ width: `${best / 10}%` }} />
+            </div>
+          )}
+        </div>
+        {armed ? (
+          <span className="raid-badge is-armed">도전 중</span>
+        ) : (
+          <button
+            type="button"
+            className={`amgi-btn amgi-btn-sm ${featured ? 'amgi-btn-primary' : 'amgi-btn-secondary'}`}
+            disabled={!canChallenge(state, id)}
+            onClick={() => grow(startChallenge(state, id, Date.now()))}
+          >
+            {clears > 0 ? '다시 도전' : '도전'}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const cleared = RAID_BOSSES.filter((b) => (state.raidClears[b.id] ?? 0) > 0).map((b) => b.id).reverse();
 
   return (
     <div className="raid-view-root" data-testid="raid-view">
       {topbar}
-      <div className="raid-view-body">
+      <nav className="raid-tabs" aria-label="기억 레이드 구역">
+        {SECTIONS.map((s) => (
+          <button key={s.id} type="button" className="amgi-chip raid-tab" onClick={() => jump(s.id)}>
+            {s.label}
+            {dots[s.id] && <span className="raid-dot" aria-label="할 수 있는 것이 있어요" />}
+          </button>
+        ))}
+      </nav>
+      <div className="raid-view-body" ref={bodyRef}>
         {announce !== null && (
-          <p className="raid-news" role="status">
-            전직 완료! 이제 {JOBS[announce]}입니다.{' '}
-            {SKILLS.filter((s) => s.tier === announce).length > 0 &&
-              `새 스킬: ${SKILLS.filter((s) => s.tier === announce)
-                .map((s) => s.name)
-                .join(', ')}`}
-          </p>
+          <div className="raid-moment is-win" role="status">
+            <HeroEmblem job={announce} size={72} />
+            <div>
+              <p className="raid-moment-title">전직 완료! {JOBS[announce]}</p>
+              <p className="raid-moment-text">
+                {SKILLS.filter((s) => s.tier === announce).length > 0
+                  ? `새 스킬: ${SKILLS.filter((s) => s.tier === announce).map((s) => s.name).join(', ')}`
+                  : '더 강해졌어요'}
+              </p>
+            </div>
+          </div>
         )}
 
-        <h2 className="amgi-section-label">영웅</h2>
+        <h2 className="amgi-section-label" id="raid-hero">영웅</h2>
         <section className="amgi-card">
           <div className="raid-hero">
             <HeroEmblem job={job} size={64} />
@@ -182,7 +294,16 @@ export function RaidView() {
                 {JOBS[job]} · {heroTitle(lv.level)}
               </p>
             </div>
+            <div className="raid-power">
+              <span className="raid-power-label">전투력</span>
+              <span className="raid-power-num tabular">{shownPower.toLocaleString()}</span>
+            </div>
           </div>
+          {change && change.to !== change.from && (
+            <p className="raid-power-change tabular" key={change.seq} role="status">
+              전투력 {change.from.toLocaleString()} → {change.to.toLocaleString()} (+{(change.to - change.from).toLocaleString()})
+            </p>
+          )}
           <div className="raid-levelbar">
             <div className="raid-levelbar-row tabular">
               <span>경험치</span>
@@ -190,14 +311,7 @@ export function RaidView() {
                 {lv.into.toLocaleString()} / {lv.need.toLocaleString()}
               </span>
             </div>
-            <div
-              className="amgi-progress amgi-progress-sm"
-              role="progressbar"
-              aria-label="다음 레벨까지"
-              aria-valuemin={0}
-              aria-valuemax={lv.need}
-              aria-valuenow={lv.into}
-            >
+            <div className="amgi-progress amgi-progress-sm" role="progressbar" aria-label="다음 레벨까지" aria-valuemin={0} aria-valuemax={lv.need} aria-valuenow={lv.into}>
               <div className="amgi-progress-fill" style={{ width: `${(100 * lv.into) / lv.need}%` }} />
             </div>
           </div>
@@ -222,30 +336,43 @@ export function RaidView() {
                 {state.stage.toLocaleString()}단계 · {regionDone + 1}/{RAID.regionStages}
               </span>
             </div>
-            <div
-              className="amgi-progress amgi-progress-sm"
-              role="progressbar"
-              aria-label={`${region.name} 진행`}
-              aria-valuemin={0}
-              aria-valuemax={RAID.regionStages}
-              aria-valuenow={regionDone}
-            >
+            <div className="amgi-progress amgi-progress-sm" role="progressbar" aria-label={`${region.name} 진행`} aria-valuemin={0} aria-valuemax={RAID.regionStages} aria-valuenow={regionDone}>
               <div className="amgi-progress-fill" style={{ width: `${(100 * regionDone) / RAID.regionStages}%` }} />
             </div>
           </div>
         </section>
 
-        <h2 className="amgi-section-label">대장간</h2>
+        <h2 className="amgi-section-label" id="raid-forge">대장간</h2>
         <section className="amgi-card raid-forge">
-          <div className={`raid-forge-art ${motion && hammerSeq ? 'is-hammering' : ''}`} key={hammerSeq}>
-            <WeaponArt form={state.weaponForm} size={112} />
-            {motion && hammerSeq > 0 && <span className="raid-forge-spark" aria-hidden="true" />}
-          </div>
-          <p className="raid-forge-name">{weaponLabel(state)}</p>
-          <p className="raid-forge-atk tabular">
-            공격력 <strong><Ticking value={attackNow} animate={motion} /></strong> →{' '}
-            <span className="raid-forge-next">{attackAfter.toLocaleString()}</span>
+          {evolvedFrom !== null ? (
+            <div className="raid-evolve" role="status">
+              <WeaponArt form={evolvedFrom} plus={10} size={72} />
+              <span className="raid-evolve-arrow" aria-hidden="true">→</span>
+              <div className={`raid-forge-art ${motion ? 'is-hammering' : ''}`} key={hammerSeq}>
+                <WeaponArt form={state.weaponForm} plus={state.weaponPlus} size={112} />
+              </div>
+            </div>
+          ) : (
+            <div className={`raid-forge-art ${motion && hammerSeq ? 'is-hammering' : ''}`} key={hammerSeq}>
+              <WeaponArt form={state.weaponForm} plus={state.weaponPlus} size={112} />
+              {motion && hammerSeq > 0 && <span className="raid-forge-spark" aria-hidden="true" />}
+            </div>
+          )}
+          <p className="raid-forge-name">
+            {evolvedFrom !== null ? `진화! ${WEAPON_NAMES[evolvedFrom]} → ` : ''}
+            {weaponLabel(state)}
           </p>
+          <div className="raid-mastery">
+            <div className="raid-levelbar-row tabular">
+              <span>숙련도 {mastery.level} · 공격력 +{mastery.level}%</span>
+              <span>
+                {mastery.into} / {mastery.need}
+              </span>
+            </div>
+            <div className="amgi-progress amgi-progress-sm" aria-label="다음 숙련도까지">
+              <div className="amgi-progress-fill" style={{ width: `${(100 * mastery.into) / mastery.need}%` }} />
+            </div>
+          </div>
           <p className="raid-wallet tabular">
             <span>
               <CoinIcon size={18} />
@@ -255,12 +382,13 @@ export function RaidView() {
               <CoreIcon size={18} />
               {cores(state).toLocaleString()}
             </span>
+            <span className="raid-wallet-dust">룬 가루 {dust(state).toLocaleString()}</span>
           </p>
           <div className="raid-forge-actions">
             <button
               type="button"
               className={`amgi-btn amgi-btn-lg amgi-btn-block ${action.kind === 'evolve' ? 'amgi-btn-blue' : 'amgi-btn-primary'}`}
-              disabled={!affordable}
+              disabled={!forgeOk}
               onClick={doForge}
             >
               {action.kind === 'evolve' ? '진화' : '강화'}
@@ -268,29 +396,92 @@ export function RaidView() {
                 · {action.gold.toLocaleString()} G{action.kind === 'evolve' ? ` · 코어 ${action.cores}` : ''}
               </span>
             </button>
-            {!affordable && (
+            {!forgeOk && (
               <p className="raid-forge-hint tabular">
-                {[goldShort > 0 ? `골드 ${goldShort.toLocaleString()}` : '', coresShort > 0 ? `코어 ${coresShort}` : '']
+                {[
+                  gold(state) < action.gold ? `골드 ${(action.gold - gold(state)).toLocaleString()}` : '',
+                  action.kind === 'evolve' && cores(state) < action.cores ? `코어 ${action.cores - cores(state)}` : '',
+                ]
                   .filter(Boolean)
                   .join(', ')}{' '}
-                더 필요해요{coresShort > 0 ? ' · 코어는 보스가 줘요' : ''}
+                더 필요해요
               </p>
             )}
           </div>
+          <div className="raid-runes">
+            {RUNES.map((r) => (
+              <div key={r.id} className="raid-skill">
+                <span className="raid-skill-body">
+                  <span className="raid-skill-name">
+                    {r.name}
+                    <span className="raid-skill-lv tabular">Lv {runeLevel(state, r.id)}</span>
+                  </span>
+                  <span className="raid-skill-desc tabular">
+                    {KIND_TEXT[r.kind](r.perLevel * runeLevel(state, r.id))} · 다음 {runeCost(runeLevel(state, r.id)).toLocaleString()} 가루
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-btn-icon"
+                  aria-label={`${r.name} 올리기`}
+                  disabled={!canRaiseRune(state, r.id)}
+                  onClick={() => grow(raiseRune(state, r.id), 'forge')}
+                >
+                  <IconPlus size={20} />
+                </button>
+              </div>
+            ))}
+          </div>
         </section>
 
-        <h2 className="amgi-section-label">스킬</h2>
+        <h2 className="amgi-section-label" id="raid-relics">
+          유물 <span className="tabular">· 기억 조각 {shards(state).toLocaleString()}</span>
+        </h2>
+        <section className="amgi-card amgi-card-list">
+          {RELICS.map((r) => {
+            const open = relicUnlocked(state, r.id);
+            const level = relicLevel(state, r.id);
+            const holder = RAID_BOSSES.find((b) => b.relicId === r.id);
+            return (
+              <div key={r.id} className={`raid-skill ${open ? '' : 'is-locked'}`}>
+                <span className="raid-skill-body">
+                  <span className="raid-skill-name">
+                    {r.name}
+                    {open && (
+                      <span className="raid-skill-lv tabular">
+                        Lv {level}/{relicCap(state, r.id)}
+                      </span>
+                    )}
+                  </span>
+                  <span className="raid-skill-desc tabular">
+                    {open
+                      ? `${KIND_TEXT[r.kind](r.kind === 'charge' ? Math.floor(level / r.perLevel) : r.perLevel * level)}${
+                          level < relicCap(state, r.id) ? ` · 다음 ${relicCost(level)} 조각` : ' · 최대'
+                        }`
+                      : `${holder ? holder.name : '레이드 보스'} 첫 처치로 열려요`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-btn-icon"
+                  aria-label={`${r.name} 올리기`}
+                  disabled={!canRaiseRelic(state, r.id)}
+                  onClick={() => grow(raiseRelic(state, r.id))}
+                >
+                  <IconPlus size={20} />
+                </button>
+              </div>
+            );
+          })}
+        </section>
+
+        <h2 className="amgi-section-label" id="raid-skills">스킬</h2>
         <section className="amgi-card amgi-card-list">
           <div className="raid-points">
             <span>
               스킬 포인트 <strong className="tabular">{free}</strong>
             </span>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-ghost amgi-btn-sm"
-              disabled={skillPointsSpent(state) === 0}
-              onClick={() => setResetOpen(true)}
-            >
+            <button type="button" className="amgi-btn amgi-btn-ghost amgi-btn-sm" disabled={skillPointsSpent(state) === 0} onClick={() => setResetOpen(true)}>
               초기화
             </button>
           </div>
@@ -299,7 +490,7 @@ export function RaidView() {
             const locked = job < skill.tier;
             return (
               <div key={skill.id} className={`raid-skill ${locked ? 'is-locked' : ''}`}>
-                <span className="raid-skill-badge">
+                <span className={`raid-skill-badge tier-${skill.tier}`}>
                   <SkillIcon id={skill.id} />
                 </span>
                 <span className="raid-skill-body">
@@ -319,6 +510,7 @@ export function RaidView() {
                         : level > 0
                           ? `${skill.describe(level)} → 다음 ${skill.describe(level + 1)}`
                           : skill.describe(1)}
+                    {!locked && [5, 10, 20].includes(level + 1) ? ' · 다음 레벨에 효과가 커져요' : ''}
                   </span>
                 </span>
                 <button
@@ -326,7 +518,7 @@ export function RaidView() {
                   className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-btn-icon"
                   aria-label={`${skill.name} 배우기`}
                   disabled={!canLearn(state, skill.id)}
-                  onClick={() => commitRaid(learn(state, skill.id))}
+                  onClick={() => grow(learn(state, skill.id))}
                 >
                   <IconPlus size={20} />
                 </button>
@@ -335,16 +527,67 @@ export function RaidView() {
           })}
         </section>
 
-        <h2 className="amgi-section-label">도감</h2>
+        <h2 className="amgi-section-label" id="raid-raid">레이드</h2>
+        <section className="amgi-card raid-raid">
+          <p className="raid-tip">
+            공략 팁: 스킬·룬·유물 조합에 따라 강한 보스가 달라요. 번개 충전이 가득하거나 기억의 폭풍이 남아 있을 때 도전하면 그
+            기세로 시작하고, 오래된 카드가 많은 덱은 장기기억 일격이 자주 터져요.
+          </p>
+          <p className="raid-gauges tabular">
+            지금 기세 · 콤보 {gauges.combo}
+            {boltNeed > 0 ? ` · 번개 충전 ${Math.min(gauges.charge, boltNeed)}/${boltNeed}` : ''}
+            {skillLevel(state, SKILL.storm) > 0 && gauges.storm > 0 ? ` · 기억의 폭풍 ${gauges.storm}회` : ''}
+          </p>
+          {state.challenge && (
+            <div className="raid-armed" role="status">
+              <span className="tabular">
+                {bossDef(state.challenge.bossId).name} 도전 중 · 남은 공격 {state.challenge.answersLeft} · 남은 HP{' '}
+                {Math.max(0, bossDef(state.challenge.bossId).hp - state.challenge.damage).toLocaleString()}
+              </span>
+              <button type="button" className="amgi-btn amgi-btn-ghost amgi-btn-sm" onClick={() => grow(abandonChallenge(state))}>
+                포기
+              </button>
+            </div>
+          )}
+          {bossCard(nextId, true)}
+          {[nextId + 1, nextId + 2].map((id) => {
+            const b = bossDef(id);
+            return (
+              <div key={id} className="raid-boss is-locked">
+                <RaidBossArt art={b.art} wall={b.wall} size={40} silhouette />
+                <div className="raid-boss-body">
+                  <p className="raid-boss-name">
+                    {b.wall && <span className="raid-badge">관문 보스</span>}
+                    {b.name}
+                  </p>
+                  <p className="raid-boss-meta tabular">앞의 보스를 처치하면 열려요</p>
+                </div>
+              </div>
+            );
+          })}
+          {cleared.length > 0 && <p className="raid-sub">처치한 보스 · 다시 도전하면 보상을 또 받아요</p>}
+          {cleared.map((id) => bossCard(id, false))}
+          <p className="raid-sub tabular">보스 {RAID_BOSSES.length}마리 중 {cleared.length}마리 처치{state.endless > 0 ? ` · 무한 레이드 ${state.endless}단계` : ''}</p>
+        </section>
+
+        <h2 className="amgi-section-label" id="raid-codex">도감</h2>
         <section className="amgi-card amgi-card-list">
           <div className="raid-codex">
             {SPECIES.map((sp) => {
               const seenSp = state.codex.includes(sp.id);
+              const kills = state.speciesKills[sp.id] ?? 0;
+              const nextM = nextCodexMilestone(kills);
               return (
                 <div key={sp.id} className={`raid-codex-tile ${seenSp ? '' : 'is-unseen'}`}>
                   <MonsterArt speciesId={sp.id} size={56} silhouette={!seenSp} />
                   <span className="raid-codex-name">{seenSp ? sp.name : '???'}</span>
                   {sp.boss && <span className="raid-codex-boss">보스</span>}
+                  {seenSp && (
+                    <span className="raid-codex-kills tabular">
+                      처치 {kills.toLocaleString()}
+                      {nextM ? `/${nextM}` : ''} · {CODEX_KIND_TEXT[codexKind(sp.id)]} +{codexMilestones(kills)}%
+                    </span>
+                  )}
                 </div>
               );
             })}
@@ -366,7 +609,7 @@ export function RaidView() {
               className="amgi-btn amgi-btn-danger"
               disabled={!canResetSkills(state)}
               onClick={() => {
-                commitRaid(resetSkills(state));
+                grow(resetSkills(state));
                 setResetOpen(false);
               }}
             >
@@ -376,8 +619,7 @@ export function RaidView() {
         }
       >
         <p className="amgi-prose amgi-sheet-text tabular">
-          배운 스킬 {skillPointsSpent(state)}포인트를 모두 돌려받고 다시 배울 수 있어요. 골드{' '}
-          {resetCost(state).toLocaleString()}이 들어요
+          배운 스킬 {skillPointsSpent(state)}포인트를 모두 돌려받고 다시 배울 수 있어요. 골드 {resetCost(state).toLocaleString()}이 들어요
           {gold(state) < resetCost(state) ? ` (지금 ${gold(state).toLocaleString()})` : ''}.
         </p>
       </SheetOrDialog>

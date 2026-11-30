@@ -1,10 +1,10 @@
 import {
-  levelOf,
   newGauges,
   resolveAnswer,
   type AnswerInput,
   type AnswerResult,
   type RaidGauges,
+  type RaidHit,
   type RaidState,
 } from './raidRules';
 import { StepLedger, answerDelta, reapplyDelta, revertDelta, type RaidDelta } from './raidState';
@@ -17,8 +17,15 @@ export interface RaidLoot {
   bosses: number;
   gold: number;
   cores: number;
+  dust: number;
+  shards: number;
   xp: number;
   bestCombo: number;
+  /** Raid boss attempts that ended in this session, in order. */
+  raids: RaidHit[];
+  /** Expedition decks reached today and daily thresholds passed, as of the last answer. */
+  expeditionDecks: number;
+  dailyClaimed: number;
 }
 
 const emptyLoot = (): RaidLoot => ({
@@ -28,8 +35,13 @@ const emptyLoot = (): RaidLoot => ({
   bosses: 0,
   gold: 0,
   cores: 0,
+  dust: 0,
+  shards: 0,
   xp: 0,
   bestCombo: 0,
+  raids: [],
+  expeditionDecks: 0,
+  dailyClaimed: 0,
 });
 
 interface LedgerEntry {
@@ -60,12 +72,6 @@ export const getRaidGauges = (): RaidGauges => gauges;
 export class RaidSession {
   readonly id = nextSessionId++;
   loot: RaidLoot = emptyLoot();
-  /** Hero level when the session began, for the job advancement line at the end. */
-  readonly startLevel: number;
-
-  constructor(start: RaidState) {
-    this.startLevel = levelOf(start.xp);
-  }
 
   /** Applies a saved answer; `step` is Anki's undo step of that answer. */
   answer(state: RaidState, input: AnswerInput, step?: number): AnswerResult {
@@ -81,8 +87,13 @@ export class RaidSession {
       bosses: lootBefore.bosses + bosses,
       gold: lootBefore.gold + o.gold,
       cores: lootBefore.cores + o.cores,
+      dust: lootBefore.dust + o.dust,
+      shards: lootBefore.shards + o.shards,
       xp: lootBefore.xp + o.xp,
       bestCombo: Math.max(lootBefore.bestCombo, res.gauges.combo),
+      raids: o.raid && (o.raid.won || o.raid.lost) ? [...lootBefore.raids, o.raid] : lootBefore.raids,
+      expeditionDecks: o.expedition ? o.expedition.decks : lootBefore.expeditionDecks,
+      dailyClaimed: o.daily ? o.daily.claimed : lootBefore.dailyClaimed,
     };
     ledger.record(
       {

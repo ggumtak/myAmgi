@@ -28,10 +28,13 @@ export interface RaidReviewer {
   state: RaidState;
   gauges: RaidGauges;
   loot: RaidLoot;
-  startLevel: number;
+  /** The record when this reviewer session began, for "before → after" at its end. */
+  start: RaidState;
   fx: RaidFx | null;
   /** Animations and floating numbers may play (off on e-ink, reduced motion, or 연출 off). */
   motion: boolean;
+  /** Sounds may play. */
+  sound: boolean;
   eink: boolean;
   /** After `anki.answerCard` saved the answer; `step` is its undo step. Never awaits. */
   answer: (card: AnsweredCard, rating: anki.Rating, ms: number, step?: number) => void;
@@ -43,6 +46,26 @@ export interface RaidReviewer {
 export interface AnsweredCard {
   ctype?: number | null;
   interval?: number | null;
+  deckId?: unknown;
+  originalDeckId?: unknown;
+}
+
+/**
+ * Anki's day for "today" (원정 보너스, 일일 누적 보상): the local date shifted back by the
+ * collection's rollover hour, so a new day starts when the scheduler's does.
+ */
+export function ankiDay(now: number, rolloverHour: number): number {
+  const local = now - new Date(now).getTimezoneOffset() * 60_000;
+  return Math.floor((local - rolloverHour * 3_600_000) / 86_400_000);
+}
+
+/** Deck id → id of its top-level deck, from the deck names. */
+async function loadRootDecks(): Promise<Map<number, number>> {
+  const entries = await anki.getDeckNames(false, true);
+  const byName = new Map(entries.map((e) => [e.name ?? '', anki.toNumber(e.id)]));
+  return new Map(
+    entries.map((e) => [anki.toNumber(e.id), byName.get((e.name ?? '').split('::')[0]) ?? anki.toNumber(e.id)])
+  );
 }
 
 const RATING: Record<number, RaidRating> = {
@@ -54,6 +77,7 @@ const RATING: Record<number, RaidRating> = {
 /** Anki's card type "review" (0 new, 1 learning, 2 review, 3 relearning). */
 const CARD_TYPE_REVIEW = 2;
 
+/** Every reward is heard the moment it is earned; the biggest one leads. */
 function playFor(o: AnswerOutcome, state: RaidState, combo: number) {
   if (o.blocked) {
     playRaidSound(o.grit ? 'grit' : 'block');
@@ -61,10 +85,13 @@ function playFor(o: AnswerOutcome, state: RaidState, combo: number) {
   }
   playRaidSound(o.lightning ? 'thunder' : o.crit ? 'crit' : 'hit', combo);
   if (o.slash) playRaidSound('slash');
-  if (o.kills.length > 0) {
+  if (o.raid?.won) playRaidSound('raid');
+  else if (o.kills.length > 0) {
     playRaidSound(o.kills.some((k) => k.boss) ? 'boss' : 'kill');
     if (skillLevel(state, SKILL.goldenHand) > 0) playRaidSound('coins');
   }
+  if (o.levelsGained > 0) playRaidSound('levelup');
+  else if (o.expedition || o.daily) playRaidSound('reward');
 }
 
 /**
@@ -88,7 +115,26 @@ export function useRaidReviewer({
   const active = enabled && snapshot.ready;
 
   const sessionRef = useRef<RaidSession | null>(null);
-  if (active && !sessionRef.current) sessionRef.current = new RaidSession(snapshot.state);
+  const startRef = useRef<RaidState | null>(null);
+  if (active && !sessionRef.current) {
+    sessionRef.current = new RaidSession();
+    startRef.current = snapshot.state;
+  }
+  // Top-level decks and the rollover hour, read once; until then answers still count, just
+  // not towards the expedition and the daily reward.
+  const contextRef = useRef<{ roots: Map<number, number>; rollover: number } | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    void Promise.all([loadRootDecks(), anki.getPreferences().catch(() => null)])
+      .then(([roots, prefs]) => {
+        if (!cancelled) contextRef.current = { roots, rollover: prefs?.scheduling?.rollover ?? 4 };
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
   const [fx, setFx] = useState<RaidFx | null>(null);
   const seqRef = useRef(0);
 
@@ -122,7 +168,19 @@ export function useRaidReviewer({
     const before = getRaidSnapshot();
     if (!session || !before.ready) return;
     const mature = card.ctype === CARD_TYPE_REVIEW && (card.interval ?? 0) >= RAID.matureIvlDays;
-    const res = session.answer(before.state, { rating: RATING[rating] ?? 'good', mature, ms }, step);
+    const ctx = contextRef.current;
+    const home = anki.toNumber(card.originalDeckId) || anki.toNumber(card.deckId);
+    const res = session.answer(
+      before.state,
+      {
+        rating: RATING[rating] ?? 'good',
+        mature,
+        ms,
+        deckId: ctx ? ctx.roots.get(home) ?? home : undefined,
+        day: ctx ? ankiDay(Date.now(), ctx.rollover) : undefined,
+      },
+      step
+    );
     if (res.outcome.ignored) return;
     commitRaid(res.state);
     setFx({ seq: ++seqRef.current, kind: 'answer', outcome: res.outcome, fromStage: before.state.stage });
@@ -153,9 +211,10 @@ export function useRaidReviewer({
             state: snapshot.state,
             gauges: getRaidGauges(),
             loot: session.loot,
-            startLevel: session.startLevel,
+            start: startRef.current ?? snapshot.state,
             fx,
             motion,
+            sound: enabled && sound,
             eink,
             answer,
             undo,
@@ -163,6 +222,6 @@ export function useRaidReviewer({
           }
         : null,
     // `fx` changes with every event, which is also when the session's gauges and loot move.
-    [active, session, snapshot.state, fx, motion, eink, answer, undo, redo]
+    [active, session, snapshot.state, fx, motion, sound, enabled, eink, answer, undo, redo]
   );
 }

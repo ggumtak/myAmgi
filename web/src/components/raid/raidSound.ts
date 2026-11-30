@@ -13,7 +13,10 @@ export type RaidSound =
   | 'slash'
   | 'thunder'
   | 'grit'
-  | 'coins';
+  | 'coins'
+  | 'levelup'
+  | 'reward'
+  | 'raid';
 
 const MASTER_GAIN = 0.14;
 /** C major from C6: the hit blip climbs one step per combo, up to 12 steps. */
@@ -167,6 +170,20 @@ export function playRaidSound(kind: RaidSound, combo = 0): void {
       break;
     case 'coins':
       [19, 24, 21].forEach((n, i) => tone(c, out, 'square', semis(n), t + i * 0.05, 0.06, 0.08));
+      break;
+    case 'levelup':
+      [0, 4, 7, 12].forEach((n, i) => tone(c, out, 'triangle', semis(n - 12), t + i * 0.07, 0.14, 0.4));
+      tone(c, out, 'sine', semis(12), t + 0.28, 0.2, 0.25);
+      break;
+    case 'reward':
+      tone(c, out, 'sine', semis(7), t, 0.1, 0.3);
+      tone(c, out, 'sine', semis(14), t + 0.06, 0.16, 0.25);
+      break;
+    case 'raid':
+      // The biggest moment: a raid boss falls.
+      [0, 4, 7].forEach((n, i) => tone(c, out, 'square', semis(n - 12), t + i * 0.07, 0.08, 0.18));
+      [0, 4, 7, 12].forEach((n) => tone(c, out, 'triangle', semis(n - 12), t + 0.22, 0.28, 0.22));
+      noise(c, out, t + 0.22, 0.25, 0.2, 'highpass', 6000, 3000);
       break;
   }
 }

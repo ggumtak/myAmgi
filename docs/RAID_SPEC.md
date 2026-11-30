@@ -322,3 +322,56 @@ and the tuning target of §8.
   `speciesKills[]` with element-wise max merge, daily from `{ day, hits, claimed }` merged like
   the expedition record).
 - 전투력 includes mastery and codex bonuses.
+
+## 11. Addendum v1.5 (owner, 2026-11-30): stats, chests, gear, pets
+
+The owner wants the "full package": combo, crit, boss fights (already in), plus allocatable
+stats on level-up, treasure chests (gacha feel, never paid), gear, and pets that hatch, evolve
+and go exploring. Build these AFTER §1–10 are solid; anything unfinished stays hidden.
+
+### Stats (level-up choice)
+- 3 stat points per hero level, spent on `#/raid` › 영웅: 힘 (attack +1.5%/pt), 민첩 (combo
+  factor per combo +0.05%/pt and the anti-farm-safe "빠른 손" bonus: none; speed never pays),
+  지능 (XP +1%/pt, skill damage +1%/pt), 행운 (gold +1%/pt, crit multiplier +0.01/pt, chest
+  rarity weight +0.5%/pt). Reset for gold like skills. The level-up line on the session-end
+  screen says "스탯 포인트 +3 · 스킬 포인트 +1" and links to `#/raid`.
+- State: `stats: number[]` (element-wise max; trim rule as for skills).
+
+### Treasure chests
+- Earned, never bought: stage boss kill (나무 상자), raid first clear (은 상자; wall boss 금 상자),
+  daily cumulative thresholds, expedition 3+ decks, every 5 hero levels.
+- Opened on `#/raid` › 상자 (never during review): a short open animation, then the item with
+  its rarity colour (일반/고급/희귀/영웅/전설). "모두 열기" for many.
+- Contents are deterministic from (chest type, the chest's running index), so two devices that
+  both open chest #17 get the same item and the state merges cleanly:
+  `chestsEarned[type]`, `chestsOpened[type]` (max).
+- A chest gives one of: a gear piece (see below), a pet egg or pet food, gold/dust/shards.
+  Pity: a 영웅+ item at least every 20 silver/gold chests.
+
+### Gear
+- Slots besides the weapon: 투구, 갑옷, 장갑, 반지, 목걸이. Each gear piece is one of a fixed
+  catalogue (id, slot, rarity, art, one main bonus + one sub bonus). At least 30 pieces in v1.
+- Owned gear is a set that only grows (`gear: number[]` = level per catalogue id, 0 = not
+  owned; merge = max). A duplicate from a chest raises that piece's level (+ bonus) instead of
+  being wasted. The best owned piece per slot can be equipped; `equipped: number[]` per slot
+  (merge: the one from the record with the later `equippedAt`).
+- Set bonus for wearing 2 / 4 pieces of the same family (3–4 families).
+
+### Pets
+- An egg hatches after N damaging answers (shown as cracks on the egg on the home card and
+  `#/raid` › 펫). Species 8+ in v1, each with 3 evolution stages reached by pet level; pet XP
+  comes from answers while it is the active pet and from pet food.
+- The active pet sits beside the hero in the strip and adds its own small hit on every 3rd
+  damaging answer (visible, with its own tiny effect), plus one passive by species (gold,
+  crit, charge speed, XP…). Evolution is a moment on the session-end screen / `#/raid`.
+- Exploring: pets that are not active can be sent out on `#/raid` › 펫; an expedition completes
+  after a number of the owner's damaging answers (not wall-clock time, so it rewards studying,
+  and it is mergeable), then returns with loot (gold, dust, food, sometimes a chest).
+  `pets: { level, xp }[]` per species (max merge), `petTrips: {speciesId, startHits, need}[]`
+  (merge: union by speciesId, later start wins), claimed-trip counter.
+- A pet never dies, never gets sick, never loses anything.
+
+### 전투력 and screens
+전투력 includes stats, gear and the active pet. `#/raid` sections become:
+영웅(스탯) · 대장간 · 장비 · 펫 · 상자 · 유물 · 스킬 · 레이드 · 도감, as a horizontally
+scrollable tab bar with dots where something can be done. The home card stays one compact card.

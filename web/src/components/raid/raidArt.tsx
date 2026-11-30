@@ -249,22 +249,82 @@ export function MonsterArt({
   );
 }
 
+/**
+ * A raid boss: a monster shape in the boss's own colours, with its tier's mark (horns, a
+ * crown, an aura ring), inside a frame; 관문 보스 get a bigger double frame.
+ */
+export function RaidBossArt({
+  art,
+  wall = false,
+  size = 36,
+  silhouette = false,
+  className = '',
+}: {
+  art: { shape: number; colors: readonly [string, string, string]; mark: number };
+  wall?: boolean;
+  size?: number;
+  silhouette?: boolean;
+  className?: string;
+}) {
+  const style = { '--p1': art.colors[0], '--p2': art.colors[1], '--p3': art.colors[2] } as React.CSSProperties;
+  return (
+    <svg
+      className={`raid-art raid-boss-art ${wall ? 'is-wall' : ''} ${silhouette ? 'is-silhouette' : ''} ${className}`.trim()}
+      viewBox="-6 -8 60 60"
+      width={size}
+      height={size}
+      style={style}
+      aria-hidden="true"
+      focusable="false"
+    >
+      {art.mark === 3 && <circle className="o raid-boss-aura" cx="24" cy="26" r="27" />}
+      {wall && <rect className="o raid-boss-frame" x="-4" y="-6" width="56" height="56" rx="10" />}
+      {SPECIES_SHAPES[art.shape] ?? SPECIES_SHAPES[0]}
+      {art.mark === 1 && <path className="o c3" d="M10 14 4 -2l12 10zM38 14l6-16-12 10z" />}
+      {art.mark >= 2 && <path className="o raid-crown" d="M14 6 12 -6l6 5 6-7 6 7 6-5-2 12z" />}
+    </svg>
+  );
+}
+
+/**
+ * The sword grows with each form: a longer, wider blade, a richer guard, runes, flames and
+ * finally star rays. A gem sits in the guard from +5 and the edge shines from +10.
+ */
 const WEAPON_PALETTE: readonly Palette[] = [
   [ART.brown, '#8A5A2B', 'var(--green)'],
-  [ART.bronze, ART.brown, 'var(--orange)'],
-  [ART.steel, '#6E7F89', 'var(--blue)'],
+  [ART.bronze, '#9C5A1C', 'var(--orange)'],
+  [ART.steel, '#5E6E78', 'var(--blue)'],
   ['#C8B8FF', 'var(--purple)', 'var(--blue)'],
   ['var(--red)', ART.gold, 'var(--orange)'],
   [ART.gold, 'var(--blue)', ART.snow],
 ];
 
-/** A sword whose blade, guard and gem change with the form. */
-export function WeaponArt({ form, size = 24, className = '' }: { form: number; size?: number; className?: string }) {
-  const p = WEAPON_PALETTE[Math.min(form, WEAPON_PALETTE.length - 1)];
+const BLADES: readonly string[] = [
+  'M20.5 30V10c0-3 1.5-6 3.5-6s3.5 3 3.5 6v20z',
+  'M20.5 30V9l3.5-6 3.5 6v21z',
+  'M20 30V7l4-6 4 6v23z',
+  'M18.5 30V8l5.5-7 5.5 7v22z',
+  'M18 30c-1-4 1-7 0-11s1-8 2-11l4-7 4 7c1 3 3 7 2 11s1 7 0 11z',
+  'M18 30V8l6-8 6 8v22z',
+];
+
+export function WeaponArt({
+  form,
+  plus = 0,
+  size = 24,
+  className = '',
+}: {
+  form: number;
+  plus?: number;
+  size?: number;
+  className?: string;
+}) {
+  const f = Math.min(form, WEAPON_PALETTE.length - 1);
+  const p = WEAPON_PALETTE[f];
   const style = { '--p1': p[0], '--p2': p[1], '--p3': p[2] } as React.CSSProperties;
   return (
     <svg
-      className={`raid-art ${className}`.trim()}
+      className={`raid-art raid-weapon ${plus >= 10 ? 'is-honed' : ''} ${className}`.trim()}
       viewBox="0 0 48 48"
       width={size}
       height={size}
@@ -273,24 +333,22 @@ export function WeaponArt({ form, size = 24, className = '' }: { form: number; s
       focusable="false"
     >
       <g transform="rotate(45 24 24)">
-        {form === 0 ? (
-          <path className="o c1" d="M20 30V8c0-2 2-5 4-5s4 3 4 5v22z" />
-        ) : form >= 3 ? (
-          <path className="o c1" d="M19 30V9l5-7 5 7v21z" />
-        ) : (
-          <path className="o c1" d="M20 30V8l4-5 4 5v22z" />
-        )}
-        <path className="w" d="M23 27V9" stroke="#fff" strokeWidth="1.6" opacity="0.6" />
-        {form === 3 && <path className="o c3-line" d="M22 12l2 2 2-2M22 20l2 2 2-2" />}
-        {form === 4 ? (
-          <path className="o c2" d="M10 30c3-1 6 1 8 0h12c2 1 5-1 8 0-1 3-4 5-8 4H18c-4 1-7-1-8-4z" />
-        ) : (
-          <rect className="o c2" x={form === 0 ? 15 : 13} y="29" width={form === 0 ? 18 : 22} height="5" rx="2.5" />
-        )}
+        {f === 5 && <path className="o raid-weapon-rays" d="M24 -4v6M12 2l3 5M36 2l-3 5M8 14h6M34 14h6" />}
+        <path className="o c1" d={BLADES[f]} />
+        {plus >= 10 && <path className="raid-weapon-edge" d={f === 0 ? 'M26 28V10' : 'M26.5 28V8'} />}
+        <path className="w" d="M23.2 27V9" stroke="#fff" strokeWidth="1.6" opacity="0.6" />
+        {f >= 2 && <path className="o c2-line" d="M24 26V12" />}
+        {f === 3 && <path className="o c3-line" d="M21.5 12l2.5 2.5 2.5-2.5M21.5 20l2.5 2.5 2.5-2.5" />}
+        {f === 4 && <path className="o c3" d="M24 26c-2-3 0-6 0-9 2 3 2 6 0 9z" />}
+        {f <= 1 && <rect className="o c2" x={f === 0 ? 16 : 14} y="29" width={f === 0 ? 16 : 20} height="5" rx="2.5" />}
+        {f === 2 && <path className="o c2" d="M12 30h24l-2 4H14z M10 31.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M34 31.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0" />}
+        {f === 3 && <path className="o c2" d="M9 27c4 1 8 3 10 3h10c2 0 6-2 10-3-1 4-5 7-10 7H19c-5 0-9-3-10-7z" />}
+        {f === 4 && <path className="o c2" d="M6 26c4 0 7 3 12 4h12c5-1 8-4 12-4-2 5-6 8-12 8H18c-6 0-10-3-12-8z" />}
+        {f === 5 && <path className="o c2" d="M10 30l4-3 3 3h14l3-3 4 3-4 4H14z" />}
         <rect className="o c2" x="21.5" y="34" width="5" height="9" rx="2" />
-        <circle className="o c3" cx="24" cy="45" r="2.6" />
-        {form === 5 && <path className="o c2" d="M24 14l1.5 3 3 .4-2.3 2 .6 3-2.8-1.5-2.8 1.5.6-3-2.3-2 3-.4z" />}
-        {form > 0 && <circle className="o c3" cx="24" cy="31.5" r="1.8" />}
+        <circle className="o c3" cx="24" cy="45" r={f >= 3 ? 3 : 2.6} />
+        {plus >= 5 && <path className="o raid-weapon-gem" d="M24 28.5l2.5 3-2.5 3-2.5-3z" />}
+        {f === 5 && <path className="o c2" d="M24 13l1.5 3 3 .4-2.3 2 .6 3-2.8-1.5-2.8 1.5.6-3-2.3-2 3-.4z" />}
       </g>
     </svg>
   );
