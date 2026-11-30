@@ -41,6 +41,7 @@ export type StudyActionId =
   | 'suspendNote'
   | 'whiteboard'
   | 'help'
+  | 'pomodoro'
   | 'hanjaOpen'
   | 'hanjaNext'
   | 'hanjaPrev';
@@ -80,7 +81,7 @@ export const STUDY_ACTION_GROUPS: readonly StudyActionGroup[] = [
   {
     id: 'other',
     label: '기타',
-    actions: ['whiteboard', 'help', 'hanjaOpen', 'hanjaNext', 'hanjaPrev'],
+    actions: ['whiteboard', 'help', 'pomodoro', 'hanjaOpen', 'hanjaNext', 'hanjaPrev'],
   },
 ];
 
@@ -111,6 +112,7 @@ export const STUDY_ACTION_LABELS: Record<StudyActionId, string> = {
   suspendNote: '노트 일시 중지',
   whiteboard: '필기장',
   help: '단축키 안내',
+  pomodoro: '뽀모도로 켜기/끄기',
   hanjaOpen: '한자 조회',
   hanjaNext: '다음 한자',
   hanjaPrev: '이전 한자',
@@ -155,6 +157,7 @@ export const DEFAULT_BINDINGS: Readonly<Record<StudyActionId, readonly string[]>
   suspendNote: ['!'],
   whiteboard: ['b'],
   help: ['?'],
+  pomodoro: ['p'],
   hanjaOpen: ['q'],
   hanjaNext: ['w'],
   hanjaPrev: ['Shift+w'],

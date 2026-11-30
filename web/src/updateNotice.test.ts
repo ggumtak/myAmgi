@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest';
+import { CHECK_MIN_INTERVAL_MS, isCheckDue, noticeFromCheck, noticeKey } from './updateNotice';
+
+describe('update notice', () => {
+  it('offers nothing when there is no update or no updater', () => {
+    expect(noticeFromCheck(null)).toBeNull();
+    expect(noticeFromCheck({ available: false })).toBeNull();
+    expect(noticeFromCheck({ supported: false, available: true, apkAvailable: true })).toBeNull();
+    expect(noticeFromCheck({ available: true })).toBeNull();
+  });
+
+  it('offers the app first, then the screens', () => {
+    expect(
+      noticeFromCheck({ available: true, apkAvailable: true, uiAvailable: true, version: '0.1.27', remoteUiVersion: '2.0.30' })
+    ).toEqual({ kind: 'apk', version: '0.1.27' });
+    const ui = noticeFromCheck({ available: true, uiAvailable: true, version: '0.1.26', remoteUiVersion: '2.0.30' });
+    expect(ui).toEqual({ kind: 'ui', version: '2.0.30' });
+    expect(noticeKey(ui!)).toBe('ui:2.0.30');
+  });
+
+  it('checks at every launch and at most every 30 minutes on return', () => {
+    const now = 1_800_000_000_000;
+    expect(isCheckDue('launch', undefined, now)).toBe(true);
+    expect(isCheckDue('launch', now - 5 * 60_000, now)).toBe(true);
+    expect(isCheckDue('launch', now - 10_000, now)).toBe(false); // the reload after an update
+    expect(isCheckDue('resume', now - 5 * 60_000, now)).toBe(false);
+    expect(isCheckDue('resume', now - CHECK_MIN_INTERVAL_MS.resume, now)).toBe(true);
+    expect(isCheckDue('resume', now + 60_000, now)).toBe(true); // clock moved back
+  });
+});

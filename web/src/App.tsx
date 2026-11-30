@@ -7,6 +7,7 @@ import {
   type ActionMenuItem,
   IconArrowLeft,
   IconClose,
+  IconDownload,
   IconDeck,
   IconFlameFilled,
   IconMore,
@@ -47,7 +48,7 @@ import { AnkiIframeView } from './components/shared/AnkiIframeView';
 import { TagManagerSheet } from './components/shared/TagManagerSheet';
 import { CommandPalette } from './components/shared/CommandPalette';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
-import { useStartupUpdateCheck } from './useStartupUpdateCheck';
+import { useUpdateNotice } from './useUpdateNotice';
 import { AppErrorBoundary, GlobalErrorToaster } from './ErrorBoundary';
 
 type RootTab = 'decks' | 'browse' | 'stats' | 'settings';
@@ -328,9 +329,10 @@ function AppShell() {
     }
   }, [route.kind]);
 
-  // Automatic update check once per launch; a UI bundle update reloads only while the
-  // user is on a root tab (not studying or editing) with no sheet open.
-  useStartupUpdateCheck(() => activeTab !== null);
+  // Automatic update check; a UI bundle update reloads on its own only at launch while the
+  // user is on a root tab (not studying or editing) with no sheet open. Everything else is
+  // offered in the banner above the root tabs.
+  const update = useUpdateNotice(() => activeTab !== null);
 
   const showTopBar = !isStudy && !hasOwnTopbar;
   const showNavChrome = activeTab !== null;
@@ -728,6 +730,39 @@ function AppShell() {
             )}
           </div>
         </header>
+      )}
+
+      {update.notice && activeTab !== null && (
+        <div className="amgi-update-banner-wrap">
+          <div className="amgi-update-banner" role="status" aria-live="polite">
+            <span className="amgi-update-banner-icon" aria-hidden="true">
+              <IconDownload size={20} />
+            </span>
+            <span className="amgi-update-banner-text">
+              {update.status ??
+                (update.notice.kind === 'apk'
+                  ? `새 버전 ${update.notice.version} 업데이트가 있습니다`
+                  : `새 화면 ${update.notice.version} 업데이트가 있습니다`)}
+            </span>
+            <button
+              type="button"
+              className="amgi-update-banner-action"
+              disabled={update.busy}
+              onClick={update.apply}
+            >
+              {update.busy ? '진행 중' : '업데이트'}
+            </button>
+            <button
+              type="button"
+              className="amgi-update-banner-close"
+              aria-label="업데이트 알림 닫기"
+              disabled={update.busy}
+              onClick={update.dismiss}
+            >
+              <IconClose size={18} />
+            </button>
+          </div>
+        </div>
       )}
 
       {showSyncBar && (

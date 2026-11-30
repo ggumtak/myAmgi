@@ -8,6 +8,7 @@ import {
   ActionMenu,
   ErrorState,
   IconCheck,
+  IconClock,
   IconClose,
   IconDeck,
   IconEdit,
@@ -45,6 +46,7 @@ import {
 } from '../../keybindings';
 import { SessionProgress } from './sessionProgress';
 import { isSameStudyCard, withFreshTopCard } from './shownCard';
+import { POMODORO_ENABLED_PREF, pomodoroSettings, usePomodoro } from './pomodoro';
 import './study.css';
 
 export interface StudyViewProps {
@@ -677,13 +679,39 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
   // Card timer when deck config showTimer is enabled
   const activeCard = queued?.cards?.[0] ?? null;
+
+  // Pomodoro: a faint "N분" beside the deck name, and a break panel in place of the card.
+  const pomodoroPrefs = useMemo(() => pomodoroSettings(prefs), [prefs]);
+  const pomodoro = usePomodoro(pomodoroPrefs, frameVisible && activeCard !== null, !showAnswer);
+  const onBreak = pomodoro?.phase === 'break' || pomodoro?.phase === 'breakOver';
+  const togglePomodoro = useCallback(() => {
+    const next = !pomodoroPrefs.enabled;
+    void setPref(POMODORO_ENABLED_PREF, next);
+    showToast(
+      next
+        ? `뽀모도로 켬 · ${pomodoroPrefs.focusMin}분 집중, ${pomodoroPrefs.breakMin}분 휴식`
+        : '뽀모도로 끔',
+      'info'
+    );
+  }, [pomodoroPrefs, setPref, showToast]);
+  // The card was not being looked at during the break: its time starts over.
+  const wasOnBreakRef = useRef(false);
+  useEffect(() => {
+    if (wasOnBreakRef.current && !onBreak) {
+      cardStartMsRef.current = Date.now();
+      setElapsedSecs(0);
+    }
+    wasOnBreakRef.current = onBreak;
+  }, [onBreak]);
+
   const showTimer = Boolean(prepared?.deckConfig?.showTimer);
-  const stopTimerOnAnswer = Boolean(prepared?.deckConfig?.stopTimerOnAnswer);
   const capSecs = prepared?.deckConfig?.capAnswerTimeToSecs ?? 60;
 
   useEffect(() => {
-    if (!activeCard || !showTimer) return;
-    if (showAnswer && stopTimerOnAnswer) return;
+    if (!activeCard || !showTimer || onBreak) return;
+    // The on-screen timer always stops once the answer is shown (owner's request,
+    // 2026-11-30); the time saved with the review still runs until the card is rated.
+    if (showAnswer) return;
     const id = window.setInterval(() => {
       const secs = Math.min(
         capSecs,
@@ -692,7 +720,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       setElapsedSecs(secs);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [activeCard, showTimer, showAnswer, stopTimerOnAnswer, capSecs]);
+  }, [activeCard, showTimer, showAnswer, capSecs, onBreak]);
 
   const resolveTypeAnswerHtml = useCallback(
     async (data: PreparedCardData, typedAnswer: string): Promise<string> => {
@@ -1205,6 +1233,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       const action = keyIndex.get(token);
       if (!action) return false;
       if (!volumeKeysEnabled && VOLUME_KEY_TOKENS.includes(token)) return false;
+      // Resting: no key may flip or grade the card behind the break panel.
+      if (onBreak && action !== 'pomodoro' && action !== 'help') return true;
 
       if (action === 'scrollUp' || action === 'scrollDown') {
         cardFrameRef.current?.scrollCard(action === 'scrollUp' ? 'up' : 'down', Boolean(opts.repeat));
@@ -1283,6 +1313,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         case 'help':
           setShortcutsOpen((v) => !v);
           return true;
+        case 'pomodoro':
+          togglePomodoro();
+          return true;
         case 'hanjaOpen':
           cardFrameRef.current?.hanjaKey('open');
           return true;
@@ -1300,6 +1333,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       keyIndex,
       volumeKeysEnabled,
       twoButtonMode,
+      onBreak,
+      togglePomodoro,
       activeCard,
       handleShowAnswer,
       handleRate,
@@ -1553,6 +1588,18 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       {activeCard && !loading && !error && (
         <div className="amgi-study-info">
           <span className="amgi-study-deck-name">{deckName}</span>
+          {pomodoro && !onBreak && (
+            <span
+              className="amgi-study-pomodoro tabular"
+              aria-label={
+                pomodoro.phase === 'breakDue'
+                  ? '뽀모도로: 이 카드 다음에 쉬는 시간'
+                  : `뽀모도로: 쉬는 시간까지 ${pomodoro.minutesLeft}분`
+              }
+            >
+              {pomodoro.phase === 'breakDue' ? '곧 휴식' : `${pomodoro.minutesLeft}분`}
+            </span>
+          )}
           {queued && showRemainingCounts && (
             <span className="amgi-study-counts tabular" aria-label="남은 카드 수">
               {queueCounts.map((c, i) => (
@@ -1593,6 +1640,40 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 void loadQueueAndActiveCard(false);
               }}
             />
+          </div>
+        </div>
+      ) : pomodoro && onBreak && activeCard && prepared ? (
+        <div className="amgi-study-congrats-wrap">
+          <div className="amgi-study-break" role="status" aria-live="polite">
+            <p className="amgi-study-break-title">
+              {pomodoro.phase === 'break' ? '쉬는 시간' : '쉬는 시간 끝'}
+            </p>
+            <p className="amgi-study-break-text tabular">
+              {pomodoro.phase === 'break'
+                ? `${pomodoroPrefs.focusMin}분 집중했어요. ${pomodoro.minutesLeft}분 남음`
+                : '준비되면 다시 시작하세요.'}
+            </p>
+            <div className="amgi-study-break-actions">
+              <button
+                type="button"
+                className={`amgi-btn amgi-btn-lg ${
+                  pomodoro.phase === 'break' ? 'amgi-btn-secondary' : 'amgi-btn-primary'
+                }`}
+                onClick={pomodoro.restart}
+              >
+                {pomodoro.phase === 'break' ? '쉬지 않고 계속' : '다시 시작'}
+              </button>
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-ghost amgi-btn-lg"
+                onClick={() => {
+                  stopAudio();
+                  goBack('#/decks', { force: true });
+                }}
+              >
+                학습 끝내기
+              </button>
+            </div>
           </div>
         </div>
       ) : !activeCard || !prepared ? (
@@ -1720,7 +1801,16 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 />
               </div>
 
-              {(currentSideAvTags.length > 0 || showTimer) && (
+              {showTimer && (
+                <span
+                  className={`amgi-study-timer tabular ${isMarked ? 'beside-mark' : ''}`}
+                  aria-label={`이 카드를 본 시간 ${elapsedSecs}초`}
+                >
+                  {elapsedSecs}초
+                </span>
+              )}
+
+              {currentSideAvTags.length > 0 && (
                 <div className="amgi-study-card-pills">
                   {currentSideAvTags.length > 0 && (
                     <button
@@ -1731,11 +1821,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                       <IconVolume size={18} strokeWidth={2.2} />
                       <span>{isAudioPlaying ? '재생 중' : '다시 듣기'}</span>
                     </button>
-                  )}
-                  {showTimer && (
-                    <span className="amgi-study-pill amgi-study-pill-timer tabular">
-                      {elapsedSecs}초
-                    </span>
                   )}
                 </div>
               )}
@@ -1950,6 +2035,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             onSelect: () => {
               void setPref('study.twoButton', !twoButtonMode);
             },
+          },
+          {
+            id: 'toggle-pomodoro',
+            label: pomodoroPrefs.enabled ? '뽀모도로 끄기' : '뽀모도로 켜기',
+            description: `${pomodoroPrefs.focusMin}분 집중 · ${pomodoroPrefs.breakMin}분 휴식 (설정 › 학습에서 변경)`,
+            icon: <IconClock size={18} />,
+            onSelect: togglePomodoro,
           },
           {
             id: 'shortcuts-help',

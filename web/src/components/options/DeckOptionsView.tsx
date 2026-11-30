@@ -1234,7 +1234,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   />
                   <SettingRow
                     label="정답 확인 시 멈춤"
-                    description="정답을 보면 시간 측정 멈춤"
+                    description="myAmgi는 항상 멈춰요. 다른 Anki 앱에 적용돼요"
                     htmlFor="opt-stop-timer-answer"
                     control={
                       <Switch

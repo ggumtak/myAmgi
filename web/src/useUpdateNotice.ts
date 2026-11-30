@@ -1,0 +1,236 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useApp } from './context/AppContext';
+import { host, type UpdateStatusResponse } from './host';
+import { hasOpenModal, useToast } from './ui';
+import { isCheckDue, noticeFromCheck, noticeKey, type UpdateNotice } from './updateNotice';
+
+/** Pref key holding the time (ms) of the last automatic update check. */
+export const UPDATE_LAST_AUTO_CHECK_PREF = 'update.lastAutoCheck';
+/** Pref key: the update (`kind:version`) whose banner the owner closed. */
+export const UPDATE_DISMISSED_PREF = 'update.dismissed';
+/** Hash that opens Settings with the update sheet. */
+export const SETTINGS_UPDATE_HASH = '#/settings/update';
+
+/** Survives the reload that applies a UI bundle (same origin), not an app restart. */
+const SESSION_APPLIED_UI = 'amgi.update.appliedUi';
+
+function sessionGet(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function sessionSet(key: string, value: string | null): void {
+  try {
+    if (value === null) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, value);
+  } catch {
+    // Storage unavailable: the "updated" toast is skipped, nothing else depends on it.
+  }
+}
+
+export interface UpdateNoticeState {
+  /** The update to offer in the banner, or null. */
+  notice: UpdateNotice | null;
+  /** Banner text while an update is being applied (download progress, installer hint). */
+  status: string | null;
+  busy: boolean;
+  apply: () => void;
+  dismiss: () => void;
+}
+
+/**
+ * Finds updates on its own and offers them in a banner above the screen (Android only).
+ *
+ * - Checks at every launch and when the owner comes back to an app left running
+ *   (at most every 30 minutes).
+ * - Screens-only update found at launch on a root tab: applied at once, the page reloads and
+ *   a toast names the new version. Anywhere else it waits in the banner, so a reload never
+ *   interrupts studying or editing.
+ * - App (APK) update: always the banner. "업데이트" starts the download; Android's
+ *   installer opens when it is done.
+ * - Closing the banner hides that version for good; Settings › 업데이트 확인 still offers it.
+ */
+export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState {
+  const { info, prefs, setPref, updateProgress } = useApp();
+  const { showToast } = useToast();
+  const [notice, setNotice] = useState<UpdateNotice | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const checkingRef = useRef(false);
+  const launchedRef = useRef(false);
+  const canReloadRef = useRef(canReloadNow);
+  canReloadRef.current = canReloadNow;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const android = info?.platform === 'android';
+
+  const applyUi = useCallback(
+    async (version: string, silent: boolean): Promise<boolean> => {
+      let applied: UpdateStatusResponse;
+      try {
+        applied = await host.updateApply();
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : '업데이트를 적용하지 못했습니다.', 'error');
+        }
+        return false;
+      }
+      if (!applied?.applied || !applied.reloadRequired) {
+        if (!silent) {
+          showToast(applied?.error || applied?.message || '업데이트를 적용하지 못했습니다.', 'error');
+        }
+        return false;
+      }
+      sessionSet(SESSION_APPLIED_UI, version || '최신');
+      window.location.reload();
+      return true;
+    },
+    [showToast]
+  );
+
+  const check = useCallback(
+    async (trigger: 'launch' | 'resume') => {
+      if (checkingRef.current) return;
+      const now = Date.now();
+      if (!isCheckDue(trigger, prefsRef.current[UPDATE_LAST_AUTO_CHECK_PREF], now)) return;
+      checkingRef.current = true;
+      try {
+        void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
+        let res: UpdateStatusResponse;
+        try {
+          res = await host.updateCheck();
+        } catch {
+          return; // offline / unsupported: the next launch or return tries again
+        }
+        const found = noticeFromCheck(res);
+        if (!found) {
+          setNotice(null);
+          return;
+        }
+        // A bundle that was just applied but is still offered would reload forever.
+        const justApplied = sessionGet(SESSION_APPLIED_UI) === (found.version || '최신');
+        if (
+          found.kind === 'ui' &&
+          trigger === 'launch' &&
+          !justApplied &&
+          canReloadRef.current() &&
+          !hasOpenModal()
+        ) {
+          if (await applyUi(found.version, true)) return;
+        }
+        if (prefsRef.current[UPDATE_DISMISSED_PREF] === noticeKey(found)) return;
+        setNotice(found);
+      } finally {
+        checkingRef.current = false;
+      }
+    },
+    [applyUi, setPref]
+  );
+
+  // Launch: `info` and `prefs` arrive together from the initial load.
+  useEffect(() => {
+    if (!info || launchedRef.current) return;
+    launchedRef.current = true;
+    const appliedUi = sessionGet(SESSION_APPLIED_UI);
+    if (appliedUi && info.uiVersion && String(info.uiVersion) === appliedUi) {
+      sessionSet(SESSION_APPLIED_UI, null);
+      showToast(`화면을 ${appliedUi} 버전으로 업데이트했습니다.`, 'success');
+    }
+    // Desktop has no updater (`update.check` is unsupported there).
+    if (info.platform !== 'android') return;
+    void check('launch');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info]);
+
+  // Return to an app that was left running.
+  useEffect(() => {
+    if (!android) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void check('resume');
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [android, check]);
+
+  // APK download progress arrives as host `progress` events with op "update".
+  useEffect(() => {
+    if (!busy || !updateProgress) return;
+    if (updateProgress.phase === 'error') {
+      setBusy(false);
+      setStatus(null);
+      showToast(updateProgress.error || '업데이트를 내려받지 못했습니다.', 'error');
+    } else if (updateProgress.kind === 'apk' && updateProgress.phase === 'running') {
+      const total = updateProgress.total ?? 100;
+      const current = updateProgress.current ?? 0;
+      if (total > 0 && current >= total) {
+        setBusy(false);
+        setStatus('다운로드 완료. 설치 화면에서 설치를 눌러 주세요.');
+      } else {
+        const pct = total > 0 ? Math.round((current / total) * 100) : 0;
+        setStatus(`새 앱을 내려받는 중… ${pct}%`);
+      }
+    } else if (updateProgress.phase === 'done') {
+      setBusy(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updateProgress]);
+
+  const apply = useCallback(() => {
+    if (!notice || busy) return;
+    setBusy(true);
+    if (notice.kind === 'ui') {
+      setStatus('화면 업데이트를 적용하는 중…');
+      void applyUi(notice.version, false).then((reloading) => {
+        if (!reloading) {
+          setBusy(false);
+          setStatus(null);
+        }
+      });
+      return;
+    }
+    setStatus('업데이트를 받는 중…');
+    host
+      .updateApply()
+      .then((res) => {
+        if (res?.started && res.kind === 'apk') {
+          setStatus(res.message || '새 앱을 내려받는 중… 끝나면 설치 화면이 열립니다.');
+          return; // progress events take over
+        }
+        setBusy(false);
+        setStatus(null);
+        if (res?.applied && res.reloadRequired) {
+          window.location.reload();
+        } else if (res?.needsPermission) {
+          showToast(
+            res.message || "'출처를 알 수 없는 앱 설치' 권한을 허용한 뒤 다시 눌러 주세요.",
+            'info'
+          );
+        } else if (res?.available === false) {
+          setNotice(null);
+          showToast('이미 최신 버전을 사용 중입니다.', 'success');
+        } else {
+          showToast(
+            res?.error || res?.message || '업데이트를 시작하지 못했습니다. 잠시 후 다시 눌러 주세요.',
+            'error'
+          );
+        }
+      })
+      .catch((err) => {
+        setBusy(false);
+        setStatus(null);
+        showToast(err instanceof Error ? err.message : '업데이트를 시작하지 못했습니다.', 'error');
+      });
+  }, [notice, busy, applyUi, showToast]);
+
+  const dismiss = useCallback(() => {
+    if (!notice || busy) return;
+    void setPref(UPDATE_DISMISSED_PREF, noticeKey(notice));
+    setNotice(null);
+    setStatus(null);
+  }, [notice, busy, setPref]);
+
+  return { notice, status, busy, apply, dismiss };
+}

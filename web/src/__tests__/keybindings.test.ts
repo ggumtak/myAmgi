@@ -153,7 +153,7 @@ describe('resolveBindings', () => {
     const b = resolveBindings({});
     expect(isDefaultBindings(b)).toBe(true);
     for (const id of STUDY_ACTION_IDS) expect(b[id]).toEqual([...DEFAULT_BINDINGS[id]]);
-    expect(countBoundKeys(b)).toBe(36);
+    expect(countBoundKeys(b)).toBe(37);
     expect(hasVolumeBinding(b)).toBe(true);
   });
 

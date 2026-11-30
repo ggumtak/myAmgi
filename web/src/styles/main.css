@@ -1923,6 +1923,88 @@ button.amgi-chip {
 }
 
 /* Background-sync strip under the top bar: --blue-soft bar, 13px/800, "중단" ghost */
+/* Update banner: a new app or screen version, above the root tabs' content. */
+.amgi-update-banner-wrap {
+  flex: none;
+  z-index: 28;
+  padding: 8px var(--gutter) 0;
+}
+
+.amgi-update-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 4px 0 14px;
+  border-radius: var(--radius-lg, 16px);
+  background: var(--surface-2, var(--blue-soft));
+  color: var(--text);
+}
+
+.amgi-update-banner-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--text-2);
+}
+
+.amgi-update-banner-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.35;
+  padding: 8px 0;
+}
+
+.amgi-update-banner-action,
+.amgi-update-banner-close {
+  flex: none;
+  min-height: 48px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+.amgi-update-banner-action {
+  padding: 0 10px;
+  color: var(--blue-text);
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.amgi-update-banner-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  color: var(--text-2);
+}
+
+.amgi-update-banner-action:disabled,
+.amgi-update-banner-close:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+:root[data-theme="eink"] .amgi-update-banner {
+  background: #FFFFFF;
+  color: #000000;
+  border: 2px solid #000000;
+}
+
+:root[data-theme="eink"] .amgi-update-banner-icon,
+:root[data-theme="eink"] .amgi-update-banner-action,
+:root[data-theme="eink"] .amgi-update-banner-close {
+  color: #000000;
+}
+
+:root[data-theme="eink"] .amgi-update-banner-action {
+  text-decoration: underline;
+}
+
 .amgi-bg-sync-wrap {
   flex: none;
   z-index: 28;
