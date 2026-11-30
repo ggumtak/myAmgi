@@ -129,3 +129,60 @@ Switches: 기억 레이드 (master, default ON on `pro`, OFF on e-ink/`comet`), 
 
 ## 6. Out of scope for v1
 Pets, islands, per-deck eggs, quests, haptics (needs a native build), multiplayer anything.
+
+## 7. Addendum v1.1 (owner, 2026-11-30): one long game, with skills
+
+The owner wants a game he raises for months across every deck (MapleStory-like), with skill
+effects. This section extends, and where it conflicts overrides, sections 1–5.
+
+### One character for the whole collection
+The hero, weapon, stage, skills and codex belong to the owner, not to a deck. Every review in
+any deck feeds the same character. Nothing in the raid is per deck.
+
+### Long growth
+- No level cap. The XP curve of §2 stays; titles continue past level 100.
+- Job advancement (전직) at levels 10, 30, 60, 100: 견습 검사 → 검사 → 기사 → 마검사 → 기억의 군주.
+  Each advancement is announced on the session-end screen and on `#/raid` (never during
+  review), changes the hero's art/emblem, and unlocks the skills of that tier.
+- Regions: every 20 stages is a region with its own name and strip background tint
+  (잊힌 숲 → 메아리 동굴 → 서리 고개 → 불씨 화산 → 별의 회랑, then cycling with Ⅱ, Ⅲ …).
+  `#/raid` shows the current region and a simple progress line through it.
+- Stage numbers are unbounded; the curves in §2 already scale.
+
+### Skills
+All skills trigger on their own from answering cards. There is never a button to press during
+review, and no skill changes how a card is answered.
+- Skill points: 1 per hero level gained. Spent on `#/raid` in a new "스킬" section (between
+  대장간 and 도감). Each skill has levels 1–20 (cost 1 point per level) and a job-tier
+  requirement. Points can be reset for gold (cost grows with level) so a choice is never a trap.
+- Skill list (numbers in `raidRules.ts`, tune so each is clearly felt but none dominates):
+  1. 연속 베기 (견습 검사): every 5th combo answer adds an extra hit of 60% + 8%/level.
+     Effect: a double slash arc across the monster.
+  2. 급소 간파 (검사): 장기기억 일격 multiplier ×2 → ×(2 + 0.1/level).
+     Effect: a bright cross flash and a bigger number.
+  3. 황금 손 (검사): gold from kills +4%/level. Effect: coins scatter on a kill.
+  4. 집중의 오라 (기사): combo factor cap rises from 30 by 2 combos/level, and at combo ≥ 10 the
+     strip shows a soft aura behind the hero's weapon icon.
+  5. 끈기 (기사): once every (12 − level/2, min 3) answers, an Again does not reset the combo.
+     Effect: a small shield ring on the combo counter.
+  6. 번개 강타 (마검사): a charge gauge fills by 1 per damaging answer; at 20 − level/2 (min 10)
+     the next non-Again answer releases a strike of 400% + 30%/level. Effect: the signature
+     skill: a lightning bolt down the strip, a brief white flash confined to the strip (never
+     the card), a thunder sound, a large damage number. The gauge is a thin line under the HP bar.
+  7. 기억의 폭풍 (기억의 군주): after a boss dies, the next 10 answers deal +50% + 5%/level.
+     Effect: drifting sparks in the strip while active.
+- Effects live inside the strip only, last ≤ 500 ms, never cover the card, and are off with the
+  연출 switch, on e-ink and under reduced motion (the damage still applies; the number is shown
+  as static text on e-ink).
+- Undo must take a skill's extra damage, gauge change and "끈기" use back exactly as well.
+
+### State additions (all mergeable as in §3)
+`skills: number[]` (level per skill id; merge = element-wise max), `skillResets` (counter),
+`charge` and other per-session gauges are session state, not persisted. Skill points available
+= levels gained − sum(skill levels); after a reset on one device and spending on another the
+merge could exceed the points available: on load, if spent > available, trim from the
+highest-id skills down until it fits.
+
+### Screens
+- `#/raid` order: 영웅 (with job emblem, region) → 대장간 → 스킬 → 도감.
+- Home card: add the job name next to the level; show a dot when skill points are unspent.
