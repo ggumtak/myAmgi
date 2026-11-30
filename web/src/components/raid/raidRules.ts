@@ -28,7 +28,19 @@ import {
   type RaidBossDef,
   type RaidReward,
 } from './raidBosses';
-import { CHEST, CHESTS, DAILY_CHESTS, EXPEDITION_CHEST_DECKS, HERO_CHEST_LEVELS } from './raidItems';
+import {
+  CHEST,
+  CHESTS,
+  DAILY_CHESTS,
+  EXPEDITION_CHEST_DECKS,
+  GEAR,
+  GEAR_FAMILIES,
+  GEAR_LEVEL_STEP,
+  GEAR_MAX_LEVEL,
+  GEAR_SLOTS,
+  HERO_CHEST_LEVELS,
+  type GearDef,
+} from './raidItems';
 
 export const RAID = {
   rating: { again: 0, hard: 0.6, good: 1, easy: 1.25 },
@@ -45,11 +57,11 @@ export const RAID = {
   // affordable": 4 answers per monster at the start, 38 after 2,000 and climbing). These keep
   // 7–14 answers through roughly 30,000 Good answers (about the 별빛 검), see raidRules.test.ts.
   hpBase: 420,
-  hpGrowth: 1.0055,
+  hpGrowth: 1.006,
   // A gentler middle stretch: a player who never raids reaches it while still behind.
-  hpGrowthMid: 1.0035,
-  hpMidFrom: 850,
-  hpGrowthLate: 1.00155,
+  hpGrowthMid: 1.0042,
+  hpMidFrom: 650,
+  hpGrowthLate: 1.0017,
   hpLateFrom: 1200,
   bossEvery: 5,
   bossHpFactor: 4,
@@ -156,6 +168,11 @@ export interface RaidState {
   /** Chests earned and opened per chest type (용사의 상자 earned derives from the level). */
   chestsEarned: number[];
   chestsOpened: number[];
+  /** Copies owned per gear piece (0 = not found; the level is the copies, up to the top). */
+  gear: number[];
+  /** Gear id worn per slot, −1 for none; the record with the later `equippedAt` wins. */
+  equipped: number[];
+  equippedAt: number;
 }
 
 /** Today's damaging answers and how many thresholds were paid. */
@@ -220,6 +237,9 @@ export function initialRaidState(): RaidState {
     daily: { day: 0, hits: 0, claimed: 0 },
     chestsEarned: CHESTS.map(() => 0),
     chestsOpened: CHESTS.map(() => 0),
+    gear: GEAR.map(() => 0),
+    equipped: GEAR_SLOTS.map(() => -1),
+    equippedAt: 0,
   };
 }
 
@@ -269,6 +289,82 @@ export function raiseRelic(s: RaidState, id: number): RaidState {
   return { ...s, relics, shardsSpent: s.shardsSpent + cost };
 }
 
+// --- Gear (§11) ----------------------------------------------------------------------------------
+
+export const gearLevel = (s: RaidState, id: number) => Math.min(GEAR_MAX_LEVEL, s.gear[id] ?? 0);
+/** A piece's bonus at `level`: each level past the first adds `GEAR_LEVEL_STEP` of it. */
+export const gearValue = (value: number, level: number) => value * (1 + GEAR_LEVEL_STEP * Math.max(0, level - 1));
+
+/** Pieces worn per family, for the 2- and 4-piece set bonuses. */
+export function setCounts(s: RaidState): number[] {
+  const n = GEAR_FAMILIES.map(() => 0);
+  for (const id of s.equipped) if (id >= 0 && GEAR[id]) n[GEAR[id].family]++;
+  return n;
+}
+
+function gearBonus(s: RaidState, kind: GrowthKind): number {
+  let sum = 0;
+  for (const id of s.equipped) {
+    const g: GearDef | undefined = id >= 0 ? GEAR[id] : undefined;
+    if (!g) continue;
+    const lv = gearLevel(s, id);
+    if (g.main.kind === kind) sum += gearValue(g.main.value, lv);
+    if (g.sub.kind === kind) sum += gearValue(g.sub.value, lv);
+  }
+  setCounts(s).forEach((n, f) => {
+    for (const set of GEAR_FAMILIES[f].sets) {
+      if (n < set.pieces) continue;
+      for (const b of set.bonus) if (b.kind === kind) sum += b.value;
+    }
+  });
+  return sum;
+}
+
+export const canEquip = (s: RaidState, id: number) => (s.gear[id] ?? 0) > 0 && s.equipped[GEAR[id].slot] !== id;
+
+/** Wears piece `id` in its slot; `now` orders this choice against the other device's. */
+export function equip(s: RaidState, id: number, now: number): RaidState {
+  if (!canEquip(s, id)) return s;
+  const equipped = s.equipped.slice();
+  equipped[GEAR[id].slot] = id;
+  return { ...s, equipped, equippedAt: Math.max(now, s.equippedAt + 1) };
+}
+
+/**
+ * The loadout with the highest 전투력 among owned pieces: slot by slot, twice round, so a set
+ * bonus that needs two slots to agree is found too.
+ */
+export function bestLoadout(s: RaidState): number[] {
+  let cur = s;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let slot = 0; slot < GEAR_SLOTS.length; slot++) {
+      const options = GEAR.filter((g) => g.slot === slot && (cur.gear[g.id] ?? 0) > 0);
+      let best = cur;
+      let bestCp = combatPower(cur);
+      for (const g of options) {
+        if (cur.equipped[slot] === g.id) continue;
+        const equipped = cur.equipped.slice();
+        equipped[slot] = g.id;
+        const t = { ...cur, equipped };
+        const cp = combatPower(t);
+        if (cp > bestCp) {
+          best = t;
+          bestCp = cp;
+        }
+      }
+      cur = best;
+    }
+  }
+  return cur.equipped;
+}
+
+/** "최고로 장착": the best loadout, or the same record when it is already worn. */
+export function equipBest(s: RaidState, now: number): RaidState {
+  const equipped = bestLoadout(s);
+  if (equipped.every((id, i) => id === s.equipped[i])) return s;
+  return { ...s, equipped, equippedAt: Math.max(now, s.equippedAt + 1) };
+}
+
 // --- 숙련도 and 도감 보너스 (§10) --------------------------------------------------------------
 
 export interface MasteryInfo {
@@ -292,9 +388,9 @@ export const codexKind = (speciesId: number) => CODEX_BONUS.kinds[speciesId % CO
 export const codexMilestones = (kills: number) => CODEX_MILESTONES.filter((m) => kills >= m).length;
 export const nextCodexMilestone = (kills: number) => CODEX_MILESTONES.find((m) => kills < m) ?? null;
 
-/** Everything runes, relics, mastery and the codex add for one kind of effect. */
+/** Everything stats, gear, runes, relics, mastery and the codex add for one kind of effect. */
 export function growthBonus(s: RaidState, kind: GrowthKind): number {
-  let sum = 0;
+  let sum = gearBonus(s, kind);
   for (const st of STATS) {
     for (const e of st.effects) if (e.kind === kind) sum += statEffectValue(e, s.stats[st.id] ?? 0);
   }

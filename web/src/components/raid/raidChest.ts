@@ -1,5 +1,8 @@
-import { BUNDLES, CHESTS, EPIC, PITY_EVERY } from './raidItems';
-import { chestsWaiting, growthBonus, normalKillGold, type RaidState } from './raidRules';
+import { BUNDLES, CHESTS, EPIC, GEAR, GEAR_MAXED_DUST, GEAR_MAX_LEVEL, PITY_EVERY } from './raidItems';
+import { chestsWaiting, gearLevel, growthBonus, normalKillGold, type RaidState } from './raidRules';
+
+/** Share of chests that hold a piece of gear; the rest hold a bundle. */
+export const GEAR_SHARE = 0.5;
 
 /**
  * Opening treasure chests (spec §11). What chest #n of a type holds is a pure function of the
@@ -40,11 +43,15 @@ export interface ChestItem {
   rarity: number;
   /** The 영웅+ guarantee lifted this one. */
   pity: boolean;
-  kind: 'bundle';
+  kind: 'bundle' | 'gear';
   gold: number;
   dust: number;
   shards: number;
   cores: number;
+  /** For gear: the piece, its level before (0 = new) and after. At the top level a copy is dust. */
+  gearId: number;
+  levelFrom: number;
+  levelTo: number;
 }
 
 /** What the next chest of `type` holds for this hero. */
@@ -57,8 +64,29 @@ export function nextChestItem(s: RaidState, type: number): ChestItem {
   while (rarity < weights.length - 1 && roll >= weights[rarity]) roll -= weights[rarity++];
   const lifted = CHESTS[type].pity && (pityCount(s) + 1) % PITY_EVERY === 0 && rarity < EPIC;
   if (lifted) rarity = EPIC;
-  const b = BUNDLES[rarity];
   const dustScale = 1 + s.stage / 200;
+  // The first chest of each type, and every guaranteed one, is a piece of gear.
+  if (index === 0 || lifted || chestRoll(type, index, 1) < GEAR_SHARE) {
+    const pool = GEAR.filter((g) => g.rarity === rarity);
+    const piece = pool[Math.floor(chestRoll(type, index, 2) * pool.length)];
+    const from = gearLevel(s, piece.id);
+    const maxed = from >= GEAR_MAX_LEVEL;
+    return {
+      type,
+      index,
+      rarity,
+      pity: lifted,
+      kind: 'gear',
+      gold: 0,
+      dust: maxed ? Math.round(GEAR_MAXED_DUST * (rarity + 1) * dustScale) : 0,
+      shards: 0,
+      cores: 0,
+      gearId: piece.id,
+      levelFrom: from,
+      levelTo: maxed ? from : from + 1,
+    };
+  }
+  const b = BUNDLES[rarity];
   return {
     type,
     index,
@@ -69,6 +97,9 @@ export function nextChestItem(s: RaidState, type: number): ChestItem {
     dust: Math.round(b.dust * dustScale),
     shards: b.shards,
     cores: 0,
+    gearId: -1,
+    levelFrom: 0,
+    levelTo: 0,
   };
 }
 
@@ -77,16 +108,33 @@ export interface OpenResult {
   item: ChestItem | null;
 }
 
-/** Opens one chest of `type` if one is waiting. */
-export function openChest(s: RaidState, type: number): OpenResult {
+/**
+ * Opens one chest of `type` if one is waiting. A new piece for an empty slot is worn at once, so
+ * it counts from the moment it is found; `now` orders that choice like any equip.
+ */
+export function openChest(s: RaidState, type: number, now = 0): OpenResult {
   if (chestsWaiting(s, type) <= 0) return { state: s, item: null };
   const item = nextChestItem(s, type);
   const chestsOpened = s.chestsOpened.slice();
   chestsOpened[type] = (chestsOpened[type] ?? 0) + 1;
+  let { gear, equipped, equippedAt } = s;
+  if (item.kind === 'gear' && item.levelTo > item.levelFrom) {
+    gear = gear.slice();
+    gear[item.gearId] = (gear[item.gearId] ?? 0) + 1;
+    const slot = GEAR[item.gearId].slot;
+    if (equipped[slot] < 0) {
+      equipped = equipped.slice();
+      equipped[slot] = item.gearId;
+      equippedAt = Math.max(now, equippedAt + 1);
+    }
+  }
   return {
     state: {
       ...s,
       chestsOpened,
+      gear,
+      equipped,
+      equippedAt,
       goldEarned: s.goldEarned + item.gold,
       dustEarned: s.dustEarned + item.dust,
       shardsEarned: s.shardsEarned + item.shards,
@@ -97,11 +145,11 @@ export function openChest(s: RaidState, type: number): OpenResult {
 }
 
 /** "모두 열기": every waiting chest, type by type. */
-export function openAllChests(s: RaidState): { state: RaidState; items: ChestItem[] } {
+export function openAllChests(s: RaidState, now = 0): { state: RaidState; items: ChestItem[] } {
   const items: ChestItem[] = [];
   for (const c of CHESTS) {
     while (chestsWaiting(s, c.id) > 0) {
-      const r = openChest(s, c.id);
+      const r = openChest(s, c.id, now);
       if (!r.item) break;
       s = r.state;
       items.push(r.item);

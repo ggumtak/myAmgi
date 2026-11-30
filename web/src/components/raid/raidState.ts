@@ -1,5 +1,5 @@
 import { RAID_BOSSES, RELICS, RUNES, STATS } from './raidBosses';
-import { CHESTS } from './raidItems';
+import { CHESTS, GEAR, GEAR_SLOTS } from './raidItems';
 import {
   LAST_FORM,
   SKILLS,
@@ -64,6 +64,15 @@ function mergeDaily(a: Daily, b: Daily): Daily {
   return { day: a.day, hits: Math.max(a.hits, b.hits), claimed: Math.max(a.claimed, b.claimed) };
 }
 
+/** Per slot: a piece of that slot that is owned, else −1. */
+function normalizeEquipped(v: unknown, gear: number[]): number[] {
+  const arr = Array.isArray(v) ? v : [];
+  return GEAR_SLOTS.map((_, slot) => {
+    const id = arr[slot];
+    return Number.isInteger(id) && GEAR[id]?.slot === slot && (gear[id] ?? 0) > 0 ? (id as number) : -1;
+  });
+}
+
 /** A stored value made safe to use; `null` when it is not a raid record at all. */
 export function normalizeRaidState(raw: unknown): RaidState | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -107,7 +116,11 @@ export function normalizeRaidState(raw: unknown): RaidState | null {
     daily: normalizeDaily(r.daily),
     chestsEarned: counts(r.chestsEarned, CHESTS.length),
     chestsOpened: counts(r.chestsOpened, CHESTS.length),
+    gear: counts(r.gear, GEAR.length),
+    equipped: [],
+    equippedAt: count(r.equippedAt),
   };
+  state.equipped = normalizeEquipped(r.equipped, state.gear);
   return trimSkills(state);
 }
 
@@ -190,6 +203,15 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
     daily: mergeDaily(a.daily, b.daily),
     chestsEarned: maxEach(a.chestsEarned, b.chestsEarned),
     chestsOpened: maxEach(a.chestsOpened, b.chestsOpened),
+    gear: maxEach(a.gear, b.gear),
+    // The later choice of loadout wins as a whole (spec §11).
+    equipped: (b.equippedAt !== a.equippedAt
+      ? b.equippedAt > a.equippedAt
+      : JSON.stringify(b.equipped) > JSON.stringify(a.equipped)
+    )
+      ? b.equipped.slice()
+      : a.equipped.slice(),
+    equippedAt: Math.max(a.equippedAt, b.equippedAt),
   });
 }
 

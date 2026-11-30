@@ -1314,3 +1314,4 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 .raid-home-chest { display: inline-flex; align-items: center; gap: 2px; color: var(--orange-text); font-weight: 900; }
 .raid-home-left { display: inline-flex; align-items: center; gap: 10px; }
 .raid-home-chest .raid-art { margin: -4px 0; }
+.raid-moment.is-chest { background: var(--orange-soft); }
