@@ -150,6 +150,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 }
 
 .raid-strip-bar {
+  position: relative;
   flex: 1;
   min-width: 48px;
   display: flex;
@@ -315,9 +316,23 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 .raid-fx-number.is-crit { color: #E0A800; }
 
 .raid-fx-gold {
-  left: 120%;
+  left: 0;
+  bottom: auto;
+  top: -14px;
+  transform: none;
   color: #B07F00;
+  animation-name: raid-float-gold;
   animation-delay: 60ms;
+}
+
+@keyframes raid-float-gold {
+  0% { opacity: 1; transform: translateY(8px); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+
+.raid-strip-info.has-notice {
+  max-width: 62%;
 }
 
 @keyframes raid-float {

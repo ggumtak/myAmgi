@@ -126,14 +126,9 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
             {o.crit ? '!' : ''}
           </span>
         )}
-        {motion && gained > 0 && (
-          <span key={`gold-${seq}`} className="raid-fx-gold tabular">
-            +{gained.toLocaleString()} G
-          </span>
-        )}
       </div>
 
-      <div className="raid-strip-info">
+      <div className={`raid-strip-info ${shownNotice ? 'has-notice' : ''}`}>
         <span className="raid-strip-name">{name}</span>
         <span className={`raid-strip-meta tabular ${shownNotice ? `is-notice is-${shownNotice.tone}` : ''}`}>
           {shownNotice ? shownNotice.text : meta}
@@ -141,6 +136,11 @@ export function RaidStrip({ raid }: { raid: RaidReviewer }) {
       </div>
 
       <div className="raid-strip-bar">
+        {motion && gained > 0 && (
+          <span key={`gold-${seq}`} className="raid-fx-gold tabular">
+            +{gained.toLocaleString()} G
+          </span>
+        )}
         {eink || !motion ? (
           <span className="raid-strip-hptext tabular">
             HP {hp.toLocaleString()}/{maxHp.toLocaleString()}

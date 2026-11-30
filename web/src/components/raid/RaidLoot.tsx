@@ -114,7 +114,9 @@ export function RaidLoot({ raid, onForge }: { raid: RaidReviewer; onForge: () =>
               <p className="raid-moment-text tabular">
                 {r.won
                   ? r.firstClear
-                    ? `${r.attempt}번째 도전 · 지난 최고 ${pct(r.prevBest)} → 처치`
+                    ? r.attempt <= 1
+                      ? '첫 도전에 처치!'
+                      : `${r.attempt}번째 도전 · 지난 최고 ${pct(r.prevBest)} → 처치`
                     : '다시 처치'
                   : `이번 ${pct(Math.round((1000 * (b.hp - r.hpLeft)) / b.hp))} · 최고 ${pct(state.raidBest[r.bossId] ?? 0)}`}
               </p>

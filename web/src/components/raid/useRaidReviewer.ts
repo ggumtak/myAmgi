@@ -196,6 +196,9 @@ export function useRaidReviewer({
         ? session.undo(before.state, step, inverseStep)
         : session.redo(before.state, step, inverseStep);
     if (!next) return;
+    // Anki has a redo now (or still): hold collection writes before this commit schedules
+    // one, since a config write drops the redo. The canRedo effect lifts it again.
+    setRaidHold(true);
     commitRaid(next);
     setFx({ seq: ++seqRef.current, kind, outcome: null, fromStage: before.state.stage });
   }, []);
