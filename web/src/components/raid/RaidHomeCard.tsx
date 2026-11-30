@@ -16,6 +16,7 @@ import {
   jobTier,
   levelOf,
   nextBossId,
+  statPointsFree,
 } from './raidRules';
 import { HeroEmblem, WeaponArt } from './raidArt';
 import { raidSettings, useRaidSnapshot, useReducedMotion } from './raidStore';
@@ -55,7 +56,8 @@ export function RaidHomeCard() {
     canForge(state) ||
     RUNES.some((r) => canRaiseRune(state, r.id)) ||
     RELICS.some((r) => canRaiseRelic(state, r.id)) ||
-    SKILLS.some((s) => canLearn(state, s.id));
+    SKILLS.some((s) => canLearn(state, s.id)) ||
+    statPointsFree(state) > 0;
   const nextId = nextBossId(state);
   const next = bossDef(nextId);
   const best = state.raidBest[nextId] ?? 0;

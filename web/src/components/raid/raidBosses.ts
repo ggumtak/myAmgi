@@ -15,7 +15,8 @@ export type GrowthKind =
   | 'bossDamage' // raid boss damage +x per level (fraction)
   | 'charge' // 번개 강타 charge −1 answer per x levels
   | 'comboStep' // combo factor +x per combo per level
-  | 'damage'; // all damage +x per level (fraction)
+  | 'damage' // all damage +x per level (fraction)
+  | 'skillDamage'; // 연속 베기 and 번개 강타 hits +x per level (fraction)
 
 export interface RaidReward {
   dust: number;
@@ -81,6 +82,15 @@ const DESIGNS: readonly BossDesign[] = [
   { name: '별 삼킨 도깨비불', shape: 9, colors: ['var(--yellow)', 'var(--purple)', 'var(--blue)'], region: '별의 회랑' },
 ];
 
+/** 관문 보스 have their own shapes (ids 100+ in raidArt.tsx), in turn. */
+const WALL_DESIGNS: readonly BossDesign[] = [
+  { name: '고대 용', shape: 100, colors: ['var(--green)', 'var(--yellow)', 'var(--red)'], region: '잊힌 숲' },
+  { name: '성채 골렘', shape: 101, colors: ['#8C949A', 'var(--orange)', 'var(--blue)'], region: '메아리 동굴' },
+  { name: '심해 크라켄', shape: 102, colors: ['var(--purple)', 'var(--pink)', '#F4FAFF'], region: '서리 고개' },
+  { name: '망각의 흑기사', shape: 103, colors: ['#3C4650', 'var(--red)', 'var(--yellow)'], region: '불씨 화산' },
+  { name: '별의 눈', shape: 104, colors: ['var(--blue)', 'var(--yellow)', '#F4FAFF'], region: '별의 회랑' },
+];
+
 /** Name prefix and look of each pass through the designs. */
 const TIERS = [
   { prefix: '', mark: 0, recolor: null },
@@ -110,12 +120,12 @@ export const RELICS: readonly RelicDef[] = [
  * every couple of days and each 관문 보스 holds him a while; see raidSim.test.ts.
  */
 const BOSS_HP: readonly number[] = [
-  340, 1_260, 1_960, 2_560, 4_270, 4_870, 6_040, 6_790,
-  8_170, 12_400, 14_500, 18_300, 20_000, 23_800, 35_400, 38_300,
-  46_700, 47_700, 51_500, 75_700, 75_800, 87_200, 100_600, 111_600,
-  172_100, 184_200, 204_200, 208_400, 216_300, 292_300, 371_200, 449_800,
-  557_700, 565_400, 666_000, 783_100, 861_800, 971_000, 1_198_500, 1_448_300,
-  1_448_400, 1_456_600, 1_494_800, 1_553_400, 1_754_600, 1_923_500, 1_924_100, 2_222_200,
+  340, 1_360, 2_100, 2_690, 4_670, 5_190, 6_850, 7_750,
+  9_440, 14_500, 20_200, 21_800, 23_700, 26_400, 44_800, 53_700,
+  56_200, 64_900, 71_900, 92_800, 110_700, 123_900, 149_200, 198_200,
+  255_500, 255_600, 255_700, 284_300, 347_800, 533_600, 586_100, 685_400,
+  754_700, 754_800, 1_153_800, 1_298_300, 1_535_800, 1_535_900, 1_616_100, 1_894_000,
+  1_981_700, 2_047_400, 2_341_800, 2_341_900, 2_644_500, 2_770_100, 3_003_300, 3_314_700,
 ];
 
 /** Every 5th boss is a 관문 보스. */
@@ -148,8 +158,12 @@ let relicSlot = 0;
 export const RAID_BOSSES: readonly RaidBossDef[] = BOSS_HP.map((hp, i) => {
   const relicId = relicOf(i, relicSlot);
   if (relicId !== undefined) relicSlot++;
-  const design = DESIGNS[i % DESIGNS.length];
-  const tier = TIERS[Math.floor(i / DESIGNS.length) % TIERS.length];
+  const wall = isWallBoss(i);
+  const wallIndex = Math.floor(i / 5);
+  const design = wall ? WALL_DESIGNS[wallIndex % WALL_DESIGNS.length] : DESIGNS[i % DESIGNS.length];
+  const tier = wall
+    ? TIERS[Math.floor(wallIndex / WALL_DESIGNS.length) % TIERS.length]
+    : TIERS[Math.floor(i / DESIGNS.length) % TIERS.length];
   const first = firstClearOf(i);
   return {
     id: i,
@@ -169,7 +183,7 @@ export const RAID_BOSSES: readonly RaidBossDef[] = BOSS_HP.map((hp, i) => {
       cores: 0,
       goldKills: Math.round(first.goldKills * REPEAT_SHARE),
     },
-    wall: isWallBoss(i),
+    wall,
     relicId,
   };
 });
@@ -211,3 +225,36 @@ export const EXPEDITION = {
   /** Gold = this many normal kills of the current stage. */
   killsOfGold: [1, 2, 3, 4, 6],
 } as const;
+
+export interface StatDef {
+  id: number;
+  name: string;
+  effects: ReadonlyArray<{ kind: GrowthKind; perPoint: number }>;
+}
+
+/**
+ * Stats (spec §11), 3 points per hero level. The spec's per-point numbers assumed a few
+ * levels a month; with a level every day or two they are scaled down so a year of points
+ * adds about as much as the other tracks, and speed never pays (민첩 has no time bonus).
+ */
+export const STAT_POINTS_PER_LEVEL = 3;
+export const STATS: readonly StatDef[] = [
+  { id: 0, name: '힘', effects: [{ kind: 'attack', perPoint: 0.002 }] },
+  { id: 1, name: '민첩', effects: [{ kind: 'comboStep', perPoint: 0.00005 }] },
+  {
+    id: 2,
+    name: '지능',
+    effects: [
+      { kind: 'xp', perPoint: 0.001 },
+      { kind: 'skillDamage', perPoint: 0.002 },
+    ],
+  },
+  {
+    id: 3,
+    name: '행운',
+    effects: [
+      { kind: 'gold', perPoint: 0.001 },
+      { kind: 'crit', perPoint: 0.002 },
+    ],
+  },
+];

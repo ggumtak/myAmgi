@@ -14,10 +14,12 @@ import {
   nextBossId,
   raiseRelic,
   raiseRune,
+  raiseStat,
   relicLevel,
   resolveAnswer,
   runeLevel,
   startChallenge,
+  statPointsFree,
   xpToNext,
   type RaidGauges,
   type RaidState,
@@ -54,6 +56,10 @@ export function spendSensibly(s: RaidState, plan: SkillPlan = ALL_SKILLS): RaidS
     if (n === s) {
       const id = plan.filter((i) => canLearn(s, i)).sort((a, b) => s.skills[a] - s.skills[b])[0];
       if (id !== undefined) n = learn(s, id);
+    }
+    if (n === s && statPointsFree(s) > 0) {
+      // Stats evenly: the next point goes to the stat with the fewest.
+      n = raiseStat(s, s.stats.indexOf(Math.min(...s.stats)));
     }
     if (n === s) {
       const r = [...RUNES].filter((r) => canRaiseRune(s, r.id)).sort((a, b) => runeLevel(s, a.id) - runeLevel(s, b.id))[0];

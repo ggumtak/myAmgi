@@ -345,6 +345,13 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
 .raid-fx-layer {
   position: absolute;
   inset: 0;
+  z-index: 1;
+}
+
+/* Numbers stay on top of every effect, so a slash never hides the damage. */
+.raid-fx-number,
+.raid-fx-gold {
+  z-index: 3;
 }
 
 .raid-fx-slash {
@@ -992,9 +999,16 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-strip-m
   display: flex;
   gap: 8px;
   overflow-x: auto;
+  scrollbar-width: none;
+  /* The tabs scroll sideways; the fading right edge says so. */
+  -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
+  mask-image: linear-gradient(to right, #000 85%, transparent);
   padding: 8px max(var(--gutter, 16px), calc((100% - 720px) / 2));
-  border-bottom: var(--outline) solid var(--line);
+  padding-right: 48px;
+}
+.raid-tabs-wrap {
   flex-shrink: 0;
+  border-bottom: var(--outline) solid var(--line);
 }
 .raid-tab { position: relative; flex-shrink: 0; gap: 6px; }
 .raid-tab .raid-dot { width: 8px; height: 8px; border-width: 0; }
@@ -1116,3 +1130,8 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .raid-strip-m
 .raid-home-dailybar span { position: absolute; inset: 0 auto 0 0; background: var(--orange); }
 :root[data-theme="eink"] .raid-home-dailybar span,
 :root[data-theme="eink"] .raid-pips i.is-on { background: #000000; }
+
+.raid-stats { margin-top: 14px; border-top: var(--outline) solid var(--line); }
+.raid-stats .raid-points { padding: 0; }
+.raid-stat { padding-left: 0; padding-right: 0; gap: 8px; }
+.raid-moment-link { margin-top: 8px; }

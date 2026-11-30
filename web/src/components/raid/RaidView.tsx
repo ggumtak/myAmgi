@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { IconArrowLeft, IconPlus, LoadingState, SheetOrDialog } from '../../ui';
-import { RAID_BOSSES, RELICS, RUNES, type GrowthKind } from './raidBosses';
+import { RAID_BOSSES, RELICS, RUNES, STATS, type GrowthKind } from './raidBosses';
 import {
   JOBS,
   RAID,
@@ -17,6 +17,7 @@ import {
   canRaiseRelic,
   canRaiseRune,
   canResetSkills,
+  canResetStats,
   codexKind,
   codexMilestones,
   combatPower,
@@ -42,6 +43,10 @@ import {
   relicUnlocked,
   resetCost,
   resetSkills,
+  resetStats,
+  raiseStat,
+  statPointsFree,
+  statPointsSpent,
   runeCost,
   runeLevel,
   shards,
@@ -78,15 +83,22 @@ const SECTIONS = [
 ] as const;
 type SectionId = (typeof SECTIONS)[number]['id'];
 
+/** "+12%", "+1.5%", "+0.24%": small bonuses keep their digits so a point is always seen. */
+const pctText = (x: number) => {
+  const v = x * 100;
+  const digits = v === 0 || v >= 10 ? 0 : v >= 1 ? 1 : 2;
+  return `${Number(v.toFixed(digits))}%`;
+};
 const KIND_TEXT: Record<GrowthKind, (x: number) => string> = {
-  attack: (x) => `공격력 +${Math.round(x * 100)}%`,
-  crit: (x) => `장기기억 일격 +${x.toFixed(2)}`,
-  gold: (x) => `골드 +${Math.round(x * 100)}%`,
-  xp: (x) => `경험치 +${Math.round(x * 100)}%`,
-  bossDamage: (x) => `레이드 보스 피해 +${Math.round(x * 100)}%`,
+  attack: (x) => `공격력 +${pctText(x)}`,
+  crit: (x) => `장기기억 일격 +${Number(x.toFixed(3))}`,
+  gold: (x) => `골드 +${pctText(x)}`,
+  xp: (x) => `경험치 +${pctText(x)}`,
+  bossDamage: (x) => `레이드 보스 피해 +${pctText(x)}`,
   charge: (x) => `번개 충전 −${x}회`,
-  comboStep: (x) => `콤보 보너스 +${(x * 100).toFixed(1)}%/회`,
-  damage: (x) => `모든 피해 +${Math.round(x * 100)}%`,
+  comboStep: (x) => `콤보 보너스 +${Number((x * 100).toFixed(3))}%/회`,
+  damage: (x) => `모든 피해 +${pctText(x)}`,
+  skillDamage: (x) => `스킬 피해 +${pctText(x)}`,
 };
 const CODEX_KIND_TEXT = { attack: '공격', gold: '골드', xp: '경험치' } as const;
 
@@ -103,6 +115,7 @@ export function RaidView() {
   const [hammerSeq, setHammerSeq] = useState(0);
   const [evolvedFrom, setEvolvedFrom] = useState<number | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+  const [statResetOpen, setStatResetOpen] = useState(false);
   const [change, setChange] = useState<{ from: number; to: number; seq: number } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -179,7 +192,7 @@ export function RaidView() {
   const nextBands = powerBands(nextId);
   const raidOk = !state.challenge && power >= nextBands.min;
   const dots: Record<SectionId, boolean> = {
-    hero: false,
+    hero: statPointsFree(state) > 0,
     forge: forgeOk || runeOk,
     relics: relicOk,
     skills: SKILLS.some((s) => canLearn(state, s.id)),
@@ -262,14 +275,16 @@ export function RaidView() {
   return (
     <div className="raid-view-root" data-testid="raid-view">
       {topbar}
-      <nav className="raid-tabs" aria-label="기억 레이드 구역">
-        {SECTIONS.map((s) => (
-          <button key={s.id} type="button" className="amgi-chip raid-tab" onClick={() => jump(s.id)}>
-            {s.label}
-            {dots[s.id] && <span className="raid-dot" aria-label="할 수 있는 것이 있어요" />}
-          </button>
-        ))}
-      </nav>
+      <div className="raid-tabs-wrap">
+        <nav className="raid-tabs" aria-label="기억 레이드 구역">
+          {SECTIONS.map((s) => (
+            <button key={s.id} type="button" className="amgi-chip raid-tab" onClick={() => jump(s.id)}>
+              {s.label}
+              {dots[s.id] && <span className="raid-dot" aria-label="할 수 있는 것이 있어요" />}
+            </button>
+          ))}
+        </nav>
+      </div>
       <div className="raid-view-body" ref={bodyRef}>
         {announce !== null && (
           <div className="raid-moment is-win" role="status">
@@ -300,7 +315,7 @@ export function RaidView() {
               <span className="raid-power-num tabular">{shownPower.toLocaleString()}</span>
             </div>
           </div>
-          {change && change.to !== change.from && (
+          {change && (
             <p className="raid-power-change tabular" key={change.seq} role="status">
               전투력 {change.from.toLocaleString()} → {change.to.toLocaleString()} (+{(change.to - change.from).toLocaleString()})
             </p>
@@ -340,6 +355,53 @@ export function RaidView() {
             <div className="amgi-progress amgi-progress-sm" role="progressbar" aria-label={`${region.name} 진행`} aria-valuemin={0} aria-valuemax={RAID.regionStages} aria-valuenow={regionDone}>
               <div className="amgi-progress-fill" style={{ width: `${(100 * regionDone) / RAID.regionStages}%` }} />
             </div>
+          </div>
+          <div className="raid-stats">
+            <div className="raid-points">
+              <span>
+                스탯 포인트 <strong className="tabular">{statPointsFree(state)}</strong>
+              </span>
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-ghost amgi-btn-sm"
+                disabled={statPointsSpent(state) === 0}
+                onClick={() => setStatResetOpen(true)}
+              >
+                초기화
+              </button>
+            </div>
+            {STATS.map((st) => (
+              <div key={st.id} className="raid-skill raid-stat">
+                <span className="raid-skill-body">
+                  <span className="raid-skill-name">
+                    {st.name}
+                    <span className="raid-skill-lv tabular">{state.stats[st.id] ?? 0}</span>
+                  </span>
+                  <span className="raid-skill-desc tabular">
+                    {st.effects.map((e) => KIND_TEXT[e.kind](e.perPoint * (state.stats[st.id] ?? 0))).join(' · ')}
+                  </span>
+                </span>
+                {statPointsFree(state) >= 5 && (
+                  <button
+                    type="button"
+                    className="amgi-btn amgi-btn-secondary amgi-btn-sm"
+                    aria-label={`${st.name} 5 올리기`}
+                    onClick={() => grow(raiseStat(state, st.id, 5))}
+                  >
+                    +5
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-btn-icon"
+                  aria-label={`${st.name} 올리기`}
+                  disabled={statPointsFree(state) === 0}
+                  onClick={() => grow(raiseStat(state, st.id))}
+                >
+                  <IconPlus size={20} />
+                </button>
+              </div>
+            ))}
           </div>
         </section>
 
@@ -622,6 +684,34 @@ export function RaidView() {
       >
         <p className="amgi-prose amgi-sheet-text tabular">
           배운 스킬 {skillPointsSpent(state)}포인트를 모두 돌려받고 다시 배울 수 있어요. 골드 {resetCost(state).toLocaleString()}이 들어요
+          {gold(state) < resetCost(state) ? ` (지금 ${gold(state).toLocaleString()})` : ''}.
+        </p>
+      </SheetOrDialog>
+      <SheetOrDialog
+        open={statResetOpen}
+        onClose={() => setStatResetOpen(false)}
+        title="스탯 초기화"
+        footer={
+          <>
+            <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => setStatResetOpen(false)}>
+              취소
+            </button>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-danger"
+              disabled={!canResetStats(state)}
+              onClick={() => {
+                grow(resetStats(state));
+                setStatResetOpen(false);
+              }}
+            >
+              초기화 · {resetCost(state).toLocaleString()} G
+            </button>
+          </>
+        }
+      >
+        <p className="amgi-prose amgi-sheet-text tabular">
+          나눠 준 스탯 {statPointsSpent(state)}포인트를 모두 돌려받아요. 골드 {resetCost(state).toLocaleString()}이 들어요
           {gold(state) < resetCost(state) ? ` (지금 ${gold(state).toLocaleString()})` : ''}.
         </p>
       </SheetOrDialog>
