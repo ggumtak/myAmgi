@@ -21,6 +21,8 @@ import {
   RELIC_COST,
   RUNES,
   RUNE_COST,
+  STATS,
+  STAT_POINTS_PER_LEVEL,
   type GrowthKind,
   type RaidBossDef,
   type RaidReward,
@@ -116,6 +118,9 @@ export interface RaidState {
   /** Level per skill id (0 = not learned). */
   skills: number[];
   skillResets: number;
+  /** Points per stat id (힘, 민첩, 지능, 행운). */
+  stats: number[];
+  statResets: number;
   /** Level per rune id. */
   runes: number[];
   /** Levels bought per relic, beyond the first level a boss's first clear gives. */
@@ -186,6 +191,8 @@ export function initialRaidState(): RaidState {
     // A new hero already knows 연속 베기, so his first combo of five shows a skill at work.
     skills: SKILLS.map((sk) => (sk.id === SKILL.doubleSlash ? STARTER_SKILL_POINTS : 0)),
     skillResets: 0,
+    stats: STATS.map(() => 0),
+    statResets: 0,
     runes: RUNES.map(() => 0),
     relics: RELICS.map(() => 0),
     dustEarned: 0,
@@ -270,6 +277,9 @@ export const nextCodexMilestone = (kills: number) => CODEX_MILESTONES.find((m) =
 /** Everything runes, relics, mastery and the codex add for one kind of effect. */
 export function growthBonus(s: RaidState, kind: GrowthKind): number {
   let sum = 0;
+  for (const st of STATS) {
+    for (const e of st.effects) if (e.kind === kind) sum += e.perPoint * (s.stats[st.id] ?? 0);
+  }
   if (kind === 'attack') sum += MASTERY.attack * masteryInfo(s.hits).level;
   s.speciesKills.forEach((k, id) => {
     if (codexKind(id) === kind) sum += CODEX_BONUS.bonus * codexMilestones(k);
@@ -702,7 +712,8 @@ export function combatPower(s: RaidState): number {
   const slash = slashLv > 0 ? slashPower(slashLv) / SLASH_EVERY : 0;
   const boltNeed = lightningChargeFor(s);
   const bolt = boltNeed > 0 ? lightningPower(skillLevel(s, SKILL.lightning)) / (boltNeed + 1) : 0;
-  const dmg = heroAttack(s) * combo * crit * (1 + slash + bolt) * damageFactorFor(s) * bossDamageFactorFor(s);
+  const skills = (slash + bolt) * (1 + growthBonus(s, 'skillDamage'));
+  const dmg = heroAttack(s) * combo * crit * (1 + skills) * damageFactorFor(s) * bossDamageFactorFor(s);
   return Math.round(dmg * 10);
 }
 
@@ -786,6 +797,34 @@ export function abandonChallenge(s: RaidState): RaidState {
   const c = s.challenge;
   if (!c) return s;
   return { ...s, challenge: null, challengeClosed: c.startedAt, raidBest: bestOf(s, c.bossId, c.damage) };
+}
+
+// --- Stats (§11) -------------------------------------------------------------------------------
+
+export const statPointsEarned = (s: RaidState) => STAT_POINTS_PER_LEVEL * (levelOf(s.xp) - 1);
+export const statPointsSpent = (s: RaidState) => s.stats.reduce((a, b) => a + b, 0);
+export const statPointsFree = (s: RaidState) => Math.max(0, statPointsEarned(s) - statPointsSpent(s));
+
+/** Puts up to `points` free points into stat `id`. */
+export function raiseStat(s: RaidState, id: number, points = 1): RaidState {
+  const n = Math.min(points, statPointsFree(s));
+  if (n <= 0 || id < 0 || id >= STATS.length) return s;
+  const stats = s.stats.slice();
+  stats[id] = (stats[id] ?? 0) + n;
+  return { ...s, stats };
+}
+
+export const statResetCost = resetCost;
+export const canResetStats = (s: RaidState) => statPointsSpent(s) > 0 && gold(s) >= statResetCost(s);
+
+export function resetStats(s: RaidState): RaidState {
+  if (!canResetStats(s)) return s;
+  return {
+    ...s,
+    goldSpent: s.goldSpent + statResetCost(s),
+    stats: s.stats.map(() => 0),
+    statResets: s.statResets + 1,
+  };
 }
 
 // --- One answer -----------------------------------------------------------------------------
@@ -1001,13 +1040,14 @@ export function resolveAnswer(s: RaidState, g: RaidGauges, input: AnswerInput): 
 
   const combo = g.combo + 1;
   const slashLv = lv(SKILL.doubleSlash);
-  if (slashLv > 0 && combo % SLASH_EVERY === 0) out.slash = Math.round(out.hit * slashPower(slashLv));
+  const skillFactor = 1 + growthBonus(s, 'skillDamage');
+  if (slashLv > 0 && combo % SLASH_EVERY === 0) out.slash = Math.round(out.hit * slashPower(slashLv) * skillFactor);
 
   let charge = g.charge;
   const boltNeed = lightningChargeFor(s);
   if (boltNeed > 0) {
     if (charge >= boltNeed) {
-      out.lightning = Math.round(out.hit * lightningPower(lv(SKILL.lightning)));
+      out.lightning = Math.round(out.hit * lightningPower(lv(SKILL.lightning)) * skillFactor);
       charge = 0;
     } else {
       charge++;

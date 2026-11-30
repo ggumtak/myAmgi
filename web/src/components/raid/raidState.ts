@@ -1,4 +1,4 @@
-import { RAID_BOSSES, RELICS, RUNES } from './raidBosses';
+import { RAID_BOSSES, RELICS, RUNES, STATS } from './raidBosses';
 import {
   LAST_FORM,
   SKILLS,
@@ -7,6 +7,8 @@ import {
   monsterOf,
   skillPointsEarned,
   skillPointsSpent,
+  statPointsEarned,
+  statPointsSpent,
   type Daily,
   type Expedition,
   type RaidChallenge,
@@ -84,6 +86,8 @@ export function normalizeRaidState(raw: unknown): RaidState | null {
     codex: [...new Set([...ids(r.codex), monsterOf(stage).species.id])].sort((a, b) => a - b),
     skills: counts(r.skills, SKILLS.length),
     skillResets: count(r.skillResets),
+    stats: counts(r.stats, STATS.length),
+    statResets: count(r.statResets),
     runes: counts(r.runes, RUNES.length),
     relics: counts(r.relics, RELICS.length),
     dustEarned: count(r.dustEarned),
@@ -162,6 +166,9 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
     codex: [...new Set([...a.codex, ...b.codex])].sort((x, y) => x - y),
     skills,
     skillResets: Math.max(a.skillResets, b.skillResets),
+    // Stats merge like skills: a reset on either device stands.
+    stats: a.statResets !== b.statResets ? (a.statResets > b.statResets ? a : b).stats.slice() : maxEach(a.stats, b.stats),
+    statResets: Math.max(a.statResets, b.statResets),
     runes: maxEach(a.runes, b.runes),
     relics: maxEach(a.relics, b.relics),
     dustEarned: Math.max(a.dustEarned, b.dustEarned),
@@ -184,12 +191,26 @@ export function mergeRaidStates(a: RaidState, b: RaidState): RaidState {
 /** Spent points above the earned ones come off the highest skill ids first (spec §7). */
 export function trimSkills(s: RaidState): RaidState {
   const earned = skillPointsEarned(s);
-  if (skillPointsSpent(s) <= earned) return s;
-  const skills = s.skills.slice();
-  for (let i = skills.length - 1; i >= 0; i--) {
-    while (skills[i] > 0 && skillPointsSpent({ ...s, skills }) > earned) skills[i]--;
+  let out = s;
+  if (skillPointsSpent(s) > earned) {
+    const skills = s.skills.slice();
+    for (let i = skills.length - 1; i >= 0; i--) {
+      while (skills[i] > 0 && skillPointsSpent({ ...s, skills }) > earned) skills[i]--;
+    }
+    out = { ...out, skills };
   }
-  return { ...s, skills };
+  // Stat points follow the same rule (spec §11).
+  let excess = statPointsSpent(out) - statPointsEarned(out);
+  if (excess > 0) {
+    const stats = out.stats.slice();
+    for (let i = stats.length - 1; i >= 0 && excess > 0; i--) {
+      const cut = Math.min(stats[i], excess);
+      stats[i] -= cut;
+      excess -= cut;
+    }
+    out = { ...out, stats };
+  }
+  return out;
 }
 
 export const raidStatesEqual = (a: RaidState, b: RaidState) => JSON.stringify(a) === JSON.stringify(b);

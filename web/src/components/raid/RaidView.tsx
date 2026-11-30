@@ -87,6 +87,7 @@ const KIND_TEXT: Record<GrowthKind, (x: number) => string> = {
   charge: (x) => `번개 충전 −${x}회`,
   comboStep: (x) => `콤보 보너스 +${(x * 100).toFixed(1)}%/회`,
   damage: (x) => `모든 피해 +${Math.round(x * 100)}%`,
+  skillDamage: (x) => `스킬 피해 +${Math.round(x * 100)}%`,
 };
 const CODEX_KIND_TEXT = { attack: '공격', gold: '골드', xp: '경험치' } as const;
 

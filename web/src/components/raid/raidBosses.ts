@@ -15,7 +15,8 @@ export type GrowthKind =
   | 'bossDamage' // raid boss damage +x per level (fraction)
   | 'charge' // 번개 강타 charge −1 answer per x levels
   | 'comboStep' // combo factor +x per combo per level
-  | 'damage'; // all damage +x per level (fraction)
+  | 'damage' // all damage +x per level (fraction)
+  | 'skillDamage'; // 연속 베기 and 번개 강타 hits +x per level (fraction)
 
 export interface RaidReward {
   dust: number;
@@ -211,3 +212,36 @@ export const EXPEDITION = {
   /** Gold = this many normal kills of the current stage. */
   killsOfGold: [1, 2, 3, 4, 6],
 } as const;
+
+export interface StatDef {
+  id: number;
+  name: string;
+  effects: ReadonlyArray<{ kind: GrowthKind; perPoint: number }>;
+}
+
+/**
+ * Stats (spec §11), 3 points per hero level. The spec's per-point numbers assumed a few
+ * levels a month; with a level every day or two they are scaled down so a year of points
+ * adds about as much as the other tracks, and speed never pays (민첩 has no time bonus).
+ */
+export const STAT_POINTS_PER_LEVEL = 3;
+export const STATS: readonly StatDef[] = [
+  { id: 0, name: '힘', effects: [{ kind: 'attack', perPoint: 0.002 }] },
+  { id: 1, name: '민첩', effects: [{ kind: 'comboStep', perPoint: 0.00005 }] },
+  {
+    id: 2,
+    name: '지능',
+    effects: [
+      { kind: 'xp', perPoint: 0.001 },
+      { kind: 'skillDamage', perPoint: 0.002 },
+    ],
+  },
+  {
+    id: 3,
+    name: '행운',
+    effects: [
+      { kind: 'gold', perPoint: 0.001 },
+      { kind: 'crit', perPoint: 0.002 },
+    ],
+  },
+];
