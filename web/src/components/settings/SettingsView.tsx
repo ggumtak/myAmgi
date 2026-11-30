@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp, type PrefTheme } from '../../context/AppContext';
 import {
@@ -28,6 +28,16 @@ import {
 import { TagManagerSheet } from '../shared/TagManagerSheet';
 import { EmptyCardsSummary } from '../shared/EmptyCardsSummary';
 import { resolveTwoButtonMode } from '../../studyPrefs';
+import {
+  BREAK_MIN_CHOICES,
+  DEFAULT_BREAK_MIN,
+  DEFAULT_FOCUS_MIN,
+  FOCUS_MIN_CHOICES,
+  POMODORO_BREAK_PREF,
+  POMODORO_ENABLED_PREF,
+  POMODORO_FOCUS_PREF,
+  pomodoroSettings,
+} from '../study/pomodoro';
 import { copyText } from '../../clipboard';
 import { formatSyncTime, SyncCard } from '../sync/SyncCard';
 import { countBoundKeys, resolveBindings, resolveVolumeKeysEnabled } from '../../keybindings';
@@ -170,6 +180,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   const [rolloverSheetOpen, setRolloverSheetOpen] = useState(false);
   const [rolloverCustomOpen, setRolloverCustomOpen] = useState(false);
   const [learnAheadMenuOpen, setLearnAheadMenuOpen] = useState(false);
+  const [pomodoroMenu, setPomodoroMenu] = useState<'focus' | 'break' | null>(null);
+  const pomodoro = useMemo(() => pomodoroSettings(prefs), [prefs]);
   const [newMixMenuOpen, setNewMixMenuOpen] = useState(false);
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
 
@@ -945,6 +957,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             )}
           </SectionCard>
 
+          <SectionCard title="뽀모도로">
+            {switchRow(
+              'pref-pomodoro-enabled',
+              '뽀모도로 타이머',
+              pomodoro.enabled,
+              (next) => void setPref(POMODORO_ENABLED_PREF, next),
+              '집중 시간만큼 공부하면 쉬는 시간을 알려 줘요'
+            )}
+            <SettingRow
+              label="집중 시간"
+              description="카드를 보고 있는 시간만 세요"
+              onClick={() => setPomodoroMenu('focus')}
+              control={valueTrigger(`${pomodoro.focusMin}분`)}
+            />
+            <SettingRow
+              label="쉬는 시간"
+              onClick={() => setPomodoroMenu('break')}
+              control={valueTrigger(`${pomodoro.breakMin}분`)}
+            />
+          </SectionCard>
+
           <SectionCard title="일정">
             <SettingRow
               label="하루 시작 시각"
@@ -1196,6 +1229,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
       {/* Pickers & Modals */}
       <TagManagerSheet open={tagManagerOpen} onClose={() => setTagManagerOpen(false)} />
+
+      <ActionMenu
+        open={pomodoroMenu !== null}
+        onClose={() => setPomodoroMenu(null)}
+        title={pomodoroMenu === 'break' ? '쉬는 시간' : '집중 시간'}
+        items={(pomodoroMenu === 'break' ? BREAK_MIN_CHOICES : FOCUS_MIN_CHOICES).map((mins) => {
+          const isBreak = pomodoroMenu === 'break';
+          const selected = (isBreak ? pomodoro.breakMin : pomodoro.focusMin) === mins;
+          const isDefault = mins === (isBreak ? DEFAULT_BREAK_MIN : DEFAULT_FOCUS_MIN);
+          return {
+            id: String(mins),
+            label: `${mins}분${isDefault ? ' (기본값)' : ''}`,
+            icon: selected ? <IconCheck size={18} /> : undefined,
+            onSelect: () =>
+              void setPref(isBreak ? POMODORO_BREAK_PREF : POMODORO_FOCUS_PREF, mins),
+          };
+        })}
+      />
 
       <ActionMenu
         open={learnAheadMenuOpen}

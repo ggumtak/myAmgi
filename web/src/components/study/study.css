@@ -110,6 +110,22 @@
   color: var(--text-3);
 }
 
+/* Pomodoro: minutes until the break, right after the deck name and fainter than it. */
+.amgi-study-pomodoro {
+  flex-shrink: 0;
+  margin-right: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-3);
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="eink"] .amgi-study-pomodoro {
+  opacity: 1;
+  font-weight: 600;
+}
+
 .amgi-study-counts {
   flex-shrink: 0;
   display: inline-flex;
@@ -265,8 +281,44 @@
   border-color: var(--blue);
 }
 
-.amgi-study-pill-timer {
+/* Card timer: top right of the card, small and faint so it does not pull the eye. */
+.amgi-study-timer {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 4;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-3);
+  opacity: 0.55;
   font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* Leave the corner to the "marked" star. */
+.amgi-study-timer.beside-mark {
+  right: 46px;
+}
+
+.amgi-study-card.has-flag .amgi-study-timer {
+  top: 16px;
+}
+
+/* E-ink has no faint grey: plain small text, left of the flag square. */
+:root[data-theme="eink"] .amgi-study-timer {
+  opacity: 1;
+  color: var(--text);
+  font-weight: 600;
+}
+
+:root[data-theme="eink"] .amgi-study-card.has-flag .amgi-study-timer {
+  top: 10px;
+  right: 46px;
+}
+
+:root[data-theme="eink"] .amgi-study-card.has-flag .amgi-study-timer.beside-mark {
+  right: 78px;
 }
 
 /* --- Answer bar ------------------------------------------------------------ */
@@ -417,6 +469,41 @@
 .amgi-study-error-box {
   width: 100%;
   max-width: 480px;
+}
+
+/* Pomodoro break: a quiet panel where the card was. */
+.amgi-study-break {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.amgi-study-break-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.amgi-study-break-text {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.amgi-study-break-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
 }
 
 .amgi-study-congrats-wrap {
