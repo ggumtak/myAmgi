@@ -48,8 +48,6 @@ import { AnkiIframeView } from './components/shared/AnkiIframeView';
 import { TagManagerSheet } from './components/shared/TagManagerSheet';
 import { CommandPalette } from './components/shared/CommandPalette';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
-import { RaidView } from './components/raid/RaidView';
-import { raidEnabled, useRaidStorage } from './components/raid/raidStore';
 import { useUpdateNotice } from './useUpdateNotice';
 import { AppErrorBoundary, GlobalErrorToaster } from './ErrorBoundary';
 
@@ -67,7 +65,6 @@ type ParsedRoute =
   | { kind: 'stats' }
   | { kind: 'deckOptions'; deckId: number }
   | { kind: 'settings'; sub: string }
-  | { kind: 'raid' }
   | { kind: 'ankiIframe'; path: string; title: string };
 
 function parseHashRoute(rawHash: string): ParsedRoute {
@@ -134,10 +131,6 @@ function parseHashRoute(rawHash: string): ParsedRoute {
     return { kind: 'settings', sub: pathname.slice('/settings'.length).replace(/^\/+|\/+$/g, '') };
   }
 
-  if (pathname === '/raid' || pathname === '/raid/') {
-    return { kind: 'raid' };
-  }
-
   if (pathname.startsWith('/card-info')) {
     return { kind: 'ankiIframe', path: normalized, title: '카드 상세 정보' };
   }
@@ -166,9 +159,7 @@ function parseHashRoute(rawHash: string): ParsedRoute {
 
 function AppShell() {
   const {
-    info,
     prefs,
-    collectionVersion,
     syncStatus,
     syncProgress,
     mediaSyncProgress,
@@ -208,9 +199,6 @@ function AppShell() {
   const [checkingEmpty, setCheckingEmpty] = useState(false);
   const [cleaningEmpty, setCleaningEmpty] = useState(false);
   const [exportingColpkg, setExportingColpkg] = useState(false);
-
-  // 기억 레이드: load and merge the record, and again after every sync.
-  useRaidStorage(raidEnabled(prefs, info), collectionVersion);
 
   const isCollectionSyncing = Boolean(syncStatus?.running);
   const isMediaSyncing = Boolean(syncStatus?.mediaRunning);
@@ -323,7 +311,6 @@ function AppShell() {
     route.kind === 'notetypes' ||
     route.kind === 'notetypeEdit' ||
     route.kind === 'deckOptions' ||
-    route.kind === 'raid' ||
     route.kind === 'ankiIframe';
 
   const activeTab: RootTab | null = useMemo(() => {
@@ -592,8 +579,6 @@ function AppShell() {
         return <DeckOptionsView deckId={route.deckId} />;
       case 'settings':
         return <SettingsView subPath={route.sub} />;
-      case 'raid':
-        return <RaidView />;
       case 'ankiIframe':
         return <AnkiIframeView path={route.path} title={route.title} />;
     }
@@ -648,7 +633,6 @@ function AppShell() {
     route.kind === 'notetypes' ||
     route.kind === 'notetypeEdit' ||
     route.kind === 'deckOptions' ||
-    route.kind === 'raid' ||
     route.kind === 'ankiIframe';
 
   const emptyCardsPlan = anki.planEmptyCardsRemoval(emptyCardsReport);

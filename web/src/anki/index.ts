@@ -15,4 +15,3 @@ export * from './notetypes';
 export * from './search';
 export * from './stats';
 export * from './tools';
-export * from './config';

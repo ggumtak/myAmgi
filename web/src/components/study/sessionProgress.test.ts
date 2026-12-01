@@ -12,9 +12,9 @@ describe('session progress', () => {
     progress.record(10, true, 3);
     progress.record(10, true, 4);
     progress.record(20, true, 5);
-    expect(progress.snapshot()).toEqual({ passed: 2, goal: 4, combo: 3 });
+    expect(progress.snapshot()).toEqual({ passed: 2, goal: 4 });
     progress.record(10, false, 6);
-    expect(progress.snapshot()).toEqual({ passed: 1, goal: 4, combo: 0 });
+    expect(progress.snapshot()).toEqual({ passed: 1, goal: 4 });
   });
 
   it('undoes and redoes only the matching grade through intervening non-grade actions', () => {
@@ -28,7 +28,7 @@ describe('session progress', () => {
     progress.undo(1, 6);
     expect(progress.snapshot().passed).toBe(0);
     progress.redo(6, 7);
-    expect(progress.snapshot()).toEqual({ passed: 1, goal: 2, combo: 1 });
+    expect(progress.snapshot()).toEqual({ passed: 1, goal: 2 });
     progress.redo(5, 8);
     expect(progress.snapshot().passed).toBe(0);
     progress.undo(8, 9);

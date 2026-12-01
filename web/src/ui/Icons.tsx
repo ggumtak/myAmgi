@@ -443,7 +443,7 @@ export function IconLayers({ size = 20, strokeWidth = 2.2, ...rest }: IconProps)
 }
 
 
-/** Solid flame for the streak / combo chips (fill = currentColor). */
+/** Solid flame for the study streak chip (fill = currentColor). */
 export function IconFlameFilled({ size = 20, ...rest }: IconProps) {
   return (
     <svg
