@@ -114,7 +114,7 @@ Only the essentials up front; everything else is one tap away.
 
 Full window, no tab bar.
 
-- **Top bar** (56px): close `✕` (ghost icon button) · session progress bar (`.amgi-progress`, done ÷ (done + remaining), fills the row) · combo chip (flame + consecutive non-"again" answers, `--orange-text` 15px/900, shown from 2, small bounce on increase) · undo · overflow `⋮`.
+- **Top bar** (56px): close `✕` (ghost icon button) · session progress bar (`.amgi-progress`, done ÷ (done + remaining), fills the row) · undo · overflow `⋮`.
   Overflow: 노트 편집, 깃발, 표시(mark), 필기장, 오디오 다시 재생, 카드 숨기기, 일시 중지, 잊기, 복습 날짜 지정, 카드 정보, 덱 옵션, 2버튼/4버튼 전환, 키보드 단축키, 노트 삭제.
 - **Info row** (28px, under the bar): deck name 13px/800 `--text-3` left (ellipsis); right = remaining counts `15 · 1 · 5` in count colours 13px/900 with the current card's queue underlined (`eink`: prefixed 새/학/복).
 - **Card**: `.amgi-card` filling the remaining space with 12px side margins (max-width 820px centred), radius 22, bottom edge 5px; the card iframe fills it. Flag = 6px coloured stripe along the top inside the outline; mark = yellow star top-right; timer and audio pills float bottom-left inside the card.

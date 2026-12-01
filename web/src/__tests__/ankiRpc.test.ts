@@ -494,6 +494,26 @@ describe('Live desktop host RPC integration', () => {
     expect(note.fields.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('restores the graded card and keeps redo available across reviewer reloads', async () => {
+    if (!proc) return;
+    const deck = (await decks.getDeckNames()).find((d) => d.name === '일본어::어휘')!;
+    const did = toNumber(deck.id);
+    const readTop = async () => {
+      await decks.getStudyDeck(did);
+      return (await scheduler.getQueuedCards(3)).cards[0];
+    };
+    const first = await readTop();
+    await scheduler.answerCard(first.card!.id!, first.states!, scheduler.Rating.GOOD, 1200);
+    const next = await readTop();
+    expect(toNumber(next.card!.id)).not.toBe(toNumber(first.card!.id));
+    await scheduler.undo();
+    expect(toNumber((await readTop()).card!.id)).toBe(toNumber(first.card!.id));
+    expect((await scheduler.undoStatus()).redo).toBeTruthy();
+    await scheduler.redo();
+    expect(toNumber((await readTop()).card!.id)).toBe(toNumber(next.card!.id));
+    await scheduler.undo();
+  });
+
   // StudyView keeps the card on screen through a background refresh (a sync finishing while
   // the Hanja lookup card covers the app) instead of following the rebuilt queue. That rests
   // on two backend facts, checked here against the real engine.

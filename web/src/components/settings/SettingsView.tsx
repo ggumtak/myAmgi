@@ -38,13 +38,6 @@ import {
   POMODORO_FOCUS_PREF,
   pomodoroSettings,
 } from '../study/pomodoro';
-import {
-  RAID_ENABLED_PREF,
-  RAID_MOTION_PREF,
-  RAID_SOUND_PREF,
-  raidSettings,
-  useReducedMotion,
-} from '../raid/raidStore';
 import { copyText } from '../../clipboard';
 import { formatSyncTime, SyncCard } from '../sync/SyncCard';
 import { countBoundKeys, resolveBindings, resolveVolumeKeysEnabled } from '../../keybindings';
@@ -189,11 +182,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   const [learnAheadMenuOpen, setLearnAheadMenuOpen] = useState(false);
   const [pomodoroMenu, setPomodoroMenu] = useState<'focus' | 'break' | null>(null);
   const pomodoro = useMemo(() => pomodoroSettings(prefs), [prefs]);
-  const reducedMotion = useReducedMotion();
-  const raid = useMemo(
-    () => raidSettings(prefs, info, resolvedTheme === 'eink', reducedMotion),
-    [prefs, info, resolvedTheme, reducedMotion]
-  );
   const [newMixMenuOpen, setNewMixMenuOpen] = useState(false);
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
 
@@ -988,33 +976,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               onClick={() => setPomodoroMenu('break')}
               control={valueTrigger(`${pomodoro.breakMin}분`)}
             />
-          </SectionCard>
-
-          <SectionCard title="기억 레이드">
-            {switchRow(
-              'pref-raid-enabled',
-              '기억 레이드',
-              raid.enabled,
-              (next) => void setPref(RAID_ENABLED_PREF, next),
-              '카드를 맞히면 영웅이 몬스터를 공격해요'
-            )}
-            {raid.enabled &&
-              switchRow('pref-raid-sound', '효과음', raid.sound, (next) => void setPref(RAID_SOUND_PREF, next))}
-            {raid.enabled &&
-              switchRow(
-                'pref-raid-motion',
-                '연출',
-                raid.motion,
-                (next) => void setPref(RAID_MOTION_PREF, next),
-                isEinkTheme || reducedMotion ? '이 화면에서는 움직이지 않아요' : '타격·처치·스킬 효과'
-              )}
-            {raid.enabled && (
-              <SettingRow
-                label="영웅 · 대장간 · 스킬"
-                onClick={() => navigate('#/raid')}
-                control={chevron}
-              />
-            )}
           </SectionCard>
 
           <SectionCard title="일정">

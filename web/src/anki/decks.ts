@@ -154,6 +154,14 @@ export async function setCurrentDeck(did: number): Promise<AnkiTypes.collection.
   return rpc('setCurrentDeck', anki.decks.DeckId, anki.collection.OpChanges, { did });
 }
 
+// Re-selecting even the same deck advances Anki's history counter and discards redo.
+export async function getStudyDeck(deckId: number): Promise<Deck> {
+  const current = await getCurrentDeck();
+  if (toNumber(current.id) === deckId) return current;
+  await setCurrentDeck(deckId);
+  return getDeck(deckId);
+}
+
 export async function congratsInfo(): Promise<CongratsInfoResponse> {
   return rpc(
     'congratsInfo',

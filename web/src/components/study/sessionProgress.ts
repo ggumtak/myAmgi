@@ -3,7 +3,6 @@ interface Answer {
   passed: boolean;
   step?: number;
   previous?: boolean;
-  previousCombo: number;
 }
 
 /** Session-only feedback. Anki's scheduler and daily queue counts stay authoritative. */
@@ -13,7 +12,6 @@ export class SessionProgress {
   private readonly undone: Answer[] = [];
   private goal = 0;
   private passed = 0;
-  private combo = 0;
 
   start(count: number) {
     if (!this.goal) this.goal = count;
@@ -26,10 +24,9 @@ export class SessionProgress {
 
   private apply(cardId: number, passed: boolean, step?: number) {
     const previous = this.latest.get(cardId);
-    this.answers.push({ cardId, passed, step, previous, previousCombo: this.combo });
+    this.answers.push({ cardId, passed, step, previous });
     this.latest.set(cardId, passed);
     this.passed += Number(passed) - Number(previous === true);
-    this.combo = passed ? this.combo + 1 : 0;
   }
 
   undo(step: number, inverseStep?: number) {
@@ -40,7 +37,6 @@ export class SessionProgress {
     if (answer.previous === undefined) this.latest.delete(answer.cardId);
     else this.latest.set(answer.cardId, answer.previous);
     this.passed += Number(answer.previous === true) - Number(answer.passed);
-    this.combo = answer.previousCombo;
   }
 
   redo(step: number, inverseStep?: number) {
@@ -51,6 +47,6 @@ export class SessionProgress {
   }
 
   snapshot() {
-    return { passed: this.passed, goal: Math.max(this.goal, this.latest.size), combo: this.combo };
+    return { passed: this.passed, goal: Math.max(this.goal, this.latest.size) };
   }
 }

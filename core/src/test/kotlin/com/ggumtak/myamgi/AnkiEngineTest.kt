@@ -80,9 +80,13 @@ class AnkiEngineTest {
         // Answer GOOD (2-button mode "괜찮음")
         AnkiEngine.answerCard(card.card.id, card.states, CardAnswer.Rating.GOOD, 1500)
 
-        // Undo must work cleanly
+        assertEquals(card.card.reps + 1, AnkiEngine.getCard(card.card.id).reps)
         assertTrue(AnkiEngine.undo())
-        assertEquals(1, AnkiEngine.getQueuedCards(5).cardsCount)
+        val restoredCard = AnkiEngine.getQueuedCards(5).getCards(0).card
+        assertEquals(card.card.id, restoredCard.id)
+        assertEquals(card.card.reps, restoredCard.reps)
+        assertTrue(AnkiEngine.redo())
+        assertEquals(card.card.reps + 1, AnkiEngine.getCard(card.card.id).reps)
     }
 
     @Test

@@ -1,6 +1,6 @@
 /* ==========================================================================
    Reviewer (#/study/:id) — docs/UI_SPEC.md §6
-   Top bar (close · session progress · combo · undo · overflow), info row,
+   Top bar (close · session progress · undo · overflow), info row,
    the card as one chunky surface, and the answer bar.
    Colours come from tokens only; e-ink rules below add shapes/labels, not colours.
    ========================================================================== */
@@ -58,32 +58,6 @@
 
 .amgi-study-progress.amgi-progress {
   width: 100%;
-}
-
-.amgi-study-combo {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 48px;
-  height: 48px;
-  padding: 0 4px;
-  justify-content: center;
-  color: var(--orange-text);
-  font-size: 17px;
-  font-weight: 900;
-  font-variant-numeric: tabular-nums;
-  animation: amgi-combo-bounce 320ms ease-out;
-}
-
-.amgi-study-combo svg {
-  color: var(--orange);
-}
-
-@keyframes amgi-combo-bounce {
-  0% { transform: scale(1); }
-  40% { transform: scale(1.28); }
-  100% { transform: scale(1); }
 }
 
 /* --- Info row -------------------------------------------------------------- */
@@ -831,10 +805,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .amgi-study-combo {
-    animation: none;
-  }
-
   .amgi-rate-btn {
     transition: none;
   }
