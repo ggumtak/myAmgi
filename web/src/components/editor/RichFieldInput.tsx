@@ -188,6 +188,85 @@ function expandToWholeInlineAncestors(range: Range, root: HTMLElement): void {
   }
 }
 
+/**
+ * Returns true when a rich field contains no visible text or media (treating browser
+ * trailing `<br>`, `<div><br></div>`, `&nbsp;`, and zero-width characters as empty).
+ */
+export function isFieldHtmlEmpty(html: string): boolean {
+  if (!html) return true;
+  if (/<(img|audio|video|svg|iframe|object|hr|table)\b/i.test(html)) {
+    return false;
+  }
+  const stripped = html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/\u200B|\uFEFF/g, '')
+    .trim();
+  return stripped.length === 0;
+}
+
+/**
+ * Removes inline text color (`style="color:..."` and `<font color="...">`) from an
+ * HTML snippet while preserving bold, italic, underline, lists, and other markup.
+ */
+export function stripColorFromHtml(html: string): string {
+  if (!html) return '';
+  let out = html.replace(
+    /\s+style\s*=\s*(["'])([\s\S]*?)\1/gi,
+    (_m, quote: string, styleBody: string) => {
+      const kept = styleBody
+        .split(';')
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0 && !/^color\s*:/i.test(part));
+      return kept.length > 0 ? ` style=${quote}${kept.join('; ')}${quote}` : '';
+    }
+  );
+  out = out.replace(
+    /(<font\b[^>]*?)\s+color\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+    '$1'
+  );
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(/<(font|span)\s*>([\s\S]*?)<\/\1>/gi, '$2');
+  } while (out !== prev);
+  return out;
+}
+
+function stripColorFromElement(container: HTMLElement): void {
+  container.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+    el.style.removeProperty('color');
+    if (!el.getAttribute('style')?.trim()) {
+      el.removeAttribute('style');
+    }
+  });
+  container.querySelectorAll<HTMLElement>('font[color]').forEach((el) => {
+    el.removeAttribute('color');
+  });
+  Array.from(container.querySelectorAll('font, span')).forEach((el) => {
+    if (el.attributes.length === 0 && el.parentNode) {
+      while (el.firstChild) {
+        el.parentNode.insertBefore(el.firstChild, el);
+      }
+      el.remove();
+    }
+  });
+}
+
+function hasColoredAncestor(node: Node | null, root: HTMLElement): boolean {
+  let cur: Node | null = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentNode ?? null;
+  while (cur && cur !== root && root.contains(cur)) {
+    if (cur.nodeType === Node.ELEMENT_NODE) {
+      const el = cur as HTMLElement;
+      if (el.style?.color || (el.tagName === 'FONT' && el.hasAttribute('color'))) {
+        return true;
+      }
+    }
+    cur = cur.parentNode;
+  }
+  return false;
+}
+
 export type RichFormatCmd =
   | 'bold'
   | 'italic'
@@ -197,7 +276,9 @@ export type RichFormatCmd =
   | 'subscript'
   | 'insertUnorderedList'
   | 'removeFormat'
-  | 'foreColor';
+  | 'foreColor'
+  | 'undo'
+  | 'redo';
 
 export interface RichFieldInputHandle {
   focus: () => void;
@@ -224,6 +305,8 @@ export interface RichFieldInputProps {
   onFocus: () => void;
   onChange: (nextSerializedValue: string) => void;
 }
+
+const MAX_FIELD_HISTORY = 50;
 
 export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputProps>(
   function RichFieldInput(
@@ -256,15 +339,34 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
     // serialises to the baseline, the field is untouched and the raw value is kept.
     const sourceValueRef = useRef<string>(value);
     const baselineRef = useRef<string | null>(null);
+    // Lightweight per-field history fallback for HTML mode & WebViews where execCommand undo loses stack.
+    const historyRef = useRef<{ past: string[]; future: string[] }>({ past: [], future: [] });
 
-    const hydrateEditable = useCallback((raw: string) => {
-      const el = editableRef.current;
-      if (!el) return;
-      el.innerHTML = hydrateMediaForDisplay(sanitizeFieldHtmlForDisplay(raw));
-      sourceValueRef.current = raw;
-      baselineRef.current = serializeMediaForSave(el.innerHTML);
-      lastSerializedRef.current = raw;
+    const pushHistory = useCallback((prevValue: string) => {
+      const h = historyRef.current;
+      if (h.past[h.past.length - 1] === prevValue) return;
+      h.past.push(prevValue);
+      if (h.past.length > MAX_FIELD_HISTORY) h.past.shift();
+      h.future = [];
     }, []);
+
+    const syncEmptyAttr = useCallback((el: HTMLDivElement | null) => {
+      if (!el) return;
+      el.dataset.empty = isFieldHtmlEmpty(el.innerHTML) ? 'true' : 'false';
+    }, []);
+
+    const hydrateEditable = useCallback(
+      (raw: string) => {
+        const el = editableRef.current;
+        if (!el) return;
+        el.innerHTML = hydrateMediaForDisplay(sanitizeFieldHtmlForDisplay(raw));
+        sourceValueRef.current = raw;
+        baselineRef.current = serializeMediaForSave(el.innerHTML);
+        lastSerializedRef.current = raw;
+        syncEmptyAttr(el);
+      },
+      [syncEmptyAttr]
+    );
 
     // Sync external value updates (e.g. clearing non-sticky fields or loading a note)
     useEffect(() => {
@@ -275,8 +377,10 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
       if (!editableRef.current) return;
       if (value !== lastSerializedRef.current) {
         hydrateEditable(value);
+      } else {
+        syncEmptyAttr(editableRef.current);
       }
-    }, [value, htmlMode, hydrateEditable]);
+    }, [value, htmlMode, hydrateEditable, syncEmptyAttr]);
 
     // Initialize innerHTML on mount and when switching back from HTML source mode
     useEffect(() => {
@@ -309,15 +413,22 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
     };
 
     /** Reports the editable's content, but only when it actually changed. */
-    const emitEditableChange = useCallback(() => {
-      const el = editableRef.current;
-      if (!el) return;
-      const serialized = serializeMediaForSave(el.innerHTML);
-      const next = serialized === baselineRef.current ? sourceValueRef.current : serialized;
-      if (next === lastSerializedRef.current) return;
-      lastSerializedRef.current = next;
-      onChange(next);
-    }, [onChange]);
+    const emitEditableChange = useCallback(
+      (recordHistory = true) => {
+        const el = editableRef.current;
+        if (!el) return;
+        syncEmptyAttr(el);
+        const serialized = serializeMediaForSave(el.innerHTML);
+        const next = serialized === baselineRef.current ? sourceValueRef.current : serialized;
+        if (next === lastSerializedRef.current) return;
+        if (recordHistory) {
+          pushHistory(lastSerializedRef.current);
+        }
+        lastSerializedRef.current = next;
+        onChange(next);
+      },
+      [onChange, pushHistory, syncEmptyAttr]
+    );
 
     /**
      * Wraps the current selection (keeping its markup) in `prefix`/`suffix` text through
@@ -359,6 +470,54 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
       [emitEditableChange]
     );
 
+    const clearColorInEditable = useCallback(() => {
+      const el = editableRef.current;
+      const sel = window.getSelection();
+      if (!el || !sel || sel.rangeCount === 0) return;
+      const range = sel.getRangeAt(0);
+      if (!el.contains(range.commonAncestorContainer)) return;
+
+      if (range.collapsed) {
+        if (hasColoredAncestor(range.commonAncestorContainer, el)) {
+          document.execCommand('foreColor', false, 'inherit');
+        }
+        return;
+      }
+
+      expandToWholeInlineAncestors(range, el);
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      const holder = document.createElement('div');
+      holder.appendChild(range.cloneContents());
+      stripColorFromElement(holder);
+
+      const stillColoredAncestor = hasColoredAncestor(range.commonAncestorContainer, el);
+      const html = stillColoredAncestor
+        ? `<span style="color:inherit">${holder.innerHTML}</span>`
+        : holder.innerHTML;
+      document.execCommand('insertHTML', false, html);
+    }, []);
+
+    const applyFallbackHistory = useCallback(
+      (dir: 'undo' | 'redo') => {
+        const h = historyRef.current;
+        const source = dir === 'undo' ? h.past : h.future;
+        const target = dir === 'undo' ? h.future : h.past;
+        const nextVal = source.pop();
+        if (nextVal === undefined) return;
+        target.push(lastSerializedRef.current);
+        if (target.length > MAX_FIELD_HISTORY) target.shift();
+        if (!htmlMode) {
+          hydrateEditable(nextVal);
+        } else {
+          lastSerializedRef.current = nextVal;
+        }
+        onChange(nextVal);
+      },
+      [htmlMode, hydrateEditable, onChange]
+    );
+
     useImperativeHandle(
       ref,
       () => ({
@@ -370,6 +529,34 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
           }
         },
         execFormat(cmd, arg) {
+          if (cmd === 'undo' || cmd === 'redo') {
+            if (htmlMode && textareaRef.current) {
+              const ta = textareaRef.current;
+              ta.focus();
+              const before = ta.value;
+              document.execCommand(cmd, false);
+              if (ta.value !== before) {
+                lastSerializedRef.current = ta.value;
+                onChange(ta.value);
+              } else {
+                applyFallbackHistory(cmd);
+              }
+              return;
+            }
+            const el = editableRef.current;
+            if (!el) return;
+            restoreSelection();
+            const before = el.innerHTML;
+            document.execCommand(cmd, false);
+            if (el.innerHTML !== before) {
+              saveSelection();
+              emitEditableChange(false);
+            } else {
+              applyFallbackHistory(cmd);
+            }
+            return;
+          }
+
           if (htmlMode && textareaRef.current) {
             const ta = textareaRef.current;
             const start = ta.selectionStart ?? ta.value.length;
@@ -385,9 +572,10 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             else if (cmd === 'insertUnorderedList') wrapped = `<ul><li>${sel}</li></ul>`;
             else if (cmd === 'removeFormat') wrapped = sel.replace(/<[^>]+>/g, '');
             else if (cmd === 'foreColor') {
-              wrapped = arg ? `<span style="color:${arg}">${sel}</span>` : sel;
+              wrapped = arg ? `<span style="color:${arg}">${sel}</span>` : stripColorFromHtml(sel);
             }
             const next = ta.value.slice(0, start) + wrapped + ta.value.slice(end);
+            pushHistory(lastSerializedRef.current);
             lastSerializedRef.current = next;
             onChange(next);
             return;
@@ -395,7 +583,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
 
           restoreSelection();
           if (cmd === 'foreColor' && !arg) {
-            document.execCommand('removeFormat', false);
+            clearColorInEditable();
           } else {
             document.execCommand(cmd, false, arg);
           }
@@ -413,6 +601,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             const selected = ta.value.slice(start, end);
             const snippet = `${prefix}${selected}${suffix}`;
             const next = ta.value.slice(0, start) + snippet + ta.value.slice(end);
+            pushHistory(lastSerializedRef.current);
             lastSerializedRef.current = next;
             onChange(next);
             requestAnimationFrame(() => {
@@ -437,6 +626,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             const selected = ta.value.slice(start, end);
             const snippet = `${prefix}${selected}${suffix}`;
             const next = ta.value.slice(0, start) + snippet + ta.value.slice(end);
+            pushHistory(lastSerializedRef.current);
             lastSerializedRef.current = next;
             onChange(next);
             requestAnimationFrame(() => {
@@ -456,6 +646,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             const start = ta.selectionStart ?? ta.value.length;
             const end = ta.selectionEnd ?? ta.value.length;
             const next = ta.value.slice(0, start) + portableHtml + ta.value.slice(end);
+            pushHistory(lastSerializedRef.current);
             lastSerializedRef.current = next;
             onChange(next);
             return;
@@ -467,7 +658,15 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
           emitEditableChange();
         },
       }),
-      [htmlMode, onChange, emitEditableChange, wrapSelectionInEditable]
+      [
+        htmlMode,
+        onChange,
+        emitEditableChange,
+        wrapSelectionInEditable,
+        clearColorInEditable,
+        applyFallbackHistory,
+        pushHistory,
+      ]
     );
 
     const handlePaste = async (e: ClipboardEvent<HTMLDivElement>) => {
@@ -528,23 +727,31 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
               <button
                 type="button"
                 className="amgi-field-toggle"
+                data-compact="true"
                 aria-pressed={pinned}
-                aria-label={`${label} 값 고정`}
+                aria-label={
+                  pinned
+                    ? `${label} 값 고정됨 (해제하려면 누르세요)`
+                    : `${label} 값 고정 (추가 후에도 입력값 유지)`
+                }
                 title={pinned ? '고정됨: 추가 후에도 입력값 유지' : '고정: 추가 후에도 입력값 유지'}
                 onClick={onTogglePin}
               >
-                <IconPin size={18} />
+                <IconPin size={15} />
+                <span>{pinned ? '고정됨' : '고정'}</span>
               </button>
             )}
             <button
               type="button"
               className="amgi-field-toggle"
+              data-compact="true"
               aria-pressed={htmlMode}
               aria-label={`${label} HTML 소스 보기`}
               title={htmlMode ? 'HTML 소스 보는 중 (누르면 일반 편집)' : 'HTML 소스 보기'}
               onClick={onToggleHtmlMode}
             >
-              <IconCode size={18} />
+              <IconCode size={15} />
+              <span>HTML</span>
             </button>
           </div>
         </div>
@@ -559,6 +766,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             onFocus={onFocus}
             onChange={(e) => {
               const next = e.target.value;
+              pushHistory(lastSerializedRef.current);
               lastSerializedRef.current = next;
               onChange(next);
             }}
@@ -575,6 +783,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             aria-label={label}
             dir={rtl ? 'rtl' : 'ltr'}
             data-placeholder={`${label} 내용을 입력하세요...`}
+            data-empty={isFieldHtmlEmpty(value) ? 'true' : 'false'}
             style={
               fontSize && fontSize > 0
                 ? { fontSize: Math.max(14, Math.min(28, fontSize)) }
@@ -586,7 +795,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             }}
             onKeyUp={saveSelection}
             onMouseUp={saveSelection}
-            onInput={emitEditableChange}
+            onInput={() => emitEditableChange()}
             onBlur={() => {
               saveSelection();
               emitEditableChange();

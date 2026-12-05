@@ -56,6 +56,18 @@
   }
 }
 
+.amgi-browser-mobile-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.amgi-browser-new-btn,
+.amgi-browser-select-btn {
+  padding: 0 10px;
+}
+
 .amgi-browser-select-btn[aria-pressed="true"] {
   color: var(--blue-text);
 }
@@ -64,8 +76,50 @@
   gap: 6px;
 }
 
-/* Filter chips: one row that scrolls inside itself. */
-.amgi-browser-chips {
+/* Filter chips: one row that scrolls inside itself, with edge fade cues when offscreen chips exist. */
+.amgi-filter-bar-wrap {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.amgi-filter-bar-wrap::before,
+.amgi-filter-bar-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.amgi-filter-bar-wrap::before {
+  left: 0;
+  background: linear-gradient(to right, var(--bg), transparent);
+}
+
+.amgi-filter-bar-wrap::after {
+  right: 0;
+  background: linear-gradient(to left, var(--bg), transparent);
+}
+
+.amgi-filter-bar-wrap[data-fade-left="true"]::before,
+.amgi-filter-bar-wrap[data-fade-right="true"]::after {
+  opacity: 1;
+}
+
+:root[data-theme="eink"] .amgi-filter-bar-wrap::before,
+:root[data-theme="eink"] .amgi-filter-bar-wrap::after {
+  width: 3px;
+  background: #000000;
+  transition: none;
+}
+
+.amgi-browser-chips,
+.amgi-filter-bar {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -75,11 +129,13 @@
   -webkit-overflow-scrolling: touch;
 }
 
-.amgi-browser-chips::-webkit-scrollbar {
+.amgi-browser-chips::-webkit-scrollbar,
+.amgi-filter-bar::-webkit-scrollbar {
   display: none;
 }
 
-.amgi-browser-chips .amgi-chip {
+.amgi-browser-chips .amgi-chip,
+.amgi-filter-bar .amgi-chip {
   flex-shrink: 0;
   white-space: nowrap;
   gap: 4px;
@@ -87,10 +143,16 @@
 
 .amgi-filter-chip-reset {
   color: var(--red-text);
+  border-color: var(--red);
+}
+
+:root[data-theme="eink"] .amgi-filter-chip-reset {
+  border-style: dashed;
 }
 
 @media (min-width: 840px) {
-  .amgi-browser-chips {
+  .amgi-browser-chips,
+  .amgi-filter-bar {
     padding: 12px 24px;
   }
 }
@@ -252,6 +314,11 @@
   font-weight: 800;
 }
 
+:root[data-theme="eink"] .amgi-bs-heading,
+:root[data-theme="eink"] .amgi-bs-item {
+  min-height: 44px;
+}
+
 :root[data-theme="eink"] .amgi-bs-item.active {
   background: var(--text);
   color: var(--bg);
@@ -290,12 +357,12 @@
   will-change: transform;
 }
 
-/* Phone row: question / answer on the left, deck / due on the right.
+/* Phone row: question, answer, and subtle deck · due metadata subline.
    Height must match rowHeight in VirtualBrowserList.tsx. */
 .amgi-brow {
   position: relative;
-  height: 72px;
-  padding: 12px 16px;
+  height: 84px;
+  padding: 10px 16px;
   border-bottom: var(--outline) solid var(--line);
   display: flex;
   align-items: center;
@@ -306,7 +373,7 @@
 }
 
 :root[data-theme="eink"] .amgi-brow {
-  height: 80px;
+  height: 92px;
 }
 
 /* Flag = 4px bar on the left edge (e-ink shows the number badge instead). */
@@ -339,30 +406,71 @@
   background: var(--surface-2);
 }
 
+/* Distinguish previewed active row vs multi-selected checked row. */
 .amgi-brow.is-active,
+.amgi-table-row.is-active {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+
 .amgi-brow.is-selected,
-.amgi-table-row.is-active,
 .amgi-table-row.is-selected {
   background: var(--blue-soft);
 }
 
-/* E-ink: no colour, so selection is a thick black bar on the left and flags are numbers. */
+.amgi-brow.is-active.is-selected,
+.amgi-table-row.is-active.is-selected {
+  background: var(--blue-soft);
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+
+/* E-ink: no colour; active = solid 6px black bar, selected = dashed border + striped left bar. */
 :root[data-theme="eink"] .amgi-brow.has-flag::before,
 :root[data-theme="eink"] .amgi-table-row.has-flag::before {
   content: none;
 }
 
+:root[data-theme="eink"] .amgi-brow.is-active,
+:root[data-theme="eink"] .amgi-table-row.is-active {
+  background: #FFFFFF;
+  box-shadow: none;
+}
+
 :root[data-theme="eink"] .amgi-brow.is-active::after,
-:root[data-theme="eink"] .amgi-brow.is-selected::after,
-:root[data-theme="eink"] .amgi-table-row.is-active::after,
-:root[data-theme="eink"] .amgi-table-row.is-selected::after {
+:root[data-theme="eink"] .amgi-table-row.is-active::after {
   content: "";
   position: absolute;
   left: 0;
   top: 0;
   bottom: 0;
   width: 6px;
-  background: var(--text);
+  background: #000000;
+}
+
+:root[data-theme="eink"] .amgi-brow.is-selected,
+:root[data-theme="eink"] .amgi-table-row.is-selected {
+  background: #FFFFFF;
+  outline: 2px dashed #000000;
+  outline-offset: -3px;
+}
+
+:root[data-theme="eink"] .amgi-brow.is-selected:not(.is-active)::after,
+:root[data-theme="eink"] .amgi-table-row.is-selected:not(.is-active)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  background: repeating-linear-gradient(180deg, #000000 0 6px, #FFFFFF 6px 10px);
+}
+
+:root[data-theme="eink"] .amgi-brow.is-active.is-selected,
+:root[data-theme="eink"] .amgi-table-row.is-active.is-selected {
+  background: #FFFFFF;
+  box-shadow: none;
+  outline: 2px solid #000000;
+  outline-offset: -3px;
 }
 
 .amgi-brow-check {
@@ -398,7 +506,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .amgi-brow-q {
@@ -435,17 +543,17 @@
 }
 
 .amgi-brow-meta {
-  flex-shrink: 0;
-  max-width: 40%;
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-  text-align: right;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.25;
 }
 
 .amgi-brow-deck {
-  max-width: 100%;
+  min-width: 0;
+  flex: 0 1 auto;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-3);
@@ -454,20 +562,35 @@
   white-space: nowrap;
 }
 
-.amgi-brow-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
+.amgi-brow-sep {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-3);
 }
 
 .amgi-brow-due {
+  flex-shrink: 0;
+  max-width: 50%;
   font-size: 12px;
   font-weight: 800;
   color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.amgi-brow-aside {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.amgi-brow-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
 }
 
 .amgi-brow-flagnum {
@@ -517,6 +640,7 @@
 
 .amgi-skeleton-line.is-q { width: 68%; }
 .amgi-skeleton-line.is-a { width: 44%; height: 11px; }
+.amgi-skeleton-line.is-meta { width: 32%; height: 10px; }
 .amgi-skeleton-line.is-cell { width: 75%; }
 
 :root[data-theme="eink"] .amgi-skeleton-line {
@@ -557,6 +681,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+:root[data-theme="eink"] .amgi-table-head,
+:root[data-theme="eink"] .amgi-table-head-cell {
+  height: 48px;
 }
 
 .amgi-table-head-cell:disabled {
@@ -775,6 +904,36 @@
   flex-shrink: 0;
 }
 
+.amgi-preview-card-switcher {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.amgi-preview-card-count {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.amgi-preview-card-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.amgi-preview-card-chips::-webkit-scrollbar {
+  display: none;
+}
+
 /* ---- Multi-select action bar: in the column flow, so it sits above the tab bar ---- */
 
 .amgi-batch-bar {
@@ -809,13 +968,56 @@
   color: var(--text-2);
 }
 
-.amgi-batch-actions {
+.amgi-batch-actions-wrap {
+  position: relative;
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.amgi-batch-actions-wrap::before,
+.amgi-batch-actions-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.amgi-batch-actions-wrap::before {
+  left: 0;
+  background: linear-gradient(to right, var(--surface), transparent);
+}
+
+.amgi-batch-actions-wrap::after {
+  right: 0;
+  background: linear-gradient(to left, var(--surface), transparent);
+}
+
+.amgi-batch-actions-wrap[data-fade-left="true"]::before,
+.amgi-batch-actions-wrap[data-fade-right="true"]::after {
+  opacity: 1;
+}
+
+:root[data-theme="eink"] .amgi-batch-actions-wrap::before,
+:root[data-theme="eink"] .amgi-batch-actions-wrap::after {
+  width: 3px;
+  background: #000000;
+  transition: none;
+}
+
+.amgi-batch-actions {
+  width: 100%;
   min-width: 0;
   display: flex;
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
 
 .amgi-batch-actions::-webkit-scrollbar {
@@ -865,10 +1067,6 @@
 .amgi-sheet-rows > .amgi-setting-row {
   padding-left: 0;
   padding-right: 0;
-}
-
-.amgi-sheet-text {
-  margin: 0;
 }
 
 .amgi-chip-wrap {

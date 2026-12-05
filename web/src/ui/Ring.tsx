@@ -30,7 +30,13 @@ export function Ring({
   'aria-label': ariaLabel,
 }: RingProps) {
   const clamped = done ? 1 : Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0));
-  const pct = Math.round(clamped * 100);
+  const pct = done
+    ? 100
+    : clamped <= 0
+      ? 0
+      : clamped >= 1
+        ? 100
+        : Math.min(99, Math.max(1, Math.floor(clamped * 100)));
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - clamped);

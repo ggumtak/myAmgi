@@ -42,4 +42,17 @@ export {
   rootDeckName,
   type DeckTileTone,
 } from './deckTile';
-export { getHomeStreak, setHomeStreak, useHomeStreak, type HomeStreak } from './homeStreak';
+export {
+  getHomeStreak,
+  setHomeStreak,
+  useHomeStreak,
+  type HomeStreak,
+  type StreakDayPoint,
+} from './homeStreak';
+export {
+  comboPitchRatio,
+  playStudySound,
+  triggerHaptic,
+  type HapticKind,
+  type SoundKind,
+} from './soundEffects';

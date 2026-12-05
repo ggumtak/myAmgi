@@ -140,6 +140,7 @@ declare global {
       openFocusSettings?: () => void;
       setSystemBars?: (bg: string, light: boolean) => void;
       setStudyState?: (inStudy: boolean, volumeKeyStudy: boolean, isInputFocused: boolean) => void;
+      setKeepScreenOn?: (enabled: boolean) => void;
       /** Signals that the UI shell mounted (native watchdog). */
       uiReady?: () => void;
       [key: string]: unknown;

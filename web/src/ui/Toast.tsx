@@ -52,7 +52,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const id = nextId.current++;
       const toast = { id, message, kind, action };
       setToasts((prev) => [...prev.filter((item) => !isBriefToast(item)).slice(-2), toast]);
-      const duration = action ? 5200 : isBriefToast(toast) && message.length <= 40 ? 1500 : 3200;
+      const isEink =
+        typeof document !== 'undefined' && document.documentElement.dataset.theme === 'eink';
+      const duration = action
+        ? 5500
+        : isBriefToast(toast) && message.length <= 40
+          ? isEink
+            ? 3200
+            : 2400
+          : isEink
+            ? 4200
+            : 3400;
       const timer = window.setTimeout(() => dismiss(id), duration);
       timers.current.set(id, timer);
     },

@@ -6,6 +6,8 @@ import {
   IconBook,
   IconCheck,
   IconChevronDown,
+  IconChevronRight,
+  IconClock,
   IconEdit,
   IconFilter,
   IconMore,
@@ -13,6 +15,7 @@ import {
   IconSearch,
   IconSettings,
   IconSpark,
+  IconStats,
   LoadingState,
   SheetOrDialog,
   Switch,
@@ -21,12 +24,14 @@ import {
 import { ClampedText } from './ClampedText';
 import { DeckTile } from './DeckBadge';
 import { useDeckActions } from './DeckActions';
+import { computeAverageMsPerCard, formatEstimatedMinutesKo } from './deckListLogic';
 import type { DeckMenuTarget } from './deckTree';
 import './decks.css';
 
 export interface DeckOverviewPaneProps {
   deckId: number;
   standalone?: boolean;
+  onSelectDeck?: (deckId: number) => void;
 }
 
 interface FlatDeckInfo {
@@ -36,10 +41,15 @@ interface FlatDeckInfo {
   newCount: number;
   learnCount: number;
   reviewCount: number;
+  newUncapped: number;
+  reviewUncapped: number;
+  intradayLearning: number;
+  interdayLearningUncapped: number;
   totalInDeck: number;
   totalIncludingChildren: number;
   filtered: boolean;
   collapsed: boolean;
+  directChildren: FlatDeckInfo[];
 }
 
 type CustomStudyPreset =
@@ -69,6 +79,28 @@ const FILTERED_ORDER_OPTIONS = [
   { value: anki.FilteredSearchOrder.RELATIVE_OVERDUENESS, label: '가장 시급한 순' },
 ];
 
+function nodeToFlatDeckInfo(node: anki.DeckTreeNode, parentFullName: string): FlatDeckInfo {
+  const id = anki.toNumber(node.deckId);
+  const fullName = parentFullName ? `${parentFullName}::${node.name}` : node.name;
+  return {
+    deckId: id,
+    fullName,
+    shortName: node.name,
+    newCount: node.newCount ?? 0,
+    learnCount: node.learnCount ?? 0,
+    reviewCount: node.reviewCount ?? 0,
+    newUncapped: node.newUncapped ?? 0,
+    reviewUncapped: node.reviewUncapped ?? 0,
+    intradayLearning: node.intradayLearning ?? 0,
+    interdayLearningUncapped: node.interdayLearningUncapped ?? 0,
+    totalInDeck: node.totalInDeck ?? 0,
+    totalIncludingChildren: node.totalIncludingChildren ?? 0,
+    filtered: Boolean(node.filtered),
+    collapsed: Boolean(node.collapsed),
+    directChildren: [],
+  };
+}
+
 function findDeckInTree(
   node: anki.DeckTreeNode,
   targetId: number,
@@ -82,18 +114,11 @@ function findDeckInTree(
         : node.name
       : '';
   if (node.level > 0 && id === targetId) {
-    return {
-      deckId: id,
-      fullName,
-      shortName: node.name,
-      newCount: node.newCount ?? 0,
-      learnCount: node.learnCount ?? 0,
-      reviewCount: node.reviewCount ?? 0,
-      totalInDeck: node.totalInDeck ?? 0,
-      totalIncludingChildren: node.totalIncludingChildren ?? 0,
-      filtered: Boolean(node.filtered),
-      collapsed: Boolean(node.collapsed),
-    };
+    const info = nodeToFlatDeckInfo(node, parentFullName);
+    info.directChildren = ((node.children ?? []) as anki.DeckTreeNode[]).map((child) =>
+      nodeToFlatDeckInfo(child, fullName)
+    );
+    return info;
   }
   for (const child of node.children ?? []) {
     const found = findDeckInTree(child as anki.DeckTreeNode, targetId, fullName);
@@ -153,6 +178,7 @@ function formatWaitKo(secs: number): string {
 export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   deckId,
   standalone = false,
+  onSelectDeck,
 }) => {
   const { collectionVersion, bumpCollection, navigate } = useApp();
   const { showToast } = useToast();
@@ -163,6 +189,10 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   const [deckObj, setDeckObj] = useState<anki.Deck | null>(null);
   const [congrats, setCongrats] = useState<anki.CongratsInfoResponse | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  // Per-deck graphs data (maturity + today review count + pace estimate)
+  const [deckTodayAnswerCount, setDeckTodayAnswerCount] = useState<number | null>(null);
+  const [avgMsPerCard, setAvgMsPerCard] = useState<number | null>(null);
 
   // Custom Study modal state
   const [customOpen, setCustomOpen] = useState(false);
@@ -203,15 +233,34 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
     learnCount: number;
     youngCount: number;
     matureCount: number;
+    suspended: number;
+    buried: number;
     total: number;
   } | null>(null);
 
   const [refreshTick, setRefreshTick] = useState(0);
   const shownDeckIdRef = React.useRef<number | null>(null);
 
-  // 자세히 disclosure: closed by default and for every other deck (not persisted).
+  // 자세히 disclosure + modal state: reset cleanly whenever switching to another deck.
   const [detailsOpen, setDetailsOpen] = useState(false);
-  useEffect(() => setDetailsOpen(false), [deckId]);
+  useEffect(() => {
+    setDetailsOpen(false);
+    setCustomOpen(false);
+    setCustomLoading(false);
+    setCustomDefaultsData(null);
+    setPreset('newLimitDelta');
+    setNewDelta('10');
+    setReviewDelta('20');
+    setForgotDays('1');
+    setAheadDays('1');
+    setPreviewDays('1');
+    setCramKind(0);
+    setCramLimit('100');
+    setIncludeTags([]);
+    setExcludeTags([]);
+    setFilterEditOpen(false);
+    setDescEditOpen(false);
+  }, [deckId]);
 
   const openDescriptionEditor = () => {
     setDescDraft(deckObj?.normal?.description ?? '');
@@ -249,48 +298,75 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
       setDeckObj(null);
       setMaturity(null);
       setCongrats(null);
+      setDeckTodayAnswerCount(null);
+      setAvgMsPerCard(null);
     }
 
-    Promise.all([anki.deckTree(), anki.getDeck(deckId)])
-      .then(async ([tree, deck]) => {
+    Promise.all([
+      anki.deckTree(),
+      anki.getDeck(deckId),
+      anki.getCurrentDeck().catch(() => null),
+    ])
+      .then(async ([tree, deck, curDeck]) => {
         if (cancelled) return;
         const found = findDeckInTree(tree, deckId);
         setDeckInfo(found);
         setDeckObj(deck);
 
         const searchName = found?.fullName || deck?.name || '';
-        if (!searchName) setMaturity(null);
-        if (searchName) {
+        if (!searchName) {
+          setMaturity(null);
+          setDeckTodayAnswerCount(null);
+          setAvgMsPerCard(null);
+        } else {
           anki
-            .graphs(`deck:"${searchName}"`, 1)
+            .graphs(anki.buildSearchTerm('deck', searchName), 30)
             .then((g) => {
-              if (cancelled || !g?.cardCounts) return;
-              const cc =
-                g.cardCounts.excludingInactive ?? g.cardCounts.includingInactive;
+              if (cancelled) return;
+              setDeckTodayAnswerCount(g?.today?.answerCount ?? 0);
+              setAvgMsPerCard(computeAverageMsPerCard(g));
+              if (!g?.cardCounts) {
+                setMaturity(null);
+                return;
+              }
+              const ex = g.cardCounts.excludingInactive;
+              const inc = g.cardCounts.includingInactive;
+              const cc = ex ?? inc;
               if (!cc) return;
               const n = cc.newCards ?? 0;
               const l = (cc.learn ?? 0) + (cc.relearn ?? 0);
               const y = cc.young ?? 0;
               const m = cc.mature ?? 0;
+              const suspended = ex?.suspended ?? inc?.suspended ?? 0;
+              const buried = ex?.buried ?? inc?.buried ?? 0;
               setMaturity({
                 newCount: n,
                 learnCount: l,
                 youngCount: y,
                 matureCount: m,
+                suspended,
+                buried,
                 total: n + l + y + m,
               });
             })
             .catch(() => {
-              if (!cancelled) setMaturity(null);
+              if (!cancelled) {
+                setMaturity(null);
+                setDeckTodayAnswerCount(null);
+                setAvgMsPerCard(null);
+              }
             });
         }
 
         const dueCount = found
           ? found.newCount + found.learnCount + found.reviewCount
           : 0;
-        if (dueCount === 0) {
+        // CRITICAL: Never call setCurrentDeck(deckId) just to inspect a completed deck overview,
+        // because setCurrentDeck advances Anki's undo counter and wipes Redo history.
+        // Only call congratsInfo() when this deck is already the active current deck.
+        const isCurrentDeck = curDeck !== null && anki.toNumber(curDeck.id) === deckId;
+        if (dueCount === 0 && isCurrentDeck) {
           try {
-            await anki.setCurrentDeck(deckId);
             const cg = await anki.congratsInfo();
             if (!cancelled) setCongrats(cg);
           } catch {
@@ -389,10 +465,12 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   };
 
   const openCustomStudy = async () => {
+    const requestedDeckId = deckId;
     setCustomOpen(true);
     setCustomLoading(true);
     try {
-      const defaults = await anki.customStudyDefaults(deckId);
+      const defaults = await anki.customStudyDefaults(requestedDeckId);
+      if (shownDeckIdRef.current !== requestedDeckId) return;
       setCustomDefaultsData({
         extendNew: defaults.extendNew ?? 10,
         extendReview: defaults.extendReview ?? 20,
@@ -413,12 +491,15 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
         (defaults.tags ?? []).filter((t) => t.exclude && t.name).map((t) => t.name!)
       );
     } catch (err) {
+      if (shownDeckIdRef.current !== requestedDeckId) return;
       showToast(
         err instanceof Error ? err.message : '맞춤 학습 기본값을 불러오지 못했습니다.',
         'error'
       );
     } finally {
-      setCustomLoading(false);
+      if (shownDeckIdRef.current === requestedDeckId) {
+        setCustomLoading(false);
+      }
     }
   };
 
@@ -535,6 +616,8 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
     setBusyAction('filterSave');
     try {
       const existing = await anki.getOrCreateFilteredDeck(deckId);
+      // Preserve secondary search terms (e.g. searchTerms[1]) when editing the primary filter.
+      const extraTerms = (existing.config?.searchTerms ?? []).slice(1);
       await anki.addOrUpdateFilteredDeck({
         id: deckId,
         name: trimmedName,
@@ -548,6 +631,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
               limit,
               order: filterOrder,
             },
+            ...extraTerms,
           ],
         },
       });
@@ -597,9 +681,53 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   const learnCount = deckInfo?.learnCount ?? 0;
   const reviewCount = deckInfo?.reviewCount ?? 0;
   const totalDue = newCount + learnCount + reviewCount;
+  const totalCards = deckInfo?.totalIncludingChildren ?? 0;
+  const directChildren = deckInfo?.directChildren ?? [];
   const rawDescription = deckObj?.normal?.description ?? '';
   const sanitizedDescription = sanitizeDeckHtml(rawDescription);
   const filteredSearchTerm = deckObj?.filtered?.searchTerms?.[0]?.search ?? '';
+  const deckSearchQuery = anki.buildSearchTerm('deck', displayName);
+
+  // Per-deck today progress from Deck.common (guarded against stale yesterday lastDayStudied
+  // via per-deck graphs.today.answerCount once loaded).
+  const commonStudiedSum =
+    (deckObj?.common?.newStudied ?? 0) +
+    (deckObj?.common?.reviewStudied ?? 0) +
+    (deckObj?.common?.learningStudied ?? 0);
+  const studiedTodayInDeck =
+    deckTodayAnswerCount === null || deckTodayAnswerCount === 0
+      ? 0
+      : directChildren.length > 0
+        ? Math.max(commonStudiedSum, deckTodayAnswerCount)
+        : commonStudiedSum > 0
+          ? commonStudiedSum
+          : deckTodayAnswerCount;
+
+  const estTimeText = totalDue > 0 ? formatEstimatedMinutesKo(totalDue, avgMsPerCard) : null;
+
+  // Accurate empty vs daily-limit detection using both DeckTreeNode uncapped counts and congratsInfo.
+  const isEmptyDeck = !isFiltered && totalCards === 0;
+  const newRemainingCount = deckInfo?.newUncapped ?? 0;
+  const reviewRemainingCount = deckInfo?.reviewUncapped ?? 0;
+  const hasRemainingNew = newRemainingCount > 0 || Boolean(congrats?.newRemaining);
+  const hasRemainingReview = reviewRemainingCount > 0 || Boolean(congrats?.reviewRemaining);
+  const dailyLimitReached = !isFiltered && !isEmptyDeck && (hasRemainingNew || hasRemainingReview);
+  const learnRemaining =
+    congrats?.learnRemaining ??
+    ((deckInfo?.intradayLearning ?? 0) + (deckInfo?.interdayLearningUncapped ?? 0));
+
+  const dailyLimitParts: string[] = [];
+  if (newRemainingCount > 0) {
+    dailyLimitParts.push(`남은 새 카드 ${newRemainingCount.toLocaleString()}`);
+  } else if (hasRemainingNew) {
+    dailyLimitParts.push('남은 새 카드 있음');
+  }
+  if (reviewRemainingCount > 0) {
+    dailyLimitParts.push(`복습 ${reviewRemainingCount.toLocaleString()}`);
+  } else if (hasRemainingReview) {
+    dailyLimitParts.push('남은 복습 있음');
+  }
+
   const menuTarget: DeckMenuTarget | null = deckInfo
     ? {
         deckId,
@@ -626,6 +754,71 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
       ]
     : [];
 
+  const inactiveCount = maturity ? maturity.suspended + maturity.buried : 0;
+
+  // Secondary actions row: never duplicate the primary CTA shown inside the congrats box!
+  const secondaryActions: Array<{
+    id: string;
+    label: string;
+    ariaLabel?: string;
+    icon: React.ReactNode;
+    disabled?: boolean;
+    onClick: () => void;
+  }> = [];
+
+  if (isFiltered) {
+    if (totalDue > 0) {
+      secondaryActions.push({
+        id: 'rebuild',
+        label: '다시 만들기',
+        icon: <IconRefresh size={16} />,
+        disabled: busyAction === 'rebuild',
+        onClick: () => void handleRebuildFiltered(),
+      });
+    }
+    secondaryActions.push({
+      id: 'edit-filter',
+      label: '조건 수정',
+      icon: <IconFilter size={16} />,
+      onClick: () => void openFilterConditionEditor(),
+    });
+  } else if (isEmptyDeck) {
+    // Congrats box already owns primary "노트 추가" CTA; omit pointless "맞춤 학습".
+  } else {
+    if (totalDue > 0) {
+      secondaryActions.push({
+        id: 'custom',
+        label: '맞춤 학습',
+        icon: <IconSpark size={16} />,
+        onClick: () => void openCustomStudy(),
+      });
+    }
+    secondaryActions.push({
+      id: 'add-note',
+      label: '노트 추가',
+      icon: <IconEdit size={16} />,
+      onClick: () => navigate(`#/note/new?deck=${deckId}`),
+    });
+  }
+
+  secondaryActions.push(
+    {
+      id: 'browse',
+      label: '찾아보기',
+      icon: <IconSearch size={16} />,
+      onClick: () => navigate(`#/browse?q=${encodeURIComponent(deckSearchQuery)}`),
+    },
+    {
+      id: 'stats',
+      label: '통계',
+      ariaLabel: '이 덱 통계 보기',
+      icon: <IconStats size={16} />,
+      onClick: () => navigate(`#/stats?deck=${deckId}`),
+    }
+  );
+
+  const actionsGridClass = `amgi-overview-actions amgi-overview-actions--${secondaryActions.length}`;
+
   return (
     <div className={rootClass}>
       <header className="amgi-overview-head">
@@ -642,7 +835,17 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
           )}
         </div>
         <div className="amgi-overview-head-actions">
-          {!isFiltered && (
+          {isFiltered ? (
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-icon amgi-overview-settings-btn"
+              aria-label="맞춤 학습 조건 수정"
+              title="조건 수정"
+              onClick={() => void openFilterConditionEditor()}
+            >
+              <IconSettings size={24} />
+            </button>
+          ) : (
             <button
               type="button"
               className="amgi-btn amgi-btn-icon amgi-overview-settings-btn"
@@ -696,6 +899,23 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
         ))}
       </div>
 
+      {(studiedTodayInDeck > 0 || estTimeText) && (
+        <div className="amgi-overview-progress-meta tabular">
+          {studiedTodayInDeck > 0 && (
+            <span className="amgi-overview-progress-item">
+              <IconCheck size={15} strokeWidth={2.8} />
+              <span>오늘 {studiedTodayInDeck.toLocaleString()}장 학습</span>
+            </span>
+          )}
+          {estTimeText && (
+            <span className="amgi-overview-progress-item">
+              <IconClock size={15} />
+              <span>예상 {estTimeText}</span>
+            </span>
+          )}
+        </div>
+      )}
+
       {totalDue > 0 ? (
         <button
           type="button"
@@ -705,6 +925,23 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
         >
           {busyAction === 'study' ? '준비 중…' : `학습 시작 · ${totalDue.toLocaleString()}장`}
         </button>
+      ) : isEmptyDeck ? (
+        <div className="amgi-congrats-box amgi-congrats-box--empty">
+          <div className="amgi-congrats-head">
+            <div className="amgi-congrats-title">아직 카드가 없어요</div>
+          </div>
+          <p className="amgi-congrats-sub">
+            이 덱에 노트를 추가해서 학습을 시작해 보세요.
+          </p>
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-primary amgi-btn-block"
+            onClick={() => navigate(`#/note/new?deck=${deckId}`)}
+          >
+            <IconEdit size={20} />
+            <span>노트 추가</span>
+          </button>
+        </div>
       ) : (
         <div className="amgi-congrats-box">
           <div className="amgi-congrats-head">
@@ -714,15 +951,24 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
             <div className="amgi-congrats-title">
               {isFiltered
                 ? '맞춤 학습 덱이 비어 있습니다'
-                : '오늘 이 덱의 학습을 모두 마쳤습니다'}
+                : dailyLimitReached
+                  ? '오늘 할당량 완료!'
+                  : '오늘 이 덱의 학습을 모두 마쳤습니다'}
             </div>
           </div>
+          {dailyLimitReached && dailyLimitParts.length > 0 && (
+            <p className="amgi-congrats-sub tabular">({dailyLimitParts.join(' · ')})</p>
+          )}
           {congrats && congrats.secsUntilNextLearn > 0 && (
             <p className="amgi-congrats-sub">
-              다음 학습 카드가 {formatWaitKo(congrats.secsUntilNextLearn)} 뒤에 열립니다.
+              다음 학습 카드
+              {learnRemaining > 0 ? `(${learnRemaining.toLocaleString()}장)` : ''}가{' '}
+              {formatWaitKo(congrats.secsUntilNextLearn)} 뒤에 열립니다.
             </p>
           )}
-          {(congrats?.haveSchedBuried || congrats?.haveUserBuried) && (
+          {(congrats?.haveSchedBuried ||
+            congrats?.haveUserBuried ||
+            (maturity !== null && maturity.buried > 0)) && (
             <div className="amgi-congrats-row">
               <span className="amgi-congrats-sub">오늘 미뤄둔 카드가 있습니다.</span>
               <button
@@ -738,65 +984,75 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
           <button
             type="button"
             className="amgi-btn amgi-btn-primary amgi-btn-block"
+            disabled={isFiltered && busyAction === 'rebuild'}
             onClick={() => (isFiltered ? void handleRebuildFiltered() : void openCustomStudy())}
           >
             {isFiltered ? <IconRefresh size={20} /> : <IconSpark size={20} />}
-            <span>{isFiltered ? '다시 만들기' : '맞춤 학습'}</span>
+            <span>
+              {isFiltered
+                ? '다시 만들기'
+                : dailyLimitReached
+                  ? '맞춤 학습으로 더 하기'
+                  : '맞춤 학습'}
+            </span>
           </button>
         </div>
       )}
 
-      {/* One compact row of secondary actions; everything else is in the ⋮ menu. */}
-      <div className="amgi-overview-actions">
-        {isFiltered ? (
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-overview-action-btn"
-              disabled={busyAction === 'rebuild'}
-              onClick={() => void handleRebuildFiltered()}
-            >
-              <IconRefresh size={16} />
-              <span>다시 만들기</span>
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-overview-action-btn"
-              onClick={() => void openFilterConditionEditor()}
-            >
-              <IconFilter size={16} />
-              <span>조건 수정</span>
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-overview-action-btn"
-              onClick={() => void openCustomStudy()}
-            >
-              <IconSpark size={16} />
-              <span>맞춤 학습</span>
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-overview-action-btn"
-              onClick={() => navigate(`#/note/new?deck=${deckId}`)}
-            >
-              <IconEdit size={16} />
-              <span>노트 추가</span>
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-overview-action-btn"
-          onClick={() => navigate(`#/browse?q=${encodeURIComponent(`deck:"${displayName}"`)}`)}
-        >
-          <IconSearch size={16} />
-          <span>찾아보기</span>
-        </button>
+      {/* Secondary actions row (never duplicates the primary congrats action) */}
+      <div className={actionsGridClass}>
+        {secondaryActions.map((act) => (
+          <button
+            key={act.id}
+            type="button"
+            className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-overview-action-btn"
+            aria-label={act.ariaLabel}
+            disabled={act.disabled}
+            onClick={act.onClick}
+          >
+            {act.icon}
+            <span>{act.label}</span>
+          </button>
+        ))}
       </div>
+
+      {/* Immediate child subdecks list */}
+      {directChildren.length > 0 && (
+        <section className="amgi-overview-subdecks" aria-label="하위 덱">
+          <h3 className="amgi-section-label">
+            <span>하위 덱</span>
+            <span className="tabular">{directChildren.length.toLocaleString()}개</span>
+          </h3>
+          <div className="amgi-card amgi-card-list">
+            {directChildren.map((child) => {
+              const childDue = child.newCount + child.learnCount + child.reviewCount;
+              return (
+                <button
+                  key={child.deckId}
+                  type="button"
+                  className="amgi-row amgi-overview-subdeck-row"
+                  onClick={() => {
+                    if (onSelectDeck) onSelectDeck(child.deckId);
+                    else navigate(`#/deck/${child.deckId}`);
+                  }}
+                >
+                  <DeckTile name={child.fullName} filtered={child.filtered} small />
+                  <span className="amgi-row-text">
+                    <span className="amgi-row-title">{child.shortName}</span>
+                  </span>
+                  <span
+                    className={`amgi-deck-row-due tabular ${childDue === 0 ? 'is-zero' : ''}`}
+                    aria-label={childDue > 0 ? `오늘 ${childDue}장` : '오늘 학습할 카드 없음'}
+                  >
+                    {childDue > 0 ? childDue.toLocaleString() : <IconCheck size={16} strokeWidth={3} />}
+                  </span>
+                  <IconChevronRight size={18} className="amgi-overview-subdeck-arrow" />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* 자세히: total and maturity breakdown, closed by default (not persisted). */}
       <section className="amgi-overview-details">
@@ -823,7 +1079,9 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
             )}
             {maturity && maturity.total > 0 ? (
               <div className="amgi-overview-maturity" aria-label="덱 숙련도 분포">
-                <div className="amgi-overview-maturity-title">숙련도</div>
+                <div className="amgi-overview-maturity-title">
+                  숙련도 (활성 {maturity.total.toLocaleString()}장 기준)
+                </div>
                 <div className="amgi-overview-maturity-bar" aria-hidden="true">
                   {maturitySegments
                     .filter((seg) => seg.value > 0)
@@ -836,16 +1094,27 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
                     ))}
                 </div>
                 <div className="amgi-overview-maturity-legend tabular">
-                  {maturitySegments.map((seg) => (
-                    <span key={seg.key} className="amgi-overview-maturity-item">
-                      <span className={`amgi-overview-m-dot is-${seg.key}`} aria-hidden="true" />
-                      <span className="amgi-overview-maturity-label">{seg.label}</span>
-                      <span className="amgi-overview-maturity-value">{seg.value.toLocaleString()}</span>
-                    </span>
-                  ))}
+                  {maturitySegments.map((seg) => {
+                    const pct = Math.round((seg.value / maturity.total) * 100);
+                    return (
+                      <span key={seg.key} className="amgi-overview-maturity-item">
+                        <span className={`amgi-overview-m-dot is-${seg.key}`} aria-hidden="true" />
+                        <span className="amgi-overview-maturity-label">{seg.label}</span>
+                        <span className="amgi-overview-maturity-value">
+                          {seg.value.toLocaleString()}장 ({pct}%)
+                        </span>
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
             ) : null}
+            {inactiveCount > 0 && maturity && (
+              <p className="amgi-overview-inactive-note tabular">
+                숙련도 비율에서 제외된 카드 {inactiveCount.toLocaleString()}장 (일시 중단{' '}
+                {maturity.suspended.toLocaleString()} · 오늘 미룸 {maturity.buried.toLocaleString()})
+              </p>
+            )}
           </div>
         )}
       </section>
@@ -855,6 +1124,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
       {/* Deck Description Editor Modal */}
       <SheetOrDialog
         open={descEditOpen}
+        dismissible={busyAction !== 'desc'}
         onClose={() => {
           if (busyAction !== 'desc') setDescEditOpen(false);
         }}
@@ -905,6 +1175,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
       {/* Custom Study Sheet */}
       <SheetOrDialog
         open={customOpen}
+        dismissible={busyAction !== 'custom'}
         onClose={() => {
           if (busyAction !== 'custom') setCustomOpen(false);
         }}
@@ -1113,31 +1384,83 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
                   />
                 </div>
                 {customDefaultsData && customDefaultsData.tags.length > 0 && (
-                  <div className="amgi-field-group">
-                    <span className="amgi-field-label">포함할 태그 선택</span>
-                    <div className="amgi-tag-chips">
-                      {customDefaultsData.tags.map((t) => {
-                        const included = includeTags.includes(t.name);
-                        return (
+                  <>
+                    <div className="amgi-field-group">
+                      <div className="amgi-tag-header-row">
+                        <span className="amgi-field-label">포함할 태그 선택</span>
+                        {includeTags.length > 0 && (
                           <button
-                            key={t.name}
                             type="button"
                             className="amgi-chip"
-                            aria-pressed={included}
-                            onClick={() =>
-                              setIncludeTags((prev) =>
-                                prev.includes(t.name)
-                                  ? prev.filter((x) => x !== t.name)
-                                  : [...prev, t.name]
-                              )
-                            }
+                            onClick={() => setIncludeTags([])}
                           >
-                            {t.name}
+                            초기화 ({includeTags.length})
                           </button>
-                        );
-                      })}
+                        )}
+                      </div>
+                      <div className="amgi-tag-chips">
+                        {customDefaultsData.tags.map((t) => {
+                          const included = includeTags.includes(t.name);
+                          return (
+                            <button
+                              key={`inc-${t.name}`}
+                              type="button"
+                              className="amgi-chip"
+                              aria-pressed={included}
+                              onClick={() => {
+                                setIncludeTags((prev) =>
+                                  prev.includes(t.name)
+                                    ? prev.filter((x) => x !== t.name)
+                                    : [...prev, t.name]
+                                );
+                                setExcludeTags((prev) => prev.filter((x) => x !== t.name));
+                              }}
+                            >
+                              {t.name}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+
+                    <div className="amgi-field-group">
+                      <div className="amgi-tag-header-row">
+                        <span className="amgi-field-label">제외할 태그 선택</span>
+                        {excludeTags.length > 0 && (
+                          <button
+                            type="button"
+                            className="amgi-chip"
+                            onClick={() => setExcludeTags([])}
+                          >
+                            초기화 ({excludeTags.length})
+                          </button>
+                        )}
+                      </div>
+                      <div className="amgi-tag-chips">
+                        {customDefaultsData.tags.map((t) => {
+                          const excluded = excludeTags.includes(t.name);
+                          return (
+                            <button
+                              key={`exc-${t.name}`}
+                              type="button"
+                              className="amgi-chip"
+                              aria-pressed={excluded}
+                              onClick={() => {
+                                setExcludeTags((prev) =>
+                                  prev.includes(t.name)
+                                    ? prev.filter((x) => x !== t.name)
+                                    : [...prev, t.name]
+                                );
+                                setIncludeTags((prev) => prev.filter((x) => x !== t.name));
+                              }}
+                            >
+                              {excluded ? `− ${t.name}` : t.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -1148,13 +1471,17 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
       {/* Filtered Deck Condition Edit Modal */}
       <SheetOrDialog
         open={filterEditOpen}
-        onClose={() => setFilterEditOpen(false)}
+        dismissible={busyAction !== 'filterSave'}
+        onClose={() => {
+          if (busyAction !== 'filterSave') setFilterEditOpen(false);
+        }}
         title="맞춤 학습 조건 수정"
         footer={
           <>
             <button
               type="button"
               className="amgi-btn amgi-btn-secondary"
+              disabled={busyAction === 'filterSave'}
               onClick={() => setFilterEditOpen(false)}
             >
               취소
@@ -1242,7 +1569,6 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
           </div>
         </div>
       </SheetOrDialog>
-
     </div>
   );
 };

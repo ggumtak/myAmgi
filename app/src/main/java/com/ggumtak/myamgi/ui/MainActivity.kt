@@ -20,6 +20,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -94,6 +95,9 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var isInputFocused: Boolean = false
+
+    @Volatile
+    private var isKeepScreenOnRequested: Boolean = false
 
     @Volatile
     private var isWebLoaded: Boolean = false
@@ -259,6 +263,8 @@ class MainActivity : AppCompatActivity() {
         app.hostPlatform.attachActivity(this)
         webView?.onResume()
         applyStatusBarPreference()
+        val onStudy = isInStudyScreen || (webView?.url?.contains("#/study/") == true)
+        applyKeepScreenOn(isKeepScreenOnRequested && onStudy)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) AppFocusCondition.foregroundChanged(true)
         if (pendingFocusAccess) {
             pendingFocusAccess = false
@@ -269,9 +275,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        applyKeepScreenOn(false)
         AppFocusCondition.foregroundChanged(false)
         webView?.onPause()
         super.onPause()
+    }
+
+    private fun applyKeepScreenOn(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
@@ -371,6 +386,9 @@ class MainActivity : AppCompatActivity() {
      */
     private fun recreateWebView(server: HostServer, dead: WebView) {
         cancelBootWatchdog()
+        isInStudyScreen = false
+        isKeepScreenOnRequested = false
+        applyKeepScreenOn(false)
         if (webView === dead) webView = null
         destroyWebView(dead)
         if (isFinishing || isDestroyed) return
@@ -729,68 +747,37 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val server = app.hostServer ?: return super.dispatchKeyEvent(event)
-        val keyName = canonicalKeyName(event.keyCode) ?: return super.dispatchKeyEvent(event)
+        if (StudyKeyRouting.canonicalKeyName(event.keyCode) == null) {
+            return super.dispatchKeyEvent(event)
+        }
 
         val currentUrl = webView?.url
         val onStudy = isInStudyScreen || (currentUrl?.contains("#/study/") == true)
-        if (!onStudy) {
-            return super.dispatchKeyEvent(event)
+        val keyboardType = event.device?.keyboardType ?: InputDevice.KEYBOARD_TYPE_NONE
+        val volActive = if (onStudy && StudyKeyRouting.isVolumeKey(event.keyCode)) {
+            resolveVolumeKeyStudyActive(server)
+        } else {
+            false
         }
 
-        val isVolumeKey = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
-            event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-        val isPageOrMediaKey = isVolumeKey ||
-            event.keyCode == KeyEvent.KEYCODE_PAGE_UP ||
-            event.keyCode == KeyEvent.KEYCODE_PAGE_DOWN ||
-            event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
-            event.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ||
-            event.keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
-            event.keyCode == KeyEvent.KEYCODE_MEDIA_STOP
-        val isDpadKey = event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-            event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
-            event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
-            event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
-            event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER
-        val isHanjaShortcut = event.keyCode == KeyEvent.KEYCODE_Q || event.keyCode == KeyEvent.KEYCODE_W
-
-        // Physical keyboard arrows use the same binding names as the settings capture sheet.
-        // A remote still arrives through the native D-pad path.
-        if ((event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) &&
-            event.device?.keyboardType == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
-            return super.dispatchKeyEvent(event)
-        }
-        if (isInputFocused || event.isAltPressed) return super.dispatchKeyEvent(event)
-
-        if (isVolumeKey) {
-            val volActive = resolveVolumeKeyStudyActive(server)
-            if (!volActive) {
-                return super.dispatchKeyEvent(event)
-            }
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                publishKeyEvent(server, keyName, event)
-            }
-            // Consume BOTH ACTION_DOWN and ACTION_UP so Android's volume HUD never pops up.
-            return true
-        }
-
-        if (isPageOrMediaKey) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                publishKeyEvent(server, keyName, event)
-            }
-            return true
-        }
-
-        if (isDpadKey || isHanjaShortcut) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                publishKeyEvent(server, keyName, event)
-                return true
-            }
-            if (event.action == KeyEvent.ACTION_UP) {
-                return true
+        return when (
+            val decision = StudyKeyRouting.decide(
+                keyCode = event.keyCode,
+                action = event.action,
+                onStudy = onStudy,
+                keyboardType = keyboardType,
+                isInputFocused = isInputFocused,
+                isAltPressed = event.isAltPressed,
+                isVolumeKeyStudyActive = volActive
+            )
+        ) {
+            StudyKeyRouting.Decision.PassThrough -> super.dispatchKeyEvent(event)
+            StudyKeyRouting.Decision.ConsumeOnly -> true
+            is StudyKeyRouting.Decision.PublishAndConsume -> {
+                publishKeyEvent(server, decision.keyName, event)
+                true
             }
         }
-
-        return super.dispatchKeyEvent(event)
     }
 
     private fun resolveVolumeKeyStudyActive(server: HostServer): Boolean {
@@ -814,25 +801,6 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         )
-    }
-
-    private fun canonicalKeyName(keyCode: Int): String? = when (keyCode) {
-        KeyEvent.KEYCODE_VOLUME_UP -> "VolumeUp"
-        KeyEvent.KEYCODE_VOLUME_DOWN -> "VolumeDown"
-        KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
-        KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
-        KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
-        KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
-        KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
-        KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
-        KeyEvent.KEYCODE_DPAD_CENTER -> "Enter"
-        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "MediaPlayPause"
-        KeyEvent.KEYCODE_MEDIA_NEXT -> "MediaTrackNext"
-        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "MediaTrackPrevious"
-        KeyEvent.KEYCODE_MEDIA_STOP -> "MediaStop"
-        KeyEvent.KEYCODE_Q -> "KeyQ"
-        KeyEvent.KEYCODE_W -> "KeyW"
-        else -> null
     }
 
     private fun applySystemBars(bgHex: String, isLight: Boolean) {
@@ -972,11 +940,27 @@ class MainActivity : AppCompatActivity() {
             this@MainActivity.isInStudyScreen = inStudy
             this@MainActivity.isVolumeKeyStudyEnabled = volumeKeyStudy
             this@MainActivity.isInputFocused = isInputFocused
+            if (!inStudy && this@MainActivity.isKeepScreenOnRequested) {
+                this@MainActivity.isKeepScreenOnRequested = false
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    applyKeepScreenOn(this@MainActivity.isKeepScreenOnRequested)
+                }
+            }
         }
 
         @JavascriptInterface
         fun setStudyState(inStudy: Boolean, volumeKeyStudy: Boolean) {
             setStudyState(inStudy, volumeKeyStudy, false)
+        }
+
+        @JavascriptInterface
+        fun setKeepScreenOn(enabled: Boolean) {
+            this@MainActivity.isKeepScreenOnRequested = enabled
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                applyKeepScreenOn(this@MainActivity.isKeepScreenOnRequested)
+            }
         }
 
         /** Called by the web UI after its first successful mount; disarms the OTA boot watchdog. */

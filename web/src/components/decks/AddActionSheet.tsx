@@ -57,6 +57,8 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
   );
   const [filteredReschedule, setFilteredReschedule] = useState(true);
   const [creatingFiltered, setCreatingFiltered] = useState(false);
+  const filteredOpenGenRef = useRef(0);
+  const filteredDirtyRef = useRef(false);
 
   // File import / colpkg confirmation state
   const fileImport = useFileImport();
@@ -67,6 +69,11 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
   } | null>(null);
   const [importingColpkg, setImportingColpkg] = useState(false);
 
+  const closeFilteredDialog = () => {
+    filteredOpenGenRef.current += 1;
+    setFilteredOpen(false);
+  };
+
   // Register back handler when any sub-modal or menu is open
   useEffect(() => {
     if (!open && !createDeckOpen && !filteredOpen && !colpkgConfirm) return;
@@ -76,7 +83,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
         return true;
       }
       if (filteredOpen && !creatingFiltered) {
-        setFilteredOpen(false);
+        closeFilteredDialog();
         return true;
       }
       if (createDeckOpen && !creatingDeck) {
@@ -126,9 +133,17 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
   };
 
   const openFilteredBuilder = async () => {
+    const gen = ++filteredOpenGenRef.current;
+    filteredDirtyRef.current = false;
+    setFilteredName('맞춤 학습 덱');
+    setFilteredSearch('is:due');
+    setFilteredLimit('100');
+    setFilteredOrder(anki.FilteredSearchOrder.OLDEST_REVIEWED_FIRST);
+    setFilteredReschedule(true);
     setFilteredOpen(true);
     try {
       const defaults = await anki.getOrCreateFilteredDeck(0);
+      if (gen !== filteredOpenGenRef.current || filteredDirtyRef.current) return;
       const firstTerm = defaults.config?.searchTerms?.[0];
       setFilteredName(defaults.name || '맞춤 학습 덱');
       setFilteredSearch(firstTerm?.search || 'is:due');
@@ -173,7 +188,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
           ],
         },
       });
-      setFilteredOpen(false);
+      closeFilteredDialog();
       bumpCollection();
       showToast(`'${trimmedName}' 필터 덱을 만들었습니다.`, 'success');
       const newDeckId = anki.toNumber(res.id);
@@ -287,6 +302,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
       {/* Create New Deck Dialog */}
       <SheetOrDialog
         open={createDeckOpen}
+        dismissible={!creatingDeck}
         onClose={() => {
           if (!creatingDeck) setCreateDeckOpen(false);
         }}
@@ -340,8 +356,9 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
       {/* Filtered Deck Builder Dialog */}
       <SheetOrDialog
         open={filteredOpen}
+        dismissible={!creatingFiltered}
         onClose={() => {
-          if (!creatingFiltered) setFilteredOpen(false);
+          if (!creatingFiltered) closeFilteredDialog();
         }}
         title="맞춤 학습 / 필터 덱 만들기"
         footer={
@@ -350,7 +367,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
               type="button"
               className="amgi-btn amgi-btn-secondary"
               disabled={creatingFiltered}
-              onClick={() => setFilteredOpen(false)}
+              onClick={() => closeFilteredDialog()}
             >
               취소
             </button>
@@ -379,7 +396,10 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
               type="text"
               className="amgi-input"
               value={filteredName}
-              onChange={(e) => setFilteredName(e.target.value)}
+              onChange={(e) => {
+                filteredDirtyRef.current = true;
+                setFilteredName(e.target.value);
+              }}
             />
           </div>
           <div className="amgi-field-group">
@@ -391,7 +411,10 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
               type="text"
               className="amgi-input"
               value={filteredSearch}
-              onChange={(e) => setFilteredSearch(e.target.value)}
+              onChange={(e) => {
+                filteredDirtyRef.current = true;
+                setFilteredSearch(e.target.value);
+              }}
               placeholder='예: deck:"일본어" is:due'
             />
             <span className="amgi-field-hint">
@@ -410,7 +433,10 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
               max={9999}
               className="amgi-input tabular"
               value={filteredLimit}
-              onChange={(e) => setFilteredLimit(e.target.value)}
+              onChange={(e) => {
+                filteredDirtyRef.current = true;
+                setFilteredLimit(e.target.value);
+              }}
             />
           </div>
           <div className="amgi-field-group">
@@ -421,7 +447,10 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
               id="add-fd-order"
               className="amgi-select"
               value={filteredOrder}
-              onChange={(e) => setFilteredOrder(Number(e.target.value))}
+              onChange={(e) => {
+                filteredDirtyRef.current = true;
+                setFilteredOrder(Number(e.target.value));
+              }}
             >
               {FILTERED_ORDER_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -439,7 +468,10 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
             </div>
             <Switch
               checked={filteredReschedule}
-              onChange={setFilteredReschedule}
+              onChange={(checked) => {
+                filteredDirtyRef.current = true;
+                setFilteredReschedule(checked);
+              }}
               aria-label="답변 후 카드 일정 변경"
             />
           </div>
@@ -451,6 +483,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
       {/* .colpkg Replace Confirm Dialog */}
       <SheetOrDialog
         open={colpkgConfirm !== null}
+        dismissible={!importingColpkg}
         onClose={() => {
           if (!importingColpkg) setColpkgConfirm(null);
         }}

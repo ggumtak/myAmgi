@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
+import { resolveFontScale, resolveLineHeight } from '../../studyPrefs';
 import {
   ActionMenu,
+  IconCheck,
   IconEdit,
   IconExternal,
   IconFlag,
+  IconFolder,
   IconMore,
+  IconSearch,
   IconStar,
   IconTrash,
   SheetOrDialog,
@@ -44,74 +48,104 @@ export function BrowserPreviewContent({
   hasNext,
   onCloseSheet,
 }: BrowserPreviewContentProps) {
-  const { resolvedTheme, navigate, bumpCollection } = useApp();
+  const { prefs, resolvedTheme, navigate, bumpCollection } = useApp();
   const { showToast } = useToast();
   const frameRef = useRef<CardFrameHandle | null>(null);
+
+  const fontScale = resolveFontScale(prefs);
+  const lineHeight = resolveLineHeight(prefs);
 
   const [side, setSide] = useState<'question' | 'answer' | 'both'>('question');
   const [loading, setLoading] = useState(true);
   const [card, setCard] = useState<anki.Card | null>(null);
   const [note, setNote] = useState<anki.Note | null>(null);
+  const [noteCardIds, setNoteCardIds] = useState<number[]>([]);
+  const [noteCardIdx, setNoteCardIdx] = useState(0);
   const [notetypeName, setNotetypeName] = useState('');
   const [deckName, setDeckName] = useState('');
   const [rendered, setRendered] = useState<anki.RenderCardResponse | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [flagOpen, setFlagOpen] = useState(false);
+  const [moveDeckOpen, setMoveDeckOpen] = useState(false);
+  const [moveDecks, setMoveDecks] = useState<anki.DeckNameId[]>([]);
+  const [moveDeckSearch, setMoveDeckSearch] = useState('');
+  const [movingDeck, setMovingDeck] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
-  const loadItem = useCallback(async () => {
-    setLoading(true);
-    try {
-      let targetCardId = itemId;
-      let loadedCard: anki.Card | null = null;
-      let loadedNote: anki.Note | null = null;
+  const loadItem = useCallback(
+    async (preferredNoteCardIdx?: number) => {
+      setLoading(true);
+      try {
+        let targetCardId = itemId;
+        let loadedCard: anki.Card | null = null;
+        let loadedNote: anki.Note | null = null;
 
-      if (isNotesMode) {
-        loadedNote = await anki.getNote(itemId);
-        const cids = await anki.cardsOfNote(itemId);
-        if (cids.length > 0) {
-          targetCardId = cids[0];
-          loadedCard = await anki.getCard(targetCardId);
+        if (isNotesMode) {
+          loadedNote = await anki.getNote(itemId);
+          const cids = await anki.cardsOfNote(itemId);
+          setNoteCardIds(cids);
+          const clampedIdx =
+            cids.length > 0
+              ? Math.max(0, Math.min(preferredNoteCardIdx ?? noteCardIdx, cids.length - 1))
+              : 0;
+          setNoteCardIdx(clampedIdx);
+          if (cids.length > 0) {
+            targetCardId = cids[clampedIdx];
+            loadedCard = await anki.getCard(targetCardId);
+          }
+        } else {
+          setNoteCardIds([]);
+          setNoteCardIdx(0);
+          loadedCard = await anki.getCard(itemId);
+          loadedNote = await anki.getNote(loadedCard.noteId);
         }
-      } else {
-        loadedCard = await anki.getCard(itemId);
-        loadedNote = await anki.getNote(loadedCard.noteId);
+
+        setCard(loadedCard);
+        setNote(loadedNote);
+
+        const [decks, nt] = await Promise.all([
+          anki.getDeckNames(false, true).catch(() => []),
+          loadedNote
+            ? anki.getNotetype(loadedNote.notetypeId).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+
+        setNotetypeName(nt?.name ?? '');
+        if (loadedCard) {
+          const dId = anki.toNumber(loadedCard.deckId);
+          const foundDeck = decks.find((d) => anki.toNumber(d.id) === dId);
+          setDeckName(foundDeck?.name ?? '');
+          const res = await anki.renderExistingCard(targetCardId, true, false);
+          setRendered(res);
+        } else {
+          setDeckName('');
+          setRendered(null);
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : '카드 미리보기를 불러오지 못했습니다.',
+          'error'
+        );
+      } finally {
+        setLoading(false);
       }
-
-      setCard(loadedCard);
-      setNote(loadedNote);
-
-      const [decks, nt] = await Promise.all([
-        anki.getDeckNames(false, true).catch(() => []),
-        loadedNote
-          ? anki.getNotetype(loadedNote.notetypeId).catch(() => null)
-          : Promise.resolve(null),
-      ]);
-
-      setNotetypeName(nt?.name ?? '');
-      if (loadedCard) {
-        const dId = anki.toNumber(loadedCard.deckId);
-        const foundDeck = decks.find((d) => anki.toNumber(d.id) === dId);
-        setDeckName(foundDeck?.name ?? '');
-        const res = await anki.renderExistingCard(targetCardId, true, false);
-        setRendered(res);
-      } else {
-        setDeckName('');
-        setRendered(null);
-      }
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '카드 미리보기를 불러오지 못했습니다.',
-        'error'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [itemId, isNotesMode, showToast]);
+    },
+    // noteCardIdx is passed explicitly when switching cards inside a note
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itemId, isNotesMode, showToast]
+  );
 
   useEffect(() => {
-    void loadItem();
+    void loadItem(0);
   }, [loadItem]);
+
+  useEffect(() => {
+    if (!moveDeckOpen) return;
+    anki
+      .getDeckNames(false, true)
+      .then(setMoveDecks)
+      .catch(() => setMoveDecks([]));
+  }, [moveDeckOpen]);
 
   useEffect(() => {
     if (!rendered || !frameRef.current) return;
@@ -125,6 +159,8 @@ export function BrowserPreviewContent({
         preloadAnswerHtml: aHtml,
         css: rendered.css ?? '',
         theme: resolvedTheme,
+        fontScale,
+        lineHeight,
         tapToFlip: true,
       });
     } else if (side === 'answer') {
@@ -133,6 +169,8 @@ export function BrowserPreviewContent({
         html: aHtml,
         css: rendered.css ?? '',
         theme: resolvedTheme,
+        fontScale,
+        lineHeight,
         tapToFlip: true,
       });
     } else {
@@ -141,31 +179,59 @@ export function BrowserPreviewContent({
         html: `${qHtml}<hr id="answer">${aHtml}`,
         css: rendered.css ?? '',
         theme: resolvedTheme,
+        fontScale,
+        lineHeight,
         tapToFlip: false,
       });
     }
-  }, [rendered, side, resolvedTheme]);
+  }, [rendered, side, resolvedTheme, fontScale, lineHeight]);
 
   const cardIdNum = card ? anki.toNumber(card.id) : 0;
+  const currentDeckIdNum = card ? anki.toNumber(card.deckId) : 0;
   const noteIdNum = note ? anki.toNumber(note.id) : 0;
   const isSuspended = card ? card.queue === -1 : false;
   const isBuried = card ? card.queue === -2 || card.queue === -3 : false;
   const isMarked = note ? (note.tags ?? []).includes('marked') : false;
   const flagNum = card ? card.flags & 7 : 0;
 
+  const handleUndoToast = useCallback(async () => {
+    try {
+      const status = await anki.undoStatus();
+      if (!status.undo) {
+        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+        return;
+      }
+      await anki.undo();
+      bumpCollection();
+      onMutated();
+      void loadItem(noteCardIdx);
+      showToast(`되돌림: ${status.undo}`, 'info');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : '작업을 되돌리지 못했습니다.',
+        'error'
+      );
+    }
+  }, [bumpCollection, onMutated, loadItem, noteCardIdx, showToast]);
+
+  const undoAction = useMemo(
+    () => ({ label: '되돌리기', onClick: handleUndoToast }),
+    [handleUndoToast]
+  );
+
   const handleToggleMark = async () => {
     if (!noteIdNum) return;
     try {
       if (isMarked) {
         await anki.removeNoteTags([noteIdNum], 'marked');
-        showToast('별표 표시를 해제했습니다.');
+        showToast('별표 표시를 해제했습니다.', 'info', undoAction);
       } else {
         await anki.addNoteTags([noteIdNum], 'marked');
-        showToast('별표로 표시했습니다.');
+        showToast('별표로 표시했습니다.', 'info', undoAction);
       }
       bumpCollection();
       onMutated();
-      void loadItem();
+      void loadItem(noteCardIdx);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '작업에 실패했습니다.', 'error');
     }
@@ -176,12 +242,33 @@ export function BrowserPreviewContent({
     try {
       await anki.setFlag([cardIdNum], flag);
       setFlagOpen(false);
-      showToast(flag === 0 ? '깃발을 해제했습니다.' : `깃발 ${flag}번을 지정했습니다.`);
+      showToast(
+        flag === 0 ? '깃발을 해제했습니다.' : `깃발 ${flag}번을 지정했습니다.`,
+        'info',
+        undoAction
+      );
       bumpCollection();
       onMutated();
-      void loadItem();
+      void loadItem(noteCardIdx);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '깃발 변경에 실패했습니다.', 'error');
+    }
+  };
+
+  const handleMoveDeck = async (targetDeckId: number, targetDeckName: string) => {
+    if (!cardIdNum || movingDeck) return;
+    setMovingDeck(true);
+    try {
+      await anki.setDeck([cardIdNum], targetDeckId);
+      setMoveDeckOpen(false);
+      showToast(`카드를 "${targetDeckName}" 덱으로 이동했습니다.`, 'success', undoAction);
+      bumpCollection();
+      onMutated();
+      void loadItem(noteCardIdx);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '덱 이동에 실패했습니다.', 'error');
+    } finally {
+      setMovingDeck(false);
     }
   };
 
@@ -190,14 +277,14 @@ export function BrowserPreviewContent({
     try {
       if (isSuspended) {
         await anki.restoreBuriedAndSuspendedCards([cardIdNum]);
-        showToast('일시 중지를 해제했습니다.');
+        showToast('일시 중지를 해제했습니다.', 'info', undoAction);
       } else {
         await anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.SUSPEND);
-        showToast('카드를 일시 중지했습니다.');
+        showToast('카드를 일시 중지했습니다.', 'info', undoAction);
       }
       bumpCollection();
       onMutated();
-      void loadItem();
+      void loadItem(noteCardIdx);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '작업에 실패했습니다.', 'error');
     }
@@ -208,14 +295,14 @@ export function BrowserPreviewContent({
     try {
       if (isBuried) {
         await anki.restoreBuriedAndSuspendedCards([cardIdNum]);
-        showToast('숨김을 해제했습니다.');
+        showToast('숨김을 해제했습니다.', 'info', undoAction);
       } else {
         await anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.BURY_USER);
-        showToast('카드를 숨겼습니다.');
+        showToast('카드를 숨겼습니다.', 'info', undoAction);
       }
       bumpCollection();
       onMutated();
-      void loadItem();
+      void loadItem(noteCardIdx);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '작업에 실패했습니다.', 'error');
     }
@@ -227,13 +314,19 @@ export function BrowserPreviewContent({
       await anki.removeNotes([noteIdNum], []);
       setConfirmDeleteOpen(false);
       onCloseSheet?.();
-      showToast('노트를 삭제했습니다.', 'success');
+      showToast('노트를 삭제했습니다.', 'success', undoAction);
       bumpCollection();
       onMutated();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '삭제하지 못했습니다.', 'error');
     }
   };
+
+  const filteredMoveDecks = useMemo(() => {
+    const q = moveDeckSearch.trim().toLowerCase();
+    if (!q) return moveDecks;
+    return moveDecks.filter((d) => (d.name ?? '').toLowerCase().includes(q));
+  }, [moveDecks, moveDeckSearch]);
 
   const actionItems = useMemo(
     () => [
@@ -243,6 +336,19 @@ export function BrowserPreviewContent({
         icon: <IconStar size={18} />,
         onSelect: () => void handleToggleMark(),
       },
+      ...(cardIdNum
+        ? [
+            {
+              id: 'move-deck',
+              label: '덱 이동',
+              icon: <IconFolder size={18} />,
+              onSelect: () => {
+                setMoveDeckSearch('');
+                setMoveDeckOpen(true);
+              },
+            },
+          ]
+        : []),
       {
         id: 'flag',
         label: '깃발 변경',
@@ -281,7 +387,7 @@ export function BrowserPreviewContent({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isMarked, isSuspended, isBuried, cardIdNum]
+    [isMarked, isSuspended, isBuried, cardIdNum, noteIdNum, noteCardIdx]
   );
 
   return (
@@ -342,11 +448,39 @@ export function BrowserPreviewContent({
         </div>
       </div>
 
+      {isNotesMode && noteCardIds.length > 1 && (
+        <div className="amgi-preview-card-switcher" aria-label="노트의 카드 전환">
+          <span className="amgi-preview-card-count tabular">
+            카드 {noteCardIdx + 1} / {noteCardIds.length}
+          </span>
+          <div className="amgi-preview-card-chips">
+            {noteCardIds.map((cid, idx) => (
+              <button
+                key={cid}
+                type="button"
+                className="amgi-chip"
+                aria-pressed={idx === noteCardIdx}
+                onClick={() => {
+                  if (idx !== noteCardIdx) {
+                    setNoteCardIdx(idx);
+                    void loadItem(idx);
+                  }
+                }}
+              >
+                카드 {idx + 1}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="amgi-card amgi-preview-frame-box">
         {loading && <div className="amgi-preview-loading">불러오는 중...</div>}
         <CardFrame
           ref={frameRef}
           theme={resolvedTheme}
+          fontScale={fontScale}
+          lineHeight={lineHeight}
           title="선택한 카드 미리보기"
           onCardTap={() => setSide((s) => (s === 'question' ? 'answer' : 'question'))}
         />
@@ -372,7 +506,10 @@ export function BrowserPreviewContent({
         {notetypeName && (
           <div className="amgi-preview-meta-row">
             <span className="amgi-preview-meta-label">유형</span>
-            <span className="amgi-preview-meta-value">{notetypeName}</span>
+            <span className="amgi-preview-meta-value">
+              {notetypeName}
+              {isNotesMode && noteCardIds.length > 1 ? ` · 카드 ${noteCardIds.length}장` : ''}
+            </span>
           </div>
         )}
         {note && note.tags && note.tags.length > 0 && (
@@ -396,7 +533,7 @@ export function BrowserPreviewContent({
             disabled={!hasPrev}
             onClick={onPrev}
           >
-            이전 카드
+            이전 {isNotesMode ? '노트' : '카드'}
           </button>
           <button
             type="button"
@@ -404,7 +541,7 @@ export function BrowserPreviewContent({
             disabled={!hasNext}
             onClick={onNext}
           >
-            다음 카드
+            다음 {isNotesMode ? '노트' : '카드'}
           </button>
         </div>
       )}
@@ -415,6 +552,47 @@ export function BrowserPreviewContent({
         title="카드 작업"
         items={actionItems}
       />
+
+      <SheetOrDialog
+        open={moveDeckOpen}
+        onClose={() => setMoveDeckOpen(false)}
+        title="덱 이동"
+        subtitle="이 카드를 옮길 덱을 선택하세요"
+      >
+        <div className="amgi-stack">
+          <label className="amgi-search">
+            <IconSearch size={20} />
+            <input
+              type="search"
+              className="amgi-input"
+              placeholder="이동할 덱 찾기..."
+              value={moveDeckSearch}
+              onChange={(e) => setMoveDeckSearch(e.target.value)}
+            />
+          </label>
+          <div className="amgi-filter-list">
+            {filteredMoveDecks.map((d) => {
+              const id = anki.toNumber(d.id);
+              const name = d.name ?? '';
+              const depth = Math.max(0, name.split('::').length - 1);
+              const isCurrent = id === currentDeckIdNum;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={movingDeck}
+                  className={`amgi-filter-option ${isCurrent ? 'selected' : ''}`}
+                  style={{ paddingInlineStart: 16 + Math.min(depth, 4) * 16 }}
+                  onClick={() => void handleMoveDeck(id, name)}
+                >
+                  <span className="amgi-filter-option-label">{name}</span>
+                  {isCurrent && <IconCheck size={18} />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </SheetOrDialog>
 
       <SheetOrDialog
         open={flagOpen}
@@ -469,7 +647,7 @@ export function BrowserPreviewContent({
         }
       >
         <p className="amgi-prose amgi-sheet-text">
-          선택한 노트를 삭제할까요? 삭제 후 되돌리기로 복구할 수 있습니다.
+          선택한 노트를 삭제할까요? 삭제 후 알림의 되돌리기 버튼으로 복구할 수 있습니다.
         </p>
       </SheetOrDialog>
     </div>

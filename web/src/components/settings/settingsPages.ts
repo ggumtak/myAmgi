@@ -27,14 +27,40 @@ export interface SettingsLocation {
   page: SettingsPageId | null;
   /** `#/settings/update`: open the update sheet on the settings home. */
   openUpdate: boolean;
+  /** True when `sub` carries `?from=study`. */
+  fromStudy: boolean;
 }
 
-/** `sub` = the path after `/settings/` (may be empty or undefined). */
+/**
+ * `sub` = the path after `/settings/` (may be empty, undefined, or include `?from=study`).
+ */
 export function parseSettingsSubPath(sub: string | null | undefined): SettingsLocation {
-  const id = (sub ?? '').replace(/^\/+|\/+$/g, '').split('/')[0] ?? '';
-  if (id === 'update') return { page: null, openUpdate: true };
+  const raw = sub ?? '';
+  const qIdx = raw.indexOf('?');
+  const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  const queryPart = qIdx >= 0 ? raw.slice(qIdx + 1) : '';
+  const fromStudy = queryPart ? new URLSearchParams(queryPart).get('from') === 'study' : false;
+  const id = pathPart.replace(/^\/+|\/+$/g, '').split('/')[0] ?? '';
+  if (id === 'update') return { page: null, openUpdate: true, fromStudy };
   const known = SETTINGS_PAGES.find((p) => p.id === id);
-  return { page: known ? known.id : null, openUpdate: false };
+  return { page: known ? known.id : null, openUpdate: false, fromStudy };
+}
+
+/**
+ * Checks whether the current settings route was opened directly from Study (`?from=study`).
+ * Checks both `subPath` (if raw query params were passed) and `hash` (since `App.tsx` strips
+ * query parameters from `route.sub` before passing it down).
+ */
+export function isSettingsFromStudy(
+  subPath?: string | null,
+  hash?: string | null
+): boolean {
+  if (parseSettingsSubPath(subPath).fromStudy) return true;
+  const effectiveHash =
+    hash !== undefined ? hash ?? '' : typeof window !== 'undefined' ? window.location.hash : '';
+  const qIdx = effectiveHash.indexOf('?');
+  if (qIdx < 0) return false;
+  return new URLSearchParams(effectiveHash.slice(qIdx + 1)).get('from') === 'study';
 }
 
 export function settingsPageTitle(page: SettingsPageId | null): string {
@@ -72,8 +98,8 @@ export function enteredFromList(): boolean {
 }
 
 /** Back from a category page (top bar arrow and Android back). */
-export function backToSettingsList(): void {
-  if (enteredFromList() && window.history.length > 1) {
+export function backToSettingsList(opts?: { fromStudy?: boolean }): void {
+  if ((opts?.fromStudy || enteredFromList()) && window.history.length > 1) {
     window.history.back();
     return;
   }

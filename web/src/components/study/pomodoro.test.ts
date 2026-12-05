@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   breakMinutesLeft,
+  extendFocus,
   focusMinutesLeft,
   newRound,
   pomodoroSettings,
   startBreak,
+  startBreakNow,
   tick,
 } from './pomodoro';
 
@@ -61,5 +63,35 @@ describe('pomodoro round', () => {
     expect(tick(r, 1000, 0, true, { focusMin: 15 }).phase).toBe('breakDue');
     const due = { ...r, phase: 'breakDue' as const };
     expect(tick(due, 0, 0, false, { focusMin: 30 }).phase).toBe('focus');
+  });
+
+  it('extends focus by +5 minutes from break, breakOver, or mid-focus and supports manual break', () => {
+    // From break
+    let r = startBreak({ ...newRound(), phase: 'breakDue', focusMs: 25 * MIN }, 0, s);
+    r = extendFocus(r, 5, s);
+    expect(r.phase).toBe('focus');
+    expect(r.breakEndsAt).toBeNull();
+    expect(focusMinutesLeft(r, s)).toBe(5);
+    expect(tick(r, 1000, 1000, true, s).phase).toBe('focus');
+
+    // Works even when focusMin < extraMin
+    const shortFocus = { focusMin: 3, breakMin: 2 };
+    const rShort = extendFocus(
+      startBreak({ ...newRound(), phase: 'breakDue', focusMs: 3 * MIN }, 0, shortFocus),
+      5,
+      shortFocus
+    );
+    expect(rShort.phase).toBe('focus');
+    expect(focusMinutesLeft(rShort, shortFocus)).toBe(5);
+
+    // Extending during focus adds on top of remaining time
+    const mid = extendFocus({ ...newRound(), focusMs: 20 * MIN }, 5, s);
+    expect(mid.phase).toBe('focus');
+    expect(focusMinutesLeft(mid, s)).toBe(10);
+
+    // Manual "지금 쉬기" starts break immediately even before focus is finished
+    const manual = startBreakNow(newRound(), 1000, s);
+    expect(manual.phase).toBe('break');
+    expect(breakMinutesLeft(manual, 1000)).toBe(5);
   });
 });

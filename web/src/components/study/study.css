@@ -1,6 +1,6 @@
 /* ==========================================================================
    Reviewer (#/study/:id) — docs/UI_SPEC.md §6
-   Top bar (close · session progress · undo · overflow), info row,
+   Top bar (close · session progress · Aa · undo · overflow), info row,
    the card as one chunky surface, and the answer bar.
    Colours come from tokens only; e-ink rules below add shapes/labels, not colours.
    ========================================================================== */
@@ -23,9 +23,9 @@
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-height: calc(56px + var(--safe-top));
-  padding: var(--safe-top) 8px 0 4px;
+  padding: var(--safe-top) 6px 0 4px;
   background: var(--bg);
   /* On wide screens the bar lines up with the card column */
   width: 100%;
@@ -36,6 +36,18 @@
 .amgi-study-top-btn.amgi-btn {
   flex-shrink: 0;
   color: var(--text-3);
+  --btn-h: 44px;
+}
+
+@media (min-width: 440px) {
+  .amgi-study-topbar {
+    gap: 4px;
+    padding: var(--safe-top) 8px 0 4px;
+  }
+
+  .amgi-study-top-btn.amgi-btn {
+    --btn-h: 48px;
+  }
 }
 
 .amgi-study-top-btn.amgi-btn:not(:disabled):hover {
@@ -53,11 +65,15 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  padding: 0 6px;
+  padding: 0 4px;
 }
 
 .amgi-study-progress.amgi-progress {
   width: 100%;
+}
+
+.amgi-study-goal-count {
+  padding: 0 2px;
 }
 
 /* --- Info row -------------------------------------------------------------- */
@@ -66,12 +82,28 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  height: 28px;
-  padding: 0 20px;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 16px;
   width: 100%;
   max-width: 844px;
   margin: 0 auto;
+}
+
+.amgi-study-info-left,
+.amgi-study-info-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.amgi-study-info-left {
+  flex: 1 1 auto;
+}
+
+.amgi-study-info-right {
+  flex: 0 0 auto;
 }
 
 .amgi-study-deck-name {
@@ -84,20 +116,54 @@
   color: var(--text-3);
 }
 
-/* Pomodoro: minutes until the break, right after the deck name and fainter than it. */
+/* Pomodoro: clickable minute badge beside the deck name */
 .amgi-study-pomodoro {
   flex-shrink: 0;
-  margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-2);
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .amgi-study-pomodoro:hover {
+    background: var(--surface-2);
+    opacity: 1;
+  }
+}
+
+.amgi-study-combo {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--orange-soft);
+  color: var(--orange-text);
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.amgi-study-eta {
+  flex-shrink: 0;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-3);
-  opacity: 0.6;
-  font-variant-numeric: tabular-nums;
-}
-
-:root[data-theme="eink"] .amgi-study-pomodoro {
-  opacity: 1;
-  font-weight: 600;
+  white-space: nowrap;
 }
 
 .amgi-study-counts {
@@ -142,6 +208,7 @@
   min-height: 0;
   display: flex;
   padding: 4px 12px 12px;
+  overflow: hidden;
 }
 
 .amgi-study-card.amgi-card,
@@ -161,6 +228,15 @@
   border-bottom-width: 5px;
   border-radius: 22px;
   box-shadow: none;
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 140ms ease;
+}
+
+.amgi-study-card.is-swiping-left {
+  border-color: var(--again);
+}
+
+.amgi-study-card.is-swiping-right {
+  border-color: var(--good);
 }
 
 .amgi-study-frame-wrap {
@@ -190,30 +266,190 @@
 .amgi-study-flag-stripe-6 { background: var(--flag-6); }
 .amgi-study-flag-stripe-7 { background: var(--flag-7); }
 
-.amgi-study-mark {
+/* Top-left redemption & micro-feedback chips (100% non-blocking) */
+.amgi-study-card-top-left {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 4;
-  display: inline-flex;
-  color: var(--yellow);
+  top: 10px;
+  left: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   pointer-events: none;
+  max-width: calc(100% - 140px);
+}
+
+.amgi-study-card.has-flag .amgi-study-card-top-left {
+  top: 14px;
+}
+
+.amgi-study-redemption-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--orange-soft);
+  color: var(--orange-text);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.amgi-study-feedback-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+  animation: amgi-chip-pop 180ms ease-out;
+}
+
+@keyframes amgi-chip-pop {
+  from { opacity: 0; transform: translateY(-4px) scale(0.95); }
+  to { opacity: 1; transform: none; }
+}
+
+.amgi-study-feedback-good {
+  background: var(--green-soft);
+  color: var(--green-text);
+  border: var(--outline) solid var(--green);
+}
+
+.amgi-study-feedback-milestone {
+  background: var(--orange-soft);
+  color: var(--orange-text);
+  border: var(--outline) solid var(--orange);
+}
+
+.amgi-study-feedback-mature {
+  background: var(--blue-soft);
+  color: var(--blue-text);
+  border: var(--outline) solid var(--blue);
+}
+
+/* Top-right clickable mark/flag controls + timer */
+.amgi-study-card-top-right {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.amgi-study-card.has-flag .amgi-study-card-top-right {
+  top: 8px;
+}
+
+.amgi-study-badge-btn {
+  pointer-events: auto;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .amgi-study-badge-btn:hover {
+    background: var(--surface-2);
+  }
+}
+
+.amgi-study-badge-btn:active {
+  background: var(--surface-2);
+}
+
+.amgi-study-mark {
+  color: var(--yellow);
 }
 
 .amgi-study-mark svg {
   fill: var(--yellow);
 }
 
-.amgi-study-card.has-flag .amgi-study-mark {
-  top: 16px;
+/* Card timer: crisp 13px top right of the card, beside badges */
+.amgi-study-timer {
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--text-2);
+  opacity: 0.78;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
+/* Swipe-to-grade overlay pill (non-eink answer side) */
+.amgi-study-swipe-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 18px 16px;
+}
+
+.amgi-study-swipe-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 20px;
+  border-radius: var(--radius-pill);
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  border: 2px solid transparent;
+}
+
+.amgi-study-swipe-left .amgi-study-swipe-pill {
+  background: var(--again-bg);
+  color: var(--again-text);
+  border-color: var(--again);
+}
+
+.amgi-study-swipe-left.is-ready .amgi-study-swipe-pill {
+  background: var(--again);
+  color: var(--on-color);
+  border-color: var(--again-edge);
+}
+
+.amgi-study-swipe-right .amgi-study-swipe-pill {
+  background: var(--good-bg);
+  color: var(--good-text);
+  border-color: var(--good);
+}
+
+.amgi-study-swipe-right.is-ready .amgi-study-swipe-pill {
+  background: var(--good);
+  color: var(--on-color);
+  border-color: var(--good-edge);
+}
+
+/* Bottom floating pills (Audio + Speed Focus reminder) */
 .amgi-study-card-pills {
   position: absolute;
   left: 12px;
+  right: 12px;
   bottom: 12px;
   z-index: 4;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   pointer-events: none;
@@ -224,7 +460,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 40px;
+  height: 44px;
   padding: 0 14px;
   border-radius: var(--radius-pill);
   border: var(--outline) solid var(--line);
@@ -235,19 +471,18 @@
   font-weight: 800;
   letter-spacing: 0.01em;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.amgi-study-pill:active {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
 }
 
 .amgi-study-pill-audio {
   color: var(--blue-text);
-  cursor: pointer;
-  /* 48px tap target around the 40px pill */
-  margin: -4px 0;
-  height: 48px;
-}
-
-.amgi-study-pill-audio:active {
-  transform: translateY(2px);
-  border-bottom-width: 2px;
+  margin: -2px 0;
+  height: 46px;
 }
 
 .amgi-study-pill-audio.is-playing {
@@ -255,44 +490,38 @@
   border-color: var(--blue);
 }
 
-/* Card timer: top right of the card, small and faint so it does not pull the eye. */
-.amgi-study-timer {
-  position: absolute;
-  top: 10px;
-  right: 14px;
-  z-index: 4;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--text-3);
-  opacity: 0.55;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
+.amgi-study-pill-nudge {
+  background: var(--orange-soft);
+  border-color: var(--orange);
+  color: var(--orange-text);
+  margin: -2px 0;
+  height: 46px;
+  animation: amgi-chip-pop 180ms ease-out;
 }
 
-/* Leave the corner to the "marked" star. */
-.amgi-study-timer.beside-mark {
-  right: 46px;
+/* Touch-only scroll cue when card overflows below the fold */
+.amgi-study-scroll-hint {
+  display: none;
+  pointer-events: auto;
+  margin-left: auto;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: var(--outline) solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.amgi-study-card.has-flag .amgi-study-timer {
-  top: 16px;
-}
-
-/* E-ink has no faint grey: plain small text, left of the flag square. */
-:root[data-theme="eink"] .amgi-study-timer {
-  opacity: 1;
-  color: var(--text);
-  font-weight: 600;
-}
-
-:root[data-theme="eink"] .amgi-study-card.has-flag .amgi-study-timer {
-  top: 10px;
-  right: 46px;
-}
-
-:root[data-theme="eink"] .amgi-study-card.has-flag .amgi-study-timer.beside-mark {
-  right: 78px;
+@media (pointer: coarse), (hover: none) {
+  .amgi-study-scroll-hint {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
 }
 
 /* --- Answer bar ------------------------------------------------------------ */
@@ -376,7 +605,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 2px;
   border: 0;
   border-bottom: var(--edge) solid transparent;
   border-radius: 14px;
@@ -408,12 +637,16 @@
 }
 
 .amgi-rate-ivl {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   line-height: 1.2;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  padding: 0 2px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.92;
+  opacity: 0.96;
 }
 
 .amgi-rate-grid-2 .amgi-rate-btn {
@@ -439,7 +672,40 @@
   }
 }
 
-/* --- Loading / error / end of queue ---------------------------------------- */
+/* Compact layout for soft keyboards / landscape phones */
+@media (max-height: 500px) {
+  .amgi-study-topbar {
+    min-height: calc(46px + var(--safe-top));
+  }
+
+  .amgi-study-info {
+    min-height: 28px;
+  }
+
+  .amgi-study-stage {
+    padding: 2px 12px 6px;
+  }
+
+  .amgi-answer-bar {
+    padding: 0 12px calc(6px + var(--safe-bottom));
+  }
+
+  .amgi-show-answer-btn.amgi-btn {
+    min-height: 48px;
+    height: 48px;
+    font-size: 15px;
+  }
+
+  .amgi-rate-btn {
+    height: 50px;
+  }
+
+  .amgi-rate-grid-2 .amgi-rate-btn {
+    height: 52px;
+  }
+}
+
+/* --- Loading / error / break / end of queue -------------------------------- */
 .amgi-study-error-box {
   width: 100%;
   max-width: 480px;
@@ -448,12 +714,24 @@
 /* Pomodoro break: a quiet panel where the card was. */
 .amgi-study-break {
   width: 100%;
-  max-width: 360px;
+  max-width: 380px;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 10px;
+}
+
+.amgi-study-break-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--blue-soft);
+  color: var(--blue-text);
+  margin-bottom: 4px;
 }
 
 .amgi-study-break-title {
@@ -476,8 +754,8 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 14px;
+  gap: 10px;
+  margin-top: 12px;
 }
 
 .amgi-study-congrats-wrap {
@@ -485,30 +763,78 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 16px calc(24px + var(--safe-bottom));
+  padding: 20px 16px calc(24px + var(--safe-bottom));
   overflow-y: auto;
 }
 
 .amgi-study-congrats {
   width: 100%;
-  max-width: 420px;
+  max-width: 440px;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 12px;
+  margin: auto 0;
 }
 
 .amgi-study-congrats-check {
-  width: 96px;
-  height: 96px;
+  position: relative;
+  width: 92px;
+  height: 92px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--green-soft);
   color: var(--green);
-  margin-bottom: 8px;
+  margin-bottom: 4px;
+}
+
+.amgi-study-congrats-check.is-empty {
+  background: var(--surface-2);
+  color: var(--text-2);
+  border: var(--outline) solid var(--line);
+}
+
+.amgi-study-congrats.is-celebrating .amgi-study-congrats-check {
+  animation: amgi-congrats-pop 380ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+
+@keyframes amgi-congrats-pop {
+  0% { transform: scale(0.75); opacity: 0.4; }
+  70% { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.amgi-study-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.amgi-study-burst > span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  animation: amgi-burst-dot 620ms ease-out forwards;
+}
+
+.amgi-study-burst > span:nth-child(1) { --bx: 0px; --by: -62px; background: var(--green); }
+.amgi-study-burst > span:nth-child(2) { --bx: 54px; --by: -32px; background: var(--orange); }
+.amgi-study-burst > span:nth-child(3) { --bx: 54px; --by: 32px; background: var(--blue); }
+.amgi-study-burst > span:nth-child(4) { --bx: 0px; --by: 62px; background: var(--yellow); }
+.amgi-study-burst > span:nth-child(5) { --bx: -54px; --by: 32px; background: var(--purple); }
+.amgi-study-burst > span:nth-child(6) { --bx: -54px; --by: -32px; background: var(--green); }
+
+@keyframes amgi-burst-dot {
+  0% { transform: translate(0, 0) scale(0.4); opacity: 1; }
+  75% { opacity: 1; }
+  100% { transform: translate(var(--bx), var(--by)) scale(1.1); opacity: 0; }
 }
 
 .amgi-study-congrats-title {
@@ -525,6 +851,65 @@
   font-weight: 600;
   line-height: 1.55;
   color: var(--text-2);
+}
+
+/* Session Summary Card on Congrats Screen */
+.amgi-study-summary-card.amgi-card {
+  width: 100%;
+  padding: 14px 12px;
+  margin-top: 2px;
+}
+
+.amgi-study-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 380px) {
+  .amgi-study-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+.amgi-study-summary-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.amgi-study-summary-val {
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.amgi-study-summary-lbl {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.amgi-study-summary-streak {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: var(--outline) solid var(--line);
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--orange-text);
+}
+
+.amgi-study-summary-streak > svg {
+  color: var(--orange);
+  flex-shrink: 0;
 }
 
 .amgi-study-congrats-chips {
@@ -544,12 +929,256 @@
 .amgi-study-congrats-actions {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  margin-top: 16px;
+  margin-top: 10px;
 }
 
-/* --- Sheets used by the reviewer -------------------------------------------- */
+.amgi-study-next-deck-btn {
+  min-width: 0;
+}
+
+.amgi-study-next-deck-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* --- Quick Settings ("Aa") & Pomodoro Sheets ------------------------------- */
+.amgi-qs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.amgi-qs-card.amgi-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.amgi-qs-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.amgi-qs-block + .amgi-qs-block,
+.amgi-qs-block + .amgi-qs-switch-row,
+.amgi-qs-switch-row + .amgi-qs-block,
+.amgi-qs-switch-row + .amgi-qs-switch-row {
+  border-top: var(--outline) solid var(--line);
+}
+
+.amgi-qs-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.amgi-qs-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 14px;
+}
+
+.amgi-qs-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.amgi-qs-label {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.amgi-qs-desc {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.amgi-qs-reset-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--blue-text);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.amgi-qs-stepper {
+  display: grid;
+  grid-template-columns: 56px 1fr 56px;
+  gap: 8px;
+  align-items: center;
+}
+
+.amgi-qs-step-btn.amgi-btn {
+  --btn-h: 44px;
+  padding: 0;
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.amgi-qs-step-value {
+  min-height: 44px;
+  border-radius: var(--r-md);
+  border: var(--outline) solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.amgi-qs-seg > button {
+  padding: 0 6px;
+  font-size: 13px;
+}
+
+.amgi-pomo-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.amgi-pomo-quick-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* --- Grouped Overflow Sheet (Quick Actions + 1-Tap Flags + Grouped Menu) --- */
+.amgi-overflow-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.amgi-study-quick-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.amgi-study-quick-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 60px;
+  padding: 8px 4px;
+  border-radius: var(--r-md);
+  border: var(--outline) solid var(--line);
+  border-bottom-width: 3px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.amgi-study-quick-tile.is-active {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  color: var(--blue-text);
+}
+
+.amgi-study-quick-flags {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: var(--outline) solid var(--line);
+  background: var(--surface);
+  margin-bottom: 8px;
+}
+
+.amgi-study-quick-flags-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-2);
+}
+
+.amgi-study-quick-flags-cur {
+  color: var(--text);
+}
+
+.amgi-study-flag-dots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+}
+
+@media (min-width: 440px) {
+  .amgi-study-flag-dots {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+.amgi-study-flag-dot-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: var(--outline) solid transparent;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.amgi-study-flag-dot-btn.is-active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.amgi-study-flag-none-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: var(--outline) solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.amgi-overflow-group.amgi-card {
+  margin-bottom: 4px;
+}
+
+.amgi-overflow-danger-group.amgi-card {
+  margin-top: 12px;
+}
+
+/* --- Sheets used by the reviewer ------------------------------------------- */
 .amgi-shortcut-grid {
   display: flex;
   flex-direction: column;
@@ -631,40 +1260,109 @@
   border-radius: var(--r-md);
 }
 
-/* --- Whiteboard -------------------------------------------------------------- */
+/* --- Whiteboard ------------------------------------------------------------ */
 .amgi-wb-layer {
   position: absolute;
   inset: 0;
   z-index: 12;
-  pointer-events: auto;
+  pointer-events: none;
+}
+
+.amgi-wb-layer:focus,
+.amgi-wb-toolbar:focus {
+  outline: none;
+}
+
+.amgi-wb-grid {
+  position: absolute;
+  inset: 16px 16px 76px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.amgi-wb-grid-box {
+  position: relative;
+  width: min(72vw, 300px);
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  opacity: 0.72;
+}
+
+.amgi-wb-grid-box::before,
+.amgi-wb-grid-box::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+
+.amgi-wb-grid-box::before {
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 2px dashed var(--line);
+}
+
+.amgi-wb-grid-box::after {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  border-left: 2px dashed var(--line);
 }
 
 .amgi-wb-canvas {
+  position: relative;
+  z-index: 2;
   width: 100%;
   height: 100%;
   display: block;
   touch-action: none;
   cursor: crosshair;
+  pointer-events: auto;
+}
+
+.amgi-wb-canvas.is-hidden {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .amgi-wb-toolbar {
   position: absolute;
-  bottom: 12px;
+  bottom: 10px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 14;
+  pointer-events: auto;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
+  justify-content: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   gap: 4px;
-  padding: 4px 8px;
-  border-radius: var(--radius-pill);
+  padding: 4px 6px;
+  border-radius: 22px;
   background: var(--surface);
   border: var(--outline) solid var(--line);
   border-bottom-width: 4px;
   max-width: calc(100% - 16px);
 }
 
+.amgi-wb-toolbar::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
 .amgi-wb-colors {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -673,9 +1371,11 @@
 }
 
 .amgi-wb-swatch {
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border: var(--outline) solid transparent;
   border-radius: 50%;
@@ -699,9 +1399,11 @@
 }
 
 .amgi-wb-btn {
-  min-width: 40px;
-  min-height: 40px;
-  padding: 0 8px;
+  flex-shrink: 0;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 10px;
   border-radius: var(--radius-pill);
   border: var(--outline) solid transparent;
   background: transparent;
@@ -732,18 +1434,39 @@
   cursor: not-allowed;
 }
 
-.amgi-wb-size-tag {
+.amgi-wb-size-tag,
+.amgi-wb-text-tag {
   font-size: 12px;
   font-weight: 800;
+  white-space: nowrap;
 }
 
-/* --- E-ink (§11): labels and shapes; colours already come from the tokens ---- */
+/* --- E-ink (§11): labels and shapes; zero chromatic colours, zero motion ---- */
 :root[data-theme="eink"] .amgi-study-top-btn.amgi-btn {
   color: var(--text);
+  --btn-h: 48px;
 }
 
 :root[data-theme="eink"] .amgi-study-info {
-  height: 32px;
+  min-height: 48px;
+}
+
+:root[data-theme="eink"] .amgi-study-pomodoro {
+  min-height: 44px;
+  opacity: 1;
+  color: var(--text);
+  font-weight: 800;
+  border: 2px solid var(--line);
+}
+
+:root[data-theme="eink"] .amgi-study-combo {
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--line);
+}
+
+:root[data-theme="eink"] .amgi-study-eta {
+  color: var(--text);
 }
 
 :root[data-theme="eink"] .amgi-study-count-sep {
@@ -758,21 +1481,55 @@
   border-bottom-width: 3px;
 }
 
-/* Flag = its number in a black square */
-:root[data-theme="eink"] .amgi-study-flag-stripe {
-  left: auto;
-  right: 12px;
-  top: 10px;
-  height: auto;
-  background: none;
+:root[data-theme="eink"] .amgi-study-badge-btn {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
 }
 
-:root[data-theme="eink"] .amgi-study-card.has-flag .amgi-study-mark {
-  right: 48px;
+:root[data-theme="eink"] .amgi-study-mark {
+  color: var(--text);
 }
 
 :root[data-theme="eink"] .amgi-study-mark svg {
   fill: none;
+}
+
+:root[data-theme="eink"] .amgi-study-timer {
+  opacity: 1;
+  color: var(--text);
+}
+
+:root[data-theme="eink"] .amgi-study-redemption-chip {
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--line);
+}
+
+:root[data-theme="eink"] .amgi-study-feedback-chip {
+  background: var(--text);
+  color: var(--surface);
+  border: 2px solid var(--line);
+}
+
+:root[data-theme="eink"] .amgi-study-pill {
+  height: 48px;
+  color: var(--text);
+}
+
+:root[data-theme="eink"] .amgi-study-pill-audio.is-playing,
+:root[data-theme="eink"] .amgi-study-pill-nudge {
+  background: var(--text);
+  color: var(--surface);
+  border-color: var(--line);
+}
+
+:root[data-theme="eink"] .amgi-study-scroll-hint {
+  min-height: 44px;
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line);
 }
 
 /* Answer buttons: white with outline + edge and their names; "good" is black-filled */
@@ -794,18 +1551,90 @@
   height: 60px;
 }
 
+:root[data-theme="eink"] .amgi-study-break-icon,
 :root[data-theme="eink"] .amgi-study-congrats-check {
+  background: var(--surface);
+  color: var(--text);
   border: var(--outline) solid var(--line);
+}
+
+:root[data-theme="eink"] .amgi-study-burst {
+  display: none;
+}
+
+:root[data-theme="eink"] .amgi-study-summary-streak,
+:root[data-theme="eink"] .amgi-study-summary-streak > svg {
+  color: var(--text);
+}
+
+:root[data-theme="eink"] .amgi-qs-step-btn.amgi-btn,
+:root[data-theme="eink"] .amgi-qs-step-value {
+  --btn-h: 52px;
+  min-height: 52px;
+}
+
+:root[data-theme="eink"] .amgi-qs-reset-btn {
+  min-height: 44px;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+:root[data-theme="eink"] .amgi-study-quick-tile {
+  min-height: 64px;
+}
+
+:root[data-theme="eink"] .amgi-study-quick-tile.is-active {
+  background: var(--text);
+  color: var(--surface);
+  border-color: var(--line);
+}
+
+:root[data-theme="eink"] .amgi-study-flag-dot-btn {
+  min-width: 48px;
+  min-height: 48px;
+}
+
+:root[data-theme="eink"] .amgi-study-flag-dot-btn.is-active {
+  background: var(--surface);
+  border: 3px solid var(--line);
+}
+
+:root[data-theme="eink"] .amgi-wb-grid-box {
+  opacity: 1;
+  border-color: var(--line);
+}
+
+:root[data-theme="eink"] .amgi-wb-btn,
+:root[data-theme="eink"] .amgi-wb-swatch {
+  min-width: 48px;
+  min-height: 48px;
+  height: 48px;
+}
+
+:root[data-theme="eink"] .amgi-wb-swatch {
+  width: 48px;
 }
 
 :root[data-theme="eink"] .amgi-wb-swatch.active,
 :root[data-theme="eink"] .amgi-wb-btn.active {
   background: var(--text);
   color: var(--surface);
+  border-color: var(--line);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .amgi-rate-btn {
+  .amgi-rate-btn,
+  .amgi-study-card,
+  .amgi-study-feedback-chip,
+  .amgi-study-pill-nudge,
+  .amgi-study-congrats.is-celebrating .amgi-study-congrats-check,
+  .amgi-study-burst > span {
     transition: none;
+    animation: none;
+  }
+
+  .amgi-study-burst {
+    display: none;
   }
 }

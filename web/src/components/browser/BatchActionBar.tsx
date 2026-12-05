@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
 import { ChangeNotetypeDialog } from '../notetypes/ChangeNotetypeDialog';
+import { appendTagToken } from './browserLogic';
 import {
   ActionMenu,
   IconClock,
@@ -96,11 +97,8 @@ export function BatchActionBar({
   const [oldNtId, setOldNtId] = useState<number>(0);
   const [resolvedNtNoteIds, setResolvedNtNoteIds] = useState<number[]>([]);
 
-  // Delete counts
-  const [deleteCounts, setDeleteCounts] = useState<{ notes: number; cards: number }>({
-    notes: 0,
-    cards: 0,
-  });
+  // Delete counts (null while resolving selected notes & sibling cards)
+  const [deleteCounts, setDeleteCounts] = useState<{ notes: number; cards: number } | null>(null);
 
   const selectedArray = useMemo(() => Array.from(selectedIds), [selectedIds]);
   const count = selectedArray.length;
@@ -150,20 +148,30 @@ export function BatchActionBar({
   };
 
   useEffect(() => {
+    let cancelled = false;
     if (modal === 'deck') {
       anki
         .getDeckNames(false, true)
-        .then(setDecks)
-        .catch(() => setDecks([]));
+        .then((res) => {
+          if (!cancelled) setDecks(res);
+        })
+        .catch(() => {
+          if (!cancelled) setDecks([]);
+        });
     } else if (modal === 'tags') {
       anki
         .getAllTags()
-        .then(setAllTags)
-        .catch(() => setAllTags([]));
+        .then((res) => {
+          if (!cancelled) setAllTags(res);
+        })
+        .catch(() => {
+          if (!cancelled) setAllTags([]);
+        });
     } else if (modal === 'forget') {
       anki
         .scheduleCardsAsNewDefaults(anki.ScheduleCardsAsNewContext.BROWSER)
         .then((def) => {
+          if (cancelled) return;
           setForgetRestorePos(Boolean(def.restorePosition));
           setForgetResetCounts(Boolean(def.resetCounts));
         })
@@ -172,31 +180,66 @@ export function BatchActionBar({
       anki
         .getConfigString(anki.ConfigKeyString.SET_DUE_BROWSER)
         .then((val) => {
-          if (val) setDueDays(val);
+          if (!cancelled && val) setDueDays(val);
         })
         .catch(() => undefined);
     } else if (modal === 'findReplace') {
       resolveNoteIds()
         .then((nids) => anki.fieldNamesForNotes(nids))
-        .then(setFrFields)
-        .catch(() => setFrFields([]));
+        .then((res) => {
+          if (!cancelled) setFrFields(res);
+        })
+        .catch(() => {
+          if (!cancelled) setFrFields([]);
+        });
     } else if (modal === 'delete') {
-      setDeleteCounts({ notes: 0, cards: 0 });
+      setDeleteCounts(null);
       Promise.all([resolveNoteIds(), resolveAllCardsOfNotes()])
-        .then(([nids, cids]) => setDeleteCounts({ notes: nids.length, cards: cids.length }))
-        .catch(() =>
-          setDeleteCounts({ notes: selectedArray.length, cards: selectedArray.length })
-        );
+        .then(([nids, cids]) => {
+          if (!cancelled) setDeleteCounts({ notes: nids.length, cards: cids.length });
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setDeleteCounts({ notes: selectedArray.length, cards: selectedArray.length });
+          }
+        });
     }
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modal]);
 
-  const finishSuccess = (message: string) => {
+  const handleUndoLast = useCallback(async () => {
+    try {
+      const status = await anki.undoStatus();
+      if (!status.undo) {
+        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+        return;
+      }
+      await anki.undo();
+      dropResolved();
+      bumpCollection();
+      onMutated();
+      showToast(`되돌림: ${status.undo}`, 'info');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : '작업을 되돌리지 못했습니다.',
+        'error'
+      );
+    }
+  }, [bumpCollection, onMutated, showToast]);
+
+  const finishSuccess = (message: string, undoable = true) => {
     dropResolved();
     setModal(null);
     bumpCollection();
     onMutated();
-    showToast(message, 'success');
+    showToast(
+      message,
+      'success',
+      undoable ? { label: '되돌리기', onClick: handleUndoLast } : undefined
+    );
   };
 
   const handleMoveDeck = async (deckId: number, deckName: string) => {
@@ -381,14 +424,20 @@ export function BatchActionBar({
   };
 
   const handleDelete = async () => {
-    if (busy) return;
+    if (busy || deleteCounts === null) return;
     setBusy(true);
     try {
-      const nids = await resolveNoteIds();
+      const [nids, cids] = await Promise.all([
+        resolveNoteIds(),
+        resolveAllCardsOfNotes().catch(() => null),
+      ]);
       await anki.removeNotes(nids, []);
+      const deletedNotes = deleteCounts.notes > 0 ? deleteCounts.notes : nids.length;
+      const deletedCards =
+        cids !== null ? cids.length : deleteCounts.cards > 0 ? deleteCounts.cards : nids.length;
       onClearSelection();
       finishSuccess(
-        `노트 ${deleteCounts.notes}개(카드 ${deleteCounts.cards}장)를 삭제했습니다.`
+        `노트 ${deletedNotes.toLocaleString()}개(카드 ${deletedCards.toLocaleString()}장)를 삭제했습니다.`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '삭제에 실패했습니다.', 'error');
@@ -403,11 +452,42 @@ export function BatchActionBar({
     return decks.filter((d) => (d.name ?? '').toLowerCase().includes(q));
   }, [decks, deckSearch]);
 
+  const enteredTagTokens = useMemo(
+    () => new Set(tagInput.trim().split(/\s+/).filter(Boolean)),
+    [tagInput]
+  );
+
   const tagSuggestions = useMemo(() => {
-    const q = tagInput.trim().toLowerCase();
+    const pieces = tagInput.split(/\s+/);
+    const q = (pieces[pieces.length - 1] ?? '').trim().toLowerCase();
     if (!q) return allTags.slice(0, 10);
     return allTags.filter((t) => t.toLowerCase().includes(q)).slice(0, 10);
   }, [allTags, tagInput]);
+
+  const actionsScrollRef = useRef<HTMLDivElement | null>(null);
+  const [fadeLeft, setFadeLeft] = useState(false);
+  const [fadeRight, setFadeRight] = useState(false);
+
+  const updateActionFades = useCallback(() => {
+    const el = actionsScrollRef.current;
+    if (!el) return;
+    setFadeLeft(el.scrollLeft > 2);
+    setFadeRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }, []);
+
+  useEffect(() => {
+    if (count === 0) return;
+    updateActionFades();
+    const el = actionsScrollRef.current;
+    if (!el) return;
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateActionFades);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateActionFades);
+    return () => window.removeEventListener('resize', updateActionFades);
+  }, [count, updateActionFades]);
 
   if (count === 0) return null;
 
@@ -429,101 +509,78 @@ export function BatchActionBar({
           </span>
         </div>
 
-        <div className="amgi-batch-actions">
-          <button
-            type="button"
-            className="amgi-batch-action"
-            onClick={() => setModal('suspend')}
+        <div
+          className="amgi-batch-actions-wrap"
+          data-fade-left={fadeLeft || undefined}
+          data-fade-right={fadeRight || undefined}
+        >
+          <div
+            ref={actionsScrollRef}
+            className="amgi-batch-actions"
+            onScroll={updateActionFades}
           >
-            <IconClock size={20} />
-            <span>일시 중지</span>
-          </button>
+            <button
+              type="button"
+              className="amgi-batch-action"
+              onClick={() => setModal('suspend')}
+            >
+              <IconClock size={20} />
+              <span>일시 중지</span>
+            </button>
 
-          <button type="button" className="amgi-batch-action" onClick={() => setModal('flag')}>
-            <IconFlag size={20} />
-            <span>깃발</span>
-          </button>
+            <button type="button" className="amgi-batch-action" onClick={() => setModal('flag')}>
+              <IconFlag size={20} />
+              <span>깃발</span>
+            </button>
 
-          <button
-            type="button"
-            className="amgi-batch-action"
-            onClick={() => {
-              setDeckSearch('');
-              setModal('deck');
-            }}
-          >
-            <IconFolder size={20} />
-            <span>덱 이동</span>
-          </button>
+            <button
+              type="button"
+              className="amgi-batch-action"
+              onClick={() => {
+                setDeckSearch('');
+                setModal('deck');
+              }}
+            >
+              <IconFolder size={20} />
+              <span>덱 이동</span>
+            </button>
 
-          <button
-            type="button"
-            className="amgi-batch-action"
-            onClick={() => {
-              setTagOpMode('add');
-              setTagInput('');
-              setModal('tags');
-            }}
-          >
-            <IconTag size={20} />
-            <span>태그</span>
-          </button>
+            <button
+              type="button"
+              className="amgi-batch-action"
+              onClick={() => {
+                setTagOpMode('add');
+                setTagInput('');
+                setModal('tags');
+              }}
+            >
+              <IconTag size={20} />
+              <span>태그</span>
+            </button>
 
-          <button type="button" className="amgi-batch-action" onClick={() => setModal('menu')}>
-            <IconMore size={20} />
-            <span>더보기</span>
-          </button>
+            <button type="button" className="amgi-batch-action" onClick={() => setModal('menu')}>
+              <IconMore size={20} />
+              <span>더보기</span>
+            </button>
 
-          <button
-            type="button"
-            className="amgi-batch-action is-danger"
-            onClick={() => setModal('delete')}
-          >
-            <IconTrash size={20} />
-            <span>삭제</span>
-          </button>
+            <button
+              type="button"
+              className="amgi-batch-action is-danger"
+              onClick={() => setModal('delete')}
+            >
+              <IconTrash size={20} />
+              <span>삭제</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Full Batch Action Menu */}
+      {/* Secondary Batch Action Menu (actions not directly on the main bar) */}
       <ActionMenu
         open={modal === 'menu'}
         onClose={() => setModal(null)}
-        title={`일괄 작업 (${count.toLocaleString()}개 선택됨)`}
+        title={`추가 일괄 작업 (${count.toLocaleString()}개 선택됨)`}
         items={[
-          {
-            id: 'deck',
-            label: '덱 이동',
-            description: '선택한 카드를 다른 덱으로 옮깁니다',
-            icon: <IconFolder size={18} />,
-            onSelect: () => {
-              setDeckSearch('');
-              setModal('deck');
-            },
-          },
-          {
-            id: 'tags',
-            label: '태그 추가 / 제거',
-            description: '선택한 노트에 태그를 붙이거나 뗍니다',
-            onSelect: () => {
-              setTagOpMode('add');
-              setTagInput('');
-              setModal('tags');
-            },
-          },
-          {
-            id: 'flag',
-            label: '깃발 변경',
-            description: '1~7번 색상 깃발 지정 또는 해제',
-            icon: <IconFlag size={18} />,
-            onSelect: () => setModal('flag'),
-          },
-          {
-            id: 'suspend',
-            label: '일시 중지 / 해제',
-            description: '학습 대기열에서 잠시 제외하거나 복원합니다',
-            onSelect: () => setModal('suspend'),
-          },
           {
             id: 'bury',
             label: '숨기기 / 숨김 해제',
@@ -571,14 +628,6 @@ export function BatchActionBar({
               setModal('findReplace');
             },
           },
-          {
-            id: 'delete',
-            label: '삭제',
-            description: '선택한 노트와 연결된 카드를 삭제합니다',
-            icon: <IconTrash size={18} />,
-            destructive: true,
-            onSelect: () => setModal('delete'),
-          },
         ]}
       />
 
@@ -604,15 +653,17 @@ export function BatchActionBar({
             {filteredDecks.map((d) => {
               const id = anki.toNumber(d.id);
               const name = d.name ?? '';
+              const depth = Math.max(0, name.split('::').length - 1);
               return (
                 <button
                   key={id}
                   type="button"
                   disabled={busy}
                   className="amgi-filter-option"
+                  style={{ paddingInlineStart: 16 + Math.min(depth, 4) * 16 }}
                   onClick={() => void handleMoveDeck(id, name)}
                 >
-                  <span>{name}</span>
+                  <span className="amgi-filter-option-label">{name}</span>
                 </button>
               );
             })}
@@ -708,18 +759,20 @@ export function BatchActionBar({
           </label>
           {tagSuggestions.length > 0 && (
             <div className="amgi-chip-wrap">
-              {tagSuggestions.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className="amgi-chip"
-                  onClick={() =>
-                    setTagInput((prev) => (prev.trim() ? `${prev.trim()} ${t}` : t))
-                  }
-                >
-                  + {t}
-                </button>
-              ))}
+              {tagSuggestions.map((t) => {
+                const alreadyAdded = enteredTagTokens.has(t);
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    className="amgi-chip"
+                    aria-pressed={alreadyAdded}
+                    onClick={() => setTagInput((prev) => appendTagToken(prev, t))}
+                  >
+                    {alreadyAdded ? `✓ ${t}` : `+ ${t}`}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -878,6 +931,10 @@ export function BatchActionBar({
               </button>
             ))}
           </div>
+          <p className="amgi-field-hint amgi-sheet-text">
+            숫자만 입력하면(예: 7) 복습 예정일만 바꿉니다. 뒤에 !를 붙이면(예: 7!) 다음 복습 간격도
+            해당 일수로 함께 재설정됩니다.
+          </p>
         </div>
       </SheetOrDialog>
 
@@ -941,23 +998,29 @@ export function BatchActionBar({
               onChange={(e) => setFrReplace(e.target.value)}
             />
           </label>
-          <div className="amgi-checkbox-wrap">
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
+          <div className="amgi-sheet-rows">
+            <div className="amgi-setting-row">
+              <div className="amgi-setting-text">
+                <span className="amgi-setting-label">대소문자 구분</span>
+                <span className="amgi-setting-desc">영문 대문자와 소문자를 다르게 취급합니다</span>
+              </div>
+              <Switch
                 checked={frMatchCase}
-                onChange={(e) => setFrMatchCase(e.target.checked)}
+                onChange={setFrMatchCase}
+                aria-label="대소문자 구분"
               />
-              <span>대소문자 구분</span>
-            </label>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
+            </div>
+            <div className="amgi-setting-row">
+              <div className="amgi-setting-text">
+                <span className="amgi-setting-label">정규식 사용</span>
+                <span className="amgi-setting-desc">찾을 내용을 정규 표현식 패턴으로 해석합니다</span>
+              </div>
+              <Switch
                 checked={frRegex}
-                onChange={(e) => setFrRegex(e.target.checked)}
+                onChange={setFrRegex}
+                aria-label="정규식 사용"
               />
-              <span>정규식 사용</span>
-            </label>
+            </div>
           </div>
         </div>
       </SheetOrDialog>
@@ -979,34 +1042,43 @@ export function BatchActionBar({
       {/* Delete Confirm */}
       <SheetOrDialog
         open={modal === 'delete'}
-        onClose={() => setModal(null)}
+        onClose={() => {
+          if (!busy) setModal(null);
+        }}
         title="선택 항목 삭제"
         footer={
           <>
             <button
               type="button"
               className="amgi-btn amgi-btn-secondary"
+              disabled={busy}
               onClick={() => setModal(null)}
             >
               취소
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || deleteCounts === null}
               className="amgi-btn amgi-btn-danger"
               onClick={() => void handleDelete()}
             >
-              {busy ? '삭제 중...' : '삭제'}
+              {busy ? '삭제 중...' : deleteCounts === null ? '계산 중...' : '삭제'}
             </button>
           </>
         }
       >
-        <p className="amgi-prose amgi-sheet-text">
-          노트 <strong className="tabular">{deleteCounts.notes.toLocaleString()}개</strong>와
-          그 노트의 카드 <strong className="tabular">{deleteCounts.cards.toLocaleString()}장</strong>
-          (선택하지 않은 형제 카드 포함)을 삭제합니다.
-          삭제 후 되돌리기(Ctrl+Z)로 복구할 수 있습니다.
-        </p>
+        {deleteCounts === null ? (
+          <p className="amgi-prose amgi-sheet-text">
+            선택한 항목의 노트와 카드 수를 확인하는 중…
+          </p>
+        ) : (
+          <p className="amgi-prose amgi-sheet-text">
+            노트 <strong className="tabular">{deleteCounts.notes.toLocaleString()}개</strong>와
+            그 노트의 카드 <strong className="tabular">{deleteCounts.cards.toLocaleString()}장</strong>
+            (선택하지 않은 형제 카드 포함)을 삭제합니다.
+            삭제 후 알림의 되돌리기 버튼으로 복구할 수 있습니다.
+          </p>
+        )}
       </SheetOrDialog>
       {/* Reposition New Cards Modal */}
       <SheetOrDialog

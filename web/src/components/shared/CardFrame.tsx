@@ -91,6 +91,8 @@ export interface CardRenderPayload {
   lineHeight?: number;
   tapToFlip?: boolean;
   hanjaEnabled?: boolean;
+  swipeEnabled?: boolean;
+  bottomInset?: number;
 }
 
 export interface CardFrameProps {
@@ -101,6 +103,8 @@ export interface CardFrameProps {
   lineHeight?: number;
   tapToFlip?: boolean;
   hanjaEnabled?: boolean;
+  swipeEnabled?: boolean;
+  bottomInset?: number;
   title?: string;
   onFrameReady?: () => void;
   onRendered?: (side: 'question' | 'answer') => void;
@@ -113,6 +117,12 @@ export interface CardFrameProps {
   onKey?: (ev: CardFrameKeyEvent) => boolean;
   /** An input / textarea / contenteditable inside the card gained or lost focus. */
   onInputFocusChange?: (focused: boolean) => void;
+  /** Whether the card content overflows below the visible fold. */
+  onScrollStateChange?: (canScrollDown: boolean) => void;
+  /** Live horizontal drag offset (px) while swiping an answer card. */
+  onSwipeProgress?: (dx: number) => void;
+  /** Committed horizontal swipe direction on an answer card. */
+  onSwipe?: (dir: 'left' | 'right') => void;
 }
 
 export interface CardFrameKeyEvent {
@@ -140,6 +150,10 @@ type FrameOutboundMessage =
   | { type: 'setTheme'; theme: ResolvedTheme; colors: FrameThemeColors }
   | { type: 'setFontScale'; fontScale: number }
   | { type: 'setLineHeight'; lineHeight: number }
+  | { type: 'setTapToFlip'; tapToFlip: boolean }
+  | { type: 'setHanjaEnabled'; hanjaEnabled: boolean }
+  | { type: 'setSwipeEnabled'; swipeEnabled: boolean }
+  | { type: 'setBottomInset'; bottomInset: number }
   | { type: 'scroll'; direction: 'up' | 'down'; repeat: boolean }
   | { type: 'hanjaKey'; action: 'open' | 'next' | 'prev' }
   | { type: 'getTypedAnswer' };
@@ -154,6 +168,8 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       lineHeight,
       tapToFlip,
       hanjaEnabled,
+      swipeEnabled,
+      bottomInset,
       title = '카드 영역',
       onFrameReady,
       onRendered,
@@ -164,6 +180,9 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       onBridgeCommand,
       onKey,
       onInputFocusChange,
+      onScrollStateChange,
+      onSwipeProgress,
+      onSwipe,
     },
     ref
   ) {
@@ -183,6 +202,9 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       onBridgeCommand,
       onKey,
       onInputFocusChange,
+      onScrollStateChange,
+      onSwipeProgress,
+      onSwipe,
     });
     callbacksRef.current = {
       onFrameReady,
@@ -194,6 +216,9 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       onBridgeCommand,
       onKey,
       onInputFocusChange,
+      onScrollStateChange,
+      onSwipeProgress,
+      onSwipe,
     };
 
     const defaultsRef = useRef({
@@ -202,6 +227,8 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       lineHeight,
       tapToFlip,
       hanjaEnabled,
+      swipeEnabled,
+      bottomInset,
     });
     defaultsRef.current = {
       theme,
@@ -209,6 +236,8 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       lineHeight,
       tapToFlip,
       hanjaEnabled,
+      swipeEnabled,
+      bottomInset,
     };
 
     const flushQueue = useCallback(() => {
@@ -270,7 +299,11 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
             );
             break;
           case 'hanjaLookup':
-            if (typeof data.text === 'string' && data.text.length > 0) {
+            if (
+              defaultsRef.current.hanjaEnabled !== false &&
+              typeof data.text === 'string' &&
+              data.text.length > 0
+            ) {
               callbacksRef.current.onHanjaLookup?.(
                 data.text,
                 typeof data.sentence === 'string' && data.sentence.length > 0
@@ -308,6 +341,19 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
           case 'inputFocus':
             callbacksRef.current.onInputFocusChange?.(data.focused === true);
             break;
+          case 'scrollState':
+            callbacksRef.current.onScrollStateChange?.(data.canScrollDown === true);
+            break;
+          case 'cardSwipeProgress':
+            if (typeof data.dx === 'number' && Number.isFinite(data.dx)) {
+              callbacksRef.current.onSwipeProgress?.(data.dx);
+            }
+            break;
+          case 'cardSwipe':
+            if (data.dir === 'left' || data.dir === 'right') {
+              callbacksRef.current.onSwipe?.(data.dir);
+            }
+            break;
           default:
             break;
         }
@@ -333,8 +379,8 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       };
     }, [flushQueue]);
 
-    // Sync theme/fontScale/lineHeight props dynamically. The app sets `data-theme` on the root
-    // in an effect that runs after this one, so read the token colours on the next frame.
+    // Sync theme/fontScale/lineHeight/interaction props dynamically. The app sets `data-theme`
+    // on the root in an effect that runs after this one, so read the token colours on the next frame.
     useEffect(() => {
       postToFrame({ type: 'setTheme', theme, colors: readFrameColors() });
       if (typeof requestAnimationFrame !== 'function') return;
@@ -356,6 +402,30 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       }
     }, [lineHeight, postToFrame]);
 
+    useEffect(() => {
+      if (tapToFlip !== undefined) {
+        postToFrame({ type: 'setTapToFlip', tapToFlip });
+      }
+    }, [tapToFlip, postToFrame]);
+
+    useEffect(() => {
+      if (hanjaEnabled !== undefined) {
+        postToFrame({ type: 'setHanjaEnabled', hanjaEnabled });
+      }
+    }, [hanjaEnabled, postToFrame]);
+
+    useEffect(() => {
+      if (swipeEnabled !== undefined) {
+        postToFrame({ type: 'setSwipeEnabled', swipeEnabled });
+      }
+    }, [swipeEnabled, postToFrame]);
+
+    useEffect(() => {
+      if (bottomInset !== undefined) {
+        postToFrame({ type: 'setBottomInset', bottomInset });
+      }
+    }, [bottomInset, postToFrame]);
+
     useImperativeHandle(
       ref,
       () => ({
@@ -371,6 +441,8 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
             lineHeight: payload.lineHeight ?? defs.lineHeight,
             tapToFlip: payload.tapToFlip ?? defs.tapToFlip,
             hanjaEnabled: payload.hanjaEnabled ?? defs.hanjaEnabled,
+            swipeEnabled: payload.swipeEnabled ?? defs.swipeEnabled,
+            bottomInset: payload.bottomInset ?? defs.bottomInset,
           });
         },
         setTheme(nextTheme: ResolvedTheme) {
@@ -386,6 +458,7 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
           postToFrame({ type: 'scroll', direction, repeat });
         },
         hanjaKey(action: 'open' | 'next' | 'prev') {
+          if (defaultsRef.current.hanjaEnabled === false) return;
           postToFrame({ type: 'hanjaKey', action });
         },
         getTypedAnswer(): Promise<string> {

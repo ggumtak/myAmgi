@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
@@ -13,15 +13,18 @@ import {
   IconFolder,
   IconMove,
   IconPlay,
+  IconPlus,
   IconRefresh,
   IconSearch,
   IconSettings,
   IconSpark,
+  IconStats,
   IconTrash,
   SheetOrDialog,
   Switch,
   useToast,
 } from '../../ui';
+import { findDeckParentId } from './deckListLogic';
 import { type DeckMenuTarget, type FlatDeckRow, flattenDeckTree } from './deckTree';
 
 export interface UseDeckActionsOptions {
@@ -151,14 +154,25 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
     setExportResult(null);
   }, []);
 
+  const moveGenRef = useRef(0);
+
   const openMove = (deck: DeckMenuTarget) => {
+    const gen = ++moveGenRef.current;
     setMoveTarget(deck);
     setMoveParentId(0);
     setMoveCandidates([]);
     void anki
       .deckTree()
-      .then((tree) => setMoveCandidates(flattenDeckTree(tree, 0, '', [], true)))
-      .catch(() => setMoveCandidates([]));
+      .then((tree) => {
+        if (gen !== moveGenRef.current) return;
+        const flat = flattenDeckTree(tree, 0, '', [], true);
+        setMoveCandidates(flat);
+        setMoveParentId(findDeckParentId(deck.fullName, flat));
+      })
+      .catch(() => {
+        if (gen !== moveGenRef.current) return;
+        setMoveCandidates([]);
+      });
   };
 
   const handleRenameSubmit = async (e: React.FormEvent) => {
@@ -304,9 +318,15 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
       bumpCollection();
       if (customPreset === 'newLimitDelta' || customPreset === 'reviewLimitDelta') {
         await anki.setCurrentDeck(deckId);
+        showToast('오늘 학습 한도를 늘렸습니다.', 'success');
         navigate(`#/study/${deckId}`);
       } else {
-        showToast('맞춤 학습 세션을 만들었습니다.', 'success');
+        const filteredId = await anki.customStudySessionDeckId();
+        showToast('맞춤 학습 세션을 준비했습니다.', 'success');
+        if (filteredId && filteredId !== deckId) {
+          await anki.setCurrentDeck(filteredId);
+          navigate(`#/study/${filteredId}`);
+        }
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '맞춤 학습을 시작하지 못했습니다.', 'error');
@@ -402,6 +422,12 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
     } else {
       items.push(
         {
+          id: 'add-note',
+          label: '이 덱에 노트 추가',
+          icon: <IconPlus size={18} />,
+          onSelect: () => navigate(`#/note/new?deck=${deck.deckId}`),
+        },
+        {
           id: 'options',
           label: '덱 설정',
           icon: <IconSettings size={18} />,
@@ -430,6 +456,12 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
 
     items.push(
       {
+        id: 'stats',
+        label: '이 덱 통계 보기',
+        icon: <IconStats size={18} />,
+        onSelect: () => navigate(`#/stats?deck=${deck.deckId}`),
+      },
+      {
         id: 'rename',
         label: '이름 바꾸기',
         icon: <IconEdit size={18} />,
@@ -449,7 +481,8 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
         id: 'browse',
         label: '카드 찾아보기',
         icon: <IconSearch size={18} />,
-        onSelect: () => navigate(`#/browse?q=${encodeURIComponent(`deck:"${deck.fullName}"`)}`),
+        onSelect: () =>
+          navigate(`#/browse?q=${encodeURIComponent(anki.buildSearchTerm('deck', deck.fullName))}`),
       },
       {
         id: 'export',
@@ -482,6 +515,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
       {/* Rename */}
       <SheetOrDialog
         open={renameTarget !== null}
+        dismissible={!busy}
         onClose={() => {
           if (!busy) setRenameTarget(null);
         }}
@@ -535,6 +569,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
       {/* Move / reparent */}
       <SheetOrDialog
         open={moveTarget !== null}
+        dismissible={!busy}
         onClose={() => {
           if (!busy) setMoveTarget(null);
         }}
@@ -598,6 +633,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
       {/* Create subdeck */}
       <SheetOrDialog
         open={subdeckParent !== null}
+        dismissible={!busy}
         onClose={() => {
           if (!busy) setSubdeckParent(null);
         }}
@@ -649,6 +685,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
       {/* Delete confirmation */}
       <SheetOrDialog
         open={deleteTarget !== null}
+        dismissible={!busy}
         onClose={() => {
           if (!busy) setDeleteTarget(null);
         }}
@@ -697,6 +734,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
       {/* Quick custom study */}
       <SheetOrDialog
         open={customDeck !== null}
+        dismissible={!busy}
         onClose={() => {
           if (!busy) setCustomDeck(null);
         }}
@@ -806,6 +844,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
       {/* Export .apkg */}
       <SheetOrDialog
         open={exportDeck !== null}
+        dismissible={!busy}
         onClose={() => {
           if (!busy) setExportDeck(null);
         }}

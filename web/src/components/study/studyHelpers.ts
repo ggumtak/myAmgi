@@ -1,0 +1,242 @@
+import * as anki from '../../anki';
+
+export interface NextDueDeck {
+  deckId: number;
+  name: string;
+  fullName: string;
+  dueCount: number;
+}
+
+const SOUND_TAG_REGEX = /\[sound:[^\]]*\]/gi;
+const ANKI_PLAY_TAG_REGEX = /\[anki:play:[qa]:\d+\]/gi;
+
+/** Strips Anki `[sound:...]` and `[anki:play:...]` tags before comparing typed answers. */
+export function stripSoundTags(text: string): string {
+  if (!text) return '';
+  return text.replace(SOUND_TAG_REGEX, '').replace(ANKI_PLAY_TAG_REGEX, '');
+}
+
+/** Whether a consecutive pass count hits a celebratory milestone (5, 10, 20, 30, 50, ...). */
+export function isComboMilestone(combo: number): boolean {
+  if (combo < 5) return false;
+  if (combo === 5 || combo === 10 || combo === 20 || combo === 30) return true;
+  if (combo >= 50 && combo % 25 === 0) return true;
+  return false;
+}
+
+/** Parses an Anki interval label (Korean or English) into approximate days. */
+export function parseIntervalDays(label: string | undefined): number {
+  if (!label) return 0;
+  const s = label.trim().toLowerCase();
+  const match = s.match(
+    /(\d+(?:\.\d+)?)\s*(년|개월|달|주|일|years?|yrs?|y|months?|mos?|mo|weeks?|wks?|w|days?|d)(?![a-z가-힣])/
+  );
+  if (!match) return 0;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const unit = match[2];
+  if (unit === '년' || unit.startsWith('y')) return value * 365;
+  if (unit === '개월' || unit === '달' || unit.startsWith('mo')) {
+    return value * 30;
+  }
+  if (unit === '주' || unit.startsWith('w')) return value * 7;
+  return value;
+}
+
+/** Extracts scheduled review days from an Anki SchedulingState if it is a review state. */
+export function extractScheduledDays(
+  state: anki.SchedulingState | null | undefined
+): number | null {
+  if (!state) return null;
+  const normalDays = state.normal?.review?.scheduledDays;
+  if (typeof normalDays === 'number' && Number.isFinite(normalDays) && normalDays > 0) {
+    return normalDays;
+  }
+  const filteredDays = state.filtered?.rescheduling?.originalState?.review?.scheduledDays;
+  if (typeof filteredDays === 'number' && Number.isFinite(filteredDays) && filteredDays > 0) {
+    return filteredDays;
+  }
+  return null;
+}
+
+/**
+ * True when grading a card GOOD or EASY graduates it across Anki's 21-day mature threshold
+ * (previously young/learning/new < 21d, next interval >= 21d).
+ */
+export function isMatureGraduation(
+  states: anki.SchedulingStates | null | undefined,
+  rating: anki.Rating,
+  intervalLabel?: string
+): boolean {
+  if (rating !== anki.Rating.GOOD && rating !== anki.Rating.EASY) return false;
+  const prevDays = extractScheduledDays(states?.current) ?? 0;
+  if (prevDays >= 21) return false;
+
+  const nextState = rating === anki.Rating.EASY ? states?.easy : states?.good;
+  const nextDays = extractScheduledDays(nextState) ?? parseIntervalDays(intervalLabel);
+  return nextDays >= 21;
+}
+
+type DeckNodeLike = {
+  deckId?: number | { toNumber?: () => number } | null;
+  name?: string | null;
+  level?: number | null;
+  newCount?: number | null;
+  learnCount?: number | null;
+  reviewCount?: number | null;
+  totalInDeck?: number | null;
+  totalIncludingChildren?: number | null;
+  children?: DeckNodeLike[] | null;
+};
+
+function nodeDueCount(node: DeckNodeLike): number {
+  return (node.newCount ?? 0) + (node.learnCount ?? 0) + (node.reviewCount ?? 0);
+}
+
+/** Returns total cards (including subdecks) for `deckId`, or null if not found in tree. */
+export function findDeckTotalCards(
+  root: DeckNodeLike | null | undefined,
+  deckId: number
+): number | null {
+  if (!root) return null;
+  const stack: DeckNodeLike[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    const id = anki.toNumber(node.deckId);
+    if (id === deckId && id > 0) {
+      return Math.max(node.totalIncludingChildren ?? 0, node.totalInDeck ?? 0);
+    }
+    if (node.children) {
+      for (const child of node.children) {
+        stack.push(child);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the best next deck with remaining due cards from an Anki `deckTree()`,
+ * skipping `excludeDeckId` and its parent container decks (preferring leaf/deepest decks with due cards).
+ */
+export function findNextDueDeck(
+  root: DeckNodeLike | null | undefined,
+  excludeDeckId: number
+): NextDueDeck | null {
+  if (!root) return null;
+
+  // Identify ancestors of excludeDeckId so we don't recommend a parent container of the deck just finished.
+  const ancestors = new Set<number>();
+  const findAncestors = (node: DeckNodeLike, path: number[]): boolean => {
+    const id = anki.toNumber(node.deckId);
+    if (id === excludeDeckId && id > 0) {
+      for (const p of path) ancestors.add(p);
+      return true;
+    }
+    const nextPath = id > 0 ? [...path, id] : path;
+    for (const child of node.children ?? []) {
+      if (findAncestors(child, nextPath)) return true;
+    }
+    return false;
+  };
+  findAncestors(root, []);
+
+  const candidates: Array<NextDueDeck & { hasDueChild: boolean }> = [];
+  const walk = (node: DeckNodeLike) => {
+    const id = anki.toNumber(node.deckId);
+    const due = nodeDueCount(node);
+    const children = node.children ?? [];
+    const hasDueChild = children.some((c) => nodeDueCount(c) > 0);
+    if (id > 0 && id !== excludeDeckId && !ancestors.has(id) && due > 0) {
+      const fullName = node.name ?? '';
+      const shortName = fullName.split('::').pop() || fullName || '다음 덱';
+      candidates.push({
+        deckId: id,
+        name: shortName,
+        fullName,
+        dueCount: due,
+        hasDueChild,
+      });
+    }
+    for (const child of children) {
+      walk(child);
+    }
+  };
+  walk(root);
+
+  if (candidates.length === 0) return null;
+  const preferred = candidates.find((c) => !c.hasDueChild) ?? candidates[0];
+  return {
+    deckId: preferred.deckId,
+    name: preferred.name,
+    fullName: preferred.fullName,
+    dueCount: preferred.dueCount,
+  };
+}
+
+/** Calm estimated remaining study time (`약 N분`) once rolling pace is available. */
+export function formatEstimatedRemainingKo(
+  avgMsPerCard: number,
+  remainingCount: number
+): string | null {
+  if (!Number.isFinite(avgMsPerCard) || avgMsPerCard <= 0) return null;
+  if (!Number.isFinite(remainingCount) || remainingCount <= 0) return null;
+  const totalSecs = Math.round((avgMsPerCard / 1000) * remainingCount);
+  if (totalSecs < 90) return '약 1분';
+  const mins = Math.round(totalSecs / 60);
+  if (mins < 60) return `약 ${mins}분`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `약 ${hours}시간 ${remMins}분` : `약 ${hours}시간`;
+}
+
+/** Formats average seconds per card for the session summary card (e.g. `4.2초`, `1분 12초`). */
+export function formatAvgSecsKo(avgMs: number): string {
+  if (!Number.isFinite(avgMs) || avgMs <= 0) return '0초';
+  const secs = avgMs / 1000;
+  if (secs < 10) return `${secs.toFixed(1)}초`;
+  if (secs < 60) return `${Math.round(secs)}초`;
+  const mins = Math.floor(secs / 60);
+  const rem = Math.round(secs % 60);
+  return rem > 0 ? `${mins}분 ${rem}초` : `${mins}분`;
+}
+
+/** Live countdown label for `secsUntilNextLearn`. */
+export function formatCountdownKo(secs: number): string {
+  const s = Math.max(0, Math.round(secs));
+  if (s < 60) return `${s}초`;
+  const m = Math.floor(s / 60);
+  const remS = s % 60;
+  if (m < 10) return remS > 0 ? `${m}분 ${remS}초` : `${m}분`;
+  if (m < 60) return `${m}분`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return remM > 0 ? `${h}시간 ${remM}분` : `${h}시간`;
+}
+
+export interface CongratsStreakDisplay {
+  days: number;
+  capped: boolean;
+}
+
+/**
+ * Computes the streak shown on the StudyView congrats screen.
+ * `homeStreak` is computed on the deck list before the session; if the user completed
+ * cards today and `homeStreak` has not yet counted today, add 1 (clamped to 60 with `+`).
+ */
+export function computeCongratsStreak(
+  homeStreak: { days: number; capped: boolean; studiedToday: boolean },
+  completedToday: boolean
+): CongratsStreakDisplay {
+  const baseDays = Math.max(0, Math.floor(homeStreak.days || 0));
+  if (completedToday && !homeStreak.studiedToday) {
+    return {
+      days: Math.min(60, baseDays + 1),
+      capped: Boolean(homeStreak.capped || baseDays >= 60),
+    };
+  }
+  return {
+    days: baseDays > 0 ? baseDays : completedToday ? 1 : 0,
+    capped: Boolean(homeStreak.capped),
+  };
+}

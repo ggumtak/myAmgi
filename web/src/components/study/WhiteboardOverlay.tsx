@@ -1,30 +1,68 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { IconClose, IconEraser, IconPen, IconTrash, IconUndo } from '../../ui';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
+import {
+  IconClose,
+  IconEraser,
+  IconEye,
+  IconGrid,
+  IconPen,
+  IconRedo,
+  IconTrash,
+  IconUndo,
+} from '../../ui';
+
+export interface WhiteboardOverlayHandle {
+  undo: () => void;
+  redo: () => void;
+}
 
 export interface WhiteboardOverlayProps {
   open: boolean;
   cardKey: number | string;
   theme: 'light' | 'dark' | 'eink';
+  penOnly?: boolean;
+  onPenOnlyChange?: (next: boolean) => void;
+  showGrid?: boolean;
+  onShowGridChange?: (next: boolean) => void;
   onClose: () => void;
 }
 
+type PenTokenId = 'ink' | 'blue' | 'red' | 'green';
+
+interface StrokePoint {
+  x: number;
+  y: number;
+  pressure: number;
+}
+
 interface Stroke {
-  points: Array<{ x: number; y: number; pressure: number }>;
-  color: string;
+  points: StrokePoint[];
+  /** Semantic token ID so strokes stay crisp and visible across light / dark / e-ink switches. */
+  colorId: PenTokenId;
   width: number;
   eraser: boolean;
 }
 
-/** Pen colours are the app's theme tokens, resolved when the palette is built. */
-const PEN_TOKENS = [
+/** Pen colours map to semantic CSS theme tokens, resolved dynamically at draw time. */
+const PEN_TOKENS: ReadonlyArray<{ id: PenTokenId; label: string; token: string }> = [
   { id: 'ink', label: '기본', token: '--text' },
   { id: 'blue', label: '파랑', token: '--blue' },
   { id: 'red', label: '빨강', token: '--red' },
   { id: 'green', label: '초록', token: '--green' },
-] as const;
+];
 
-/** The e-ink theme's ink colour (`--text`), refreshed whenever the overlay renders in e-ink. */
-let einkInk = '';
+const PEN_TOKEN_VAR: Record<PenTokenId, string> = {
+  ink: '--text',
+  blue: '--blue',
+  red: '--red',
+  green: '--green',
+};
 
 function readToken(name: string): string {
   try {
@@ -34,11 +72,28 @@ function readToken(name: string): string {
   }
 }
 
+function resolveStrokeColor(colorId: PenTokenId, isEink: boolean): string {
+  if (isEink) {
+    return readToken('--text') || '#000000';
+  }
+  return readToken(PEN_TOKEN_VAR[colorId]) || readToken('--text') || '#3C3C3C';
+}
+
 const WIDTH_PRESETS = [
   { id: 'thin', label: '얇게', px: 2.5 },
   { id: 'med', label: '보통', px: 4.5 },
   { id: 'thick', label: '굵게', px: 8 },
-];
+] as const;
+
+function midpoint(a: StrokePoint, b: StrokePoint): { x: number; y: number } {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+function strokeWidthForPressure(s: Stroke, pressure: number): number {
+  return s.eraser
+    ? s.width * 3.2
+    : Math.max(1.2, s.width * (0.65 + pressure * 0.75));
+}
 
 function applyStrokeStyle(ctx: CanvasRenderingContext2D, s: Stroke, isEink: boolean) {
   ctx.lineCap = 'round';
@@ -49,36 +104,75 @@ function applyStrokeStyle(ctx: CanvasRenderingContext2D, s: Stroke, isEink: bool
     ctx.fillStyle = 'rgba(0,0,0,1)';
   } else {
     ctx.globalCompositeOperation = 'source-over';
-    // E-ink draws every stroke in its single ink colour, even ones drawn before the switch.
-    const color = isEink && einkInk ? einkInk : s.color;
+    const color = resolveStrokeColor(s.colorId, isEink);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
   }
 }
 
-/** Draws the segment ending at point `i` (i >= 1). */
-function drawSegment(ctx: CanvasRenderingContext2D, s: Stroke, i: number, isEink: boolean) {
-  if (i < 1 || i >= s.points.length) return;
-  const prev = s.points[i - 1];
-  const curr = s.points[i];
-  const pressure = (prev.pressure + curr.pressure) / 2;
+/**
+ * Draws the newly appended smoothed segment ending at point index `lastIdx`.
+ * Uses quadratic Bezier curves through consecutive midpoints for C1-smooth handwriting.
+ */
+function drawIncrementalSegment(
+  ctx: CanvasRenderingContext2D,
+  s: Stroke,
+  lastIdx: number,
+  isEink: boolean
+) {
+  const pts = s.points;
+  if (lastIdx < 1 || lastIdx >= pts.length) return;
   ctx.save();
   applyStrokeStyle(ctx, s, isEink);
-  ctx.lineWidth = s.eraser
-    ? s.width * 3.2
-    : Math.max(1.2, s.width * (0.65 + pressure * 0.75));
+
+  if (lastIdx === 1) {
+    const p0 = pts[0];
+    const p1 = pts[1];
+    const m = midpoint(p0, p1);
+    ctx.lineWidth = strokeWidthForPressure(s, (p0.pressure + p1.pressure) / 2);
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(m.x, m.y);
+    ctx.stroke();
+  } else {
+    const pPrev = pts[lastIdx - 2];
+    const pCtrl = pts[lastIdx - 1];
+    const pCurr = pts[lastIdx];
+    const mStart = midpoint(pPrev, pCtrl);
+    const mEnd = midpoint(pCtrl, pCurr);
+    ctx.lineWidth = strokeWidthForPressure(s, (pCtrl.pressure + pCurr.pressure) / 2);
+    ctx.beginPath();
+    ctx.moveTo(mStart.x, mStart.y);
+    ctx.quadraticCurveTo(pCtrl.x, pCtrl.y, mEnd.x, mEnd.y);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/** Draws the final half-segment tail when a stroke finishes. */
+function drawTailSegment(ctx: CanvasRenderingContext2D, s: Stroke, isEink: boolean) {
+  const pts = s.points;
+  if (pts.length < 2) return;
+  const pPrev = pts[pts.length - 2];
+  const pLast = pts[pts.length - 1];
+  const m = midpoint(pPrev, pLast);
+  ctx.save();
+  applyStrokeStyle(ctx, s, isEink);
+  ctx.lineWidth = strokeWidthForPressure(s, pLast.pressure);
   ctx.beginPath();
-  ctx.moveTo(prev.x, prev.y);
-  ctx.lineTo(curr.x, curr.y);
+  ctx.moveTo(m.x, m.y);
+  ctx.lineTo(pLast.x, pLast.y);
   ctx.stroke();
   ctx.restore();
 }
 
 function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, isEink: boolean) {
-  if (s.points.length === 0) return;
-  if (s.points.length === 1) {
-    const p = s.points[0];
-    const r = Math.max(1, (s.width * (0.65 + p.pressure * 0.7)) / 2);
+  const pts = s.points;
+  if (pts.length === 0) return;
+  if (pts.length === 1) {
+    const p = pts[0];
+    const r = Math.max(1, strokeWidthForPressure(s, p.pressure) / 2);
     ctx.save();
     applyStrokeStyle(ctx, s, isEink);
     ctx.beginPath();
@@ -87,37 +181,62 @@ function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, isEink: boolean) {
     ctx.restore();
     return;
   }
-  for (let i = 1; i < s.points.length; i++) {
-    drawSegment(ctx, s, i, isEink);
+  for (let i = 1; i < pts.length; i++) {
+    drawIncrementalSegment(ctx, s, i, isEink);
   }
+  drawTailSegment(ctx, s, isEink);
 }
 
-export const WhiteboardOverlay: React.FC<WhiteboardOverlayProps> = ({
-  open,
-  cardKey,
-  theme,
-  onClose,
-}) => {
-  const isEink = theme === 'eink';
-  if (isEink) einkInk = readToken('--text');
-  // E-ink tokens are all black, so it gets the one ink pen.
-  const palette = (isEink ? PEN_TOKENS.slice(0, 1) : PEN_TOKENS).map((p) => ({
-    id: p.id,
-    label: p.label,
-    hex: readToken(p.token) || 'currentColor',
-  }));
+export const WhiteboardOverlay = forwardRef<WhiteboardOverlayHandle, WhiteboardOverlayProps>(
+  function WhiteboardOverlay(
+    {
+      open,
+      cardKey,
+      theme,
+      penOnly: penOnlyProp,
+      onPenOnlyChange,
+      showGrid: showGridProp,
+      onShowGridChange,
+      onClose,
+    },
+    ref
+  ) {
+    const isEink = theme === 'eink';
+    // E-ink tokens are all black, so it gets the one ink pen.
+    const palette = isEink ? PEN_TOKENS.slice(0, 1) : PEN_TOKENS;
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const layerRef = useRef<HTMLDivElement | null>(null);
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
+  const redoStrokesRef = useRef<Stroke[]>([]);
   const activeStrokeRef = useRef<Stroke | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
 
-  const [colorIdx, setColorIdx] = useState(0);
+  const [colorId, setColorId] = useState<PenTokenId>('ink');
   const [widthIdx, setWidthIdx] = useState(1);
   const [eraserMode, setEraserMode] = useState(false);
+  const [hideStrokes, setHideStrokes] = useState(false);
+  const [localPenOnly, setLocalPenOnly] = useState(false);
+  const [localShowGrid, setLocalShowGrid] = useState(false);
   const [strokeCount, setStrokeCount] = useState(0);
+  const [redoCount, setRedoCount] = useState(0);
 
-  const currentColor = palette[Math.min(colorIdx, palette.length - 1)]?.hex ?? readToken('--text');
+  const penOnly = penOnlyProp ?? localPenOnly;
+  const showGrid = showGridProp ?? localShowGrid;
+
+  const togglePenOnly = () => {
+    const next = !penOnly;
+    if (onPenOnlyChange) onPenOnlyChange(next);
+    else setLocalPenOnly(next);
+  };
+
+  const toggleShowGrid = () => {
+    const next = !showGrid;
+    if (onShowGridChange) onShowGridChange(next);
+    else setLocalShowGrid(next);
+  };
+
+  const activeColorId: PenTokenId = isEink ? 'ink' : colorId;
   const currentWidth = WIDTH_PRESETS[widthIdx]?.px ?? 4.5;
 
   /** Sizes the canvas to its box and returns a context in CSS pixels. */
@@ -161,29 +280,160 @@ export const WhiteboardOverlay: React.FC<WhiteboardOverlayProps> = ({
     activeStrokeRef.current = null;
   }, []);
 
+  const handleUndoStroke = useCallback(() => {
+    if (strokesRef.current.length === 0) return;
+    const popped = strokesRef.current.pop();
+    if (popped) {
+      redoStrokesRef.current.push(popped);
+    }
+    setStrokeCount(strokesRef.current.length);
+    setRedoCount(redoStrokesRef.current.length);
+    redrawAll();
+  }, [redrawAll]);
+
+  const handleRedoStroke = useCallback(() => {
+    if (redoStrokesRef.current.length === 0) return;
+    const restored = redoStrokesRef.current.pop();
+    if (restored) {
+      strokesRef.current.push(restored);
+    }
+    setStrokeCount(strokesRef.current.length);
+    setRedoCount(redoStrokesRef.current.length);
+    redrawAll();
+  }, [redrawAll]);
+
+  const handleClear = useCallback(() => {
+    strokesRef.current = [];
+    redoStrokesRef.current = [];
+    activeStrokeRef.current = null;
+    setStrokeCount(0);
+    setRedoCount(0);
+    redrawAll();
+  }, [redrawAll]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      undo: handleUndoStroke,
+      redo: handleRedoStroke,
+    }),
+    [handleUndoStroke, handleRedoStroke]
+  );
+
+  // Move keyboard focus out of the card iframe onto the whiteboard container when opened.
+  useEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== layerRef.current) {
+      try {
+        active.blur();
+      } catch {
+        // Ignore blur errors
+      }
+    }
+    try {
+      layerRef.current?.focus({ preventScroll: true });
+    } catch {
+      layerRef.current?.focus();
+    }
+  }, [open]);
+
   // Auto-clear canvas whenever card changes (standard AnkiDroid behavior)
   useEffect(() => {
     strokesRef.current = [];
+    redoStrokesRef.current = [];
     resetActiveStroke();
     setStrokeCount(0);
+    setRedoCount(0);
     redrawAll();
   }, [cardKey, redrawAll, resetActiveStroke]);
 
-  // Resize canvas cleanly when opened or resized; a stroke never survives close/unmount.
+  // Resize canvas cleanly when opened, resized, or theme changes (re-resolving semantic tokens).
   useEffect(() => {
     if (!open) return;
     resetActiveStroke();
     redrawAll();
+    const raf =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(() => redrawAll())
+        : 0;
     const onResize = () => redrawAll();
     window.addEventListener('resize', onResize);
     return () => {
+      if (raf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(raf);
+      }
       window.removeEventListener('resize', onResize);
       resetActiveStroke();
     };
-  }, [open, redrawAll, resetActiveStroke]);
+  }, [open, theme, redrawAll, resetActiveStroke]);
+
+  // Capture-phase shortcuts while whiteboard is open:
+  // Ctrl/Cmd+Z undoes a stroke BEFORE StudyView's Anki review undo; Escape closes whiteboard.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onClose();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'z') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (e.shiftKey) {
+            handleRedoStroke();
+          } else {
+            handleUndoStroke();
+          }
+          return;
+        }
+        if (lower === 'y' && !e.shiftKey) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          handleRedoStroke();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, onClose, handleUndoStroke, handleRedoStroke]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (hideStrokes) return;
+    if (penOnly && e.pointerType !== 'pen') return;
     if (activePointerIdRef.current !== null) return;
+    // Ensure focus leaves the card iframe if the user interacted with it while strokes were hidden
+    if (document.activeElement?.tagName === 'IFRAME') {
+      try {
+        (document.activeElement as HTMLElement).blur();
+        layerRef.current?.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus errors
+      }
+    }
+    // Allow primary button (0) or stylus barrel eraser button (5 / buttons bit 32)
+    const isBarrelEraser =
+      e.pointerType === 'pen' && ((e.buttons & 32) !== 0 || e.button === 5);
+    if (e.button !== 0 && !isBarrelEraser) return;
+
     const canvas = canvasRef.current;
     if (!canvas) return;
     try {
@@ -197,9 +447,9 @@ export const WhiteboardOverlay: React.FC<WhiteboardOverlayProps> = ({
       e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
     activeStrokeRef.current = {
       points: [{ x: e.clientX - rect.left, y: e.clientY - rect.top, pressure }],
-      color: currentColor,
+      colorId: activeColorId,
       width: currentWidth,
-      eraser: eraserMode,
+      eraser: eraserMode || isBarrelEraser,
     };
   };
 
@@ -211,15 +461,16 @@ export const WhiteboardOverlay: React.FC<WhiteboardOverlayProps> = ({
     const rect = canvas.getBoundingClientRect();
     const pressure =
       e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
-    stroke.points.push({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      pressure,
-    });
-    // Draw only the new segment; a full redraw per move is too slow on long sessions.
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const prev = stroke.points[stroke.points.length - 1];
+    // Skip duplicate micro-jitter samples to keep Bezier curves clean
+    if (prev && Math.hypot(x - prev.x, y - prev.y) < 1.2) return;
+
+    stroke.points.push({ x, y, pressure });
     const got = getContext();
     if (got) {
-      drawSegment(got.ctx, stroke, stroke.points.length - 1, isEink);
+      drawIncrementalSegment(got.ctx, stroke, stroke.points.length - 1, isEink);
     } else {
       redrawAll();
     }
@@ -232,36 +483,40 @@ export const WhiteboardOverlay: React.FC<WhiteboardOverlayProps> = ({
     activeStrokeRef.current = null;
     if (stroke) {
       strokesRef.current.push(stroke);
+      redoStrokesRef.current = [];
       setStrokeCount(strokesRef.current.length);
-      if (stroke.points.length === 1) {
-        const got = getContext();
-        if (got) drawStroke(got.ctx, stroke, isEink);
-        else redrawAll();
+      setRedoCount(0);
+      const got = getContext();
+      if (got) {
+        if (stroke.points.length === 1) {
+          drawStroke(got.ctx, stroke, isEink);
+        } else {
+          drawTailSegment(got.ctx, stroke, isEink);
+        }
+      } else {
+        redrawAll();
       }
     }
-  };
-
-  const handleUndoStroke = () => {
-    if (strokesRef.current.length === 0) return;
-    strokesRef.current.pop();
-    setStrokeCount(strokesRef.current.length);
-    redrawAll();
-  };
-
-  const handleClear = () => {
-    strokesRef.current = [];
-    activeStrokeRef.current = null;
-    setStrokeCount(0);
-    redrawAll();
   };
 
   if (!open) return null;
 
   return (
-    <div className="amgi-wb-layer" aria-label="필기장">
+    <div
+      ref={layerRef}
+      tabIndex={-1}
+      className={`amgi-wb-layer ${hideStrokes ? 'is-passthrough' : ''}`}
+      aria-label="필기장"
+    >
+      {showGrid && !hideStrokes && (
+        <div className="amgi-wb-grid" aria-hidden="true">
+          <div className="amgi-wb-grid-box" />
+        </div>
+      )}
+
       <canvas
         ref={canvasRef}
-        className="amgi-wb-canvas"
+        className={`amgi-wb-canvas ${hideStrokes ? 'is-hidden' : ''}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishStroke}
@@ -272,19 +527,20 @@ export const WhiteboardOverlay: React.FC<WhiteboardOverlayProps> = ({
       <div className="amgi-wb-toolbar" role="toolbar" aria-label="필기장 도구">
         {!isEink && (
           <div className="amgi-wb-colors" role="group" aria-label="펜 색상">
-            {palette.map((c, idx) => (
+            {palette.map((p) => (
               <button
-                key={c.id}
+                key={p.id}
                 type="button"
-                className={`amgi-wb-swatch compact ${!eraserMode && colorIdx === idx ? 'active' : ''}`}
-                data-compact="true"
-                aria-label={`${c.label} 펜`}
+                className={`amgi-wb-swatch ${!eraserMode && !hideStrokes && colorId === p.id ? 'active' : ''}`}
+                aria-label={`${p.label} 펜`}
+                aria-pressed={!eraserMode && !hideStrokes && colorId === p.id}
                 onClick={() => {
-                  setColorIdx(idx);
+                  setColorId(p.id);
                   setEraserMode(false);
+                  setHideStrokes(false);
                 }}
               >
-                <span className="amgi-wb-swatch-dot" style={{ background: c.hex }} />
+                <span className="amgi-wb-swatch-dot" style={{ background: `var(${p.token})` }} />
               </button>
             ))}
           </div>
@@ -292,66 +548,115 @@ export const WhiteboardOverlay: React.FC<WhiteboardOverlayProps> = ({
 
         <button
           type="button"
-          className={`amgi-wb-btn compact ${!eraserMode ? 'active' : ''}`}
-          data-compact="true"
-          aria-label="펜 굵기 변경"
+          className={`amgi-wb-btn ${!eraserMode && !hideStrokes ? 'active' : ''}`}
+          aria-label={`펜 굵기 변경 (${WIDTH_PRESETS[widthIdx].label})`}
           title={`펜 굵기: ${WIDTH_PRESETS[widthIdx].label}`}
           onClick={() => {
-            if (eraserMode) {
+            if (eraserMode || hideStrokes) {
               setEraserMode(false);
+              setHideStrokes(false);
             } else {
               setWidthIdx((i) => (i + 1) % WIDTH_PRESETS.length);
             }
           }}
         >
-          <IconPen size={16} />
+          <IconPen size={18} />
           <span className="amgi-wb-size-tag">{WIDTH_PRESETS[widthIdx].label}</span>
         </button>
 
         <button
           type="button"
-          className={`amgi-wb-btn compact ${eraserMode ? 'active' : ''}`}
-          data-compact="true"
+          className={`amgi-wb-btn ${eraserMode && !hideStrokes ? 'active' : ''}`}
           aria-label="지우개"
-          onClick={() => setEraserMode((v) => !v)}
+          aria-pressed={eraserMode && !hideStrokes}
+          title="지우개 (S펜 버튼 지원)"
+          onClick={() => {
+            setHideStrokes(false);
+            setEraserMode((v) => !v);
+          }}
         >
-          <IconEraser size={16} />
+          <IconEraser size={18} />
         </button>
 
         <button
           type="button"
-          className="amgi-wb-btn compact"
-          data-compact="true"
+          className={`amgi-wb-btn ${penOnly ? 'active' : ''}`}
+          aria-label="S펜 전용 (손바닥 무시)"
+          aria-pressed={penOnly}
+          title={penOnly ? 'S펜 전용 켜짐 (손 터치 무시)' : 'S펜 전용 (손바닥 무시)'}
+          onClick={togglePenOnly}
+        >
+          <span className="amgi-wb-text-tag">펜전용</span>
+        </button>
+
+        <button
+          type="button"
+          className={`amgi-wb-btn ${showGrid ? 'active' : ''}`}
+          aria-label="한자 글씨 격자"
+          aria-pressed={showGrid}
+          title="한자·글씨 연습 격자 (田)"
+          onClick={toggleShowGrid}
+        >
+          <IconGrid size={18} />
+        </button>
+
+        <button
+          type="button"
+          className={`amgi-wb-btn ${hideStrokes ? 'active' : ''}`}
+          aria-label={hideStrokes ? '필기 다시 보기' : '획 숨기기 (카드 스크롤)'}
+          aria-pressed={hideStrokes}
+          title={hideStrokes ? '필기 다시 보기' : '획 숨기고 카드 스크롤'}
+          onClick={() => setHideStrokes((v) => !v)}
+        >
+          <IconEye size={18} />
+        </button>
+
+        <button
+          type="button"
+          className="amgi-wb-btn"
           aria-label="획 되돌리기"
+          title="획 되돌리기 (Ctrl+Z)"
           disabled={strokeCount === 0}
           onClick={handleUndoStroke}
         >
-          <IconUndo size={16} />
+          <IconUndo size={18} />
         </button>
 
         <button
           type="button"
-          className="amgi-wb-btn compact"
-          data-compact="true"
+          className="amgi-wb-btn"
+          aria-label="획 다시 실행"
+          title="획 다시 실행 (Ctrl+Shift+Z)"
+          disabled={redoCount === 0}
+          onClick={handleRedoStroke}
+        >
+          <IconRedo size={18} />
+        </button>
+
+        <button
+          type="button"
+          className="amgi-wb-btn"
           aria-label="전체 지우기"
+          title="전체 지우기"
           disabled={strokeCount === 0}
           onClick={handleClear}
         >
-          <IconTrash size={16} />
+          <IconTrash size={18} />
         </button>
 
         <button
           type="button"
-          className="amgi-wb-btn compact"
-          data-compact="true"
+          className="amgi-wb-btn"
           aria-label="필기장 닫기"
+          title="필기장 닫기 (Esc)"
           onClick={onClose}
         >
-          <IconClose size={16} />
+          <IconClose size={18} />
         </button>
       </div>
     </div>
   );
-};
+  }
+);
 
 export default WhiteboardOverlay;

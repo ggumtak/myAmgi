@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { IconCheck, IconChevronDown, IconClose, IconSearch, SheetOrDialog } from '../../ui';
 
@@ -272,6 +272,29 @@ export function FilterBarAndSheet({
   const [tagFilter, setTagFilter] = useState('');
   const [deckFilter, setDeckFilter] = useState('');
   const [notetypes, setNotetypes] = useState<anki.NotetypeNameId[]>([]);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [fadeLeft, setFadeLeft] = useState(false);
+  const [fadeRight, setFadeRight] = useState(false);
+
+  const updateFades = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setFadeLeft(el.scrollLeft > 2);
+    setFadeRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }, []);
+
+  useEffect(() => {
+    updateFades();
+    const el = scrollRef.current;
+    if (!el) return;
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateFades);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateFades);
+    return () => window.removeEventListener('resize', updateFades);
+  }, [updateFades, filters, hasAnyActive]);
 
   useEffect(() => {
     if (sheet === 'deck') {
@@ -339,82 +362,94 @@ export function FilterBarAndSheet({
 
   return (
     <>
-      <div className="amgi-browser-chips" role="toolbar" aria-label="빠른 필터">
-        <button
-          type="button"
-          className="amgi-chip amgi-filter-chip"
-          aria-pressed={Boolean(filters.deck)}
-          onClick={() => {
-            setDeckFilter('');
-            setSheet('deck');
-          }}
+      <div
+        className="amgi-filter-bar-wrap"
+        data-fade-left={fadeLeft || undefined}
+        data-fade-right={fadeRight || undefined}
+      >
+        <div
+          ref={scrollRef}
+          className="amgi-browser-chips amgi-filter-bar"
+          role="toolbar"
+          aria-label="빠른 필터"
+          onScroll={updateFades}
         >
-          <span>{deckLabel}</span>
-          <IconChevronDown size={14} />
-        </button>
+          {hasAnyActive && (
+            <button
+              type="button"
+              className="amgi-chip amgi-filter-chip amgi-filter-chip-reset"
+              onClick={onResetAll}
+            >
+              <IconClose size={14} />
+              <span>초기화</span>
+            </button>
+          )}
 
-        <button
-          type="button"
-          className="amgi-chip amgi-filter-chip"
-          aria-pressed={filters.states.length > 0}
-          onClick={() => setSheet('state')}
-        >
-          <span>{stateLabel}</span>
-          <IconChevronDown size={14} />
-        </button>
-
-        <button
-          type="button"
-          className="amgi-chip amgi-filter-chip"
-          aria-pressed={filters.flag !== undefined}
-          onClick={() => setSheet('flag')}
-        >
-          <span>{flagLabel}</span>
-          <IconChevronDown size={14} />
-        </button>
-
-        <button
-          type="button"
-          className="amgi-chip amgi-filter-chip"
-          aria-pressed={filters.tags.length > 0}
-          onClick={() => {
-            setTagFilter('');
-            setSheet('tag');
-          }}
-        >
-          <span>{tagLabel}</span>
-          <IconChevronDown size={14} />
-        </button>
-
-        <button
-          type="button"
-          className="amgi-chip amgi-filter-chip"
-          aria-pressed={Boolean(filters.notetype)}
-          onClick={() => setSheet('notetype')}
-        >
-          <span>{filters.notetype ? `유형: ${filters.notetype}` : '노트 유형'}</span>
-          <IconChevronDown size={14} />
-        </button>
-
-        <button
-          type="button"
-          className="amgi-chip amgi-filter-chip"
-          aria-pressed={filters.addedToday}
-          onClick={() => onChangeFilters({ ...filters, addedToday: !filters.addedToday })}
-        >
-          <span>오늘 추가</span>
-        </button>
-
-        {hasAnyActive && (
           <button
             type="button"
-            className="amgi-chip amgi-filter-chip amgi-filter-chip-reset"
-            onClick={onResetAll}
+            className="amgi-chip amgi-filter-chip"
+            aria-pressed={Boolean(filters.deck)}
+            onClick={() => {
+              setDeckFilter('');
+              setSheet('deck');
+            }}
           >
-            <IconClose size={14} />
-            <span>초기화</span>
+            <span>{deckLabel}</span>
+            <IconChevronDown size={14} />
           </button>
-        )}
+
+          <button
+            type="button"
+            className="amgi-chip amgi-filter-chip"
+            aria-pressed={filters.states.length > 0}
+            onClick={() => setSheet('state')}
+          >
+            <span>{stateLabel}</span>
+            <IconChevronDown size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="amgi-chip amgi-filter-chip"
+            aria-pressed={filters.flag !== undefined}
+            onClick={() => setSheet('flag')}
+          >
+            <span>{flagLabel}</span>
+            <IconChevronDown size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="amgi-chip amgi-filter-chip"
+            aria-pressed={filters.tags.length > 0}
+            onClick={() => {
+              setTagFilter('');
+              setSheet('tag');
+            }}
+          >
+            <span>{tagLabel}</span>
+            <IconChevronDown size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="amgi-chip amgi-filter-chip"
+            aria-pressed={Boolean(filters.notetype)}
+            onClick={() => setSheet('notetype')}
+          >
+            <span>{filters.notetype ? `유형: ${filters.notetype}` : '노트 유형'}</span>
+            <IconChevronDown size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="amgi-chip amgi-filter-chip"
+            aria-pressed={filters.addedToday}
+            onClick={() => onChangeFilters({ ...filters, addedToday: !filters.addedToday })}
+          >
+            <span>오늘 추가</span>
+          </button>
+        </div>
       </div>
 
       {/* Deck Picker Sheet */}

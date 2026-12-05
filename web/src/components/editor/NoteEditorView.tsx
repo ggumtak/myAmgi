@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import * as anki from '../../anki';
 import type { AnkiTypes } from '../../anki/generated';
 import { useApp } from '../../context/AppContext';
+import { resolveFontScale, resolveLineHeight } from '../../studyPrefs';
 import {
   BP_SPLIT,
   ErrorState,
@@ -10,9 +11,12 @@ import {
   IconCode,
   IconEye,
   IconImage,
+  IconRedo,
+  IconUndo,
   IconVolume,
   LoadingState,
   SheetOrDialog,
+  hasOpenModal,
   useMinWidth,
   useToast,
 } from '../../ui';
@@ -22,7 +26,52 @@ import { RichFieldInput, type RichFieldInputHandle } from './RichFieldInput';
 import { TagChipInput, type TagChipInputHandle } from './TagChipInput';
 import './editor.css';
 
-const COLOR_SWATCHES = ['#D93025', '#2F6FED', '#1E8E3E', '#B26A00', '#8B5CF6'];
+const COLOR_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: '#E04848', label: '빨강' },
+  { hex: '#E07A00', label: '주황' },
+  { hex: '#2E9E44', label: '초록' },
+  { hex: '#2585E8', label: '파랑' },
+  { hex: '#A259E8', label: '보라' },
+];
+
+export function formatRecordingDuration(totalSecs: number): string {
+  const safe = Math.max(0, Math.floor(totalSecs));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+/**
+ * Resolves the initial deck for Add Mode:
+ * 1. Explicit route `defaultDeckId` (e.g. `#/note/new?deck=5`) always wins.
+ * 2. When `addingDefaultsToCurrentDeck` is ON, Anki's `defaultsForAdding().deckId` wins
+ *    over `prefs['editor.lastDeckId']`.
+ * 3. When OFF, `prefs['editor.lastDeckId']` is preferred if that deck still exists.
+ */
+export function resolveInitialAddDeckId(opts: {
+  defaultDeckId?: number;
+  addingDefaultsToCurrentDeck: boolean;
+  backendDefaultDeckId: number;
+  lastDeckId?: number;
+  availableDeckIds: readonly number[];
+}): number {
+  const hasDeck = (id: number | undefined): id is number =>
+    typeof id === 'number' && id > 0 && opts.availableDeckIds.includes(id);
+
+  if (hasDeck(opts.defaultDeckId)) {
+    return opts.defaultDeckId;
+  }
+  if (opts.addingDefaultsToCurrentDeck && hasDeck(opts.backendDefaultDeckId)) {
+    return opts.backendDefaultDeckId;
+  }
+  if (hasDeck(opts.lastDeckId)) {
+    return opts.lastDeckId;
+  }
+  if (hasDeck(opts.backendDefaultDeckId)) {
+    return opts.backendDefaultDeckId;
+  }
+  return opts.defaultDeckId || opts.availableDeckIds[0] || 1;
+}
 
 function renderNodesToHtml(
   nodes: anki.RenderCardResponse['questionNodes'] | undefined
@@ -63,6 +112,9 @@ export const NoteEditorView: React.FC<{
   } = useApp();
   const { showToast } = useToast();
 
+  const fontScale = resolveFontScale(prefs);
+  const lineHeight = resolveLineHeight(prefs);
+
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -90,6 +142,7 @@ export const NoteEditorView: React.FC<{
   }, []);
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
   const [missingClozeConfirmOpen, setMissingClozeConfirmOpen] = useState(false);
+  const pendingExitAfterSaveRef = useRef(false);
   const [pasteStrips, setPasteStrips] = useState(false);
 
   const [fieldCheckState, setFieldCheckState] = useState<number>(
@@ -99,8 +152,12 @@ export const NoteEditorView: React.FC<{
 
   // Toolbar popovers & file pickers
   const [colorPaletteOpen, setColorPaletteOpen] = useState(false);
-  const [moreToolsOpen, setMoreToolsOpen] = useState(false);
+  const toolbarToggledRef = useRef(false);
+  const [moreToolsOpen, setMoreToolsOpen] = useState<boolean>(
+    () => prefs['editor.toolbarExpanded'] === true
+  );
   const [recording, setRecording] = useState(false);
+  const [recordingSecs, setRecordingSecs] = useState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -110,9 +167,30 @@ export const NoteEditorView: React.FC<{
   const focusedFieldIdxRef = useRef(0);
   focusedFieldIdxRef.current = focusedFieldIdx;
 
-  // Preview state
+  // Hydrate persisted toolbar expansion when host prefs arrive asynchronously.
+  const savedToolbarExpanded = prefs['editor.toolbarExpanded'];
+  useEffect(() => {
+    if (!toolbarToggledRef.current && typeof savedToolbarExpanded === 'boolean') {
+      setMoreToolsOpen(savedToolbarExpanded);
+    }
+  }, [savedToolbarExpanded]);
+
+  // Live recording timer badge while voice recording is active.
+  useEffect(() => {
+    if (!recording) {
+      setRecordingSecs(0);
+      return;
+    }
+    setRecordingSecs(0);
+    const id = window.setInterval(() => {
+      setRecordingSecs((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [recording]);
+
+  // Preview state: only open automatically when wide split (>= 1024px) is active.
   const [showPreview, setShowPreview] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 900 : false
+    typeof window !== 'undefined' ? window.innerWidth >= BP_SPLIT : false
   );
   const [previewSide, setPreviewSide] = useState<'question' | 'answer'>('question');
   const [previewOrd, setPreviewOrd] = useState<number>(0);
@@ -165,12 +243,16 @@ export const NoteEditorView: React.FC<{
           typeof prefs['editor.lastNotetypeId'] === 'number'
             ? (prefs['editor.lastNotetypeId'] as number)
             : 0;
+        const addingDefaultsToCurrentDeck =
+          ankiPrefs?.editing?.addingDefaultsToCurrentDeck !== false;
 
-        const targetDeck =
-          defaultDeckId ??
-          (prefDeck && deckList.some((d) => anki.toNumber(d.id) === prefDeck)
-            ? prefDeck
-            : anki.toNumber(defaults.deckId));
+        const targetDeck = resolveInitialAddDeckId({
+          defaultDeckId,
+          addingDefaultsToCurrentDeck,
+          backendDefaultDeckId: anki.toNumber(defaults.deckId),
+          lastDeckId: prefDeck,
+          availableDeckIds: deckList.map((d) => anki.toNumber(d.id)),
+        });
         const targetNt =
           prefNt && ntNames.some((n) => anki.toNumber(n.id) === prefNt)
             ? prefNt
@@ -219,7 +301,7 @@ export const NoteEditorView: React.FC<{
     } finally {
       setLoading(false);
     }
-  }, [isAddMode, noteId, defaultDeckId, prefs, applyStickyFromNotetype]);
+  }, [isAddMode, noteId, defaultDeckId, prefs, applyStickyFromNotetype, setDirty]);
 
   useEffect(() => {
     void loadInitial();
@@ -345,7 +427,7 @@ export const NoteEditorView: React.FC<{
   ]);
 
   useEffect(() => {
-    if (!renderedPreview || !frameRef.current) return;
+    if (!showPreview || !renderedPreview || !frameRef.current) return;
     const qHtml = renderNodesToHtml(renderedPreview.questionNodes);
     const aHtml = renderNodesToHtml(renderedPreview.answerNodes);
     frameRef.current.render({
@@ -354,9 +436,20 @@ export const NoteEditorView: React.FC<{
       preloadAnswerHtml: qHtml ? aHtml : undefined,
       css: (notetype?.config?.css ?? renderedPreview.css ?? '') as string,
       theme: resolvedTheme,
+      fontScale,
+      lineHeight,
       tapToFlip: true,
     });
-  }, [renderedPreview, previewSide, resolvedTheme, notetype?.config?.css]);
+  }, [
+    showPreview,
+    isWide,
+    renderedPreview,
+    previewSide,
+    resolvedTheme,
+    fontScale,
+    lineHeight,
+    notetype?.config?.css,
+  ]);
 
   const handleSelectDeck = (did: number) => {
     setSelectedDeckId(did);
@@ -505,41 +598,54 @@ export const NoteEditorView: React.FC<{
     }
   };
 
-  const handleSubmit = async (opts?: { confirmedMissingCloze?: boolean }) => {
+  const handleSubmit = async (opts?: {
+    confirmedMissingCloze?: boolean;
+    exitAfterSave?: boolean;
+  }) => {
     if (!notetype || saving) return;
-    // Commit a tag still being typed (e.g. Ctrl+Enter without leaving the tag box).
+    // Commit a tag still being typed (e.g. Ctrl+Enter / Ctrl+S without leaving the tag box).
     const flushedTags = tagInputRef.current?.flush() ?? tags;
     const payload: AnkiTypes.notes.Note.$Properties = { ...currentNotePayload, tags: flushedTags };
     setSaving(true);
     try {
-      if (isAddMode) {
-        // Same rules as Anki desktop's Add dialog: block an empty first field and stray
-        // cloze syntax; ask before adding a cloze note without any cloze.
-        const check = await anki.noteFieldsCheck(payload);
-        if (check.state === anki.NoteFieldsState.EMPTY) {
-          showToast('첫 번째 필드가 비어 있어 추가할 수 없습니다.', 'error');
-          return;
-        }
-        if (check.state === anki.NoteFieldsState.NOTETYPE_NOT_CLOZE) {
-          showToast('빈칸 노트 유형이 아니면 빈칸 문법({{c1::...}})을 쓸 수 없습니다.', 'error');
-          return;
-        }
-        if (check.state === anki.NoteFieldsState.FIELD_NOT_CLOZE) {
-          showToast('빈칸 문법은 빈칸용 필드에서만 쓸 수 있습니다.', 'error');
-          return;
-        }
-        if (check.state === anki.NoteFieldsState.MISSING_CLOZE && !opts?.confirmedMissingCloze) {
-          setMissingClozeConfirmOpen(true);
-          return;
-        }
+      // Validate in BOTH Add Mode and Edit Mode: block empty first field and stray cloze
+      // syntax; ask before saving a cloze note without any cloze.
+      const check = await anki.noteFieldsCheck(payload);
+      if (check.state === anki.NoteFieldsState.EMPTY) {
+        showToast(
+          isAddMode
+            ? '첫 번째 필드가 비어 있어 추가할 수 없습니다.'
+            : '첫 번째 필드가 비어 있어 저장할 수 없습니다.',
+          'error'
+        );
+        fieldRefs.current[0]?.focus();
+        return;
+      }
+      if (check.state === anki.NoteFieldsState.NOTETYPE_NOT_CLOZE) {
+        showToast('빈칸 노트 유형이 아니면 빈칸 문법({{c1::...}})을 쓸 수 없습니다.', 'error');
+        return;
+      }
+      if (check.state === anki.NoteFieldsState.FIELD_NOT_CLOZE) {
+        showToast('빈칸 문법은 빈칸용 필드에서만 쓸 수 있습니다.', 'error');
+        return;
+      }
+      if (check.state === anki.NoteFieldsState.MISSING_CLOZE && !opts?.confirmedMissingCloze) {
+        pendingExitAfterSaveRef.current = Boolean(opts?.exitAfterSave);
+        setMissingClozeConfirmOpen(true);
+        return;
+      }
 
+      if (isAddMode) {
         const res = await anki.addNote(payload, selectedDeckId);
         const createdCount = res.changes?.count ?? 1;
         bumpCollection();
-        showToast(
-          `노트가 추가되었습니다 (카드 ${createdCount}장).`,
-          'success'
-        );
+        showToast(`노트가 추가되었습니다 (카드 ${createdCount}장).`, 'success');
+
+        if (opts?.exitAfterSave) {
+          setDirty(false);
+          goBack('#/decks', { force: true });
+          return;
+        }
 
         const blank = await anki.newNote(notetype.id);
         setNote(blank);
@@ -575,12 +681,15 @@ export const NoteEditorView: React.FC<{
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if (hasOpenModal()) return;
+      if (e.isComposing) return;
+      const hasMod = e.ctrlKey || e.metaKey;
+      if (hasMod && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
         e.preventDefault();
         void handleSubmitRef.current();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+      if (hasMod && e.shiftKey && e.key.toLowerCase() === 'c') {
         e.preventDefault();
         handleInsertClozeRef.current(e.altKey);
       }
@@ -718,6 +827,8 @@ export const NoteEditorView: React.FC<{
         <CardFrame
           ref={frameRef}
           theme={resolvedTheme}
+          fontScale={fontScale}
+          lineHeight={lineHeight}
           title="노트 카드 미리보기"
           onCardTap={() =>
             setPreviewSide((s) => (s === 'question' ? 'answer' : 'question'))
@@ -735,7 +846,7 @@ export const NoteEditorView: React.FC<{
             type="button"
             className="amgi-btn amgi-btn-ghost amgi-btn-icon"
             aria-label="뒤로 가기"
-            onClick={() => goBack('#/decks')}
+            onClick={() => goBack(isAddMode ? '#/decks' : '#/browse')}
           >
             <IconArrowLeft size={20} />
           </button>
@@ -845,6 +956,32 @@ export const NoteEditorView: React.FC<{
               <button
                 type="button"
                 className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
+                aria-label="실행 취소"
+                title="실행 취소 (Ctrl+Z)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  fieldRefs.current[focusedFieldIdx]?.execFormat('undo');
+                }}
+              >
+                <IconUndo size={17} />
+              </button>
+
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
+                aria-label="다시 실행"
+                title="다시 실행 (Ctrl+Shift+Z)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  fieldRefs.current[focusedFieldIdx]?.execFormat('redo');
+                }}
+              >
+                <IconRedo size={17} />
+              </button>
+
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                 aria-label="굵게"
                 title="굵게 (Ctrl+B)"
                 onMouseDown={(e) => e.preventDefault()}
@@ -901,6 +1038,7 @@ export const NoteEditorView: React.FC<{
                 className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                 aria-label="이미지 첨부"
                 title="이미지 첨부"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => imageInputRef.current?.click()}
               >
                 <IconImage size={18} />
@@ -913,7 +1051,13 @@ export const NoteEditorView: React.FC<{
                 aria-expanded={moreToolsOpen}
                 title="색상 · 수식 · 오디오 · 추가 서식"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setMoreToolsOpen((v) => !v)}
+                onClick={() => {
+                  toolbarToggledRef.current = true;
+                  const next = !moreToolsOpen;
+                  setMoreToolsOpen(next);
+                  if (!next) setColorPaletteOpen(false);
+                  void setPref('editor.toolbarExpanded', next).catch(() => undefined);
+                }}
               >
                 <span>{moreToolsOpen ? '접기' : '더보기'}</span>
               </button>
@@ -938,6 +1082,7 @@ export const NoteEditorView: React.FC<{
                   type="button"
                   className={`amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn ${colorPaletteOpen ? 'active' : ''}`}
                   aria-label="글자 색상"
+                  aria-expanded={colorPaletteOpen}
                   title="글자 색상"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setColorPaletteOpen((v) => !v)}
@@ -1030,6 +1175,7 @@ export const NoteEditorView: React.FC<{
                   className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn"
                   aria-label="오디오 첨부"
                   title="오디오 파일 첨부"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => audioInputRef.current?.click()}
                 >
                   <IconVolume size={18} />
@@ -1040,6 +1186,7 @@ export const NoteEditorView: React.FC<{
                   className={`amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn ${recording ? 'active' : ''}`}
                   aria-label={recording ? '녹음 중지' : '음성 녹음'}
                   title={recording ? '녹음 중지' : '음성 녹음'}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void handleToggleRecord()}
                 >
                   <span>{recording ? '중지' : '녹음'}</span>
@@ -1052,6 +1199,7 @@ export const NoteEditorView: React.FC<{
                   }`}
                   aria-label="HTML 소스 보기 전환"
                   title="HTML 소스 전환"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() =>
                     setHtmlModes((prev) => ({
                       ...prev,
@@ -1063,37 +1211,57 @@ export const NoteEditorView: React.FC<{
                 </button>
               </div>
             )}
-          </div>
 
-          {colorPaletteOpen && (
-            <div className="amgi-color-palette">
-              {COLOR_SWATCHES.map((hex) => (
+            {colorPaletteOpen && (
+              <div className="amgi-color-palette" role="group" aria-label="글자 색상 선택">
+                {COLOR_SWATCHES.map((swatch) => (
+                  <button
+                    key={swatch.hex}
+                    type="button"
+                    className="amgi-color-swatch"
+                    style={{ background: swatch.hex }}
+                    aria-label={`글자 색상: ${swatch.label}`}
+                    title={swatch.label}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      fieldRefs.current[focusedFieldIdx]?.execFormat('foreColor', swatch.hex);
+                      setColorPaletteOpen(false);
+                    }}
+                  />
+                ))}
                 <button
-                  key={hex}
                   type="button"
-                  className="amgi-color-swatch"
-                  style={{ background: hex }}
-                  aria-label={`글자 색상 ${hex}`}
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
-                    fieldRefs.current[focusedFieldIdx]?.execFormat('foreColor', hex);
+                    fieldRefs.current[focusedFieldIdx]?.execFormat('foreColor', '');
                     setColorPaletteOpen(false);
                   }}
-                />
-              ))}
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  fieldRefs.current[focusedFieldIdx]?.execFormat('foreColor', '');
-                  setColorPaletteOpen(false);
-                }}
-              >
-                색상 지우기
-              </button>
-            </div>
-          )}
+                >
+                  색상 지우기
+                </button>
+              </div>
+            )}
+
+            {recording && (
+              <div className="amgi-recording-bar" role="status" aria-live="polite">
+                <span className="amgi-recording-status">
+                  <span className="amgi-recording-dot" aria-hidden="true" />
+                  <span className="amgi-recording-text tabular">
+                    녹음 중 {formatRecordingDuration(recordingSecs)}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-danger amgi-btn-sm"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void handleToggleRecord()}
+                >
+                  녹음 중지
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Hidden Media File Inputs */}
           <input
@@ -1166,6 +1334,7 @@ export const NoteEditorView: React.FC<{
           <TagChipInput
             ref={tagInputRef}
             tags={tags}
+            showClearAll={isAddMode}
             onChange={(next) => {
               setTags(next);
               setDirty(true);
@@ -1215,16 +1384,27 @@ export const NoteEditorView: React.FC<{
               onClick={() => {
                 setDiscardDialogOpen(false);
                 setDirty(false);
-                goBack('#/decks', { force: true });
+                goBack(isAddMode ? '#/decks' : '#/browse', { force: true });
               }}
             >
               버리고 나가기
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              className="amgi-btn amgi-btn-primary"
+              onClick={() => {
+                setDiscardDialogOpen(false);
+                void handleSubmit({ exitAfterSave: true });
+              }}
+            >
+              저장 후 나가기
             </button>
           </>
         }
       >
         <p className="amgi-prose amgi-sheet-text">
-          수정 중인 내용을 버릴까요?
+          저장하지 않은 수정 내용이 있습니다. 저장하고 나갈까요, 아니면 버릴까요?
         </p>
       </SheetOrDialog>
 
@@ -1247,16 +1427,19 @@ export const NoteEditorView: React.FC<{
               className="amgi-btn amgi-btn-primary"
               onClick={() => {
                 setMissingClozeConfirmOpen(false);
-                void handleSubmit({ confirmedMissingCloze: true });
+                const exitAfterSave = pendingExitAfterSaveRef.current;
+                pendingExitAfterSaveRef.current = false;
+                void handleSubmit({ confirmedMissingCloze: true, exitAfterSave });
               }}
             >
-              그래도 추가
+              {isAddMode ? '그래도 추가' : '그래도 저장'}
             </button>
           </>
         }
       >
         <p className="amgi-prose amgi-sheet-text">
-          빈칸 노트 유형인데 빈칸({'{{c1::...}}'})이 하나도 없습니다. 그래도 추가할까요?
+          빈칸 노트 유형인데 빈칸({'{{c1::...}}'})이 하나도 없습니다. 그래도{' '}
+          {isAddMode ? '추가할까요?' : '저장할까요?'}
         </p>
       </SheetOrDialog>
 

@@ -24,6 +24,7 @@
 .amgi-disclosure-toggle:active {
   transform: translateY(2px);
   border-bottom-width: 2px;
+  margin-bottom: 2px;
 }
 
 .amgi-disclosure-toggle:focus-visible {

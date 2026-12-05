@@ -8,10 +8,77 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
+  min-width: 0;
 }
 
 .amgi-settings-loading {
   flex: 1;
+}
+
+/* Keep crisp borders between consecutive dimmed rows and custom blocks inside SectionCard */
+.amgi-settings-page .amgi-section-body > * + .amgi-setting-row-dimmed,
+.amgi-settings-page .amgi-section-body > .amgi-setting-row-dimmed + *,
+.amgi-settings-page .amgi-section-body > * + .amgi-scale-row,
+.amgi-settings-page .amgi-section-body > .amgi-scale-row + *,
+.amgi-settings-page .amgi-section-body > * + .amgi-settings-inline-banner,
+.amgi-settings-page .amgi-section-body > .amgi-settings-inline-banner + * {
+  border-top: var(--outline) solid var(--line);
+}
+
+/* Dimmed dependent rows (e.g., Pomodoro durations while OFF, Speed Focus auto-reveal while OFF) */
+.amgi-setting-row-dimmed {
+  opacity: 0.52;
+}
+
+:root[data-theme="eink"] .amgi-setting-row-dimmed {
+  opacity: 1;
+  background: #FFFFFF;
+}
+
+:root[data-theme="eink"] .amgi-setting-row-dimmed .amgi-setting-label,
+:root[data-theme="eink"] .amgi-setting-row-dimmed .amgi-setting-desc,
+:root[data-theme="eink"] .amgi-setting-row-dimmed .amgi-setting-value-text {
+  font-style: italic;
+}
+
+/* Non-blocking inline status / retry banner for Anki collection prefs */
+.amgi-settings-inline-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.amgi-settings-inline-banner.is-error {
+  background: var(--red-soft);
+  color: var(--red-text);
+}
+
+.amgi-settings-inline-banner-text {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+:root[data-theme="eink"] .amgi-settings-inline-banner,
+:root[data-theme="eink"] .amgi-settings-inline-banner.is-error {
+  background: #FFFFFF;
+  color: #000000;
+  border-bottom: 2px dashed #000000;
+}
+
+.amgi-settings-footnote {
+  margin: -12px 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--text-2);
 }
 
 /* Value + chevron on the right of a row */
@@ -50,7 +117,100 @@
   overflow-wrap: anywhere;
 }
 
-/* Theme picker: four flat cards with a mini preview */
+/* ==========================================================================
+   Display page: Live interactive flashcard preview
+   ========================================================================== */
+
+.amgi-display-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--surface-2);
+}
+
+.amgi-display-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.amgi-display-preview-badge {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-2);
+}
+
+.amgi-display-preview-meta {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  border: var(--outline) solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.amgi-display-preview-card {
+  --preview-scale: 1;
+  --preview-lh: 1.6;
+  padding: 20px 18px;
+  border-radius: var(--r-md);
+  border: var(--outline) solid var(--line);
+  border-bottom-width: var(--edge);
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.amgi-display-preview-front {
+  font-size: calc(22px * var(--preview-scale));
+  font-weight: 900;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.amgi-display-preview-divider {
+  margin: 14px auto;
+  width: 64%;
+  border: none;
+  border-top: 2px dashed var(--line-strong);
+}
+
+.amgi-display-preview-back {
+  font-size: calc(17px * var(--preview-scale));
+  font-weight: 800;
+  line-height: var(--preview-lh);
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.amgi-display-preview-example {
+  margin: 8px 0 0;
+  font-size: calc(14px * var(--preview-scale));
+  font-weight: 600;
+  line-height: var(--preview-lh);
+  color: var(--text-2);
+  overflow-wrap: break-word;
+}
+
+:root[data-theme="eink"] .amgi-display-preview {
+  background: #FFFFFF;
+}
+
+:root[data-theme="eink"] .amgi-display-preview-divider {
+  border-top-color: #000000;
+}
+
+/* Theme picker: four flat cards with a mini preview + concise description */
 .amgi-theme-picker-wrap {
   padding: 14px 16px 16px;
   display: flex;
@@ -70,7 +230,7 @@
   color: var(--text);
 }
 
-.amgi-theme-picker-desc {
+.amgi-theme-picker-subtitle {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-2);
@@ -83,14 +243,14 @@
 }
 
 .amgi-card.amgi-theme-card {
-  min-height: 92px;
-  padding: 8px 4px 6px;
+  min-height: 108px;
+  padding: 10px 4px 8px;
   border-radius: var(--r-md);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   color: var(--text-2);
   cursor: pointer;
   text-align: center;
@@ -114,8 +274,8 @@
 
   position: relative;
   width: 48px;
-  height: 40px;
-  padding: 6px;
+  height: 38px;
+  padding: 5px;
   border-radius: 10px;
   border: 2px solid var(--pv-line);
   background: var(--pv-bg);
@@ -123,6 +283,7 @@
   flex-direction: column;
   gap: 3px;
   overflow: hidden;
+  margin-bottom: 2px;
 }
 
 .amgi-theme-swatch--dark {
@@ -168,7 +329,7 @@
 
 .amgi-theme-swatch-bar {
   width: 100%;
-  height: 9px;
+  height: 8px;
   margin-top: auto;
   border-radius: 4px !important;
   background: var(--pv-btn);
@@ -176,9 +337,29 @@
 }
 
 .amgi-theme-card-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   font-weight: 800;
+  line-height: 1.25;
   white-space: nowrap;
+}
+
+.amgi-theme-picker-desc {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.amgi-card.amgi-theme-card.active .amgi-theme-picker-desc,
+.amgi-card.amgi-theme-card[aria-checked="true"] .amgi-theme-picker-desc {
+  color: var(--blue-text);
 }
 
 :root[data-theme="eink"] .amgi-card.amgi-theme-card.active,
@@ -187,8 +368,34 @@
   color: #FFFFFF;
 }
 
+:root[data-theme="eink"] .amgi-card.amgi-theme-card .amgi-theme-picker-desc {
+  color: #000000;
+}
+
+:root[data-theme="eink"] .amgi-card.amgi-theme-card.active .amgi-theme-picker-desc,
+:root[data-theme="eink"] .amgi-card.amgi-theme-card[aria-checked="true"] .amgi-theme-picker-desc {
+  color: #FFFFFF;
+}
+
 :root[data-theme="eink"] .amgi-theme-swatch {
   border-color: #000000;
+  --pv-bg: #FFFFFF;
+  --pv-line: #000000;
+  --pv-text: #000000;
+  --pv-btn: #000000;
+  --pv-btn-edge: #000000;
+}
+
+:root[data-theme="eink"] .amgi-theme-swatch--dark {
+  --pv-bg: #000000;
+  --pv-line: #000000;
+  --pv-text: #FFFFFF;
+  --pv-btn: #FFFFFF;
+  --pv-btn-edge: #FFFFFF;
+}
+
+:root[data-theme="eink"] .amgi-theme-swatch--auto::before {
+  background: #000000;
 }
 
 :root[data-theme="eink"] .amgi-theme-card.active .amgi-theme-swatch {
@@ -225,7 +432,22 @@
   color: #FFFFFF;
 }
 
-/* Font scale stepper: − 100% + */
+/* Font scale block: stepper + quick preset chips */
+.amgi-scale-row {
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.amgi-scale-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+
 .amgi-scale-stepper {
   display: inline-flex;
   align-items: center;
@@ -234,17 +456,43 @@
 }
 
 .amgi-btn.amgi-scale-btn {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
   font-size: 20px;
   font-weight: 900;
 }
 
-.amgi-scale-val {
+:root[data-theme="eink"] .amgi-btn.amgi-scale-btn {
+  width: 48px;
   min-width: 48px;
+  height: 48px;
+  min-height: 48px;
+}
+
+.amgi-scale-val {
+  min-width: 52px;
   text-align: center;
   font-size: 15px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
   color: var(--text);
+}
+
+.amgi-scale-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.amgi-chip.amgi-scale-preset-chip {
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+:root[data-theme="eink"] .amgi-chip.amgi-scale-preset-chip {
+  min-height: 44px;
 }
 
 /* Sheet contents (backups, media check, empty cards, info) */
@@ -256,21 +504,29 @@
   color: var(--text-2);
 }
 
-.amgi-sheet-text {
-  margin: 0;
-}
-
 .amgi-backup-list {
   max-height: 50dvh;
   overflow-y: auto;
 }
 
+.amgi-row.amgi-backup-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
 .amgi-backup-meta {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 160px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.amgi-backup-restore-btn {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .amgi-backup-date {
@@ -304,6 +560,7 @@
   font-size: 13px;
   font-weight: 800;
   color: var(--text-2);
+  line-height: 1.35;
 }
 
 .amgi-stat-pair-val {
@@ -311,6 +568,10 @@
   font-weight: 900;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+
+.amgi-media-group {
+  gap: 8px;
 }
 
 .amgi-file-sample-list {
@@ -325,29 +586,14 @@
   color: var(--text-2);
   max-height: 160px;
   overflow-y: auto;
-}
-
-.amgi-row.amgi-info-kv-row {
-  justify-content: space-between;
-  min-height: 48px;
-}
-
-.amgi-info-kv-key {
-  color: var(--text-2);
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.amgi-info-kv-val {
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
   overflow-wrap: anywhere;
 }
 
 /* Rollover hour grid (chips) */
+.amgi-rollover-back-btn {
+  align-self: flex-start;
+}
+
 .amgi-rollover-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -359,13 +605,36 @@
   padding: 0 6px;
 }
 
+:root[data-theme="eink"] .amgi-chip.amgi-rollover-btn {
+  min-height: 48px;
+}
+
+@media (max-width: 420px) {
+  .amgi-theme-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .amgi-card.amgi-theme-card {
+    padding: 10px 8px 8px;
+  }
+}
+
 @media (max-width: 390px) {
   .amgi-settings-page {
     gap: 20px;
   }
 
+  .amgi-theme-cards {
+    gap: 6px;
+  }
+
+  .amgi-theme-swatch {
+    width: 42px;
+    height: 34px;
+  }
+
   .amgi-scale-val {
-    min-width: 42px;
+    min-width: 44px;
   }
 
   .amgi-rollover-grid {
@@ -451,6 +720,26 @@
    Keys page (#/settings/keys)
    ========================================================================== */
 
+.amgi-keys-search-wrap {
+  min-width: 0;
+}
+
+.amgi-keys-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.amgi-keys-empty-text {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
 .amgi-keys-note {
   margin: 0;
   padding: 10px 16px 12px;
@@ -465,13 +754,13 @@
 /* Title left, key chips right; the chips wrap under the title when they do not fit */
 .amgi-row.amgi-keys-row {
   flex-wrap: wrap;
-  row-gap: 8px;
+  row-gap: 10px;
   padding-top: 10px;
   padding-bottom: 10px;
 }
 
 .amgi-keys-row-text {
-  flex: 1 1 120px;
+  flex: 1 1 130px;
 }
 
 .amgi-keys-row-keys {
@@ -479,7 +768,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px;
+  gap: 8px;
   margin-left: auto;
   max-width: 100%;
   min-width: 0;
@@ -492,18 +781,25 @@
 }
 
 .amgi-chip.amgi-key-chip {
-  gap: 2px;
-  padding: 0 4px 0 10px;
+  min-height: 40px;
+  gap: 4px;
+  padding: 0 2px 0 12px;
   background: var(--surface-2);
   color: var(--text);
+}
+
+.amgi-key-chip-label {
+  padding-right: 2px;
 }
 
 .amgi-key-chip-remove {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
   padding: 0;
   border: none;
   border-radius: 999px;
@@ -523,20 +819,47 @@
   }
 }
 
+.amgi-chip.amgi-key-reset-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  gap: 4px;
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.amgi-btn.amgi-key-add {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
 :root[data-theme="eink"] .amgi-chip.amgi-key-chip {
+  min-height: 48px;
   background: #FFFFFF;
 }
 
 :root[data-theme="eink"] .amgi-key-chip-remove {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   color: #000000;
 }
 
-.amgi-btn.amgi-key-add {
-  width: 40px;
-  min-width: 40px;
-  padding: 0;
+:root[data-theme="eink"] .amgi-chip.amgi-key-reset-btn {
+  min-height: 44px;
+  border-color: #000000;
+  color: #000000;
+}
+
+:root[data-theme="eink"] .amgi-btn.amgi-key-add {
+  width: 48px;
+  min-width: 48px;
+  height: 48px;
+  min-height: 48px;
 }
 
 /* Capture sheet */
@@ -546,24 +869,37 @@
   gap: 12px;
 }
 
-.amgi-keycap-prompt {
-  margin: 0;
-  text-align: center;
-  font-size: 24px;
-  font-weight: 900;
-  letter-spacing: -0.02em;
-  color: var(--text);
+.amgi-keycap-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .amgi-keycap-preview {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 72px;
-  padding: 12px;
+  min-height: 84px;
+  padding: 14px 12px;
   border-radius: var(--r-md);
   border: var(--outline) dashed var(--line-strong);
   background: var(--surface-2);
+  text-align: center;
+}
+
+.amgi-keycap-preview--compact {
+  min-height: 60px;
+  padding: 10px 12px;
+}
+
+.amgi-keycap-listen-box {
+  cursor: pointer;
+}
+
+.amgi-keycap-listen-box.is-focused {
+  border-style: solid;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft);
 }
 
 .amgi-keycap-preview.has-key {
@@ -573,12 +909,14 @@
 }
 
 :root[data-theme="eink"] .amgi-keycap-preview,
-:root[data-theme="eink"] .amgi-keycap-preview.has-key {
+:root[data-theme="eink"] .amgi-keycap-preview.has-key,
+:root[data-theme="eink"] .amgi-keycap-listen-box.is-focused {
   border-color: #000000;
   background: #FFFFFF;
 }
 
-:root[data-theme="eink"] .amgi-keycap-preview.has-key {
+:root[data-theme="eink"] .amgi-keycap-preview.has-key,
+:root[data-theme="eink"] .amgi-keycap-listen-box.is-focused {
   border-width: 3px;
 }
 
@@ -587,7 +925,7 @@
   padding: 6px 14px;
   border-radius: var(--r-sm);
   font-family: inherit;
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 900;
   color: var(--text);
 }
@@ -614,10 +952,25 @@
 
 :root[data-theme="eink"] .amgi-keycap-note.is-warn {
   color: #000000;
+  text-decoration: underline;
 }
 
-.amgi-keycap .amgi-section-label {
-  margin: 8px 4px 0;
+.amgi-keycap-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.amgi-keycap-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.amgi-keycap-group-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-2);
 }
 
 .amgi-keycap-specials {
