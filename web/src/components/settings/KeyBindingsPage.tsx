@@ -16,8 +16,13 @@ import {
   type StudyActionId,
 } from '../../keybindings';
 import { resolveTwoButtonMode } from '../../studyPrefs';
-import { IconClose, IconPlus, SheetOrDialog, Switch, useToast } from '../../ui';
+import { IconClose, IconPlus, IconSearch, IconUndo, SheetOrDialog, Switch, useToast } from '../../ui';
 import { KeyCaptureSheet } from './KeyCaptureSheet';
+import {
+  isActionDefault,
+  matchesKeyBindingQuery,
+  resetActionToDefault,
+} from './keyBindingsHelpers';
 
 /** `#/settings/keys` "키보드·리모컨": volume-key switch + which key runs which study action. */
 export function KeyBindingsPage() {
@@ -28,6 +33,7 @@ export function KeyBindingsPage() {
   const twoButton = resolveTwoButtonMode(prefs, info);
   const [captureFor, setCaptureFor] = useState<StudyActionId | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+  const [query, setQuery] = useState('');
 
   const save = (next: KeyBindings) => setPref(KEY_BINDINGS_PREF, next);
 
@@ -38,7 +44,7 @@ export function KeyBindingsPage() {
     setCaptureFor(null);
     if (next === bindings) return;
     void save(next);
-    const moved = movedFrom ? ` (‘${STUDY_ACTION_LABELS[movedFrom]}’에서 뺐습니다)` : '';
+    const moved = movedFrom ? ` (‘${STUDY_ACTION_LABELS[movedFrom]}’에서 옮겼어요)` : '';
     showToast(
       `‘${tokenLabel(token)}’ 키를 ‘${STUDY_ACTION_LABELS[target]}’에 지정했습니다${moved}`,
       'success'
@@ -54,6 +60,25 @@ export function KeyBindingsPage() {
     });
   };
 
+  const handleResetAction = (actionId: StudyActionId) => {
+    const before = bindings;
+    const { bindings: next, movedFrom } = resetActionToDefault(bindings, actionId);
+    if (next === bindings) return;
+    void save(next);
+    const moved =
+      movedFrom.length > 0
+        ? ` (${movedFrom.map((m) => `‘${STUDY_ACTION_LABELS[m]}’`).join(', ')}에서 되찾음)`
+        : '';
+    showToast(
+      `‘${STUDY_ACTION_LABELS[actionId]}’ 키를 기본값으로 되돌렸습니다${moved}`,
+      'info',
+      {
+        label: '되돌리기',
+        onClick: () => void save(before),
+      }
+    );
+  };
+
   const handleReset = () => {
     setResetOpen(false);
     void setPref(KEY_BINDINGS_PREF, null);
@@ -66,6 +91,26 @@ export function KeyBindingsPage() {
     if (id === 'easy') return '2버튼 모드에서는 쓰지 않아요';
     return undefined;
   };
+
+  const trimmedQuery = query.trim();
+  const filteredGroups = useMemo(
+    () =>
+      STUDY_ACTION_GROUPS.map((group) => ({
+        ...group,
+        actions: group.actions.filter((id) =>
+          matchesKeyBindingQuery(id, group.label, bindings[id] ?? [], trimmedQuery)
+        ),
+      })).filter((group) => group.actions.length > 0),
+    [bindings, trimmedQuery]
+  );
+
+  const showFixedGroup = useMemo(() => {
+    if (!trimmedQuery) return true;
+    const q = trimmedQuery.toLowerCase();
+    return ['고정 단축키', '깃발', 'ctrl', '닫기', 'esc'].some((kw) => kw.includes(q));
+  }, [trimmedQuery]);
+
+  const noMatches = trimmedQuery.length > 0 && filteredGroups.length === 0 && !showFixedGroup;
 
   return (
     <>
@@ -90,7 +135,44 @@ export function KeyBindingsPage() {
         )}
       </section>
 
-      {STUDY_ACTION_GROUPS.map((group) => (
+      <div className="amgi-keys-search-wrap">
+        <label className="amgi-search">
+          <IconSearch size={18} className="amgi-search-icon" aria-hidden="true" />
+          <input
+            type="search"
+            className="amgi-input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="동작이나 키 이름 검색 (예: 되돌리기, 볼륨, 스페이스)"
+            aria-label="단축키 검색"
+          />
+          {query && (
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-ghost amgi-btn-icon amgi-search-clear"
+              aria-label="검색어 지우기"
+              onClick={() => setQuery('')}
+            >
+              <IconClose size={18} />
+            </button>
+          )}
+        </label>
+      </div>
+
+      {noMatches && (
+        <div className="amgi-card amgi-keys-empty">
+          <p className="amgi-keys-empty-text">‘{trimmedQuery}’에 맞는 단축키가 없어요.</p>
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-secondary amgi-btn-sm"
+            onClick={() => setQuery('')}
+          >
+            검색 지우기
+          </button>
+        </div>
+      )}
+
+      {filteredGroups.map((group) => (
         <section key={group.id} aria-labelledby={`keys-group-${group.id}`}>
           <h2 id={`keys-group-${group.id}`} className="amgi-section-label">
             {group.label}
@@ -100,6 +182,7 @@ export function KeyBindingsPage() {
               const label = studyActionFullLabel(id);
               const keys = bindings[id] ?? [];
               const desc = rowDesc(id);
+              const modified = !isActionDefault(bindings, id);
               return (
                 <div key={id} className="amgi-row amgi-keys-row">
                   <span className="amgi-row-text amgi-keys-row-text">
@@ -110,17 +193,30 @@ export function KeyBindingsPage() {
                     {keys.length === 0 && <span className="amgi-keys-none">없음</span>}
                     {keys.map((t) => (
                       <span key={t} className="amgi-chip amgi-key-chip">
-                        <span>{tokenLabel(t)}</span>
+                        <span className="amgi-key-chip-label">{tokenLabel(t)}</span>
                         <button
                           type="button"
                           className="amgi-key-chip-remove"
                           aria-label={`${tokenLabel(t)} 키 지우기`}
+                          data-compact="true"
                           onClick={() => handleRemove(id, t)}
                         >
                           <IconClose size={14} strokeWidth={2.8} />
                         </button>
                       </span>
                     ))}
+                    {modified && (
+                      <button
+                        type="button"
+                        className="amgi-chip amgi-key-reset-btn"
+                        aria-label={`${STUDY_ACTION_LABELS[id]} 기본값으로 되돌리기`}
+                        data-compact="true"
+                        onClick={() => handleResetAction(id)}
+                      >
+                        <IconUndo size={14} aria-hidden="true" />
+                        <span>기본값</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-key-add"
@@ -137,30 +233,32 @@ export function KeyBindingsPage() {
         </section>
       ))}
 
-      <section aria-labelledby="keys-group-fixed">
-        <h2 id="keys-group-fixed" className="amgi-section-label">
-          고정 단축키
-        </h2>
-        <div className="amgi-card amgi-card-list">
-          <div className="amgi-row amgi-keys-row">
-            <span className="amgi-row-text amgi-keys-row-text">
-              <span className="amgi-row-title">깃발 1~7 · 해제</span>
-            </span>
-            <span className="amgi-keys-row-keys">
-              <span className="amgi-kbd">Ctrl + 1~7</span>
-              <span className="amgi-kbd">Ctrl + 0</span>
-            </span>
+      {showFixedGroup && (
+        <section aria-labelledby="keys-group-fixed">
+          <h2 id="keys-group-fixed" className="amgi-section-label">
+            고정 단축키
+          </h2>
+          <div className="amgi-card amgi-card-list">
+            <div className="amgi-row amgi-keys-row">
+              <span className="amgi-row-text amgi-keys-row-text">
+                <span className="amgi-row-title">깃발 1~7 · 해제</span>
+              </span>
+              <span className="amgi-keys-row-keys">
+                <span className="amgi-kbd">Ctrl + 1~7</span>
+                <span className="amgi-kbd">Ctrl + 0</span>
+              </span>
+            </div>
+            <div className="amgi-row amgi-keys-row">
+              <span className="amgi-row-text amgi-keys-row-text">
+                <span className="amgi-row-title">닫기</span>
+              </span>
+              <span className="amgi-keys-row-keys">
+                <span className="amgi-kbd">Esc</span>
+              </span>
+            </div>
           </div>
-          <div className="amgi-row amgi-keys-row">
-            <span className="amgi-row-text amgi-keys-row-text">
-              <span className="amgi-row-title">닫기</span>
-            </span>
-            <span className="amgi-keys-row-keys">
-              <span className="amgi-kbd">Esc</span>
-            </span>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       <button
         type="button"
@@ -168,7 +266,7 @@ export function KeyBindingsPage() {
         disabled={isDefaultBindings(bindings)}
         onClick={() => setResetOpen(true)}
       >
-        기본값으로 되돌리기
+        모든 키 기본값으로 되돌리기
       </button>
 
       <KeyCaptureSheet

@@ -6,12 +6,15 @@ import {
   ActionMenu,
   type ActionMenuItem,
   IconArrowLeft,
+  IconCheck,
   IconClose,
   IconDownload,
   IconDeck,
+  IconFlame,
   IconFlameFilled,
   IconMore,
   IconPlus,
+  IconRedo,
   IconRefresh,
   IconSearch,
   IconSettings,
@@ -117,7 +120,7 @@ function parseHashRoute(rawHash: string): ParsedRoute {
     return { kind: 'notetypeEdit', notetypeId: Number(ntMatch[1]) };
   }
 
-  if (pathname === '/stats' || pathname === '/stats/') {
+  if (pathname === '/stats' || pathname.startsWith('/stats/')) {
     return { kind: 'stats' };
   }
 
@@ -176,6 +179,7 @@ function AppShell() {
     openAddSheet,
     closeAddSheet,
     addSheetOpen,
+    collectionVersion,
     bumpCollection,
     navigate,
     goBack,
@@ -190,6 +194,10 @@ function AppShell() {
   const mainRef = useRef<HTMLElement>(null);
 
   const [overflowOpen, setOverflowOpen] = useState(false);
+  const [streakHubOpen, setStreakHubOpen] = useState(false);
+  const [undoInfo, setUndoInfo] = useState<{ undoLabel?: string; redoLabel?: string } | null>(
+    null
+  );
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [mediaBarDismissed, setMediaBarDismissed] = useState(false);
@@ -220,6 +228,7 @@ function AppShell() {
       closeAddSheet();
       closeSyncSheet();
       setOverflowOpen(false);
+      setStreakHubOpen(false);
       setTagManagerOpen(false);
       setCommandOpen(false);
       setEmptyCardsReport(null);
@@ -227,6 +236,26 @@ function AppShell() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [closeAddSheet, closeSyncSheet]);
+
+  useEffect(() => {
+    if (!overflowOpen) return;
+    let cancelled = false;
+    anki
+      .undoStatus()
+      .then((status) => {
+        if (cancelled) return;
+        setUndoInfo({
+          undoLabel: status.undo || undefined,
+          redoLabel: status.redo || undefined,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setUndoInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [overflowOpen, collectionVersion]);
 
   const route = useMemo(() => parseHashRoute(hash), [hash]);
   const isWideSplit = windowWidth >= BP_SPLIT;
@@ -271,14 +300,13 @@ function AppShell() {
   // Global keyboard shortcuts: Ctrl+K Quick Switcher, Ctrl+Z / Ctrl+Shift+Z outside Study/inputs
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || isStudy) return;
       const hasMod = e.ctrlKey || e.metaKey;
       if (hasMod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandOpen((v) => !v);
         return;
       }
-      if (isStudy) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -485,11 +513,22 @@ function AppShell() {
     () => [
       {
         id: 'undo',
-        label: '방금 작업 되돌리기',
+        label: undoInfo?.undoLabel ? `되돌리기: ${undoInfo.undoLabel}` : '방금 작업 되돌리기',
         description: '최근 덱/카드 변경을 취소합니다 (Ctrl+Z)',
         icon: <IconUndo size={18} />,
         onSelect: () => void handleGlobalUndo(),
       },
+      ...(undoInfo?.redoLabel
+        ? [
+            {
+              id: 'redo',
+              label: `다시 실행: ${undoInfo.redoLabel}`,
+              description: '되돌린 작업을 다시 적용합니다 (Ctrl+Shift+Z)',
+              icon: <IconRedo size={18} />,
+              onSelect: () => void handleGlobalRedo(),
+            },
+          ]
+        : []),
       {
         id: 'quick-switcher',
         label: '빠른 이동',
@@ -536,10 +575,12 @@ function AppShell() {
       },
     ],
     [
+      undoInfo,
       checkingEmpty,
       exportingColpkg,
       navigate,
       handleGlobalUndo,
+      handleGlobalRedo,
       handleCheckEmptyCards,
       handleExportCollection,
       bumpCollection,
@@ -637,6 +678,11 @@ function AppShell() {
 
   const emptyCardsPlan = anki.planEmptyCardsRemoval(emptyCardsReport);
   const emptyCardTotal = emptyCardsPlan.cardIds.length;
+  const streakAtRisk = homeStreak.days > 0 && !homeStreak.studiedToday;
+  const streakDaysSuffix = homeStreak.capped ? '+' : '';
+  const streakAriaLabel = streakAtRisk
+    ? `연속 학습 ${homeStreak.days}${homeStreak.capped ? '일 이상' : '일'}, 오늘 아직 학습하지 않음. 기록 보기`
+    : `연속 학습 ${homeStreak.days}${homeStreak.capped ? '일 이상' : '일'}, 오늘 학습 완료. 기록 보기`;
 
   return (
     <div
@@ -671,18 +717,28 @@ function AppShell() {
 
           <div className="amgi-topbar-right">
             {isDecksRoot && homeStreak.days > 0 && (
-              <span
-                className="amgi-streak"
-                role="img"
-                aria-label={`연속 학습 ${homeStreak.days}${homeStreak.capped ? '일 이상' : '일'}`}
-                title="연속 학습일"
+              <button
+                type="button"
+                className={`amgi-streak ${streakAtRisk ? 'is-at-risk' : ''}`.trim()}
+                data-compact="true"
+                aria-label={streakAriaLabel}
+                title={
+                  streakAtRisk
+                    ? '오늘 1장 이상 풀면 연속 학습 기록이 유지됩니다'
+                    : '연속 학습 기록 보기'
+                }
+                onClick={() => setStreakHubOpen(true)}
               >
-                <IconFlameFilled size={22} />
+                {homeStreak.studiedToday ? (
+                  <IconFlameFilled size={22} />
+                ) : (
+                  <IconFlame size={22} />
+                )}
                 <span aria-hidden="true">
                   {homeStreak.days}
-                  {homeStreak.capped ? '+' : ''}
+                  {streakDaysSuffix}
                 </span>
-              </span>
+              </button>
             )}
 
             <button
@@ -866,6 +922,7 @@ function AppShell() {
               'amgi-main-inner',
               fullWidthContainer ? 'amgi-main-inner--full' : '',
               !fullWidthContainer && isDecksRoot && isWideSplit ? 'amgi-main-inner--wide' : '',
+              !fullWidthContainer && route.kind === 'stats' ? 'amgi-main-inner--stats' : '',
               showFab ? 'amgi-main-inner--with-fab' : '',
             ]
               .filter(Boolean)
@@ -917,6 +974,88 @@ function AppShell() {
         title="도구 및 관리"
         items={overflowItems}
       />
+
+      <SheetOrDialog
+        open={streakHubOpen}
+        onClose={() => setStreakHubOpen(false)}
+        title="연속 학습 기록"
+        maxWidth={440}
+        footer={
+          <>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-secondary"
+              onClick={() => setStreakHubOpen(false)}
+            >
+              닫기
+            </button>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-primary"
+              onClick={() => {
+                setStreakHubOpen(false);
+                navigate('#/stats');
+              }}
+            >
+              <IconStats size={18} />
+              <span>통계 자세히 보기</span>
+            </button>
+          </>
+        }
+      >
+        <div className="amgi-stack">
+          <div className="amgi-streak-hub-hero">
+            <div
+              className={`amgi-streak-hub-icon ${streakAtRisk ? 'is-at-risk' : ''}`.trim()}
+              aria-hidden="true"
+            >
+              {homeStreak.studiedToday ? (
+                <IconFlameFilled size={28} />
+              ) : (
+                <IconFlame size={28} />
+              )}
+            </div>
+            <div className="amgi-streak-hub-nums">
+              <div className="amgi-streak-hub-days tabular">
+                {streakAtRisk
+                  ? `오늘 1장만 풀면 ${homeStreak.days}${streakDaysSuffix}일 연속 유지!`
+                  : homeStreak.days > 0
+                    ? `${homeStreak.days}${streakDaysSuffix}일 연속 학습 중`
+                    : '오늘 첫 학습을 시작해 보세요'}
+              </div>
+              <div className="amgi-streak-hub-sub tabular">
+                최장 {homeStreak.bestDays}
+                {homeStreak.capped && homeStreak.bestDays <= homeStreak.days ? '+' : ''}일 · 오늘{' '}
+                {homeStreak.todayCount.toLocaleString()}장 완료
+              </div>
+            </div>
+          </div>
+
+          {homeStreak.weekDays.length > 0 && (
+            <div className="amgi-card amgi-card-flat">
+              <div className="amgi-streak-week" aria-label="최근 7일 학습 출석">
+                {homeStreak.weekDays.map((day, idx) => {
+                  const isDone = day.count > 0;
+                  return (
+                    <div
+                      key={`${day.label}-${idx}`}
+                      className={`amgi-streak-day ${isDone ? 'is-done' : ''} ${
+                        day.isToday ? 'is-today' : ''
+                      }`.trim()}
+                      title={`${day.label}${day.isToday ? ' (오늘)' : ''}: ${day.count.toLocaleString()}장`}
+                    >
+                      <span className="amgi-streak-dot" aria-hidden="true">
+                        {isDone ? <IconCheck size={15} /> : day.isToday ? '·' : ''}
+                      </span>
+                      <span className="amgi-streak-day-label">{day.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </SheetOrDialog>
 
       <SheetOrDialog
         open={emptyCardsReport !== null}

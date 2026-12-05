@@ -8,6 +8,7 @@ import {
 import * as anki from '../../anki';
 import ankiProto from '../../anki/generated';
 import { IconCheck } from '../../ui';
+import { exceededLongPressSlop, formatShortDeckLabel } from './browserLogic';
 
 // A previous instance may still be finishing a read while a new browser mounts.
 let rowQueue = Promise.resolve();
@@ -106,6 +107,8 @@ export interface VirtualBrowserListProps {
   selectedIds: Set<number>;
   selectionMode: boolean;
   activeItemId: number | null;
+  /** Incremented on keyboard navigation so the active row scrolls into view. */
+  scrollToActiveToken?: number;
   sortColumn: string | null;
   sortReverse: boolean;
   cacheGeneration: number;
@@ -128,6 +131,7 @@ export function VirtualBrowserList({
   selectedIds,
   selectionMode,
   activeItemId,
+  scrollToActiveToken = 0,
   sortColumn,
   sortReverse,
   cacheGeneration,
@@ -144,7 +148,7 @@ export function VirtualBrowserList({
   const [, setRenderTick] = useState(0);
 
   // Must match the row heights in browser.css (.amgi-brow / .amgi-table-row).
-  const rowHeight = isWide ? (isEink ? 56 : 52) : isEink ? 80 : 72;
+  const rowHeight = isWide ? (isEink ? 56 : 52) : isEink ? 92 : 84;
 
   // Effective columns requested from backend (must match setActiveBrowserColumns)
   const effectiveColumns = useMemo(() => {
@@ -166,6 +170,7 @@ export function VirtualBrowserList({
   const repaintFrame = useRef(0);
   const fetchTokenRef = useRef(0);
   const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef(false);
 
   if (cacheSigRef.current !== columnSignature) {
@@ -214,6 +219,28 @@ export function VirtualBrowserList({
     if (el.scrollTop > maxTop) el.scrollTop = maxTop;
     setScrollTop(el.scrollTop);
   }, [ids, rowHeight]);
+
+  // Keep the keyboard-navigated active row visible inside the virtualized scroller.
+  useEffect(() => {
+    if (!scrollToActiveToken || activeItemId === null) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const idx = ids.indexOf(activeItemId);
+    if (idx < 0) return;
+    const stickyHeaderH = isWide ? 44 : 0;
+    const rowTop = idx * rowHeight;
+    const rowBottom = rowTop + rowHeight;
+    const viewTop = el.scrollTop;
+    const viewBottom = viewTop + Math.max(rowHeight, el.clientHeight - stickyHeaderH);
+    if (rowTop < viewTop) {
+      el.scrollTop = rowTop;
+      setScrollTop(rowTop);
+    } else if (rowBottom > viewBottom) {
+      const nextTop = Math.max(0, rowBottom - Math.max(rowHeight, el.clientHeight - stickyHeaderH));
+      el.scrollTop = nextTop;
+      setScrollTop(nextTop);
+    }
+  }, [scrollToActiveToken, activeItemId, ids, rowHeight, isWide]);
 
   const startIdx = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
   const endIdx = Math.ceil((scrollTop + viewportH) / rowHeight) + OVERSCAN + 1;
@@ -296,6 +323,7 @@ export function VirtualBrowserList({
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
+    longPressOriginRef.current = null;
   };
 
   const showEmpty = !loadingSearch && ids.length === 0;
@@ -386,12 +414,15 @@ export function VirtualBrowserList({
             };
 
             if (!isWide) {
-              // Mobile 2-line clean list row
+              // Mobile 3-line list row: question, answer, and subtle deck · due metadata subline
               const qText = cellText('question') || cellText('noteFld') || '(내용 없음)';
               const aText = cellText('answer');
-              // Phone rows: question + answer only. The right column appears only for a
-              // state the row tint/bar cannot carry alone (중지/숨김 chip, e-ink flag number).
-              const hasMeta = status.flagNum > 0 || status.isSuspended || status.isBuried;
+              const deckLabel = formatShortDeckLabel(cellText('deck'));
+              const dueLabel = isNotesMode
+                ? cellText('cardDue') || cellText('note')
+                : cellText('cardDue');
+              // Right-edge badge only for states the row tint/bar cannot carry alone.
+              const hasStateBadge = status.flagNum > 0 || status.isSuspended || status.isBuried;
 
               const flagClass = status.flagNum > 0 ? `has-flag flag-${status.flagNum}` : '';
               return (
@@ -409,12 +440,22 @@ export function VirtualBrowserList({
                     if (e.pointerType === 'mouse' && e.button !== 0) return;
                     longPressFiredRef.current = false;
                     clearLongPress();
+                    longPressOriginRef.current = { x: e.clientX, y: e.clientY };
                     longPressTimerRef.current = window.setTimeout(() => {
                       longPressFiredRef.current = true;
+                      longPressOriginRef.current = null;
                       onEnterSelectionMode(id);
                     }, 450);
                   }}
-                  onPointerMove={clearLongPress}
+                  onPointerMove={(e) => {
+                    const origin = longPressOriginRef.current;
+                    if (
+                      origin &&
+                      exceededLongPressSlop(origin.x, origin.y, e.clientX, e.clientY, 10)
+                    ) {
+                      clearLongPress();
+                    }
+                  }}
                   onPointerUp={clearLongPress}
                   onPointerCancel={clearLongPress}
                   onClick={(e) => {
@@ -458,6 +499,7 @@ export function VirtualBrowserList({
                     <div className="amgi-brow-main">
                       <div className="amgi-skeleton-line is-q" />
                       <div className="amgi-skeleton-line is-a" />
+                      <div className="amgi-skeleton-line is-meta" />
                     </div>
                   ) : (
                     <>
@@ -471,9 +513,20 @@ export function VirtualBrowserList({
                           <span className="amgi-brow-q-text">{qText}</span>
                         </div>
                         <div className="amgi-brow-a">{aText || '—'}</div>
+                        {(deckLabel || dueLabel) && (
+                          <div className="amgi-brow-meta tabular">
+                            {deckLabel && <span className="amgi-brow-deck">{deckLabel}</span>}
+                            {deckLabel && dueLabel && (
+                              <span className="amgi-brow-sep" aria-hidden="true">
+                                ·
+                              </span>
+                            )}
+                            {dueLabel && <span className="amgi-brow-due">{dueLabel}</span>}
+                          </div>
+                        )}
                       </div>
-                      {hasMeta && (
-                        <div className="amgi-brow-meta tabular">
+                      {hasStateBadge && (
+                        <div className="amgi-brow-aside tabular">
                           <span className="amgi-brow-state">
                             {status.flagNum > 0 && (
                               <span

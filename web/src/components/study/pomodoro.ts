@@ -54,12 +54,18 @@ export interface PomodoroRound {
   focusMs: number;
   /** Wall-clock end of the running break. */
   breakEndsAt: number | null;
+  /** Extra focus time granted in this round via "+5분 더 집중". */
+  extraFocusMs?: number;
 }
 
 export const newRound = (): PomodoroRound => ({ phase: 'focus', focusMs: 0, breakEndsAt: null });
 
 /** A longer gap between two ticks is not study time (app hidden, device asleep). */
 export const MAX_TICK_MS = 5000;
+
+function targetFocusMs(round: PomodoroRound, s: Pick<PomodoroSettings, 'focusMin'>): number {
+  return s.focusMin * 60_000 + (round.extraFocusMs ?? 0);
+}
 
 /** Adds study time; `studying` = a card is on screen and the app is visible. */
 export function tick(
@@ -78,7 +84,7 @@ export function tick(
   const focusMs = studying
     ? round.focusMs + Math.min(Math.max(elapsedMs, 0), MAX_TICK_MS)
     : round.focusMs;
-  const due = focusMs >= s.focusMin * 60_000;
+  const due = focusMs >= targetFocusMs(round, s);
   if (focusMs === round.focusMs && (round.phase === 'breakDue') === due) return round;
   return { ...round, focusMs, phase: due ? 'breakDue' : 'focus' };
 }
@@ -92,9 +98,44 @@ export function startBreak(
   return { ...round, phase: 'break', breakEndsAt: now + s.breakMin * 60_000 };
 }
 
+/** Immediately begins a break from any phase (manual "지금 쉬기"). */
+export function startBreakNow(
+  round: PomodoroRound,
+  now: number,
+  s: Pick<PomodoroSettings, 'breakMin'>
+): PomodoroRound {
+  return { ...round, phase: 'break', breakEndsAt: now + s.breakMin * 60_000 };
+}
+
+/**
+ * Adds extra focus minutes to the current round. When called from `break`, `breakOver`,
+ * or `breakDue`, resumes focusing immediately with `extraMin` minutes remaining.
+ */
+export function extendFocus(
+  round: PomodoroRound,
+  extraMin: number,
+  s: Pick<PomodoroSettings, 'focusMin'>
+): PomodoroRound {
+  const extraMs = Math.max(1, Math.round(extraMin)) * 60_000;
+  const baseTarget = s.focusMin * 60_000;
+  if (round.phase === 'focus') {
+    return {
+      ...round,
+      extraFocusMs: (round.extraFocusMs ?? 0) + extraMs,
+    };
+  }
+  const nextTarget = Math.max(round.focusMs, targetFocusMs(round, s)) + extraMs;
+  return {
+    ...round,
+    phase: 'focus',
+    breakEndsAt: null,
+    extraFocusMs: Math.max(extraMs, nextTarget - baseTarget),
+  };
+}
+
 /** Whole minutes left, rounded up: "25분" at the start, "1분" in the last minute. */
 export function focusMinutesLeft(round: PomodoroRound, s: Pick<PomodoroSettings, 'focusMin'>): number {
-  return Math.max(0, Math.ceil((s.focusMin * 60_000 - round.focusMs) / 60_000));
+  return Math.max(0, Math.ceil((targetFocusMs(round, s) - round.focusMs) / 60_000));
 }
 
 export function breakMinutesLeft(round: PomodoroRound, now: number): number {
@@ -112,6 +153,10 @@ export interface PomodoroView {
   minutesLeft: number;
   /** Skip or end the break: a new focus round starts now. */
   restart: () => void;
+  /** Add extra focus minutes (default 5) and resume studying immediately if on break. */
+  extendFocus: (extraMin?: number) => void;
+  /** Start a break immediately. */
+  takeBreakNow: () => void;
 }
 
 /**
@@ -177,6 +222,19 @@ export function usePomodoro(
     publish();
   }, [publish]);
 
+  const extendFocusBy = useCallback(
+    (extraMin = 5) => {
+      current = extendFocus(current, extraMin, liveRef.current);
+      publish();
+    },
+    [publish]
+  );
+
+  const takeBreakNow = useCallback(() => {
+    current = startBreakNow(current, Date.now(), liveRef.current);
+    publish();
+  }, [publish]);
+
   if (!enabled) return null;
   const now = Date.now();
   return {
@@ -184,6 +242,8 @@ export function usePomodoro(
     minutesLeft:
       current.phase === 'break' ? breakMinutesLeft(current, now) : focusMinutesLeft(current, settings),
     restart,
+    extendFocus: extendFocusBy,
+    takeBreakNow,
   };
 }
 

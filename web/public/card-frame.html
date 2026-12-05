@@ -20,6 +20,7 @@
       :root {
         --card-font-scale: 1;
         --card-line-height: 1.6;
+        --amgi-bottom-inset: 0px;
         --amgi-surface: #FFFFFF;
         --amgi-surface-2: #F7F7F7;
         --amgi-text: #3C3C3C;
@@ -53,12 +54,17 @@
         -moz-osx-font-smoothing: grayscale;
       }
 
+      html.amgi-swipe-active,
+      html.amgi-swipe-active body {
+        touch-action: pan-y pinch-zoom;
+      }
+
       /* Flex column: short content sits at the optical centre (a little above the geometric
          middle: the two spacers below split the free space 2:3), long content grows the body
          and scrolls from the top. */
       body {
         margin: 0;
-        padding: 20px;
+        padding: 20px clamp(20px, 4.5vw, 44px) calc(20px + var(--amgi-bottom-inset, 0px));
         box-sizing: border-box;
         min-height: 100vh;
         display: flex;
@@ -68,10 +74,14 @@
         color: var(--amgi-text);
         font-family: var(--amgi-font);
         font-size: calc(22px * var(--card-font-scale, 1));
-        font-weight: 600;
+        font-weight: 500;
         line-height: var(--card-line-height, 1.6);
         word-break: keep-all;
         overflow-wrap: break-word;
+      }
+
+      :where(b, strong) {
+        font-weight: 800;
       }
 
       :where(#qa) {
@@ -161,6 +171,8 @@
         background-color: var(--amgi-blue-soft);
         padding: 1px 8px;
         border-radius: 8px;
+        box-decoration-break: clone;
+        -webkit-box-decoration-break: clone;
       }
 
       :where(.cloze-inactive) {
@@ -203,16 +215,23 @@
       .typeGood {
         background: var(--amgi-green-soft);
         color: var(--amgi-text);
+        padding: 1px 4px;
+        border-radius: 5px;
       }
 
       .typeBad {
         background: var(--amgi-red-soft);
         color: var(--amgi-text);
+        padding: 1px 4px;
+        border-radius: 5px;
+        text-decoration: line-through;
       }
 
       .typeMissed {
         background: var(--amgi-surface-2);
         color: var(--amgi-text);
+        padding: 1px 4px;
+        border-radius: 5px;
       }
 
       :where(.replay-button) {
@@ -325,6 +344,22 @@
         background: var(--amgi-text);
         border-radius: 0;
       }
+
+      /* When study.hanjaTap is turned off after hanja-tap.js has already loaded */
+      html.hanja-off .hjchip {
+        display: none !important;
+      }
+
+      html.hanja-off .hjtap {
+        border-bottom: none !important;
+        text-decoration: none !important;
+        cursor: inherit !important;
+      }
+
+      html.hanja-off .hjkey {
+        outline: none !important;
+        background: transparent !important;
+      }
     </style>
     <style id="amgi-font-css"></style>
     <style id="amgi-card-css"></style>
@@ -345,9 +380,11 @@
         var state = {
           theme: 'light',
           fontScale: 1,
-          lineHeight: 1.55,
+          lineHeight: 1.6,
           tapToFlip: true,
           hanjaEnabled: true,
+          swipeEnabled: false,
+          bottomInset: 0,
           side: 'question',
           bodyClass: 'card',
         };
@@ -414,6 +451,13 @@
           return filtered.join(' ');
         }
 
+        function updateSwipeTouchAction() {
+          var active = Boolean(
+            state.swipeEnabled && state.side === 'answer' && state.theme !== 'eink'
+          );
+          document.documentElement.classList.toggle('amgi-swipe-active', active);
+        }
+
         function applyTheme(theme) {
           state.theme = resolveTheme(theme);
           var root = document.documentElement;
@@ -424,6 +468,7 @@
           if (document.body) {
             document.body.className = computeBodyClass(state.bodyClass);
           }
+          updateSwipeTouchAction();
         }
 
         // Theme tokens from the app (CardFrame reads them from the parent's :root).
@@ -456,10 +501,27 @@
 
         function applyLineHeight(lineHeight) {
           var num = Number(lineHeight);
-          if (!Number.isFinite(num) || num <= 0) num = 1.55;
+          if (!Number.isFinite(num) || num <= 0) num = 1.6;
           num = Math.max(1.0, Math.min(3.0, num));
           state.lineHeight = num;
           document.documentElement.style.setProperty('--card-line-height', String(num));
+        }
+
+        function applyBottomInset(bottomInset) {
+          var num = Number(bottomInset);
+          if (!Number.isFinite(num) || num < 0) num = 0;
+          num = Math.min(200, Math.round(num));
+          state.bottomInset = num;
+          document.documentElement.style.setProperty('--amgi-bottom-inset', num + 'px');
+        }
+
+        function applySwipeEnabled(enabled) {
+          state.swipeEnabled = Boolean(enabled);
+          updateSwipeTouchAction();
+        }
+
+        function applyTapToFlip(enabled) {
+          state.tapToFlip = Boolean(enabled);
         }
 
         var STOCK_CARD_RULE =
@@ -567,18 +629,26 @@
             if (target.nodeType === 3) target = target.parentElement;
             if (!target || !target.closest) return;
 
+            if (state.hanjaEnabled === false && target.closest('.hjtap, .hjchip')) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              return;
+            }
+
             var anchor = target.closest('a[href]');
             if (anchor) {
               var href = anchor.getAttribute('href') || '';
               var lookup = parseHanjaHref(href);
               if (lookup) {
                 event.preventDefault();
-                event.stopPropagation();
-                postToParent({
-                  type: 'hanjaLookup',
-                  text: lookup.text,
-                  sentence: lookup.sentence,
-                });
+                event.stopImmediatePropagation();
+                if (state.hanjaEnabled !== false) {
+                  postToParent({
+                    type: 'hanjaLookup',
+                    text: lookup.text,
+                    sentence: lookup.sentence,
+                  });
+                }
                 return;
               }
             }
@@ -644,6 +714,19 @@
             )) {
               event.preventDefault();
               event.stopImmediatePropagation();
+              return;
+            }
+            if (
+              state.hanjaEnabled === false &&
+              window.__hjtapKeydown &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.metaKey
+            ) {
+              var lowerKey = key.toLowerCase();
+              if (event.code === 'KeyQ' || lowerKey === 'q' || event.code === 'KeyW' || lowerKey === 'w') {
+                event.stopImmediatePropagation();
+              }
             }
           },
           false
@@ -673,8 +756,32 @@
           true
         );
 
-        // Drag-safe (< 18px) and selection-safe tap-to-flip
+        // Drag-safe (< 18px) and selection-safe tap-to-flip + safe horizontal swipe-to-grade
         var pointerStart = null;
+        var swipeTrack = null; // { id, startX, startY, locked: '' | 'horizontal' | 'vertical', dx }
+
+        function hasSelectedText() {
+          var sel = window.getSelection ? window.getSelection() : null;
+          return Boolean(sel && !sel.isCollapsed && String(sel).trim().length > 0);
+        }
+
+        function hasHorizontalScrollAncestor(el) {
+          for (var cur = el; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+            if (cur.scrollWidth > cur.clientWidth + 4) {
+              var ovx = getComputedStyle(cur).overflowX;
+              if (/^(auto|scroll|overlay)$/.test(ovx)) return true;
+            }
+          }
+          return false;
+        }
+
+        function resetSwipeTrack(emitZero) {
+          var wasHorizontal = swipeTrack && swipeTrack.locked === 'horizontal';
+          swipeTrack = null;
+          if (emitZero && wasHorizontal) {
+            postToParent({ type: 'cardSwipeProgress', dx: 0 });
+          }
+        }
 
         document.addEventListener(
           'pointerdown',
@@ -684,6 +791,92 @@
               return;
             }
             pointerStart = { x: event.clientX || 0, y: event.clientY || 0 };
+
+            if (
+              state.swipeEnabled &&
+              state.side === 'answer' &&
+              state.theme !== 'eink' &&
+              event.isPrimary !== false &&
+              event.pointerType !== 'mouse' &&
+              !hasSelectedText()
+            ) {
+              var target = event.target;
+              if (target && target.nodeType === 3) target = target.parentElement;
+              if (
+                target &&
+                target.closest &&
+                !target.closest(INTERACTIVE_SELECTOR) &&
+                !hasHorizontalScrollAncestor(target)
+              ) {
+                swipeTrack = {
+                  id: event.pointerId,
+                  startX: event.clientX || 0,
+                  startY: event.clientY || 0,
+                  locked: '',
+                  dx: 0,
+                };
+              }
+            }
+          },
+          { passive: true }
+        );
+
+        document.addEventListener(
+          'pointermove',
+          function (event) {
+            if (!swipeTrack || event.pointerId !== swipeTrack.id) return;
+            if (!state.swipeEnabled || state.side !== 'answer' || state.theme === 'eink' || hasSelectedText()) {
+              resetSwipeTrack(true);
+              return;
+            }
+            var dx = (event.clientX || 0) - swipeTrack.startX;
+            var dy = (event.clientY || 0) - swipeTrack.startY;
+            var absX = Math.abs(dx);
+            var absY = Math.abs(dy);
+
+            if (!swipeTrack.locked) {
+              if (absX < 12 && absY < 12) return;
+              if (absX > absY * 1.45) {
+                swipeTrack.locked = 'horizontal';
+              } else {
+                swipeTrack.locked = 'vertical';
+                return;
+              }
+            }
+            if (swipeTrack.locked !== 'horizontal') return;
+            swipeTrack.dx = dx;
+            postToParent({ type: 'cardSwipeProgress', dx: dx });
+          },
+          { passive: true }
+        );
+
+        function finishSwipe(event, commit) {
+          if (!swipeTrack || (event && event.pointerId !== swipeTrack.id)) return;
+          var locked = swipeTrack.locked;
+          var finalDx =
+            event && typeof event.clientX === 'number'
+              ? event.clientX - swipeTrack.startX
+              : swipeTrack.dx;
+          swipeTrack = null;
+          if (locked !== 'horizontal') return;
+          postToParent({ type: 'cardSwipeProgress', dx: 0 });
+          if (commit && Math.abs(finalDx) >= 68 && !hasSelectedText()) {
+            postToParent({ type: 'cardSwipe', dir: finalDx < 0 ? 'left' : 'right' });
+          }
+        }
+
+        document.addEventListener(
+          'pointerup',
+          function (event) {
+            finishSwipe(event, true);
+          },
+          { passive: true }
+        );
+
+        document.addEventListener(
+          'pointercancel',
+          function (event) {
+            finishSwipe(event, false);
           },
           { passive: true }
         );
@@ -693,9 +886,7 @@
           function (event) {
             if (!state.tapToFlip) return;
             if (event.defaultPrevented) return;
-
-            var sel = window.getSelection ? window.getSelection() : null;
-            if (sel && !sel.isCollapsed && String(sel).trim().length > 0) return;
+            if (hasSelectedText()) return;
 
             if (pointerStart) {
               var dx = Math.abs((event.clientX || 0) - pointerStart.x);
@@ -742,20 +933,62 @@
           }
         }
 
-        // Load /api/host/hanja-tap.js dynamically & non-blockingly
+        // Load /api/host/hanja-tap.js dynamically & non-blockingly only when enabled
+        var hanjaScriptLoaded = false;
+        var hanjaScriptRequested = false;
         function loadHanjaScript() {
-          if (state.hanjaEnabled === false) return;
+          if (state.hanjaEnabled !== true || hanjaScriptLoaded || hanjaScriptRequested) return;
+          hanjaScriptRequested = true;
           var script = document.createElement('script');
           script.src = '/api/host/hanja-tap.js';
           script.async = true;
           script.onload = function () {
-            triggerHanjaTap();
+            hanjaScriptLoaded = true;
+            if (state.hanjaEnabled === true) {
+              triggerHanjaTap();
+            }
           };
           script.onerror = function () {
-            // Ignore when empty/offline/unavailable
+            hanjaScriptRequested = false;
           };
           document.head.appendChild(script);
         }
+
+        function applyHanjaEnabled(enabled) {
+          state.hanjaEnabled = Boolean(enabled);
+          document.documentElement.classList.toggle('hanja-off', !state.hanjaEnabled);
+          if (state.hanjaEnabled) {
+            if (!hanjaScriptLoaded) loadHanjaScript();
+            else triggerHanjaTap();
+          }
+        }
+
+        // Scroll overflow indicator reporting for touch devices
+        var lastCanScrollDown = null;
+        var scrollStateFrame = 0;
+        function reportScrollState(force) {
+          var root = document.scrollingElement || document.documentElement;
+          if (!root) return;
+          var overflow = root.scrollHeight - window.innerHeight;
+          var remaining = root.scrollHeight - (window.scrollY + window.innerHeight);
+          var canScrollDown = overflow > 28 && remaining > 24;
+          if (force || canScrollDown !== lastCanScrollDown) {
+            lastCanScrollDown = canScrollDown;
+            postToParent({ type: 'scrollState', canScrollDown: canScrollDown });
+          }
+        }
+        function scheduleScrollState(force) {
+          if (force) {
+            lastCanScrollDown = null;
+          }
+          if (scrollStateFrame) return;
+          scrollStateFrame = requestAnimationFrame(function () {
+            scrollStateFrame = 0;
+            reportScrollState(false);
+          });
+        }
+        window.addEventListener('scroll', function () { scheduleScrollState(false); }, { passive: true });
+        window.addEventListener('resize', function () { scheduleScrollState(false); });
 
         // A deck may centre its word in its own full-height box. Measure the printed
         // text rather than that box, which can extend into the frame's padding.
@@ -866,6 +1099,7 @@
           alignmentFrame = requestAnimationFrame(function () {
             alignmentFrame = 0;
             alignShortQuestion();
+            reportScrollState(false);
           });
         }
         new MutationObserver(queueQuestionAlignment).observe(qaElement, {
@@ -886,13 +1120,45 @@
                 (sign < 0 ? el.scrollTop > 0 : el.scrollTop < max - 1)) break;
           }
           var target = el || root;
-          var step = Math.min(repeating ? 44 : 120, Math.max(24, target.clientHeight * (repeating ? 0.07 : 0.22)));
+          var step = repeating
+            ? Math.max(56, Math.round(target.clientHeight * 0.14))
+            : Math.max(160, Math.round(target.clientHeight * 0.45));
           target.scrollBy({ top: sign * step, behavior: 'instant' });
+          scheduleScrollState(false);
+        }
+
+        function prepareTypeAnswerInput() {
+          if (state.side !== 'question') return;
+          var input = document.getElementById('typeans');
+          if (!input || !input.isConnected) return;
+          if (!input.getAttribute('enterkeyhint')) {
+            input.setAttribute('enterkeyhint', 'done');
+          }
+          var isCoarse = false;
+          try {
+            isCoarse = Boolean(
+              window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+            );
+          } catch (_) {
+            isCoarse = false;
+          }
+          if (!isCoarse && document.activeElement !== input) {
+            try {
+              input.focus({ preventScroll: true });
+            } catch (_) {
+              try {
+                input.focus();
+              } catch (_e) {
+                // Ignore focus error
+              }
+            }
+          }
         }
 
         function handleRender(msg) {
           // The card DOM is about to be replaced; removed inputs do not reliably blur.
           setInputFocused(false);
+          resetSwipeTrack(true);
           clearQuestionAlignment();
           state.side = msg.side === 'answer' ? 'answer' : 'question';
           if (typeof msg.bodyClass === 'string' && msg.bodyClass.trim()) {
@@ -904,7 +1170,15 @@
             state.tapToFlip = msg.tapToFlip;
           }
           if (typeof msg.hanjaEnabled === 'boolean') {
-            state.hanjaEnabled = msg.hanjaEnabled;
+            applyHanjaEnabled(msg.hanjaEnabled);
+          } else if (state.hanjaEnabled === true && !hanjaScriptLoaded) {
+            loadHanjaScript();
+          }
+          if (typeof msg.swipeEnabled === 'boolean') {
+            state.swipeEnabled = msg.swipeEnabled;
+          }
+          if (msg.bottomInset !== undefined) {
+            applyBottomInset(msg.bottomInset);
           }
           applyColors(msg.colors);
           applyFontFaces(msg.fontFaces);
@@ -919,6 +1193,7 @@
           if (msg.lineHeight !== undefined) {
             applyLineHeight(msg.lineHeight);
           }
+          updateSwipeTouchAction();
 
           injectCardCss(msg.css || '');
 
@@ -931,6 +1206,7 @@
             if (document.documentElement.scrollHeight <= window.innerHeight + 64) {
               window.scrollTo(0, 0);
             }
+            scheduleScrollState(true);
           };
 
           var runAfterUpdate = function () {
@@ -939,7 +1215,11 @@
             setTimeout(triggerHanjaTap, 0);
             if (state.side === 'answer') {
               setTimeout(resetShortCardScroll, 0);
+            } else {
+              setTimeout(prepareTypeAnswerInput, 30);
             }
+            scheduleScrollState(true);
+            setTimeout(function () { scheduleScrollState(true); }, 80);
             postToParent({ type: 'rendered', side: state.side });
           };
 
@@ -980,14 +1260,30 @@
               break;
             case 'setFontScale':
               applyFontScale(msg.fontScale);
+              scheduleScrollState(false);
               break;
             case 'setLineHeight':
               applyLineHeight(msg.lineHeight);
+              scheduleScrollState(false);
+              break;
+            case 'setTapToFlip':
+              applyTapToFlip(msg.tapToFlip);
+              break;
+            case 'setHanjaEnabled':
+              applyHanjaEnabled(msg.hanjaEnabled);
+              break;
+            case 'setSwipeEnabled':
+              applySwipeEnabled(msg.swipeEnabled);
+              break;
+            case 'setBottomInset':
+              applyBottomInset(msg.bottomInset);
+              scheduleScrollState(false);
               break;
             case 'scroll':
               scrollCard(msg.direction, msg.repeat);
               break;
             case 'hanjaKey': {
+              if (state.hanjaEnabled === false) break;
               var fnName =
                 msg.action === 'open'
                   ? 'userJs1'
@@ -1026,12 +1322,14 @@
           var initialLineHeight = qs.get('lineHeight');
           if (initialLineHeight) applyLineHeight(initialLineHeight);
           var initialHanja = qs.get('hanjaEnabled');
-          if (initialHanja === 'false' || initialHanja === '0') state.hanjaEnabled = false;
+          if (initialHanja === 'false' || initialHanja === '0') {
+            state.hanjaEnabled = false;
+            document.documentElement.classList.add('hanja-off');
+          }
         } catch (_) {
           // Ignore query parse errors
         }
 
-        loadHanjaScript();
         postToParent({ type: 'frameReady' });
       })();
     </script>

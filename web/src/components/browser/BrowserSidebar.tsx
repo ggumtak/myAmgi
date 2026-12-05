@@ -8,6 +8,7 @@ import {
   IconSpark,
   IconTag,
 } from '../../ui';
+import { buildNoteSearchTerm } from './browserLogic';
 
 export interface BrowserSidebarProps {
   currentQuery: string;
@@ -197,16 +198,18 @@ export const BrowserSidebar: React.FC<BrowserSidebarProps> = ({
           <div className="amgi-bs-items">
             {notetypes.map((nt) => {
               const id = anki.toNumber(nt.id);
-              const q = `mid:${id}`;
+              const name = nt.name ?? '';
+              const q = name ? buildNoteSearchTerm(name) : `mid:${id}`;
               return (
                 <button
                   key={id}
                   type="button"
                   className={`amgi-bs-item compact ${normCurrent === q ? 'active' : ''}`}
                   data-compact="true"
+                  title={name}
                   onClick={() => onSelectQuery(q)}
                 >
-                  <span className="amgi-bs-item-label">{nt.name}</span>
+                  <span className="amgi-bs-item-label">{name}</span>
                 </button>
               );
             })}

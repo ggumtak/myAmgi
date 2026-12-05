@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { SessionProgress } from './sessionProgress';
+import {
+  SessionProgress,
+  clearSessionProgressCache,
+  getSessionProgress,
+  resetSessionProgress,
+} from './sessionProgress';
 
 describe('session progress', () => {
   it('counts unique cards by their latest grade and keeps the starting goal', () => {
@@ -35,5 +40,73 @@ describe('session progress', () => {
     progress.record(20, true, 10);
     progress.redo(9, 11);
     expect(progress.snapshot().passed).toBe(2);
+  });
+
+  it('tracks combo (GOOD/EASY increment, HARD preserves, AGAIN resets), missed cards, and redemption across undo/redo', () => {
+    const progress = new SessionProgress();
+    progress.start(5);
+    progress.record(1, true, 1, { rating: 'good', msTaken: 3000 });
+    progress.record(2, true, 2, { rating: 'easy', msTaken: 2000 });
+    // HARD preserves combo without incrementing
+    progress.record(3, true, 3, { rating: 'hard', msTaken: 5000 });
+    expect(progress.stats().combo).toBe(2);
+    expect(progress.stats().maxCombo).toBe(2);
+    expect(progress.predictNextCombo('good')).toBe(3);
+    expect(progress.predictNextCombo('hard')).toBe(2);
+    expect(progress.predictNextCombo('again')).toBe(0);
+
+    // AGAIN resets combo and marks card 4 as missed + pending redemption
+    progress.record(4, false, 4, { rating: 'again', msTaken: 6000 });
+    expect(progress.stats().combo).toBe(0);
+    expect(progress.stats().maxCombo).toBe(2);
+    expect(progress.isPendingRedemption(4)).toBe(true);
+    expect(Array.from(progress.stats().missedCardIds)).toEqual([4]);
+
+    // Passing card 4 clears pending redemption while keeping it in session missedCardIds for Congrats
+    progress.record(4, true, 5, { rating: 'good', msTaken: 4000 });
+    expect(progress.isPendingRedemption(4)).toBe(false);
+    expect(Array.from(progress.stats().missedCardIds)).toEqual([4]);
+    expect(progress.stats().combo).toBe(1);
+    expect(progress.stats().answered).toBe(5);
+    expect(progress.stats().passedCount).toBe(4);
+    expect(progress.stats().accuracy).toBe(80);
+    expect(progress.stats().avgMs).toBe(4000);
+    expect(progress.stats().rollingAvgMs).toBe(4000);
+
+    // Undo restores pending redemption state cleanly
+    progress.undo(5, 6);
+    expect(progress.isPendingRedemption(4)).toBe(true);
+    expect(progress.stats().combo).toBe(0);
+    progress.redo(6, 7);
+    expect(progress.isPendingRedemption(4)).toBe(false);
+    expect(progress.stats().combo).toBe(1);
+  });
+
+  it('tracks focus-round stats independently and supports updateGoal/reset/deck cache', () => {
+    clearSessionProgressCache();
+    const s = getSessionProgress(42);
+    s.start(3);
+    s.record(1, true, 1, { rating: 'good', msTaken: 3000 });
+    s.record(2, false, 2, { rating: 'again', msTaken: 4000 });
+    expect(s.focusRoundStats()).toEqual({ answered: 2, passed: 1, accuracy: 50 });
+
+    s.markFocusRoundStart();
+    expect(s.focusRoundStats()).toEqual({ answered: 0, passed: 0, accuracy: 0 });
+    s.record(2, true, 3, { rating: 'good', msTaken: 2500 });
+    expect(s.focusRoundStats()).toEqual({ answered: 1, passed: 1, accuracy: 100 });
+
+    // Survives remount lookup via deckId cache
+    expect(getSessionProgress(42)).toBe(s);
+
+    // Custom Study raising limits expands goal without losing passed count
+    s.updateGoal(5);
+    expect(s.snapshot()).toEqual({ passed: 2, goal: 7 });
+
+    // Explicit reset clears deck session
+    const fresh = resetSessionProgress(42);
+    expect(fresh).not.toBe(s);
+    expect(fresh.snapshot()).toEqual({ passed: 0, goal: 0 });
+    expect(fresh.stats().answered).toBe(0);
+    clearSessionProgressCache();
   });
 });

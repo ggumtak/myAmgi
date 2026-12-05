@@ -12,6 +12,7 @@ import { useApp } from '../../context/AppContext';
 import {
   BP_SPLIT,
   ErrorState,
+  hasOpenModal,
   IconCheck,
   IconClose,
   IconEye,
@@ -86,10 +87,14 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
   const [cacheGeneration, setCacheGeneration] = useState(0);
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
   const [selectionMode, setSelectionMode] = useState(false);
   const lastSelectedIdRef = useRef<number | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeItemId, setActiveItemId] = useState<number | null>(null);
+  const [scrollToActiveToken, setScrollToActiveToken] = useState(0);
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false);
   const [showWidePreview, setShowWidePreview] = useState(true);
   const [showSidebar, setShowSidebar] = useState(true);
@@ -258,8 +263,15 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
 
       setIds(resultIds);
       setCacheGeneration((g) => g + 1);
-      // Never act on items that are no longer on screen.
-      setSelectedIds((prev) => pruneSelection(prev, resultIds));
+      // Never act on items that are no longer on screen; exit selection mode if all vanished.
+      const prevSel = selectedIdsRef.current;
+      const nextSel = pruneSelection(prevSel, resultIds);
+      if (nextSel !== prevSel) {
+        setSelectedIds(nextSel);
+        if (prevSel.size > 0 && nextSel.size === 0) {
+          setSelectionMode(false);
+        }
+      }
       setActiveItemId((prev) => {
         if (prev !== null && resultIds.includes(prev)) return prev;
         return isWideRef.current && resultIds.length > 0 ? resultIds[0] : null;
@@ -285,21 +297,86 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
     void runSearch();
   }, [runSearch, collectionVersion]);
 
-  // Ctrl/Cmd+A selects all search results in wide mode
+  const openItemEditor = useCallback(
+    async (itemId: number) => {
+      try {
+        if (isNotesMode) {
+          navigate(`#/note/${itemId}`);
+          return;
+        }
+        const card = await anki.getCard(itemId);
+        const nid = anki.toNumber(card.noteId);
+        if (nid > 0) navigate(`#/note/${nid}`);
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : '노트 편집기를 열지 못했습니다.',
+          'error'
+        );
+      }
+    },
+    [isNotesMode, navigate, showToast]
+  );
+
+  // Desktop keyboard shortcuts: Ctrl+F focus search, Ctrl+A select all, ArrowUp/Down navigate, Enter edit
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.isComposing || hasOpenModal()) return;
+      const hasMod = e.ctrlKey || e.metaKey;
+      const lower = e.key.toLowerCase();
+
+      if (hasMod && lower === 'f') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target !== null &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (inInput) return;
+
+      if (hasMod && lower === 'a') {
         if (ids.length === 0) return;
         e.preventDefault();
         setSelectionMode(true);
         setSelectedIds(new Set(ids));
+        return;
+      }
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (ids.length === 0) return;
+        e.preventDefault();
+        const curIdx = activeItemId !== null ? ids.indexOf(activeItemId) : -1;
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? curIdx < 0
+              ? 0
+              : Math.min(ids.length - 1, curIdx + 1)
+            : curIdx < 0
+              ? ids.length - 1
+              : Math.max(0, curIdx - 1);
+        setActiveItemId(ids[nextIdx]);
+        setScrollToActiveToken((t) => t + 1);
+        return;
+      }
+
+      if (e.key === 'Enter' && !hasMod && !e.shiftKey && !e.altKey) {
+        // Let focused buttons/links handle Enter naturally unless focus is on the document body or list.
+        if (target && target.closest('button, a')) return;
+        if (activeItemId !== null) {
+          e.preventDefault();
+          void openItemEditor(activeItemId);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [ids]);
+  }, [ids, activeItemId, openItemEditor]);
 
   const handleFiltersChange = (next: BrowserFilterState) => {
     setFilters({ ...next, freeText: '' });
@@ -448,6 +525,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
           <label className="amgi-search">
             <IconSearch size={20} />
             <input
+              ref={searchInputRef}
               type="search"
               className="amgi-input"
               placeholder={isWide ? '검색어 또는 조건 입력 (예: deck:일본어)' : '카드·태그 검색'}
@@ -532,21 +610,31 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-ghost amgi-btn-sm amgi-browser-select-btn"
-                aria-pressed={selectionMode}
-                onClick={() => {
-                  if (selectionMode) {
-                    setSelectionMode(false);
-                    setSelectedIds(new Set());
-                  } else {
-                    setSelectionMode(true);
-                  }
-                }}
-              >
-                {selectionMode ? '완료' : '선택'}
-              </button>
+              <div className="amgi-browser-mobile-actions">
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm amgi-browser-new-btn"
+                  onClick={() => navigate('#/note/new')}
+                >
+                  <IconPlus size={15} />
+                  <span>새 노트</span>
+                </button>
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-ghost amgi-btn-sm amgi-browser-select-btn"
+                  aria-pressed={selectionMode}
+                  onClick={() => {
+                    if (selectionMode) {
+                      setSelectionMode(false);
+                      setSelectedIds(new Set());
+                    } else {
+                      setSelectionMode(true);
+                    }
+                  }}
+                >
+                  {selectionMode ? '완료' : '선택'}
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -629,6 +717,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
               selectedIds={selectedIds}
               selectionMode={selectionMode}
               activeItemId={activeItemId}
+              scrollToActiveToken={scrollToActiveToken}
               sortColumn={sortColumn}
               sortReverse={sortReverse}
               cacheGeneration={cacheGeneration}

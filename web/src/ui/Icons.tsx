@@ -463,3 +463,75 @@ export function IconFlameFilled({ size = 20, ...rest }: IconProps) {
     </svg>
   );
 }
+
+export function IconSliders({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, rest)}>
+      <path d="M4 6h16" />
+      <path d="M4 12h16" />
+      <path d="M4 18h16" />
+      <circle cx="9" cy="6" r="2" fill="var(--bg, #fff)" />
+      <circle cx="15" cy="12" r="2" fill="var(--bg, #fff)" />
+      <circle cx="10" cy="18" r="2" fill="var(--bg, #fff)" />
+    </svg>
+  );
+}
+
+export function IconTextSize({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, rest)}>
+      <path d="M3 18 7.5 6 12 18" />
+      <path d="M4.6 14h5.8" />
+      <path d="M14.5 13.5c.7-.9 1.6-1.3 2.7-1.3 1.6 0 2.8 1 2.8 2.6V18" />
+      <path d="M20 15.2c-.6-.2-1.3-.3-2.1-.3-1.7 0-3 .7-3 1.8 0 1 1 1.6 2.2 1.6 1.3 0 2.3-.7 2.9-1.6" />
+    </svg>
+  );
+}
+
+export function IconZap({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, rest)}>
+      <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
+    </svg>
+  );
+}
+
+export function IconVolumeOff({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, rest)}>
+      <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+      <path d="m22 9-6 6" />
+      <path d="m16 9 6 6" />
+    </svg>
+  );
+}
+
+export function IconTarget({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, rest)}>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconGrid({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, rest)}>
+      <rect x="3" y="3" width="18" height="18" rx="2.5" />
+      <path d="M12 3v18" />
+      <path d="M3 12h18" />
+    </svg>
+  );
+}
+
+export function IconAward({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, rest)}>
+      <circle cx="12" cy="9" r="6" />
+      <path d="M8.5 14.2 7 22l5-2.6L17 22l-1.5-7.8" />
+    </svg>
+  );
+}
+

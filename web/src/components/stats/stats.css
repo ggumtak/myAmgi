@@ -1,6 +1,7 @@
 /* ==========================================================================
-   Statistics (UI_SPEC §9). Cards are .amgi-card / .amgi-card-flat; this file
-   only lays them out and colours the charts with palette tokens.
+   Statistics (UI_SPEC §9). Cards are .amgi-card; this file lays them out with
+   single-surface internal dividers (Rule 1: never a box inside a box) and
+   colours the charts with palette tokens.
    ========================================================================== */
 
 .amgi-stats-page {
@@ -10,6 +11,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 
 /* Deck scope as chips */
@@ -32,6 +34,48 @@
   white-space: nowrap;
 }
 
+/* Period switcher & quick action chips */
+.amgi-stats-range-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.amgi-stats-range-chip.amgi-chip {
+  min-height: 36px;
+  padding: 0 11px;
+}
+
+.amgi-stats-action-chip.amgi-chip {
+  min-height: 36px;
+  gap: 4px;
+  color: var(--blue-text);
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.amgi-stats-action-chip.amgi-chip.is-warn {
+  background: var(--orange-soft);
+  border-color: var(--orange);
+  color: var(--orange-text);
+}
+
+:root[data-theme="eink"] .amgi-stats-range-chip.amgi-chip,
+:root[data-theme="eink"] .amgi-stats-action-chip.amgi-chip {
+  min-height: 48px;
+}
+
+:root[data-theme="eink"] .amgi-stats-action-chip.amgi-chip {
+  background: var(--bg);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+:root[data-theme="eink"] .amgi-stats-action-chip.amgi-chip.is-warn {
+  border-style: dashed;
+}
 
 /* Card grid: one column on phones, two from the rail breakpoint */
 .amgi-stats-grid {
@@ -62,7 +106,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 12px;
   flex-wrap: wrap;
 }
 
@@ -95,32 +139,86 @@
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 :root[data-theme="eink"] .amgi-stats-badge {
   border: var(--outline) solid var(--line);
 }
 
-/* "오늘" card: 2×2 tiles (4 across from 840px) */
-
+/* "오늘" card: single-surface 2×2 internal divider grid (4 across from 840px) */
 .amgi-stats-metric-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  margin: 0 -16px -16px;
+  border-top: var(--outline) solid var(--line);
+}
+
+.amgi-stats-metric-cell {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.amgi-stats-metric-grid > .amgi-stats-metric-cell:nth-child(2n) {
+  border-left: var(--outline) solid var(--line);
+}
+
+.amgi-stats-metric-grid > .amgi-stats-metric-cell:nth-child(n + 3) {
+  border-top: var(--outline) solid var(--line);
 }
 
 @media (min-width: 840px) {
   .amgi-stats-metric-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+
+  .amgi-stats-metric-grid > .amgi-stats-metric-cell:nth-child(n + 3) {
+    border-top: none;
+  }
+
+  .amgi-stats-metric-grid > .amgi-stats-metric-cell:nth-child(n + 2) {
+    border-left: var(--outline) solid var(--line);
+  }
 }
 
-.amgi-stats-metric-box {
-  padding: 12px;
+/* Insight card: 2-column top divider strip + 1-line focus insight + quick links */
+.amgi-stats-insight-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: -16px -16px 0;
+  border-bottom: var(--outline) solid var(--line);
+}
+
+.amgi-stats-insight-grid > .amgi-stats-metric-cell:nth-child(2) {
+  border-left: var(--outline) solid var(--line);
+}
+
+.amgi-stats-insight-line {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.amgi-stats-insight-line > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--blue-text);
+}
+
+.amgi-stats-quick-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .amgi-stats-metric-label {
@@ -139,15 +237,11 @@
 }
 
 .amgi-stats-metric-sub {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-
-
-
-
 
 /* Heatmap */
 .amgi-heat-chips {
@@ -177,9 +271,40 @@
   color: var(--orange-text);
 }
 
+.amgi-heat-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.amgi-heat-weekdays {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+
+.amgi-heat-weekday-spacer {
+  height: 19px;
+}
+
+.amgi-heat-weekday {
+  height: 11px;
+  line-height: 11px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-3);
+  display: flex;
+  align-items: center;
+}
+
 .amgi-heat-scroll {
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding: 2px 2px 4px;
   scroll-snap-type: x proximity;
   -webkit-overflow-scrolling: touch;
 }
@@ -193,9 +318,10 @@
 .amgi-heat-months {
   display: flex;
   gap: 3px;
-  height: 16px;
-  font-size: 12px;
+  height: 18px;
+  font-size: 13px;
   font-weight: 700;
+  line-height: 18px;
   color: var(--text-3);
 }
 
@@ -245,6 +371,11 @@
 .level-3.amgi-heat-cell, .level-3.amgi-heat-legend-box { background: var(--heat-3); }
 .level-4.amgi-heat-cell, .level-4.amgi-heat-legend-box { background: var(--heat-4); }
 
+.amgi-heat-cell.is-today {
+  outline: var(--outline) solid var(--blue);
+  outline-offset: 1px;
+}
+
 .amgi-heat-cell.is-selected {
   outline: var(--outline) solid var(--text);
   outline-offset: 1px;
@@ -255,6 +386,11 @@
 :root[data-theme="eink"] .level-0.amgi-heat-legend-box {
   outline: 1px solid var(--line);
   outline-offset: -1px;
+}
+
+:root[data-theme="eink"] .amgi-heat-cell.is-today {
+  outline: var(--outline) solid var(--text);
+  outline-offset: 1px;
 }
 
 .amgi-heat-footer {
@@ -276,7 +412,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text-3);
 }
@@ -285,24 +421,7 @@
   display: inline-block;
 }
 
-/* Bar charts: tokens only, rounded tops (paths), 2px axis, quiet labels */
-
-.amgi-future-warn-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  background: var(--orange-soft);
-  color: var(--orange-text);
-  font-size: 13px;
-  font-weight: 800;
-}
-
-:root[data-theme="eink"] .amgi-future-warn-chip {
-  border: var(--outline) solid var(--line);
-}
-
+/* Bar charts: tokens only, rounded tops (paths), 2px axis, quiet 13px labels */
 .amgi-future-svg-wrap {
   width: 100%;
 }
@@ -312,15 +431,6 @@
   height: auto;
   display: block;
   overflow: visible;
-}
-
-/* The forecast spans the full width on tablets; keep the chart (and its
-   viewBox-scaled labels) at a readable size instead of growing with the card. */
-@media (min-width: 840px) {
-  .amgi-future-svg-wrap {
-    max-width: 420px;
-    margin: 0 auto;
-  }
 }
 
 .amgi-chart-axis {
@@ -340,7 +450,7 @@
 }
 
 .amgi-future-axis-text {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   fill: var(--text-3);
   font-variant-numeric: tabular-nums;
@@ -410,7 +520,7 @@
   border: var(--outline) solid var(--line);
 }
 
-/* Maturity distribution: 16px pill bar with 2px gaps (same as the deck overview) */
+/* Maturity distribution: 16px pill bar with 2px gaps (unified with deck overview) */
 .amgi-maturity-bar {
   width: 100%;
   height: 16px;
@@ -423,6 +533,7 @@
 
 :root[data-theme="eink"] .amgi-maturity-bar {
   border: var(--outline) solid var(--line);
+  background: var(--bg);
   height: 20px;
 }
 
@@ -440,7 +551,7 @@
 .amgi-maturity-seg--mature,
 .amgi-maturity-swatch--mature { background: var(--green); }
 
-/* E-ink: four states need four distinct patterns (white, stripes, checks, black). */
+/* Unified e-ink maturity bar patterns (shared with decks.css): white / diagonal stripe / grey / black */
 :root[data-theme="eink"] .amgi-maturity-seg + .amgi-maturity-seg {
   border-left: var(--outline) solid var(--line);
 }
@@ -457,9 +568,7 @@
 
 :root[data-theme="eink"] .amgi-maturity-seg--young,
 :root[data-theme="eink"] .amgi-maturity-swatch--young {
-  background-color: var(--bg);
-  background-image: repeating-conic-gradient(var(--text) 0% 25%, var(--bg) 0% 50%);
-  background-size: 6px 6px;
+  background: var(--heat-2);
 }
 
 :root[data-theme="eink"] .amgi-maturity-seg--mature,
@@ -524,6 +633,11 @@
 }
 
 .amgi-maturity-inactive {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding-top: 12px;
   border-top: var(--outline) solid var(--line);
   font-size: 13px;
@@ -532,21 +646,44 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Retention strip */
+/* True Retention strip: single-surface internal divider grid (3×2 on phone, 6×1 on wide) */
 .amgi-retention-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  margin: 0 -16px -16px;
+  border-top: var(--outline) solid var(--line);
 }
 
 .amgi-retention-cell {
-  padding: 12px 8px;
-  border-radius: var(--r-md);
-  border: var(--outline) solid var(--line);
+  padding: 14px 8px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  text-align: center;
   gap: 2px;
+  min-width: 0;
+}
+
+.amgi-retention-cell:not(:nth-child(3n + 1)) {
+  border-left: var(--outline) solid var(--line);
+}
+
+.amgi-retention-cell:nth-child(n + 4) {
+  border-top: var(--outline) solid var(--line);
+}
+
+@media (min-width: 840px) {
+  .amgi-retention-strip {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .amgi-retention-cell:nth-child(n + 4) {
+    border-top: none;
+  }
+
+  .amgi-retention-cell:not(:first-child) {
+    border-left: var(--outline) solid var(--line);
+  }
 }
 
 .amgi-retention-label {
@@ -562,7 +699,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Official Anki stats entry */
+.amgi-retention-count {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+
+/* Official Anki stats entry + full-height overlay (avoids double topbar) */
 .amgi-stats-official-card {
   display: flex;
   align-items: center;
@@ -587,6 +730,48 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--text-2);
+}
+
+.amgi-stats-official-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+}
+
+.amgi-stats-official-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 6px 16px;
+  border-bottom: var(--outline) solid var(--line);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.amgi-stats-official-bar-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.amgi-stats-official-frame.amgi-anki-page {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* Legends */

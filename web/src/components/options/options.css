@@ -1,7 +1,7 @@
 /* ==========================================================================
    Deck options (UI_SPEC §8). Own top bar = `.amgi-topbar.has-back`; groups are
    SectionCards (label + one card) with rows; steppers = small secondary buttons
-   around a 64px input. The body scrolls inside the root (shell contract).
+   around a numeric input. The body scrolls inside the root (shell contract).
    ========================================================================== */
 
 .amgi-options-shell {
@@ -25,6 +25,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.amgi-options-save-btn.is-clean {
+  opacity: 0.72;
+}
+
+:root[data-theme="eink"] .amgi-options-save-btn.is-clean {
+  opacity: 1;
 }
 
 .amgi-options-body {
@@ -53,8 +61,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 40px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 44px;
 }
 
 .amgi-options-subrow-label {
@@ -84,8 +93,24 @@
   color: var(--red-text);
 }
 
+.amgi-options-warn-hint {
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--orange-soft);
+  color: var(--orange-text);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
 :root[data-theme="eink"] .amgi-options-error-hint {
   text-decoration: underline;
+}
+
+:root[data-theme="eink"] .amgi-options-warn-hint {
+  background: #FFFFFF;
+  color: #000000;
+  border: 2px dashed #000000;
 }
 
 .amgi-options-inline-note {
@@ -100,7 +125,9 @@
 }
 
 :root[data-theme="eink"] .amgi-options-inline-note {
-  border: var(--outline) solid var(--line);
+  background: #FFFFFF;
+  color: #000000;
+  border: var(--outline) solid #000000;
 }
 
 .amgi-options-today-badge {
@@ -116,28 +143,80 @@
   font-weight: 800;
 }
 
-/* Quick presets as chips */
+:root[data-theme="eink"] .amgi-options-today-badge {
+  background: #FFFFFF;
+  color: #000000;
+  border: 2px solid #000000;
+}
+
+/* Quick presets as rich 2-line chips */
 .amgi-preset-strip {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
-.amgi-preset-chip {
-  min-height: 40px;
-  gap: 6px;
+@media (max-width: 520px) {
+  .amgi-preset-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+.amgi-chip.amgi-preset-chip {
+  min-height: 54px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  text-align: left;
+  white-space: normal;
 }
 
 .amgi-preset-chip-title {
+  font-size: 14px;
+  font-weight: 800;
   color: var(--text);
-  white-space: nowrap;
+  line-height: 1.25;
 }
 
 .amgi-preset-chip-counts {
+  font-size: 12px;
   font-weight: 700;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.amgi-chip.amgi-preset-chip.is-active .amgi-preset-chip-title,
+.amgi-chip.amgi-preset-chip[aria-pressed="true"] .amgi-preset-chip-title,
+.amgi-chip.amgi-preset-chip.is-active .amgi-preset-chip-counts,
+.amgi-chip.amgi-preset-chip[aria-pressed="true"] .amgi-preset-chip-counts {
+  color: var(--blue-text);
+}
+
+:root[data-theme="eink"] .amgi-chip.amgi-preset-chip.is-active .amgi-preset-chip-title,
+:root[data-theme="eink"] .amgi-chip.amgi-preset-chip[aria-pressed="true"] .amgi-preset-chip-title,
+:root[data-theme="eink"] .amgi-chip.amgi-preset-chip.is-active .amgi-preset-chip-counts,
+:root[data-theme="eink"] .amgi-chip.amgi-preset-chip[aria-pressed="true"] .amgi-preset-chip-counts {
+  color: #FFFFFF;
+}
+
+/* Learning step quick chips */
+.amgi-step-preset-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.amgi-chip.amgi-step-preset-chip {
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+:root[data-theme="eink"] .amgi-chip.amgi-step-preset-chip {
+  min-height: 44px;
 }
 
 /* Number stepper: − / value / + */
@@ -149,18 +228,19 @@
 }
 
 .amgi-num-step-btn {
-  width: 40px;
-  min-width: 40px;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   font-size: 20px;
   line-height: 1;
 }
 
 .amgi-num-step-input {
-  width: 64px;
-  min-height: 40px;
-  height: 40px;
-  padding: 0 4px;
+  width: 68px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 6px;
   text-align: center;
   font-size: 15px;
   font-weight: 800;
@@ -168,15 +248,17 @@
 }
 
 .amgi-num-step-input.is-wide {
-  width: 96px;
+  width: 88px;
 }
 
 :root[data-theme="eink"] .amgi-num-step-btn {
   width: 48px;
   min-width: 48px;
+  min-height: 48px;
 }
 
 :root[data-theme="eink"] .amgi-num-step-input {
+  min-height: 48px;
   height: 48px;
 }
 
@@ -187,7 +269,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* FSRS */
+/* FSRS retention slider + 1% steppers + live workload guide */
 .amgi-retention-badge {
   font-size: 20px;
   font-weight: 900;
@@ -195,11 +277,116 @@
   color: var(--blue-text);
 }
 
+.amgi-retention-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.amgi-retention-step-btn {
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+:root[data-theme="eink"] .amgi-retention-step-btn {
+  width: 48px;
+  min-width: 48px;
+  min-height: 48px;
+}
+
 .amgi-retention-slider {
+  flex: 1;
+  min-width: 0;
   width: 100%;
-  height: 36px;
+  min-height: 48px;
+  height: 48px;
   accent-color: var(--blue);
   cursor: pointer;
+}
+
+:root[data-theme="eink"] .amgi-retention-slider {
+  accent-color: #000000;
+}
+
+.amgi-retention-guide {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: var(--outline) solid var(--line);
+}
+
+.amgi-retention-guide.is-balanced {
+  background: var(--green-soft);
+  border-color: transparent;
+}
+
+.amgi-retention-guide.is-heavy,
+.amgi-retention-guide.is-extreme {
+  background: var(--orange-soft);
+  border-color: transparent;
+}
+
+.amgi-retention-guide-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.amgi-retention-guide.is-balanced .amgi-retention-guide-pill {
+  color: var(--green-text);
+}
+
+.amgi-retention-guide.is-heavy .amgi-retention-guide-pill,
+.amgi-retention-guide.is-extreme .amgi-retention-guide-pill {
+  color: var(--orange-text);
+}
+
+.amgi-retention-guide-text {
+  flex: 1 1 160px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.amgi-retention-scale {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-3);
+  line-height: 1.4;
+}
+
+:root[data-theme="eink"] .amgi-retention-guide,
+:root[data-theme="eink"] .amgi-retention-guide.is-balanced,
+:root[data-theme="eink"] .amgi-retention-guide.is-heavy,
+:root[data-theme="eink"] .amgi-retention-guide.is-extreme {
+  background: #FFFFFF;
+  border: 2px solid #000000;
+}
+
+:root[data-theme="eink"] .amgi-retention-guide-pill,
+:root[data-theme="eink"] .amgi-retention-guide.is-balanced .amgi-retention-guide-pill,
+:root[data-theme="eink"] .amgi-retention-guide.is-heavy .amgi-retention-guide-pill,
+:root[data-theme="eink"] .amgi-retention-guide.is-extreme .amgi-retention-guide-pill {
+  background: #000000;
+  color: #FFFFFF;
 }
 
 .amgi-options-dimmed {

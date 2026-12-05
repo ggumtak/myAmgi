@@ -40,14 +40,14 @@
   --line: #E5E5E5;
   --line-strong: #D4D4D4;
   --text: #3C3C3C;
-  --text-2: #777777;
-  --text-3: #AFAFAF;
+  --text-2: #666B70;
+  --text-3: #6E747A;
   --on-color: #FFFFFF;
 
-  --green: #58CC02;  --green-edge: #46A302;  --green-soft: #D7FFB8;  --green-text: #3F9400;
-  --blue: #1CB0F6;   --blue-edge: #1899D6;   --blue-soft: #DDF4FF;   --blue-text: #1899D6;
-  --red: #FF4B4B;    --red-edge: #D33131;    --red-soft: #FFDFE0;    --red-text: #E53838;
-  --orange: #FF9600; --orange-edge: #CD7900; --orange-soft: #FFF0D5; --orange-text: #D97F00;
+  --green: #58CC02;  --green-edge: #46A302;  --green-soft: #D7FFB8;  --green-text: #2E7D00;
+  --blue: #1CB0F6;   --blue-edge: #1899D6;   --blue-soft: #DDF4FF;   --blue-text: #0D78B4;
+  --red: #FF4B4B;    --red-edge: #D33131;    --red-soft: #FFDFE0;    --red-text: #C92A2A;
+  --orange: #FF9600; --orange-edge: #CD7900; --orange-soft: #FFF0D5; --orange-text: #B25900;
   --purple: #CE82FF; --pink: #FF86D0; --yellow: #FFC800; --teal: #2BD9C5;
 
   --backdrop: rgba(0, 0, 0, 0.45);
@@ -80,8 +80,8 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
   --line: #37464F;
   --line-strong: #2B3940;
   --text: #F1F7FB;
-  --text-2: #A9B8C0;
-  --text-3: #6B7F8A;
+  --text-2: #B3C2CA;
+  --text-3: #8EA3AE;
   --on-color: #131F24;
 
   --green: #93D333;  --green-edge: #79B933;  --green-soft: rgba(147, 211, 51, 0.16);  --green-text: #93D333;
@@ -499,7 +499,7 @@ button {
 }
 
 .amgi-btn-sm {
-  --btn-h: 40px;
+  --btn-h: 44px;
   --btn-edge-w: 3px;
   padding: 0 14px;
   font-size: 13px;
@@ -529,7 +529,7 @@ button {
 }
 
 .amgi-btn-icon.amgi-btn-sm {
-  --btn-h: 40px;
+  --btn-h: 44px;
 }
 
 /* Colour variants */
@@ -989,6 +989,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-select 
 }
 
 button.amgi-chip {
+  min-height: 36px;
   cursor: pointer;
 }
 
@@ -1076,7 +1077,7 @@ button.amgi-chip {
 .amgi-seg > button,
 .amgi-seg > .amgi-seg-item {
   flex: 1 1 auto;
-  min-height: 36px;
+  min-height: 44px;
   min-width: 0;
   padding: 0 14px;
   border: none;
@@ -1376,7 +1377,7 @@ button.amgi-chip {
   height: 40px;
   border-radius: var(--r-sm);
   background: var(--tone, var(--blue));
-  color: #FFFFFF;
+  color: var(--on-color);
   font-size: 19px;
   font-weight: 900;
   line-height: 1;
@@ -1406,13 +1407,13 @@ button.amgi-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
-  color: #FFFFFF;
+  color: var(--on-color);
   flex-shrink: 0;
 }
 
@@ -1774,25 +1775,64 @@ button.amgi-chip {
 .amgi-streak {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  height: 40px;
-  padding: 0 8px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
   color: var(--orange-text);
   font-size: 15px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.amgi-streak:active {
+  background: var(--surface-2);
+}
+
+@media (hover: hover) {
+  .amgi-streak:hover {
+    background: var(--orange-soft);
+  }
 }
 
 .amgi-streak > svg {
   color: var(--orange);
 }
 
+.amgi-streak.is-at-risk {
+  color: var(--text-2);
+}
+
+.amgi-streak.is-at-risk > svg {
+  color: var(--text-2);
+}
+
 :root[data-theme="eink"] .amgi-streak {
   border: 2px solid #000000;
   border-radius: var(--radius-pill);
-  height: 36px;
+  min-height: 44px;
   margin-right: 4px;
+  background: #000000;
+  color: #FFFFFF;
+}
+
+:root[data-theme="eink"] .amgi-streak > svg {
+  color: #FFFFFF;
+}
+
+:root[data-theme="eink"] .amgi-streak.is-at-risk {
+  background: #FFFFFF;
+  color: #000000;
+  border-style: dashed;
+}
+
+:root[data-theme="eink"] .amgi-streak.is-at-risk > svg {
+  color: #000000;
 }
 
 /* Sync button: idle · syncing (spin) · needs attention (orange dot) · error (red !) */
@@ -1877,9 +1917,9 @@ button.amgi-chip {
   padding: 0 4px;
   border-radius: var(--radius-pill);
   background: var(--red);
-  color: #FFFFFF;
+  color: var(--on-color);
   border: 2px solid var(--bg);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 900;
   line-height: 1;
   display: inline-flex;
@@ -1896,7 +1936,7 @@ button.amgi-chip {
 :root[data-theme="eink"] .amgi-sync-btn.is-syncing {
   border: 2px solid #000000;
   border-radius: var(--radius-pill);
-  height: 40px;
+  height: 44px;
   padding: 0 12px;
 }
 
@@ -1908,11 +1948,22 @@ button.amgi-chip {
   display: inline;
 }
 
-:root[data-theme="eink"] .amgi-sync-dot,
-:root[data-theme="eink"] .amgi-sync-dot.is-media,
+/* Distinct shapes in e-ink so logged-out / media / warning never collide */
+:root[data-theme="eink"] .amgi-sync-dot {
+  background: #000000;
+  border: 2px solid #FFFFFF;
+}
+
+:root[data-theme="eink"] .amgi-sync-dot.is-media {
+  background: #FFFFFF;
+  border: 2px solid #000000;
+}
+
 :root[data-theme="eink"] .amgi-sync-dot.is-warn {
   background: #000000;
-  border-color: #FFFFFF;
+  border: 2px solid #FFFFFF;
+  border-radius: 2px;
+  transform: rotate(45deg);
 }
 
 :root[data-theme="eink"] .amgi-sync-badge-error {
@@ -1952,9 +2003,9 @@ button.amgi-chip {
 .amgi-update-banner-text {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 800;
-  line-height: 1.35;
+  line-height: 1.4;
   padding: 8px 0;
 }
 
@@ -1971,7 +2022,7 @@ button.amgi-chip {
 .amgi-update-banner-action {
   padding: 0 10px;
   color: var(--blue-text);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 900;
 }
 
@@ -2158,6 +2209,11 @@ button.amgi-chip {
   max-width: 1200px;
 }
 
+/* Stats screen gets comfortable room for 2-column cards on tablet/desktop */
+.amgi-main-inner--stats {
+  max-width: 960px;
+}
+
 /* ≥1024px the decks split view fills the slot and its panes scroll themselves. */
 @media (min-width: 1024px) {
   .amgi-main-inner.amgi-main-inner--wide {
@@ -2272,7 +2328,7 @@ button.amgi-chip {
   border: var(--outline) solid var(--blue);
   border-bottom: var(--edge) solid var(--blue-edge);
   background: var(--blue);
-  color: #FFFFFF;
+  color: var(--on-color);
   box-shadow: var(--hard-shadow);
   display: inline-flex;
   align-items: center;
@@ -2540,6 +2596,17 @@ button.amgi-chip {
   to { opacity: 1; }
 }
 
+.amgi-sheet-drag-zone {
+  flex-shrink: 0;
+  touch-action: none;
+}
+
+@media (min-width: 840px) {
+  .amgi-sheet-drag-zone {
+    touch-action: auto;
+  }
+}
+
 .amgi-sheet-handle {
   width: 40px;
   height: 5px;
@@ -2683,6 +2750,23 @@ button.amgi-chip {
   }
 }
 
+.amgi-action-item.is-selected {
+  background: var(--blue-soft);
+  color: var(--blue-text);
+}
+
+.amgi-action-item.is-selected .amgi-action-item-icon,
+.amgi-action-item-check {
+  color: var(--blue-text);
+}
+
+.amgi-action-item-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .amgi-action-item-icon {
   display: inline-flex;
   align-items: center;
@@ -2729,6 +2813,16 @@ button.amgi-chip {
   min-height: 60px;
 }
 
+:root[data-theme="eink"] .amgi-action-item.is-selected {
+  background: #FFFFFF;
+  color: #000000;
+  box-shadow: inset 6px 0 0 #000000 !important;
+}
+
+:root[data-theme="eink"] .amgi-action-item-check {
+  color: #000000;
+}
+
 :root[data-theme="eink"] .amgi-action-item-danger {
   font-weight: 900;
   text-decoration: underline;
@@ -2752,9 +2846,26 @@ button.amgi-chip {
   pointer-events: none;
 }
 
+body:not(:has(.amgi-bottomnav)):not(:has(.amgi-answer-bar)) .amgi-toast-region {
+  bottom: calc(20px + var(--safe-bottom));
+}
+
+body:has(.amgi-fab) .amgi-toast-region {
+  bottom: calc(var(--bottomnav-h) + var(--safe-bottom) + 84px);
+}
+
+body:has(.amgi-batch-bar) .amgi-toast-region {
+  bottom: calc(var(--bottomnav-h) + var(--safe-bottom) + 92px);
+}
+
 @media (min-width: 840px) {
-  .amgi-toast-region {
+  .amgi-toast-region,
+  body:has(.amgi-fab) .amgi-toast-region {
     bottom: calc(24px + var(--safe-bottom));
+  }
+
+  body:has(.amgi-batch-bar) .amgi-toast-region {
+    bottom: calc(96px + var(--safe-bottom));
   }
 }
 
@@ -2783,19 +2894,20 @@ body:has(.amgi-answer-bar) .amgi-toast-region {
 
 .amgi-toast[data-brief] {
   pointer-events: none;
-  min-height: 30px;
-  padding: 5px 13px;
-  border-radius: 16px;
-  background: rgb(36 39 42 / 76%);
-  box-shadow: none;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--r-md);
+  background: #3C3C3C;
+  box-shadow: var(--hard-shadow);
   font-size: 13px;
-  font-weight: 600;
-  animation: amgi-toast-fade-in 100ms ease-out;
+  font-weight: 700;
+  animation: amgi-toast-fade-in 120ms ease-out;
 }
 
 :root[data-theme="dark"] .amgi-toast[data-brief],
 html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-toast[data-brief] {
-  background: rgb(241 247 251 / 82%);
+  background: #F1F7FB;
+  color: #131F24;
 }
 
 @keyframes amgi-toast-fade-in {
@@ -2828,15 +2940,17 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-toast {
   color: #131F24;
 }
 
-:root[data-theme="dark"] .amgi-toast-success .amgi-toast-icon { color: #46A302; }
-:root[data-theme="dark"] .amgi-toast-error .amgi-toast-icon { color: #D33131; }
-:root[data-theme="dark"] .amgi-toast-info .amgi-toast-icon { color: #1899D6; }
+:root[data-theme="dark"] .amgi-toast-success .amgi-toast-icon { color: #2E7D00; }
+:root[data-theme="dark"] .amgi-toast-error .amgi-toast-icon { color: #C92A2A; }
+:root[data-theme="dark"] .amgi-toast-info .amgi-toast-icon { color: #0D78B4; }
 
-:root[data-theme="eink"] .amgi-toast {
+:root[data-theme="eink"] .amgi-toast,
+:root[data-theme="eink"] .amgi-toast[data-brief] {
   background: #FFFFFF;
   color: #000000;
   border: 2px solid #000000;
   border-bottom-width: 4px;
+  border-radius: var(--r-md);
 }
 
 :root[data-theme="eink"] .amgi-toast-icon {
@@ -2858,7 +2972,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-toast {
 }
 
 :root[data-theme="dark"] .amgi-toast-action {
-  color: #1899D6;
+  color: #0D78B4;
 }
 
 .amgi-toast-close {
@@ -3128,3 +3242,183 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-toast {
 :root[data-theme="eink"] .amgi-spin {
   animation: none;
 }
+
+/* Command palette section header */
+.amgi-cmd-group-label {
+  padding: 10px 16px 6px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border-top: var(--outline) solid var(--line);
+}
+
+.amgi-cmd-group-label:first-child {
+  border-top: none;
+}
+
+:root[data-theme="eink"] .amgi-cmd-group-label {
+  background: #FFFFFF;
+  color: #000000;
+  border-bottom: 2px solid #000000;
+}
+
+/* Shared modal form layout (used across decks, study, tags, settings) */
+.amgi-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.amgi-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.amgi-field-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-2);
+}
+
+.amgi-field-hint {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+/* Shared 7-day streak consistency strip (Home Goal Card & Streak Hub sheet) */
+.amgi-streak-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.amgi-streak-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.amgi-streak-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: var(--outline) solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.amgi-streak-day.is-done .amgi-streak-dot {
+  background: var(--green);
+  border-color: var(--green-edge);
+  color: var(--on-color);
+}
+
+.amgi-streak-day.is-today:not(.is-done) .amgi-streak-dot {
+  border-color: var(--orange);
+  border-style: dashed;
+  background: var(--orange-soft);
+  color: var(--orange-text);
+}
+
+.amgi-streak-day-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+  line-height: 1.2;
+}
+
+.amgi-streak-day.is-today .amgi-streak-day-label {
+  color: var(--text);
+  font-weight: 900;
+}
+
+:root[data-theme="eink"] .amgi-streak-dot {
+  background: #FFFFFF;
+  border: 2px solid #000000;
+  color: #000000;
+}
+
+:root[data-theme="eink"] .amgi-streak-day.is-done .amgi-streak-dot {
+  background: #000000;
+  border-color: #000000;
+  color: #FFFFFF;
+}
+
+:root[data-theme="eink"] .amgi-streak-day.is-today:not(.is-done) .amgi-streak-dot {
+  background: #FFFFFF;
+  border: 2px dashed #000000;
+  color: #000000;
+}
+
+/* Streak Hub modal summary */
+.amgi-streak-hub-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  border: var(--outline) solid var(--line);
+  border-bottom-width: var(--edge);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.amgi-streak-hub-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-md);
+  background: var(--orange-soft);
+  color: var(--orange);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.amgi-streak-hub-icon.is-at-risk {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+:root[data-theme="eink"] .amgi-streak-hub-icon {
+  background: #000000;
+  color: #FFFFFF;
+  border: 2px solid #000000;
+}
+
+:root[data-theme="eink"] .amgi-streak-hub-icon.is-at-risk {
+  background: #FFFFFF;
+  color: #000000;
+  border-style: dashed;
+}
+
+.amgi-streak-hub-nums {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.amgi-streak-hub-days {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.amgi-streak-hub-sub {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+

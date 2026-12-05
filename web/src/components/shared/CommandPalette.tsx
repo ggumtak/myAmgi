@@ -1,14 +1,19 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
+import { flattenDeckTree } from '../decks/deckTree';
 import {
+  IconBook,
   IconDeck,
   IconEdit,
+  IconKeyboard,
+  IconMoon,
   IconPlay,
   IconSearch,
   IconSettings,
   IconSpark,
   IconStats,
+  IconSun,
   IconSync,
   IconTag,
   SheetOrDialog,
@@ -23,11 +28,20 @@ export interface CommandPaletteProps {
 
 const MAX_DECKS_WITHOUT_QUERY = 8;
 
+type PaletteGroup = '빠른 실행' | '덱 바로가기' | '설정 바로가기';
+
+interface PaletteDeck {
+  id: number;
+  name: string;
+  dueCount: number | null;
+}
+
 interface PaletteEntry {
   id: string;
   label: string;
   hint?: string;
-  group: string;
+  keywords?: string;
+  group: PaletteGroup;
   icon: React.ReactNode;
   run: () => void;
 }
@@ -40,25 +54,82 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 }) => {
   const { navigate, prefTheme, setPref } = useApp();
   const [query, setQuery] = useState('');
-  const [decks, setDecks] = useState<anki.DeckNameId[]>([]);
+  const [decks, setDecks] = useState<PaletteDeck[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     setQuery('');
     setActiveIdx(0);
     anki
-      .getDeckNames(false, true)
-      .then(setDecks)
-      .catch(() => setDecks([]));
+      .deckTree()
+      .then((tree) => {
+        if (cancelled) return;
+        const rows = flattenDeckTree(tree, 0, '', [], true);
+        setDecks(
+          rows.map((r) => ({
+            id: r.deckId,
+            name: r.fullName || r.shortName || '덱',
+            dueCount: r.newCount + r.learnCount + r.reviewCount,
+          }))
+        );
+      })
+      .catch(() =>
+        anki
+          .getDeckNames(false, true)
+          .then((list) => {
+            if (cancelled) return;
+            setDecks(
+              list.map((d) => ({
+                id: anki.toNumber(d.id),
+                name: d.name ?? '덱',
+                dueCount: null,
+              }))
+            );
+          })
+          .catch(() => {
+            if (!cancelled) setDecks([]);
+          })
+      );
+    return () => {
+      cancelled = true;
+    };
   }, [open]);
 
   const items = useMemo<PaletteEntry[]>(() => {
+    const themeAction: PaletteEntry =
+      prefTheme === 'eink' || prefTheme === 'auto'
+        ? {
+            id: 'act-theme',
+            label:
+              prefTheme === 'eink'
+                ? '테마 설정 (현재: 전자잉크)'
+                : '테마 설정 (현재: 자동)',
+            hint: '화면 설정',
+            keywords: '화면 테마 다크 라이트 전자잉크 모드 변경',
+            group: '빠른 실행',
+            icon: <IconSettings size={18} />,
+            run: () => navigate('#/settings/display'),
+          }
+        : {
+            id: 'act-theme',
+            label: prefTheme === 'dark' ? '밝은 화면으로 전환' : '어두운 화면으로 전환',
+            hint: prefTheme === 'dark' ? '라이트 테마' : '다크 테마',
+            keywords: '화면 테마 다크 라이트 모드 변경',
+            group: '빠른 실행',
+            icon: prefTheme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />,
+            run: () => {
+              void setPref('theme', prefTheme === 'dark' ? 'light' : 'dark');
+            },
+          };
+
     const actions: PaletteEntry[] = [
       {
         id: 'act-add-note',
         label: '새 노트 추가',
-        hint: '단어장 카드 작성',
+        hint: '카드 작성',
+        keywords: '노트 카드 추가 단어장 작성',
         group: '빠른 실행',
         icon: <IconEdit size={18} />,
         run: () => navigate('#/note/new'),
@@ -66,7 +137,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-browse',
         label: '카드 찾아보기',
-        hint: '검색 · 일괄 편집',
+        hint: '검색 · 일괄',
+        keywords: '브라우저 검색 카드 노트 목록 일괄 편집',
         group: '빠른 실행',
         icon: <IconSearch size={18} />,
         run: () => navigate('#/browse'),
@@ -74,7 +146,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-stats',
         label: '학습 통계 보기',
-        hint: '잔디 · 복습 예정 · 정답률',
+        hint: '잔디 · 정답률',
+        keywords: '통계 잔디 복습 예정 정답률 연속 학습 기록',
         group: '빠른 실행',
         icon: <IconStats size={18} />,
         run: () => navigate('#/stats'),
@@ -82,7 +155,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-notetypes',
         label: '노트 유형 관리',
-        hint: '필드 · 카드 템플릿 · 스타일',
+        hint: '필드 · 템플릿',
+        keywords: '노트 유형 필드 카드 템플릿 스타일 편집',
         group: '빠른 실행',
         icon: <IconSpark size={18} />,
         run: () => navigate('#/notetypes'),
@@ -90,7 +164,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-tags',
         label: '태그 관리',
-        hint: '태그 이름 변경 · 정리',
+        hint: '이름 · 정리',
+        keywords: '태그 이름 변경 정리 미사용 삭제',
         group: '빠른 실행',
         icon: <IconTag size={18} />,
         run: () => onOpenTags(),
@@ -98,60 +173,102 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-sync',
         label: '지금 동기화',
-        hint: 'AnkiWeb 계정 동기화',
+        hint: 'AnkiWeb',
+        keywords: '동기화 계정 sync 업로드 다운로드',
         group: '빠른 실행',
         icon: <IconSync size={18} />,
         run: () => onRunSync(),
       },
+      themeAction,
+    ];
+
+    const deckEntries: PaletteEntry[] = decks.map((d) => ({
+      id: `deck-${d.id}`,
+      label: d.name,
+      hint:
+        d.dueCount === null
+          ? '학습 시작'
+          : d.dueCount > 0
+            ? `오늘 ${d.dueCount.toLocaleString()}장`
+            : '오늘 완료',
+      keywords: `${d.name} 덱 바로가기 학습`,
+      group: '덱 바로가기',
+      icon: <IconPlay size={17} />,
+      run: () => {
+        void anki.setCurrentDeck(d.id).finally(() => navigate(`#/study/${d.id}`));
+      },
+    }));
+
+    const settingsEntries: PaletteEntry[] = [
       {
-        id: 'act-theme',
-        label:
-          prefTheme === 'dark'
-            ? '밝은 화면으로 전환'
-            : prefTheme === 'light'
-              ? '어두운 화면으로 전환'
-              : '다크 모드로 전환',
-        hint: '화면 테마 변경',
-        group: '빠른 실행',
-        icon: <IconSettings size={18} />,
-        run: () => {
-          void setPref('theme', prefTheme === 'dark' ? 'light' : 'dark');
-        },
+        id: 'set-display',
+        label: '화면 설정',
+        hint: '테마 · 글자',
+        keywords: '화면 테마 다크 라이트 전자잉크 글자 크기 줄 간격 폰트 표시',
+        group: '설정 바로가기',
+        icon: <IconSun size={18} />,
+        run: () => navigate('#/settings/display'),
       },
       {
-        id: 'act-settings',
-        label: '설정 열기',
-        hint: '학습 · 화면 · 백업',
-        group: '빠른 실행',
+        id: 'set-study',
+        label: '학습 설정',
+        hint: '버튼 · 목표',
+        keywords: '학습 복습 2버튼 스와이프 소리 효과음 진동 목표 타이머 속도 오디오',
+        group: '설정 바로가기',
+        icon: <IconBook size={18} />,
+        run: () => navigate('#/settings/study'),
+      },
+      {
+        id: 'set-keys',
+        label: '키보드·리모컨 설정',
+        hint: '단축키 · 키',
+        keywords: '키보드 리모컨 단축키 블루투스 게임패드 버튼 매핑',
+        group: '설정 바로가기',
+        icon: <IconKeyboard size={18} />,
+        run: () => navigate('#/settings/keys'),
+      },
+      {
+        id: 'set-sync',
+        label: '동기화 설정',
+        hint: '계정 · 서버',
+        keywords: '동기화 계정 로그인 자동 동기화 서버 AnkiWeb 백업',
+        group: '설정 바로가기',
+        icon: <IconSync size={18} />,
+        run: () => navigate('#/settings/sync'),
+      },
+      {
+        id: 'set-root',
+        label: '전체 설정 열기',
+        hint: '백업 · 도구',
+        keywords: '설정 백업 도구 정보 업데이트',
+        group: '설정 바로가기',
         icon: <IconSettings size={18} />,
         run: () => navigate('#/settings'),
       },
     ];
 
-    const deckEntries: PaletteEntry[] = decks.map((d) => {
-      const id = anki.toNumber(d.id);
-      const name = d.name ?? '덱';
-      return {
-        id: `deck-${id}`,
-        label: name,
-        hint: '바로 학습 시작',
-        group: '덱 바로가기',
-        icon: <IconPlay size={17} />,
-        run: () => {
-          void anki.setCurrentDeck(id).finally(() => navigate(`#/study/${id}`));
-        },
-      };
-    });
-
     const q = query.trim().toLowerCase();
-    // Empty query: every action, then a capped deck list (typing searches all decks).
-    if (!q) return [...actions, ...deckEntries.slice(0, MAX_DECKS_WITHOUT_QUERY)];
-    const all = [...deckEntries, ...actions];
-    return all.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        (item.hint ?? '').toLowerCase().includes(q)
-    );
+    // Empty query: grouped sections (actions, capped decks, settings deep-links).
+    if (!q) {
+      return [
+        ...actions,
+        ...deckEntries.slice(0, MAX_DECKS_WITHOUT_QUERY),
+        ...settingsEntries,
+      ];
+    }
+
+    const matches = (item: PaletteEntry) =>
+      item.label.toLowerCase().includes(q) ||
+      (item.hint ?? '').toLowerCase().includes(q) ||
+      (item.keywords ?? '').toLowerCase().includes(q) ||
+      item.group.toLowerCase().includes(q);
+
+    // Keep entries grouped by section so section headers never repeat.
+    return [
+      ...deckEntries.filter(matches),
+      ...actions.filter(matches),
+      ...settingsEntries.filter(matches),
+    ];
   }, [decks, query, navigate, onOpenTags, onRunSync, prefTheme, setPref]);
 
   useEffect(() => {
@@ -176,7 +293,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       open={open}
       onClose={onClose}
       title="빠른 이동"
-      subtitle="덱 이름이나 기능을 입력하세요"
+      subtitle="덱 이름, 기능, 설정을 검색하세요"
       maxWidth={520}
     >
       <div className="amgi-cmd-search">
@@ -189,7 +306,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
-              setActiveIdx((i) => Math.min(items.length - 1, i + 1));
+              setActiveIdx((i) => Math.max(0, Math.min(items.length - 1, i + 1)));
             } else if (e.key === 'ArrowUp') {
               e.preventDefault();
               setActiveIdx((i) => Math.max(0, i - 1));
@@ -198,7 +315,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               execute(items[activeIdx]);
             }
           }}
-          placeholder="덱 이름, 노트 추가, 통계, 태그..."
+          placeholder="덱 이름, 노트 추가, 화면 설정, 통계..."
           aria-label="빠른 이동 검색"
         />
       </div>
@@ -215,24 +332,45 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           role="listbox"
           aria-label="빠른 이동 목록"
         >
-          {items.map((item, idx) => (
-            <button
-              key={item.id}
-              data-idx={idx}
-              type="button"
-              role="option"
-              aria-selected={idx === activeIdx}
-              className={`amgi-cmd-row ${idx === activeIdx ? 'active' : ''}`}
-              onMouseEnter={() => setActiveIdx(idx)}
-              onClick={() => execute(item)}
-            >
-              <span className="amgi-cmd-row-main">
-                <span className="amgi-cmd-row-icon">{item.icon}</span>
-                <span className="amgi-cmd-row-label">{item.label}</span>
-              </span>
-              {item.hint && <span className="amgi-cmd-row-hint">{item.hint}</span>}
-            </button>
-          ))}
+          {items.map((item, idx) => {
+            const showGroupHeader = idx === 0 || items[idx - 1].group !== item.group;
+            return (
+              <Fragment key={item.id}>
+                {showGroupHeader && (
+                  <div className="amgi-cmd-group-label" role="presentation">
+                    {item.group}
+                  </div>
+                )}
+                <button
+                  data-idx={idx}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === activeIdx}
+                  className={`amgi-cmd-row ${idx === activeIdx ? 'active' : ''}`}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => execute(item)}
+                >
+                  <span className="amgi-cmd-row-main">
+                    <span className="amgi-cmd-row-icon">{item.icon}</span>
+                    <span className="amgi-cmd-row-label">{item.label}</span>
+                  </span>
+                  {item.hint && (
+                    <span
+                      className="amgi-cmd-row-hint tabular"
+                      style={{
+                        flexShrink: 1,
+                        maxWidth: '42%',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {item.hint}
+                    </span>
+                  )}
+                </button>
+              </Fragment>
+            );
+          })}
         </div>
       )}
     </SheetOrDialog>

@@ -125,6 +125,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  padding: 8px 10px;
+  border: var(--outline) solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
 }
 
 .amgi-color-swatch {
@@ -136,9 +140,57 @@
   cursor: pointer;
 }
 
-/* E-ink: show the colour as a grey value so the swatches are distinguishable. */
+/* E-ink: show the colour as a grey value so the swatches are distinguishable, 48px touch target. */
 :root[data-theme="eink"] .amgi-color-swatch {
+  width: 48px;
+  height: 48px;
   filter: grayscale(1);
+}
+
+/* Persistent recording timer bar inside the sticky toolbar */
+.amgi-recording-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  border: var(--outline) solid var(--red);
+  border-radius: var(--r-md);
+  background: var(--red-soft);
+  color: var(--red-text);
+}
+
+.amgi-recording-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.amgi-recording-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--red);
+  flex-shrink: 0;
+  animation: amgi-pulse-dot 1.2s ease-in-out infinite;
+}
+
+.amgi-recording-text {
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+:root[data-theme="eink"] .amgi-recording-bar {
+  background: #FFFFFF;
+  border-color: #000000;
+  color: #000000;
+}
+
+:root[data-theme="eink"] .amgi-recording-dot {
+  background: #000000;
+  animation: none;
 }
 
 /* Field cards */
@@ -169,7 +221,7 @@
   justify-content: space-between;
   gap: 8px;
   min-height: 44px;
-  padding: 6px 12px 0 16px;
+  padding: 6px 10px 4px 16px;
 }
 
 .amgi-field-name {
@@ -189,32 +241,34 @@
 .amgi-field-actions {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
-/* 고정 / HTML: 32px icon toggles; the ::before extends the hit area to 48px
-   (56px e-ink) without growing the label row. */
+/* 고정 / HTML labeled compact toggles (>=36px normal, >=44px e-ink) */
 .amgi-field-toggle {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: var(--outline) solid transparent;
+  gap: 4px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: var(--outline) solid var(--line);
   border-radius: var(--r-sm, 12px);
-  background: transparent;
+  background: var(--surface);
   color: var(--text-2);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
-.amgi-field-toggle::before {
-  content: "";
-  position: absolute;
-  inset: -8px;
+.amgi-field-toggle:hover {
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 .amgi-field-toggle[aria-pressed="true"] {
@@ -229,25 +283,25 @@
 }
 
 :root[data-theme="eink"] .amgi-field-actions {
-  gap: 24px;
+  gap: 8px;
 }
 
 :root[data-theme="eink"] .amgi-field-toggle {
-  color: #000;
-}
-
-:root[data-theme="eink"] .amgi-field-toggle::before {
-  inset: -12px;
+  min-width: 44px;
+  min-height: 44px;
+  border-color: #000000;
+  background: #FFFFFF;
+  color: #000000;
 }
 
 :root[data-theme="eink"] .amgi-field-toggle[aria-pressed="true"] {
-  background: #fff;
-  border-color: #000;
-  outline: 2px solid #000;
-  outline-offset: 0;
+  background: #000000;
+  border-color: #000000;
+  color: #FFFFFF;
 }
 
 .amgi-rich-editable {
+  position: relative;
   min-height: 72px;
   max-height: 320px;
   overflow-y: auto;
@@ -261,10 +315,22 @@
   overflow-wrap: break-word;
 }
 
-.amgi-rich-editable:empty::before {
+.amgi-rich-editable:empty::before,
+.amgi-rich-editable[data-empty="true"]::before {
   content: attr(data-placeholder);
   color: var(--text-3);
   pointer-events: none;
+  position: absolute;
+  top: 8px;
+  inset-inline: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-theme="eink"] .amgi-rich-editable:empty::before,
+:root[data-theme="eink"] .amgi-rich-editable[data-empty="true"]::before {
+  color: #4A4A4A;
 }
 
 .amgi-rich-editable img {
@@ -318,11 +384,32 @@
   gap: 8px;
 }
 
+.amgi-tag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+}
+
 .amgi-tag-label {
   font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.01em;
   color: var(--text-2);
+}
+
+.amgi-tag-clear-btn {
+  --btn-h: 36px;
+  padding: 0 10px;
+  color: var(--red-text);
+}
+
+:root[data-theme="eink"] .amgi-tag-clear-btn {
+  --btn-h: 44px;
+  color: #000000;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .amgi-tag-chips {
@@ -335,6 +422,7 @@
 .amgi-tag-chip {
   gap: 2px;
   min-height: 36px;
+  padding-left: 12px;
   padding-right: 2px;
   border-color: var(--blue);
   background: var(--blue-soft);
@@ -342,8 +430,10 @@
 }
 
 .amgi-tag-chip-remove {
-  width: 32px;
-  height: 32px;
+  min-width: 36px;
+  min-height: 36px;
+  width: 36px;
+  height: 36px;
   border: none;
   background: transparent;
   color: inherit;
@@ -352,6 +442,24 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+:root[data-theme="eink"] .amgi-tag-chip {
+  min-height: 44px;
+  border: 2px solid #000000;
+  background: #FFFFFF;
+  color: #000000;
+  font-weight: 800;
+}
+
+:root[data-theme="eink"] .amgi-tag-chip-remove {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  border-left: 2px solid #000000;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  color: #000000;
 }
 
 .amgi-tag-input {
@@ -368,6 +476,12 @@
 }
 
 .amgi-tag-input::placeholder {
+  color: var(--text-3);
+}
+
+.amgi-tag-hint {
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-3);
 }
 
@@ -400,6 +514,18 @@
 
 .amgi-tag-suggestion-item:hover {
   background: var(--surface-2);
+}
+
+.amgi-tag-suggestion-item.is-active,
+.amgi-tag-suggestion-item[aria-selected="true"] {
+  background: var(--blue-soft);
+  color: var(--blue-text);
+}
+
+:root[data-theme="eink"] .amgi-tag-suggestion-item.is-active,
+:root[data-theme="eink"] .amgi-tag-suggestion-item[aria-selected="true"] {
+  background: #000000;
+  color: #FFFFFF;
 }
 
 /* Live preview pane (>= 1024px) */

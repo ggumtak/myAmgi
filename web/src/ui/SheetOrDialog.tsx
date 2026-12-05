@@ -145,9 +145,13 @@ export function SheetOrDialog({
   dismissible = true,
 }: SheetOrDialogProps) {
   const titleId = useId();
+  const subtitleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const dismissibleRef = useRef(dismissible);
+  const dragStartYRef = useRef<number | null>(null);
+  const dragStartTimeRef = useRef(0);
+  const dragOffsetRef = useRef(0);
   onCloseRef.current = onClose;
   dismissibleRef.current = dismissible;
 
@@ -167,6 +171,54 @@ export function SheetOrDialog({
     onCloseRef.current();
   });
   const requestClose = requestCloseRef.current;
+
+  const resetSheetDrag = () => {
+    dragStartYRef.current = null;
+    dragOffsetRef.current = 0;
+    const el = dialogRef.current;
+    if (el) {
+      el.style.transform = '';
+      el.style.transition = '';
+    }
+  };
+
+  const handleDragPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (!dismissibleRef.current) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (typeof window !== 'undefined' && window.innerWidth >= 840) return;
+    if ((e.target as HTMLElement | null)?.closest('button, a, input, select, textarea')) return;
+    dragStartYRef.current = e.clientY;
+    dragStartTimeRef.current = Date.now();
+    dragOffsetRef.current = 0;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events
+    }
+  };
+
+  const handleDragPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (dragStartYRef.current === null) return;
+    const dy = Math.max(0, e.clientY - dragStartYRef.current);
+    dragOffsetRef.current = dy;
+    const isEink =
+      typeof document !== 'undefined' && document.documentElement.dataset.theme === 'eink';
+    if (!isEink && dialogRef.current) {
+      dialogRef.current.style.transition = 'none';
+      dialogRef.current.style.transform = dy > 0 ? `translateY(${Math.min(dy, 260)}px)` : '';
+    }
+  };
+
+  const handleDragPointerUp = () => {
+    if (dragStartYRef.current === null) return;
+    const dy = dragOffsetRef.current;
+    const elapsed = Math.max(1, Date.now() - dragStartTimeRef.current);
+    const velocity = dy / elapsed;
+    resetSheetDrag();
+    if (dy >= 72 || (dy >= 36 && velocity >= 0.45)) {
+      requestClose();
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -218,27 +270,40 @@ export function SheetOrDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={subtitle ? subtitleId : undefined}
         tabIndex={-1}
         style={maxWidth ? { maxWidth } : undefined}
       >
-        <div className="amgi-sheet-handle" aria-hidden="true" />
-        <header className="amgi-sheet-header">
-          <div className="amgi-sheet-heading">
-            <h2 id={titleId} className="amgi-sheet-title">
-              {title}
-            </h2>
-            {subtitle && <div className="amgi-sheet-subtitle">{subtitle}</div>}
-          </div>
-          <button
-            type="button"
-            className="amgi-btn amgi-btn-ghost amgi-btn-icon"
-            onClick={requestClose}
-            disabled={!dismissible}
-            aria-label={closeLabel}
-          >
-            <IconClose size={22} />
-          </button>
-        </header>
+        <div
+          className="amgi-sheet-drag-zone"
+          onPointerDown={handleDragPointerDown}
+          onPointerMove={handleDragPointerMove}
+          onPointerUp={handleDragPointerUp}
+          onPointerCancel={resetSheetDrag}
+        >
+          <div className="amgi-sheet-handle" aria-hidden="true" />
+          <header className="amgi-sheet-header">
+            <div className="amgi-sheet-heading">
+              <h2 id={titleId} className="amgi-sheet-title">
+                {title}
+              </h2>
+              {subtitle && (
+                <div id={subtitleId} className="amgi-sheet-subtitle">
+                  {subtitle}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-ghost amgi-btn-icon"
+              onClick={requestClose}
+              disabled={!dismissible}
+              aria-label={closeLabel}
+            >
+              <IconClose size={22} />
+            </button>
+          </header>
+        </div>
 
         <div className="amgi-sheet-body">{children}</div>
 

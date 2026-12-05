@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+
+import { formatRecordingDuration, resolveInitialAddDeckId } from './NoteEditorView';
+import { isFieldHtmlEmpty, stripColorFromHtml } from './RichFieldInput';
+
+describe('RichFieldInput helpers', () => {
+  it('treats trailing <br>, empty wrappers, and nbsp as empty while keeping text or media', () => {
+    expect(isFieldHtmlEmpty('')).toBe(true);
+    expect(isFieldHtmlEmpty('   ')).toBe(true);
+    expect(isFieldHtmlEmpty('<br>')).toBe(true);
+    expect(isFieldHtmlEmpty('<div><br></div>')).toBe(true);
+    expect(isFieldHtmlEmpty('<p>&nbsp;</p>')).toBe(true);
+    expect(isFieldHtmlEmpty('\u200B\uFEFF')).toBe(true);
+
+    expect(isFieldHtmlEmpty('hello')).toBe(false);
+    expect(isFieldHtmlEmpty('<b>가나다</b>')).toBe(false);
+    expect(isFieldHtmlEmpty('<img src="a.png">')).toBe(false);
+    expect(isFieldHtmlEmpty('[sound:clip.mp3]')).toBe(false);
+    expect(isFieldHtmlEmpty('<hr>')).toBe(false);
+  });
+
+  it('strips inline text color without removing bold, italic, underline, or background color', () => {
+    expect(stripColorFromHtml('<font color="#E04848"><b>강조</b></font>')).toBe('<b>강조</b>');
+    expect(
+      stripColorFromHtml('<span style="color: rgb(224, 72, 72); font-weight: bold;">단어</span>')
+    ).toBe('<span style="font-weight: bold">단어</span>');
+    expect(
+      stripColorFromHtml('<span style="color: #2585E8"><i>기울임</i></span>')
+    ).toBe('<i>기울임</i>');
+    expect(
+      stripColorFromHtml(
+        '<span style="background-color: yellow; color: red"><u>밑줄</u></span>'
+      )
+    ).toBe('<span style="background-color: yellow"><u>밑줄</u></span>');
+    expect(stripColorFromHtml('<span class="keep" style="color: blue">텍스트</span>')).toBe(
+      '<span class="keep">텍스트</span>'
+    );
+  });
+});
+
+describe('NoteEditorView helpers', () => {
+  it('respects addingDefaultsToCurrentDeck over editor.lastDeckId unless explicit route deck is set', () => {
+    const decks = [1, 10, 20];
+
+    // Explicit route deck (?deck=20) always wins
+    expect(
+      resolveInitialAddDeckId({
+        defaultDeckId: 20,
+        addingDefaultsToCurrentDeck: true,
+        backendDefaultDeckId: 10,
+        lastDeckId: 1,
+        availableDeckIds: decks,
+      })
+    ).toBe(20);
+
+    // When addingDefaultsToCurrentDeck is ON, Anki's current/default deck wins over lastDeckId
+    expect(
+      resolveInitialAddDeckId({
+        addingDefaultsToCurrentDeck: true,
+        backendDefaultDeckId: 10,
+        lastDeckId: 20,
+        availableDeckIds: decks,
+      })
+    ).toBe(10);
+
+    // When addingDefaultsToCurrentDeck is OFF, prefs['editor.lastDeckId'] is preferred
+    expect(
+      resolveInitialAddDeckId({
+        addingDefaultsToCurrentDeck: false,
+        backendDefaultDeckId: 10,
+        lastDeckId: 20,
+        availableDeckIds: decks,
+      })
+    ).toBe(20);
+
+    // Falls back gracefully when lastDeckId was deleted
+    expect(
+      resolveInitialAddDeckId({
+        addingDefaultsToCurrentDeck: false,
+        backendDefaultDeckId: 10,
+        lastDeckId: 999,
+        availableDeckIds: decks,
+      })
+    ).toBe(10);
+  });
+
+  it('formats voice recording durations as M:SS', () => {
+    expect(formatRecordingDuration(0)).toBe('0:00');
+    expect(formatRecordingDuration(-5)).toBe('0:00');
+    expect(formatRecordingDuration(7)).toBe('0:07');
+    expect(formatRecordingDuration(60)).toBe('1:00');
+    expect(formatRecordingDuration(65.9)).toBe('1:05');
+  });
+});
