@@ -62,6 +62,11 @@ export interface AppContextValue {
    * automatic sync uploads it after the short interval instead of the long one.
    */
   markLocalActivity: () => void;
+  /**
+   * Skips the next hide-time auto-sync if the page becomes hidden within `windowMs`
+   * (used for brief in-study overlays like Hanja lookup so they do not wipe Anki's undo stack).
+   */
+  suppressNextHiddenSync: (windowMs?: number) => void;
   navigate: (hash: string) => void;
   /**
    * Android/app back. Registered back handlers run first (top-most first) unless
@@ -187,6 +192,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const markLocalActivity = useCallback(() => {
     localActivityRef.current = true;
+  }, []);
+
+  const suppressHiddenSyncUntilRef = useRef(0);
+  const suppressNextHiddenSync = useCallback((windowMs = 5000) => {
+    suppressHiddenSyncUntilRef.current = Date.now() + Math.max(0, windowMs);
   }, []);
 
   /*
@@ -800,6 +810,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onHidden = () => {
       if (document.visibilityState !== 'hidden') return;
+      if (Date.now() <= suppressHiddenSyncUntilRef.current) {
+        suppressHiddenSyncUntilRef.current = 0;
+        return;
+      }
       const st = syncStatusRef.current;
       if (prefsRef.current['sync.auto'] !== true) return;
       if (!st || !st.loggedIn || st.running || st.needsFullSync) return;
@@ -970,6 +984,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       collectionVersion,
       bumpCollection,
       markLocalActivity,
+      suppressNextHiddenSync,
       navigate,
       goBack,
       registerBackHandler,
@@ -1004,6 +1019,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       collectionVersion,
       bumpCollection,
       markLocalActivity,
+      suppressNextHiddenSync,
       navigate,
       goBack,
       registerBackHandler,

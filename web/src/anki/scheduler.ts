@@ -274,6 +274,21 @@ export async function redo(): Promise<OpChangesAfterUndo> {
   return rpc('redo', anki.generic.Empty, anki.collection.OpChangesAfterUndo, {});
 }
 
+/**
+ * Drops the backend's in-memory study queue without modifying any card rows.
+ *
+ * In Anki's Rust backend, `updateCards([], skipUndoEntry=true)` clears undo/redo and drops
+ * `col.sched.queue` so the next `getQueuedCards()` rebuilds fresh counts and order. Call only
+ * when the undo stack is already empty (e.g. recovering after undoing a card that was answered
+ * while the queue was dropped by a background refresh).
+ */
+export async function resetStudyQueue(): Promise<AnkiTypes.collection.OpChanges> {
+  return rpc('updateCards', anki.cards.UpdateCardsRequest, anki.collection.OpChanges, {
+    cards: [],
+    skipUndoEntry: true,
+  });
+}
+
 export async function extractClozeForTyping(
   text: string,
   ordinal: number

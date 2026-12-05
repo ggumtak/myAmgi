@@ -550,6 +550,43 @@ describe('Live desktop host RPC integration', () => {
     expect(toNumber(answered.reps)).toBe(toNumber(shown.card!.reps) + 1);
   });
 
+  it('recovers the undone card via resetStudyQueue after answering on a dropped queue', async () => {
+    if (!proc) return;
+    const allDeckNames = await decks.getDeckNames();
+    const kanjiDeck = allDeckNames.find((d) => d.name === '일본어::한자')!;
+    const did = toNumber(kanjiDeck.id);
+    await decks.getStudyDeck(did);
+    // Switching decks pushes a Select Deck undo entry which StudyView must not undo in a loop.
+    expect(decks.isSelectDeckUndoStatus(await scheduler.undoStatus())).toBe(true);
+
+    const before = await scheduler.getQueuedCards(3);
+    expect(before.cards.length).toBeGreaterThanOrEqual(2);
+    const first = before.cards[0];
+    const firstId = toNumber(first.card!.id);
+
+    // Simulate a background sync clearing undo and dropping the backend's study queue.
+    await scheduler.resetStudyQueue();
+    expect((await scheduler.undoStatus()).undo).toBeFalsy();
+
+    // Answer the kept card without rebuilding the queue first (as refreshShownCard does).
+    const freshStates = await scheduler.getSchedulingStates(firstId);
+    await scheduler.answerCard(firstId, freshStates, scheduler.Rating.EASY, 1200);
+    const afterAnswer = await scheduler.getQueuedCards(3);
+    expect(toNumber(afterAnswer.cards[0].card!.id)).not.toBe(firstId);
+
+    // Undo reverts the card in SQLite, but leaves the post-answer queue in memory.
+    await scheduler.undo();
+    expect((await scheduler.undoStatus()).undo).toBeFalsy();
+    const stale = await scheduler.getQueuedCards(3);
+    expect(toNumber(stale.cards[0].card!.id)).not.toBe(firstId);
+
+    // Dropping the stale queue when undo is empty restores the undone card and accurate counts.
+    await scheduler.resetStudyQueue();
+    const recovered = await scheduler.getQueuedCards(3);
+    expect(toNumber(recovered.cards[0].card!.id)).toBe(firstId);
+    expect(recovered.newCount).toBe(before.newCount);
+  });
+
   it('calls search.searchCards(), notetypes.getNotetypeNames(), and stats.graphs()', async () => {
     if (!proc) return;
     const cardIds = await search.searchCards('deck:*');

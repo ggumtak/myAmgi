@@ -70,7 +70,7 @@ import {
   resetSessionProgress,
   type SessionRating,
 } from './sessionProgress';
-import { isSameStudyCard, withFreshTopCard } from './shownCard';
+import { isSameStudyCard, withFreshTopCard, withRestoredTopCard } from './shownCard';
 import {
   BREAK_MIN_CHOICES,
   FOCUS_MIN_CHOICES,
@@ -242,6 +242,59 @@ function ratingToIntervalIndex(rating: anki.Rating): number {
 
 type LoadMode = 'reset' | 'quiet';
 
+function canUndoInStudy(
+  status: { undo?: string | null; lastStep?: number | null } | null | undefined
+): boolean {
+  return Boolean(status?.undo) && !anki.isSelectDeckUndoStatus(status);
+}
+
+/**
+ * Recovers an undone card when it was answered while the backend's study queue was dropped
+ * (e.g. after a background sync + `refreshShownCard`). In Anki's Rust backend, answering
+ * without an active queue records no queue snapshot on the undo entry, so `undo()` reverts
+ * the card in SQLite but leaves the post-answer queue in memory pointing at the next card.
+ * Only called when the undo stack is already empty so `resetStudyQueue()` loses no history.
+ */
+async function recoverUndoneCardInQueue(
+  cardId: number,
+  fetchLimit: number
+): Promise<{ queued: anki.QueuedCards; undoStatus: anki.UndoStatus | null } | null> {
+  let freshCard: anki.Card;
+  try {
+    freshCard = await anki.getCard(cardId);
+  } catch {
+    return null;
+  }
+  // Never resurrect suspended (-1) or buried (-2/-3) cards.
+  if (anki.toNumber(freshCard.queue, -1) < 0) return null;
+
+  await anki.resetStudyQueue();
+  const [rebuilt, freshUndo] = await Promise.all([
+    anki.getQueuedCards(fetchLimit, false),
+    anki.undoStatus().catch(() => null),
+  ]);
+  const rebuiltTopId =
+    rebuilt.cards?.[0]?.card?.id !== undefined
+      ? anki.toNumber(rebuilt.cards[0].card.id)
+      : null;
+  if (rebuiltTopId === cardId) {
+    return { queued: rebuilt, undoStatus: freshUndo };
+  }
+
+  // Random order or a newly due learning card put another card first. Drop the queue again
+  // so answering `cardId` is accepted (avoiding "not at top of queue"), and show `cardId`
+  // with fresh scheduling states and the rebuilt counts.
+  await anki.resetStudyQueue();
+  const [states, finalUndo] = await Promise.all([
+    anki.getSchedulingStates(cardId),
+    anki.undoStatus().catch(() => null),
+  ]);
+  return {
+    queued: withRestoredTopCard(rebuilt, freshCard, states),
+    undoStatus: finalUndo ?? freshUndo,
+  };
+}
+
 export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const {
     info,
@@ -251,6 +304,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     collectionVersion,
     bumpCollection,
     markLocalActivity,
+    suppressNextHiddenSync,
     navigate,
     goBack,
     registerBackHandler,
@@ -737,7 +791,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       }
       setActiveFlag((fresh.flags ?? 0) & 0b111);
       if (undoRes) {
-        setCanUndo(Boolean(undoRes.undo));
+        setCanUndo(canUndoInStudy(undoRes));
         setCanRedo(Boolean(undoRes.redo));
       }
       return true;
@@ -759,7 +813,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       preserveCurrentCache = false,
       mode: LoadMode = 'reset',
       knownUndoStatus?: Awaited<ReturnType<typeof anki.undoStatus>> | null,
-      opts?: { forceMetaRefresh?: boolean; expandGoal?: boolean }
+      opts?: { forceMetaRefresh?: boolean; expandGoal?: boolean; expectedTopCardId?: number }
     ) => {
       const gen = ++loadGenRef.current;
       const isStale = () => gen !== loadGenRef.current;
@@ -789,7 +843,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         }
 
         const fetchLimit = info?.eink ? 2 : 3;
-        const [prefsRes, qRes, undoRes] = await Promise.all([
+        const [prefsRes, initialQRes, initialUndoRes] = await Promise.all([
           useCachedMeta
             ? Promise.resolve(ankiPrefsCacheRef.current)
             : anki.getPreferences().catch(() => null),
@@ -801,13 +855,29 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           ankiPrefsCacheRef.current = prefsRes;
         }
 
+        let qRes = initialQRes;
+        let undoRes = initialUndoRes;
+        const expectedId = opts?.expectedTopCardId;
+        const topId =
+          qRes.cards?.[0]?.card?.id !== undefined ? anki.toNumber(qRes.cards[0].card.id) : null;
+        if (expectedId !== undefined && topId !== expectedId && !undoRes?.undo) {
+          const recovered = await recoverUndoneCardInQueue(expectedId, fetchLimit).catch(
+            () => null
+          );
+          if (isStale()) return;
+          if (recovered) {
+            qRes = recovered.queued;
+            undoRes = recovered.undoStatus ?? undoRes;
+          }
+        }
+
         const shortTitle = deckObj.name?.split('::').pop() || deckObj.name || '학습';
         const applyCommon = () => {
           setError(null);
           setDeckName(shortTitle);
           setAnkiPrefs(prefsRes);
           setQueued(qRes);
-          setCanUndo(Boolean(undoRes?.undo));
+          setCanUndo(canUndoInStudy(undoRes));
           setCanRedo(Boolean(undoRes?.redo));
         };
 
@@ -1435,17 +1505,32 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     stopAudio();
     setAnswering(true);
     try {
+      const beforeStatus = await anki.undoStatus().catch(() => null);
+      if (beforeStatus && !canUndoInStudy(beforeStatus)) {
+        setCanUndo(false);
+        setCanRedo(Boolean(beforeStatus.redo));
+        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+        return;
+      }
       const result = await anki.undo();
-      session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
+      const undoneCardId = session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();
       markLocalActivity();
-      showToast('방금 한 작업을 되돌렸습니다.', 'info');
-      await loadQueueAndActiveCard(false, 'reset');
-    } catch (err) {
+      await loadQueueAndActiveCard(false, 'reset', undefined, {
+        expectedTopCardId: undoneCardId,
+      });
       showToast(
-        err instanceof Error ? err.message : '되돌릴 수 있는 작업이 없습니다.',
-        'error'
+        result.operation ? `되돌림: ${result.operation}` : '방금 한 작업을 되돌렸습니다.',
+        'info'
       );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      if (/undoempty/i.test(message)) {
+        setCanUndo(false);
+        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+      } else {
+        showToast(message || '되돌릴 수 있는 작업이 없습니다.', 'error');
+      }
     } finally {
       answeringRef.current = false;
       setAnswering(false);
@@ -2835,6 +2920,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                   }}
                   onHanjaLookup={(text, sentence) => {
                     if (!hanjaEnabled) return;
+                    suppressNextHiddenSync();
                     void host.host.hanjaLookup({ text, sentence }).catch(() => undefined);
                   }}
                   onBridgeCommand={handleBridgeCommand}

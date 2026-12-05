@@ -27,16 +27,16 @@ describe('session progress', () => {
     progress.start(2);
     progress.record(10, true, 1);
     progress.record(10, false, 2);
-    progress.undo(3, 4); // flag
+    expect(progress.undo(3, 4)).toBeUndefined(); // flag
     expect(progress.snapshot().passed).toBe(0);
-    progress.undo(2, 5);
-    progress.undo(1, 6);
+    expect(progress.undo(2, 5)).toBe(10);
+    expect(progress.undo(1, 6)).toBe(10);
     expect(progress.snapshot().passed).toBe(0);
     progress.redo(6, 7);
     expect(progress.snapshot()).toEqual({ passed: 1, goal: 2 });
     progress.redo(5, 8);
     expect(progress.snapshot().passed).toBe(0);
-    progress.undo(8, 9);
+    expect(progress.undo(8, 9)).toBe(10);
     progress.record(20, true, 10);
     progress.redo(9, 11);
     expect(progress.snapshot().passed).toBe(2);

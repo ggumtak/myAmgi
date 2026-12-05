@@ -150,6 +150,43 @@ export async function decksStudiedToday(deckIds: number[]): Promise<Set<number>>
   return new Set(studied.filter((s) => s.day === today).map((s) => s.id));
 }
 
+const MAX_TRACKED_SELECT_DECK_STEPS = 32;
+const selectDeckSteps = new Set<number>();
+let selectDeckUndoLabel: string | null = null;
+const KNOWN_SELECT_DECK_LABELS = new Set(['덱 선택', 'Select Deck']);
+
+function recordSelectDeckStep(step: number | null | undefined, label: string | null | undefined): void {
+  if (typeof step === 'number' && step > 0) {
+    selectDeckSteps.add(step);
+    if (selectDeckSteps.size > MAX_TRACKED_SELECT_DECK_STEPS) {
+      const oldest = selectDeckSteps.values().next().value;
+      if (oldest !== undefined) selectDeckSteps.delete(oldest);
+    }
+  }
+  if (label) {
+    selectDeckUndoLabel = label;
+  }
+}
+
+/**
+ * Whether `status` points at a `setCurrentDeck` ("덱 선택" / "Select Deck") entry.
+ * Undoing deck selection inside the reviewer immediately causes `getStudyDeck(deckId)`
+ * to re-select the same deck, producing a confusing no-op undo loop.
+ */
+export function isSelectDeckUndoStatus(
+  status: { undo?: string | null; lastStep?: number | null } | null | undefined
+): boolean {
+  const label = status?.undo?.trim();
+  if (!label) return false;
+  if (typeof status?.lastStep === 'number' && selectDeckSteps.has(status.lastStep)) {
+    return true;
+  }
+  if (selectDeckUndoLabel && label === selectDeckUndoLabel) {
+    return true;
+  }
+  return KNOWN_SELECT_DECK_LABELS.has(label);
+}
+
 export async function setCurrentDeck(did: number): Promise<AnkiTypes.collection.OpChanges> {
   return rpc('setCurrentDeck', anki.decks.DeckId, anki.collection.OpChanges, { did });
 }
@@ -159,7 +196,14 @@ export async function getStudyDeck(deckId: number): Promise<Deck> {
   const current = await getCurrentDeck();
   if (toNumber(current.id) === deckId) return current;
   await setCurrentDeck(deckId);
-  return getDeck(deckId);
+  const [deck, status] = await Promise.all([
+    getDeck(deckId),
+    rpc('getUndoStatus', anki.generic.Empty, anki.collection.UndoStatus, {}).catch(() => null),
+  ]);
+  if (status?.undo) {
+    recordSelectDeckStep(status.lastStep, status.undo);
+  }
+  return deck;
 }
 
 export async function congratsInfo(): Promise<CongratsInfoResponse> {

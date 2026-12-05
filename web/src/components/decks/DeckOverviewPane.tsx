@@ -418,7 +418,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   const handleStartStudy = async () => {
     setBusyAction('study');
     try {
-      await anki.setCurrentDeck(deckId);
+      await anki.getStudyDeck(deckId);
       navigate(`#/study/${deckId}`);
     } catch (err) {
       showToast(

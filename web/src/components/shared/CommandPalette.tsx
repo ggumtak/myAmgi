@@ -195,7 +195,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       group: '덱 바로가기',
       icon: <IconPlay size={17} />,
       run: () => {
-        void anki.setCurrentDeck(d.id).finally(() => navigate(`#/study/${d.id}`));
+        void anki.getStudyDeck(d.id).catch(() => undefined).finally(() => navigate(`#/study/${d.id}`));
       },
     }));
 

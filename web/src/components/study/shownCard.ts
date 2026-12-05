@@ -62,3 +62,34 @@ export function withFreshTopCard(
   });
   return anki.scheduler.QueuedCards.create({ ...queued, cards: [nextTop, ...cards.slice(1)] });
 }
+
+function cardQueueToQueuedQueue(cardQueue: number): AnkiTypes.scheduler.QueuedCards.Queue {
+  if (cardQueue === 0) return anki.scheduler.QueuedCards.Queue.NEW;
+  if (cardQueue === 2) return anki.scheduler.QueuedCards.Queue.REVIEW;
+  return anki.scheduler.QueuedCards.Queue.LEARNING;
+}
+
+/**
+ * Prepends `card` with its fresh `states` as the top entry of `queued`, preserving the
+ * freshly rebuilt counts and removing any duplicate occurrence of `card` further down.
+ * Used when undoing a card answered on a dropped queue (e.g. after background sync) in a
+ * deck whose rebuilt queue puts another card first (random order or newly due learning card).
+ */
+export function withRestoredTopCard(
+  queued: QueuedCards,
+  card: CardProps,
+  states: SchedulingStates
+): QueuedCards {
+  const cardId = toNumber(card.id);
+  const existing = queued.cards ?? [];
+  const rest = existing.filter((entry) => toNumber(entry.card?.id) !== cardId);
+  const restoredTop = anki.scheduler.QueuedCards.QueuedCard.create({
+    card,
+    queue: cardQueueToQueuedQueue(toNumber(card.queue, 0)),
+    states,
+  });
+  return anki.scheduler.QueuedCards.create({
+    ...queued,
+    cards: [restoredTop, ...rest],
+  });
+}

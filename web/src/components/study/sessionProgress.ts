@@ -92,9 +92,9 @@ export class SessionProgress {
     this.passed += Number(passed) - Number(previous === true);
   }
 
-  undo(step: number, inverseStep?: number) {
+  undo(step: number, inverseStep?: number): number | undefined {
     const answer = this.answers[this.answers.length - 1];
-    if (!answer || answer.step !== step) return;
+    if (!answer || answer.step !== step) return undefined;
     this.answers.pop();
     this.undone.push({ ...answer, step: inverseStep });
     if (answer.previous === undefined) this.latest.delete(answer.cardId);
@@ -103,6 +103,7 @@ export class SessionProgress {
     if (this.focusRoundStartIdx > this.answers.length) {
       this.focusRoundStartIdx = this.answers.length;
     }
+    return answer.cardId;
   }
 
   redo(step: number, inverseStep?: number) {

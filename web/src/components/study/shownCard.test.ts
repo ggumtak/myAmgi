@@ -1,7 +1,8 @@
 import Long from 'long';
 import { describe, expect, it } from 'vitest';
 import anki from '../../anki/generated';
-import { isSameStudyCard, withFreshTopCard } from './shownCard';
+import { isSelectDeckUndoStatus } from '../../anki/decks';
+import { isSameStudyCard, withFreshTopCard, withRestoredTopCard } from './shownCard';
 
 const card = (over: Record<string, unknown> = {}) =>
   anki.cards.Card.create({
@@ -96,5 +97,55 @@ describe('withFreshTopCard', () => {
     expect(withFreshTopCard(before, 7, card({ id: Long.fromNumber(7) }), states(5))).toBe(before);
     const empty = anki.scheduler.QueuedCards.create({ cards: [] });
     expect(withFreshTopCard(empty, 7, card(), null)).toBe(empty);
+  });
+});
+
+describe('withRestoredTopCard', () => {
+  const states = (days: number) =>
+    anki.scheduler.SchedulingStates.create({
+      current: { normal: { review: { scheduledDays: days } } },
+    });
+
+  it('prepends the restored card, deduplicates it from the tail, and maps queue types', () => {
+    const base = anki.scheduler.QueuedCards.create({
+      cards: [
+        { card: card({ id: Long.fromNumber(20), queue: 2 }), queue: 2, states: states(3) },
+        { card: card({ id: Long.fromNumber(10), queue: 3 }), queue: 1, states: states(1) },
+      ],
+      newCount: 1,
+      learningCount: 2,
+      reviewCount: 4,
+    });
+    const restored = withRestoredTopCard(
+      base,
+      card({ id: Long.fromNumber(10), queue: 3 }),
+      states(9)
+    );
+    expect(restored.cards).toHaveLength(2);
+    expect(restored.cards[0].card?.id?.toString()).toBe('10');
+    expect(restored.cards[0].queue).toBe(anki.scheduler.QueuedCards.Queue.LEARNING);
+    expect(restored.cards[0].states?.current?.normal?.review?.scheduledDays).toBe(9);
+    expect(restored.cards[1].card?.id?.toString()).toBe('20');
+    expect([restored.newCount, restored.learningCount, restored.reviewCount]).toEqual([1, 2, 4]);
+    expect(() => anki.scheduler.QueuedCards.encode(restored).finish()).not.toThrow();
+  });
+
+  it('maps new (0) and review (2) card queues accurately', () => {
+    const empty = anki.scheduler.QueuedCards.create({ cards: [], newCount: 1 });
+    const asNew = withRestoredTopCard(empty, card({ id: Long.fromNumber(1), queue: 0 }), states(1));
+    expect(asNew.cards[0].queue).toBe(anki.scheduler.QueuedCards.Queue.NEW);
+    const asRev = withRestoredTopCard(empty, card({ id: Long.fromNumber(2), queue: 2 }), states(2));
+    expect(asRev.cards[0].queue).toBe(anki.scheduler.QueuedCards.Queue.REVIEW);
+  });
+});
+
+describe('isSelectDeckUndoStatus', () => {
+  it('detects Select Deck entries in Korean and English while allowing real study actions', () => {
+    expect(isSelectDeckUndoStatus({ undo: '덱 선택', lastStep: 4 })).toBe(true);
+    expect(isSelectDeckUndoStatus({ undo: 'Select Deck', lastStep: 4 })).toBe(true);
+    expect(isSelectDeckUndoStatus({ undo: '카드 학습', lastStep: 5 })).toBe(false);
+    expect(isSelectDeckUndoStatus({ undo: '플래그 설정', lastStep: 6 })).toBe(false);
+    expect(isSelectDeckUndoStatus({ undo: '', lastStep: 0 })).toBe(false);
+    expect(isSelectDeckUndoStatus(null)).toBe(false);
   });
 });

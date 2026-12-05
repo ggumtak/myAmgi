@@ -428,9 +428,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     const rowDue = rowDueCount(row);
     if (rowDue > 0) {
       try {
-        await anki.setCurrentDeck(row.deckId);
+        await anki.getStudyDeck(row.deckId);
       } catch {
-        // Proceed to study route even if setCurrentDeck fails silently
+        // Proceed to study route even if deck selection fails silently
       }
       navigate(`#/study/${row.deckId}`);
     } else {
@@ -591,7 +591,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   }, [allRows, deckFilterQuery]);
 
   const startStudy = (deckIdToStudy: number) => {
-    void anki.setCurrentDeck(deckIdToStudy).finally(() => {
+    void anki.getStudyDeck(deckIdToStudy).catch(() => undefined).finally(() => {
       navigate(`#/study/${deckIdToStudy}`);
     });
   };

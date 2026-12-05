@@ -364,7 +364,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
           label: '학습 시작',
           icon: <IconPlay size={18} />,
           onSelect: () => {
-            void anki.setCurrentDeck(deck.deckId).finally(() => {
+            void anki.getStudyDeck(deck.deckId).catch(() => undefined).finally(() => {
               navigate(`#/study/${deck.deckId}`);
             });
           },
