@@ -513,6 +513,132 @@ class HostServerTest {
         }
         assertEquals("UTF-16LE", CsvEncoding.ensureUtf8(utf16File))
         assertEquals("질문\t정답\n", utf16File.readText(Charsets.UTF_8))
+
+        val utf16BeFile = tmp.newFile("utf16be.tsv").apply {
+            writeBytes(byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + "질문\t정답\n".toByteArray(Charsets.UTF_16BE))
+        }
+        assertEquals("UTF-16BE", CsvEncoding.ensureUtf8(utf16BeFile))
+        assertEquals("질문\t정답\n", utf16BeFile.readText(Charsets.UTF_8))
+    }
+
+    @Test
+    fun csvEncodingStreamsMultiChunkUtf8AndCp949AcrossBoundary() {
+        // Build >128 KB Korean UTF-8 file so multi-byte characters cross the 64 KB chunk boundary.
+        val largeUtf8Text = buildString {
+            append("a") // shift alignment so 3-byte Hangul chars straddle 65536
+            repeat(25_000) { append("한글테스트,") }
+        }
+        val utf8File = tmp.newFile("large_utf8.csv").apply { writeText(largeUtf8Text, Charsets.UTF_8) }
+        val originalMtime = 1_700_000_000_000L
+        utf8File.setLastModified(originalMtime)
+        assertEquals("UTF-8", CsvEncoding.ensureUtf8(utf8File))
+        assertEquals(originalMtime, utf8File.lastModified())
+
+        // Build >128 KB CP949 file and confirm streaming transcode matches exactly.
+        val cp949 = java.nio.charset.Charset.forName("x-windows-949")
+        val largeCp949Text = buildString {
+            repeat(20_000) { append("단어$it,뜻$it\n") }
+        }
+        val cp949File = tmp.newFile("large_cp949.csv").apply { writeBytes(largeCp949Text.toByteArray(cp949)) }
+        assertEquals("CP949", CsvEncoding.ensureUtf8(cp949File))
+        assertEquals(largeCp949Text, cp949File.readText(Charsets.UTF_8))
+    }
+
+    @Test
+    fun etagAndCacheControlOnStaticAndUiAssets() {
+        login()
+
+        // Hashed UI assets under /ui/assets/* are immutable + strong ETag + 304
+        val uiAsset = http.get("/ui/assets/app.js")
+        assertEquals(200, uiAsset.status)
+        assertEquals("public, max-age=31536000, immutable", uiAsset.header("cache-control"))
+        val assetEtag = uiAsset.header("etag")
+        assertNotNull(assetEtag)
+        assertTrue(assetEtag!!.startsWith("\"") && assetEtag.endsWith("\""))
+        val asset304 = http.get("/ui/assets/app.js", mapOf("If-None-Match" to assetEtag))
+        assertEquals(304, asset304.status)
+        assertEquals(0, asset304.body.size)
+
+        // /ui/index.html, /ui/ui-version.json, /media/__amgi_frame.html, /_anki/js/*, /api/host/hanja-tap.js -> no-cache + ETag + 304
+        for (path in listOf(
+            "/ui/index.html",
+            "/ui/ui-version.json",
+            "/media/__amgi_frame.html",
+            "/_anki/js/reviewer.js",
+            "/api/host/hanja-tap.js"
+        )) {
+            val res = http.get(path)
+            assertEquals(path, 200, res.status)
+            assertEquals(path, "no-cache", res.header("cache-control"))
+            val etag = res.header("etag")
+            assertNotNull(path, etag)
+            val revalidated = http.get(path, mapOf("If-None-Match" to "\"other\", W/$etag"))
+            assertEquals(path, 304, revalidated.status)
+            assertEquals(path, 0, revalidated.body.size)
+        }
+
+        // OTA update invalidates cached card-frame.html
+        val ota = File(dataDir, "ota").apply { mkdirs() }
+        File(ota, "index.html").writeText("OTA UI")
+        File(ota, "card-frame.html").writeText("<!doctype html><title>ota-frame</title>")
+        File(ota, "ui-version.json").writeText("""{"version":"2.0.0"}""")
+        File(ota, "ui-version.json").setLastModified(System.currentTimeMillis() + 5000)
+        val otaFrame = http.get("/media/__amgi_frame.html")
+        assertEquals(200, otaFrame.status)
+        assertTrue(otaFrame.text.contains("ota-frame"))
+    }
+
+    @Test
+    fun eventBusWakesImmediatelyOnCloseAndDropsOldestOnOverflow() {
+        val bus = EventBus(keepAliveMillis = 60_000)
+        val stream = bus.subscribe()
+        // Drain initial retry frame
+        val buf = ByteArray(64)
+        assertTrue(stream.read(buf) > 0)
+
+        // Block in read(), then closeAll() -> must return -1 immediately, not wait 60s
+        val returned = CountDownLatch(1)
+        var readResult = 0
+        val reader = Thread {
+            readResult = stream.read(buf)
+            returned.countDown()
+        }.apply { isDaemon = true; start() }
+        Thread.sleep(50)
+        bus.closeAll()
+        assertTrue("EventBus.closeAll() did not wake blocked subscriber", returned.await(2, TimeUnit.SECONDS))
+        assertEquals(-1, readResult)
+        reader.join(1000)
+
+        // Overflow: publishing >1000 events drops oldest and retains newest
+        val overflowBus = EventBus(keepAliveMillis = 50)
+        val overflowStream = overflowBus.subscribe()
+        for (i in 1..1050) {
+            overflowBus.publish("tick", JsonPrimitive(i))
+        }
+        val bis = BufferedInputStream(overflowStream)
+        var sawNewest = false
+        while (true) {
+            val line = TestHttp.readLine(bis) ?: break
+            if (line == "data: 1050") {
+                sawNewest = true
+                break
+            }
+            if (line == ": keepalive") break
+        }
+        overflowBus.closeAll()
+        assertTrue("newest event 1050 must be retained", sawNewest)
+    }
+
+    @Test
+    fun prefsSkipsDiskWriteOnNoOpSet() {
+        val file = File(tmp.root, "noop-prefs.json")
+        val prefs = Prefs(file)
+        prefs.set(JsonObject(mapOf("theme" to JsonPrimitive("dark"))))
+        val fixedMtime = 1_700_000_000_000L
+        file.setLastModified(fixedMtime)
+        // Identical value should skip disk write & fsync
+        prefs.set(JsonObject(mapOf("theme" to JsonPrimitive("dark"))))
+        assertEquals(fixedMtime, file.lastModified())
     }
 
     companion object {

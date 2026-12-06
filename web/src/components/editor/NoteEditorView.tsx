@@ -354,17 +354,28 @@ export const NoteEditorView: React.FC<{
     };
   }, [note, notetype, fields, tags]);
 
-  // Live duplicate & cloze check (debounced 250ms)
+  const currentNotePayloadRef = useRef(currentNotePayload);
+  currentNotePayloadRef.current = currentNotePayload;
+  const fieldsRef = useRef(fields);
+  fieldsRef.current = fields;
+  const hasFields = fields.length > 0;
+  const firstField = fields[0] ?? '';
+  const fieldCheckKey = isClozeNotetype ? fields : firstField;
+
+  // Live duplicate & cloze check (debounced 250ms). For non-cloze notes, only re-run when
+  // fields[0] (the sort field) changes rather than on edits to sibling fields or tags.
   useEffect(() => {
-    if (!notetype || fields.length === 0) return;
+    if (!notetype || !hasFields) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
+      const payload = currentNotePayloadRef.current;
+      const latestFields = fieldsRef.current;
       try {
         const [checkRes, clozeRes] = await Promise.all([
-          anki.noteFieldsCheck(currentNotePayload),
+          anki.noteFieldsCheck(payload),
           isClozeNotetype
-            ? anki.clozeNumbersInNote(currentNotePayload).catch(() =>
-                extractClozeNumsFallback(fields)
+            ? anki.clozeNumbersInNote(payload).catch(() =>
+                extractClozeNumsFallback(latestFields)
               )
             : Promise.resolve([] as number[]),
         ]);
@@ -377,7 +388,7 @@ export const NoteEditorView: React.FC<{
         }
       } catch {
         if (!cancelled && isClozeNotetype) {
-          setClozeNums(extractClozeNumsFallback(fields));
+          setClozeNums(extractClozeNumsFallback(latestFields));
         }
       }
     }, 250);
@@ -385,7 +396,7 @@ export const NoteEditorView: React.FC<{
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [currentNotePayload, notetype, fields, isClozeNotetype]);
+  }, [notetype, hasFields, isClozeNotetype, fieldCheckKey]);
 
   // Live Card Preview rendering (debounced 200ms)
   useEffect(() => {
@@ -482,15 +493,58 @@ export const NoteEditorView: React.FC<{
     }
   };
 
-  const handleTogglePin = (idx: number) => {
-    const nextVal = !pinnedFields[idx];
-    setPinnedFields((prev) => ({ ...prev, [idx]: nextVal }));
-    if (notetype) {
-      const ntId = anki.toNumber(notetype.id);
-      const ord = notetype.fields?.[idx]?.ord?.val ?? idx;
-      void setPref(`editor.sticky.${ntId}.${ord}`, nextVal).catch(() => undefined);
-    }
-  };
+  const notetypeRef = useRef(notetype);
+  notetypeRef.current = notetype;
+  const pinnedFieldsRef = useRef(pinnedFields);
+  pinnedFieldsRef.current = pinnedFields;
+
+  const handleTogglePin = useCallback(
+    (idx: number) => {
+      const nextVal = !pinnedFieldsRef.current[idx];
+      setPinnedFields((prev) => ({ ...prev, [idx]: nextVal }));
+      const nt = notetypeRef.current;
+      if (nt) {
+        const ntId = anki.toNumber(nt.id);
+        const ord = nt.fields?.[idx]?.ord?.val ?? idx;
+        void setPref(`editor.sticky.${ntId}.${ord}`, nextVal).catch(() => undefined);
+      }
+    },
+    [setPref]
+  );
+
+  const handleToggleHtmlMode = useCallback((idx: number) => {
+    setHtmlModes((prev) => ({ ...prev, [idx]: !prev[idx] }));
+  }, []);
+
+  const handleFieldFocus = useCallback((idx: number) => {
+    setFocusedFieldIdx(idx);
+  }, []);
+
+  const handleFieldChange = useCallback(
+    (idx: number, nextVal: string) => {
+      // RichFieldInput only reports real content changes.
+      setFields((prev) => {
+        if (prev[idx] === nextVal) return prev;
+        const copy = [...prev];
+        copy[idx] = nextVal;
+        return copy;
+      });
+      setDirty(true);
+    },
+    [setDirty]
+  );
+
+  const fieldCount = notetype?.fields?.length ?? 0;
+  const fieldRefCallbacks = useMemo(
+    () =>
+      Array.from(
+        { length: fieldCount },
+        (_, idx) => (el: RichFieldInputHandle | null) => {
+          fieldRefs.current[idx] = el;
+        }
+      ),
+    [fieldCount]
+  );
 
   const handleInsertCloze = (sameNumber: boolean) => {
     const target = fieldRefs.current[focusedFieldIdx];
@@ -1283,34 +1337,22 @@ export const NoteEditorView: React.FC<{
           {(notetype.fields ?? []).map((f, idx) => (
             <div key={f.ord?.val ?? idx} className="amgi-editor-field-slot">
               <RichFieldInput
-                ref={(el) => {
-                  fieldRefs.current[idx] = el;
-                }}
+                ref={fieldRefCallbacks[idx]}
                 index={idx}
                 label={f.name || `필드 ${idx + 1}`}
                 value={fields[idx] ?? ''}
                 htmlMode={Boolean(htmlModes[idx])}
-                onToggleHtmlMode={() =>
-                  setHtmlModes((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                }
+                onToggleHtmlMode={handleToggleHtmlMode}
                 showPin={isAddMode}
                 pinned={Boolean(pinnedFields[idx])}
-                onTogglePin={() => handleTogglePin(idx)}
+                onTogglePin={handleTogglePin}
                 focused={focusedFieldIdx === idx}
                 rtl={Boolean(f.config?.rtl)}
                 plainText={Boolean(f.config?.plainText)}
                 fontSize={f.config?.fontSize ?? undefined}
                 pasteStripsFormatting={pasteStrips}
-                onFocus={() => setFocusedFieldIdx(idx)}
-                onChange={(nextVal) => {
-                  // RichFieldInput only reports real content changes.
-                  setFields((prev) => {
-                    const copy = [...prev];
-                    copy[idx] = nextVal;
-                    return copy;
-                  });
-                  setDirty(true);
-                }}
+                onFocus={handleFieldFocus}
+                onChange={handleFieldChange}
               />
 
               {idx === 0 && fieldCheckBanner && (

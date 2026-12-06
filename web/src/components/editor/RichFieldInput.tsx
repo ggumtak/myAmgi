@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -293,23 +294,23 @@ export interface RichFieldInputProps {
   label: string;
   value: string;
   htmlMode: boolean;
-  onToggleHtmlMode: () => void;
+  onToggleHtmlMode: (index: number) => void;
   showPin?: boolean;
   pinned?: boolean;
-  onTogglePin?: () => void;
+  onTogglePin?: (index: number) => void;
   focused: boolean;
   rtl?: boolean;
   plainText?: boolean;
   fontSize?: number;
   pasteStripsFormatting?: boolean;
-  onFocus: () => void;
-  onChange: (nextSerializedValue: string) => void;
+  onFocus: (index: number) => void;
+  onChange: (index: number, nextSerializedValue: string) => void;
 }
 
 const MAX_FIELD_HISTORY = 50;
 
-export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputProps>(
-  function RichFieldInput(
+export const RichFieldInput = memo(
+  forwardRef<RichFieldInputHandle, RichFieldInputProps>(function RichFieldInput(
     {
       index,
       label,
@@ -341,6 +342,13 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
     const baselineRef = useRef<string | null>(null);
     // Lightweight per-field history fallback for HTML mode & WebViews where execCommand undo loses stack.
     const historyRef = useRef<{ past: string[]; future: string[] }>({ past: [], future: [] });
+
+    const emitChange = useCallback(
+      (nextVal: string) => {
+        onChange(index, nextVal);
+      },
+      [index, onChange]
+    );
 
     const pushHistory = useCallback((prevValue: string) => {
       const h = historyRef.current;
@@ -377,10 +385,8 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
       if (!editableRef.current) return;
       if (value !== lastSerializedRef.current) {
         hydrateEditable(value);
-      } else {
-        syncEmptyAttr(editableRef.current);
       }
-    }, [value, htmlMode, hydrateEditable, syncEmptyAttr]);
+    }, [value, htmlMode, hydrateEditable]);
 
     // Initialize innerHTML on mount and when switching back from HTML source mode
     useEffect(() => {
@@ -425,9 +431,9 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
           pushHistory(lastSerializedRef.current);
         }
         lastSerializedRef.current = next;
-        onChange(next);
+        emitChange(next);
       },
-      [onChange, pushHistory, syncEmptyAttr]
+      [emitChange, pushHistory, syncEmptyAttr]
     );
 
     /**
@@ -513,9 +519,9 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
         } else {
           lastSerializedRef.current = nextVal;
         }
-        onChange(nextVal);
+        emitChange(nextVal);
       },
-      [htmlMode, hydrateEditable, onChange]
+      [htmlMode, hydrateEditable, emitChange]
     );
 
     useImperativeHandle(
@@ -537,7 +543,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
               document.execCommand(cmd, false);
               if (ta.value !== before) {
                 lastSerializedRef.current = ta.value;
-                onChange(ta.value);
+                emitChange(ta.value);
               } else {
                 applyFallbackHistory(cmd);
               }
@@ -577,7 +583,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             const next = ta.value.slice(0, start) + wrapped + ta.value.slice(end);
             pushHistory(lastSerializedRef.current);
             lastSerializedRef.current = next;
-            onChange(next);
+            emitChange(next);
             return;
           }
 
@@ -603,7 +609,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             const next = ta.value.slice(0, start) + snippet + ta.value.slice(end);
             pushHistory(lastSerializedRef.current);
             lastSerializedRef.current = next;
-            onChange(next);
+            emitChange(next);
             requestAnimationFrame(() => {
               ta.focus();
               const caret = selected ? start + snippet.length : start + prefix.length;
@@ -628,7 +634,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             const next = ta.value.slice(0, start) + snippet + ta.value.slice(end);
             pushHistory(lastSerializedRef.current);
             lastSerializedRef.current = next;
-            onChange(next);
+            emitChange(next);
             requestAnimationFrame(() => {
               ta.focus();
               const caret = selected ? start + snippet.length : start + prefix.length;
@@ -648,7 +654,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             const next = ta.value.slice(0, start) + portableHtml + ta.value.slice(end);
             pushHistory(lastSerializedRef.current);
             lastSerializedRef.current = next;
-            onChange(next);
+            emitChange(next);
             return;
           }
           restoreSelection();
@@ -660,7 +666,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
       }),
       [
         htmlMode,
-        onChange,
+        emitChange,
         emitEditableChange,
         wrapSelectionInEditable,
         clearColorInEditable,
@@ -735,7 +741,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
                     : `${label} 값 고정 (추가 후에도 입력값 유지)`
                 }
                 title={pinned ? '고정됨: 추가 후에도 입력값 유지' : '고정: 추가 후에도 입력값 유지'}
-                onClick={onTogglePin}
+                onClick={() => onTogglePin(index)}
               >
                 <IconPin size={15} />
                 <span>{pinned ? '고정됨' : '고정'}</span>
@@ -748,7 +754,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
               aria-pressed={htmlMode}
               aria-label={`${label} HTML 소스 보기`}
               title={htmlMode ? 'HTML 소스 보는 중 (누르면 일반 편집)' : 'HTML 소스 보기'}
-              onClick={onToggleHtmlMode}
+              onClick={() => onToggleHtmlMode(index)}
             >
               <IconCode size={15} />
               <span>HTML</span>
@@ -763,12 +769,12 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
             dir={rtl ? 'rtl' : 'ltr'}
             spellCheck={false}
             value={value}
-            onFocus={onFocus}
+            onFocus={() => onFocus(index)}
             onChange={(e) => {
               const next = e.target.value;
               pushHistory(lastSerializedRef.current);
               lastSerializedRef.current = next;
-              onChange(next);
+              emitChange(next);
             }}
             placeholder={`${label} HTML 소스 입력...`}
           />
@@ -790,7 +796,7 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
                 : undefined
             }
             onFocus={() => {
-              onFocus();
+              onFocus(index);
               saveSelection();
             }}
             onKeyUp={saveSelection}
@@ -805,5 +811,5 @@ export const RichFieldInput = forwardRef<RichFieldInputHandle, RichFieldInputPro
         )}
       </div>
     );
-  }
+  })
 );

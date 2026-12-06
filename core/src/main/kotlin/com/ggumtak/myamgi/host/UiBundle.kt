@@ -2,6 +2,7 @@ package com.ggumtak.myamgi.host
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -25,35 +26,51 @@ class UiBundle(
     private val otaDir: File?,
     private val nativeBuild: Int = Int.MAX_VALUE
 ) {
+    private data class OtaState(val exists: Boolean, val stamp: Long, val active: Boolean, val version: String?)
+
     private val otaSource = otaDir?.let { DirAssetSource(it) }
 
     @Volatile
-    private var otaCache: Pair<Long, Boolean>? = null
+    private var otaCache: OtaState? = null
 
     val builtInVersion: String? by lazy { builtIn.open(VERSION_FILE)?.use { parseVersion(it) } }
 
-    /** True when the OTA directory should be used. Re-evaluated when its version file changes. */
-    fun otaActive(): Boolean {
-        val dir = otaDir ?: return false
+    private fun resolveOta(): OtaState {
+        val dir = otaDir ?: return INACTIVE_OTA
         val vf = File(dir, VERSION_FILE)
-        val stamp = if (vf.isFile) vf.lastModified() xor vf.length() else -1L
-        otaCache?.let { (s, v) -> if (s == stamp) return v }
-        val active = vf.isFile && File(dir, "index.html").isFile && run {
-            val bytes = runCatching { vf.readBytes() }.getOrNull() ?: return@run false
-            val ota = runCatching { parseVersion(bytes.inputStream()) }.getOrNull()
-            val minBuild = runCatching { parseMinBuild(bytes.inputStream()) }.getOrDefault(Int.MAX_VALUE)
-            ota != null && minBuild <= nativeBuild &&
-                (builtInVersion == null || compareVersions(ota, builtInVersion!!) > 0)
+        val indexFile = File(dir, "index.html")
+        val exists = vf.isFile && indexFile.isFile
+        if (!exists) {
+            otaCache?.let { if (!it.exists) return it }
+            otaCache = INACTIVE_OTA
+            return INACTIVE_OTA
         }
-        otaCache = stamp to active
-        return active
+        val stamp = vf.lastModified() xor (vf.length() * 31L) xor (indexFile.lastModified() * 17L)
+        otaCache?.let { if (it.exists && it.stamp == stamp) return it }
+        val parsed = runCatching {
+            val obj = Json.parseToJsonElement(vf.readText(Charsets.UTF_8)).jsonObject
+            extractVersion(obj) to extractMinBuild(obj)
+        }.getOrNull()
+        val ota = parsed?.first
+        val minBuild = parsed?.second ?: Int.MAX_VALUE
+        val active = ota != null && minBuild <= nativeBuild &&
+            (builtInVersion == null || compareVersions(ota, builtInVersion!!) > 0)
+        val state = OtaState(exists = true, stamp = stamp, active = active, version = if (active) ota else null)
+        otaCache = state
+        return state
     }
 
-    fun version(): String? =
-        if (otaActive()) runCatching { File(otaDir, VERSION_FILE).inputStream().use { parseVersion(it) } }.getOrNull()
-        else builtInVersion
+    /** True when the OTA directory should be used. Re-evaluated when its version file changes. */
+    fun otaActive(): Boolean = resolveOta().active
 
-    fun hasIndex(): Boolean = (otaActive()) || builtIn.open("index.html")?.also { it.close() } != null
+    fun version(): String? = resolveOta().let { if (it.active) it.version else builtInVersion }
+
+    internal fun cacheStamp(): String {
+        val ota = resolveOta()
+        return if (ota.active) "ota:${ota.stamp}:${ota.version}" else "builtin:${builtInVersion.orEmpty()}"
+    }
+
+    fun hasIndex(): Boolean = otaActive() || builtIn.open("index.html")?.also { it.close() } != null
 
     fun open(path: String): InputStream? {
         if (otaActive()) otaSource?.open(path)?.let { return it }
@@ -63,15 +80,15 @@ class UiBundle(
     companion object {
         const val VERSION_FILE = "ui-version.json"
 
-        fun parseVersion(input: InputStream): String? {
-            val obj = Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8)).jsonObject
+        private val INACTIVE_OTA = OtaState(exists = false, stamp = -1L, active = false, version = null)
+        private val NON_DIGITS = Regex("\\D+")
+
+        private fun extractVersion(obj: JsonObject): String? {
             val v = (obj["version"] as? JsonPrimitive)?.contentOrNull?.trim()
             return v?.takeIf { it.isNotEmpty() && it.any(Char::isDigit) }
         }
 
-        /** `minBuild` of a `ui-version.json`; 0 when absent. Throws on malformed JSON or a non-integer value. */
-        fun parseMinBuild(input: InputStream): Int {
-            val obj = Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8)).jsonObject
+        private fun extractMinBuild(obj: JsonObject): Int {
             val raw = obj["minBuild"] ?: return 0
             if (raw is JsonNull) return 0
             val prim = raw as? JsonPrimitive ?: throw IllegalArgumentException("minBuild is not a number")
@@ -79,10 +96,17 @@ class UiBundle(
                 ?: throw IllegalArgumentException("minBuild is not an integer: $prim")
         }
 
+        fun parseVersion(input: InputStream): String? =
+            extractVersion(Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8)).jsonObject)
+
+        /** `minBuild` of a `ui-version.json`; 0 when absent. Throws on malformed JSON or a non-integer value. */
+        fun parseMinBuild(input: InputStream): Int =
+            extractMinBuild(Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8)).jsonObject)
+
         /** Compares dotted numeric versions ("1.2.10" > "1.2.9"); non-digits separate parts. */
         fun compareVersions(a: String, b: String): Int {
-            val pa = a.split(Regex("\\D+")).filter { it.isNotEmpty() }.map { it.toBigInteger() }
-            val pb = b.split(Regex("\\D+")).filter { it.isNotEmpty() }.map { it.toBigInteger() }
+            val pa = a.split(NON_DIGITS).filter { it.isNotEmpty() }.map { it.toBigInteger() }
+            val pb = b.split(NON_DIGITS).filter { it.isNotEmpty() }.map { it.toBigInteger() }
             for (i in 0 until maxOf(pa.size, pb.size)) {
                 val c = (pa.getOrNull(i) ?: java.math.BigInteger.ZERO).compareTo(pb.getOrNull(i) ?: java.math.BigInteger.ZERO)
                 if (c != 0) return c

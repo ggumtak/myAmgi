@@ -65,6 +65,9 @@ object AnkiEngine {
     @Volatile
     private var collectionDir: File? = null
 
+    @Volatile
+    private var canonicalMediaDir: File? = null
+
     private val rawMethodCache = ConcurrentHashMap<String, Method>()
 
     private val nativeLock = Any()
@@ -111,22 +114,30 @@ object AnkiEngine {
     /** For JVM unit tests or custom storage roots. */
     fun setCollectionDir(dir: File) {
         synchronized(lock) {
-            if (collectionDir?.absolutePath != dir.absolutePath) {
+            if (collectionDir?.absolutePath != dir.absolutePath || canonicalMediaDir == null) {
                 closeCollectionOnlyLocked()
                 if (!dir.exists()) dir.mkdirs()
+                val mediaDir = File(dir, "collection.media").apply {
+                    if (!exists()) mkdirs()
+                }.canonicalFile
                 collectionDir = dir
+                canonicalMediaDir = mediaDir
             }
         }
     }
 
-    fun getCollectionDir(): File = synchronized(lock) {
+    fun getCollectionDir(): File =
         collectionDir ?: throw IllegalStateException("AnkiEngine collection directory not set (call setCollectionDir)")
-    }
 
     fun getCollectionFile(): File = File(getCollectionDir(), "collection.anki2")
 
-    fun getMediaDir(): File = File(getCollectionDir(), "collection.media").apply {
-        if (!exists()) mkdirs()
+    fun getMediaDir(): File {
+        canonicalMediaDir?.let { return it }
+        val media = File(getCollectionDir(), "collection.media").apply {
+            if (!exists()) mkdirs()
+        }.canonicalFile
+        canonicalMediaDir = media
+        return media
     }
 
     fun isCollectionOpen(): Boolean = collectionOpened && backend?.isOpen() == true
@@ -146,7 +157,8 @@ object AnkiEngine {
         if (!collectionOpened) {
             val colFile = getCollectionFile()
             colFile.parentFile?.mkdirs()
-            getMediaDir()
+            val media = getMediaDir()
+            if (!media.exists()) media.mkdirs()
             b.openCollection(colFile.absolutePath)
             collectionOpened = true
         }
@@ -550,7 +562,7 @@ object AnkiEngine {
      */
     fun mediaFingerprint(): MediaFingerprint? {
         val dir = collectionDir ?: return null
-        val mediaDir = File(dir, "collection.media")
+        val mediaDir = canonicalMediaDir ?: File(dir, "collection.media")
         val mediaDb = File(dir, "collection.media.db")
         val mediaDbWal = File(dir, "collection.media.db-wal")
         val dirMtime = if (mediaDir.exists()) mediaDir.lastModified() else 0L

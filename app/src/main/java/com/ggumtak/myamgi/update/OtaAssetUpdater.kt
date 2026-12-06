@@ -5,11 +5,10 @@ import com.ggumtak.myamgi.BuildConfig
 import com.ggumtak.myamgi.prefs.AppPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.TimeUnit
+import java.security.MessageDigest
 
 data class OtaManifestFile(
     val path: String,
@@ -38,15 +37,7 @@ data class OtaCheckResult(
  */
 object OtaAssetUpdater {
     private const val MAX_OTA_FILE_BYTES = 20L * 1024 * 1024
-
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
-    }
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
 
     const val MANIFEST_NAME = "ota-manifest.json"
 
@@ -97,7 +88,7 @@ object OtaAssetUpdater {
                 .header("User-Agent", "myAmgi-Android/${BuildConfig.VERSION_CODE}")
                 .build()
 
-            val manifestJson = client.newCall(manifestReq).execute().use { resp ->
+            val manifestJson = OtaUiUpdater.httpClient.newCall(manifestReq).execute().use { resp ->
                 if (resp.code == 404) {
                     // No manifest published (yet): nothing to hot-patch, not an error.
                     return@withContext OtaCheckResult(
@@ -204,12 +195,13 @@ object OtaAssetUpdater {
             .header("User-Agent", "myAmgi-Android/${BuildConfig.VERSION_CODE}")
             .build()
 
-        client.newCall(req).execute().use { resp ->
+        OtaUiUpdater.httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return false
             val body = resp.body ?: return false
             val contentLen = body.contentLength()
             if (contentLen > MAX_OTA_FILE_BYTES) return false
 
+            val hasher = MessageDigest.getInstance("SHA-256")
             var written = 0L
             body.byteStream().use { input ->
                 partFile.outputStream().use { out ->
@@ -219,14 +211,20 @@ object OtaAssetUpdater {
                         if (n < 0) break
                         written += n
                         if (written > MAX_OTA_FILE_BYTES) return false
+                        hasher.update(buf, 0, n)
                         out.write(buf, 0, n)
                     }
                 }
             }
 
             if (expectedSize > 0 && written != expectedSize) return false
-            val actualSha = partFile.inputStream().use(AssetLoader::sha256Hex)
-            return actualSha.equals(expectedSha256, ignoreCase = true)
+            val digest = hasher.digest()
+            val sb = StringBuilder(digest.size * 2)
+            for (b in digest) {
+                sb.append(HEX_CHARS[(b.toInt() ushr 4) and 0x0F])
+                sb.append(HEX_CHARS[b.toInt() and 0x0F])
+            }
+            return sb.toString().equals(expectedSha256, ignoreCase = true)
         }
     }
 }

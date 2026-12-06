@@ -49,6 +49,7 @@ export class SessionProgress {
   private goal = 0;
   private passed = 0;
   private focusRoundStartIdx = 0;
+  private cachedStats: SessionStats | null = null;
 
   start(count: number) {
     if (!this.goal) this.goal = Math.max(0, Math.floor(count));
@@ -70,6 +71,7 @@ export class SessionProgress {
     this.goal = 0;
     this.passed = 0;
     this.focusRoundStartIdx = 0;
+    this.cachedStats = null;
   }
 
   record(cardId: number, passed: boolean, step?: number, opts?: RecordAnswerOptions) {
@@ -90,6 +92,7 @@ export class SessionProgress {
     this.answers.push({ cardId, passed, rating, msTaken, step, previous });
     this.latest.set(cardId, passed);
     this.passed += Number(passed) - Number(previous === true);
+    this.cachedStats = null;
   }
 
   undo(step: number, inverseStep?: number): number | undefined {
@@ -103,6 +106,7 @@ export class SessionProgress {
     if (this.focusRoundStartIdx > this.answers.length) {
       this.focusRoundStartIdx = this.answers.length;
     }
+    this.cachedStats = null;
     return answer.cardId;
   }
 
@@ -118,6 +122,8 @@ export class SessionProgress {
   }
 
   stats(): SessionStats {
+    if (this.cachedStats) return this.cachedStats;
+
     let combo = 0;
     let maxCombo = 0;
     let passedCount = 0;
@@ -163,7 +169,7 @@ export class SessionProgress {
       }
     }
 
-    return {
+    this.cachedStats = {
       combo,
       maxCombo,
       answered,
@@ -175,15 +181,11 @@ export class SessionProgress {
       missedCardIds,
       pendingRedemptionIds,
     };
+    return this.cachedStats;
   }
 
   isPendingRedemption(cardId: number): boolean {
-    let pending = false;
-    for (const a of this.answers) {
-      if (a.cardId !== cardId) continue;
-      pending = !a.passed;
-    }
-    return pending;
+    return this.stats().pendingRedemptionIds.has(cardId);
   }
 
   predictNextCombo(rating: SessionRating): number {

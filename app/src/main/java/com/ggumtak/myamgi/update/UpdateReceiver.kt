@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.widget.Toast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Receives [PackageInstaller] session commit results for [AppUpdater].
@@ -25,12 +28,11 @@ class UpdateReceiver : BroadcastReceiver() {
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {
-                AppUpdater.forgetDownloads(context)
                 Toast.makeText(context.applicationContext, "앱 업데이트가 완료되었습니다.", Toast.LENGTH_SHORT).show()
+                forgetDownloadsAsync(context)
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> Unit
             else -> {
-                AppUpdater.forgetDownloads(context)
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                 val toastText = if (msg.isNullOrBlank()) {
                     "업데이트 설치에 실패했습니다."
@@ -38,6 +40,19 @@ class UpdateReceiver : BroadcastReceiver() {
                     "업데이트 설치에 실패했습니다: $msg"
                 }
                 Toast.makeText(context.applicationContext, toastText, Toast.LENGTH_LONG).show()
+                forgetDownloadsAsync(context)
+            }
+        }
+    }
+
+    private fun forgetDownloadsAsync(context: Context) {
+        val appContext = context.applicationContext
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                runCatching { AppUpdater.forgetDownloads(appContext) }
+            } finally {
+                pendingResult?.finish()
             }
         }
     }

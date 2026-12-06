@@ -75,16 +75,21 @@ export const TagChipInput = forwardRef<TagChipInputHandle, TagChipInputProps>(fu
       return;
     }
     let cancelled = false;
-    anki
-      .completeTag(q, 12)
-      .then((res) => {
-        if (!cancelled) setCompleted(res);
-      })
-      .catch(() => {
-        if (!cancelled) setCompleted([]);
-      });
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      anki
+        .completeTag(q, 12, controller.signal)
+        .then((res) => {
+          if (!cancelled) setCompleted(res);
+        })
+        .catch(() => {
+          if (!cancelled && !controller.signal.aborted) setCompleted([]);
+        });
+    }, 180);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [input]);
 

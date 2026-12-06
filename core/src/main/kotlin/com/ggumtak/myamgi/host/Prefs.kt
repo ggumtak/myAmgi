@@ -12,24 +12,29 @@ import java.io.File
 
 /** UI preferences: one JSON object in a file, merged on `set`, written atomically. */
 class Prefs(private val file: File) {
+    @Volatile
     private var cache: JsonObject? = null
 
-    @Synchronized
     fun all(): JsonObject {
         cache?.let { return it }
-        val loaded = readJsonObjectFile(file) ?: JsonObject(emptyMap())
-        cache = loaded
-        return loaded
+        return synchronized(this) {
+            cache?.let { return it }
+            val loaded = readJsonObjectFile(file) ?: JsonObject(emptyMap())
+            cache = loaded
+            loaded
+        }
     }
 
     /** Merges [changes] into the stored object; a JSON `null` value removes the key. */
     @Synchronized
     fun set(changes: JsonObject): JsonObject {
-        val merged = LinkedHashMap(all())
+        val existing = all()
+        val merged = LinkedHashMap(existing)
         for ((k, v) in changes) {
             if (v is JsonNull) merged.remove(k) else merged[k] = v
         }
         val obj = JsonObject(merged)
+        if (obj == existing) return existing
         writeFileAtomically(file, Json.encodeToString(JsonElement.serializer(), obj).toByteArray(Charsets.UTF_8))
         cache = obj
         return obj

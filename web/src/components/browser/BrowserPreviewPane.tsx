@@ -30,6 +30,7 @@ function renderNodesToHtml(
 export interface BrowserPreviewContentProps {
   itemId: number;
   isNotesMode: boolean;
+  cachedDecks?: anki.DeckNameId[];
   onMutated: () => void;
   onPrev?: () => void;
   onNext?: () => void;
@@ -41,6 +42,7 @@ export interface BrowserPreviewContentProps {
 export function BrowserPreviewContent({
   itemId,
   isNotesMode,
+  cachedDecks,
   onMutated,
   onPrev,
   onNext,
@@ -51,6 +53,11 @@ export function BrowserPreviewContent({
   const { prefs, resolvedTheme, navigate, bumpCollection } = useApp();
   const { showToast } = useToast();
   const frameRef = useRef<CardFrameHandle | null>(null);
+  const loadGenRef = useRef(0);
+  const decksCacheRef = useRef<anki.DeckNameId[]>([]);
+  if (cachedDecks && cachedDecks.length > 0) {
+    decksCacheRef.current = cachedDecks;
+  }
 
   const fontScale = resolveFontScale(prefs);
   const lineHeight = resolveLineHeight(prefs);
@@ -72,78 +79,124 @@ export function BrowserPreviewContent({
   const [movingDeck, setMovingDeck] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
+  const getDecksCached = useCallback(async (): Promise<anki.DeckNameId[]> => {
+    if (decksCacheRef.current.length > 0) return decksCacheRef.current;
+    const fetched = await anki.getDeckNames(false, true).catch(() => [] as anki.DeckNameId[]);
+    if (fetched.length > 0) decksCacheRef.current = fetched;
+    return fetched;
+  }, []);
+
   const loadItem = useCallback(
     async (preferredNoteCardIdx?: number) => {
+      const gen = ++loadGenRef.current;
       setLoading(true);
       try {
-        let targetCardId = itemId;
         let loadedCard: anki.Card | null = null;
         let loadedNote: anki.Note | null = null;
+        let renderedRes: anki.RenderCardResponse | null = null;
+        let nt: anki.Notetype | null = null;
+        let decks: anki.DeckNameId[] = decksCacheRef.current;
 
         if (isNotesMode) {
-          loadedNote = await anki.getNote(itemId);
-          const cids = await anki.cardsOfNote(itemId);
+          const [noteRes, cids] = await Promise.all([
+            anki.getNote(itemId),
+            anki.cardsOfNote(itemId),
+          ]);
+          if (gen !== loadGenRef.current) return;
+          loadedNote = noteRes;
           setNoteCardIds(cids);
           const clampedIdx =
             cids.length > 0
               ? Math.max(0, Math.min(preferredNoteCardIdx ?? noteCardIdx, cids.length - 1))
               : 0;
           setNoteCardIdx(clampedIdx);
+
           if (cids.length > 0) {
-            targetCardId = cids[clampedIdx];
-            loadedCard = await anki.getCard(targetCardId);
+            const targetCardId = cids[clampedIdx];
+            const [cardRes, renderRes, ntRes, decksRes] = await Promise.all([
+              anki.getCard(targetCardId),
+              anki.renderExistingCard(targetCardId, true, false),
+              anki.getNotetype(loadedNote.notetypeId).catch(() => null),
+              getDecksCached(),
+            ]);
+            if (gen !== loadGenRef.current) return;
+            loadedCard = cardRes;
+            renderedRes = renderRes;
+            nt = ntRes;
+            decks = decksRes;
+          } else {
+            nt = await anki.getNotetype(loadedNote.notetypeId).catch(() => null);
+            if (gen !== loadGenRef.current) return;
           }
         } else {
           setNoteCardIds([]);
           setNoteCardIdx(0);
-          loadedCard = await anki.getCard(itemId);
+          const [cardRes, renderRes, decksRes] = await Promise.all([
+            anki.getCard(itemId),
+            anki.renderExistingCard(itemId, true, false),
+            getDecksCached(),
+          ]);
+          if (gen !== loadGenRef.current) return;
+          loadedCard = cardRes;
+          renderedRes = renderRes;
+          decks = decksRes;
+
           loadedNote = await anki.getNote(loadedCard.noteId);
+          if (gen !== loadGenRef.current) return;
+          nt = await anki.getNotetype(loadedNote.notetypeId).catch(() => null);
+          if (gen !== loadGenRef.current) return;
         }
 
         setCard(loadedCard);
         setNote(loadedNote);
-
-        const [decks, nt] = await Promise.all([
-          anki.getDeckNames(false, true).catch(() => []),
-          loadedNote
-            ? anki.getNotetype(loadedNote.notetypeId).catch(() => null)
-            : Promise.resolve(null),
-        ]);
-
         setNotetypeName(nt?.name ?? '');
         if (loadedCard) {
           const dId = anki.toNumber(loadedCard.deckId);
           const foundDeck = decks.find((d) => anki.toNumber(d.id) === dId);
           setDeckName(foundDeck?.name ?? '');
-          const res = await anki.renderExistingCard(targetCardId, true, false);
-          setRendered(res);
+          setRendered(renderedRes);
         } else {
           setDeckName('');
           setRendered(null);
         }
       } catch (err) {
+        if (gen !== loadGenRef.current) return;
         showToast(
           err instanceof Error ? err.message : '카드 미리보기를 불러오지 못했습니다.',
           'error'
         );
       } finally {
-        setLoading(false);
+        if (gen === loadGenRef.current) {
+          setLoading(false);
+        }
       }
     },
     // noteCardIdx is passed explicitly when switching cards inside a note
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [itemId, isNotesMode, showToast]
+    [itemId, isNotesMode, getDecksCached, showToast]
   );
 
   useEffect(() => {
+    setSide('question');
+    setActionsOpen(false);
+    setFlagOpen(false);
+    setMoveDeckOpen(false);
+    setConfirmDeleteOpen(false);
     void loadItem(0);
   }, [loadItem]);
 
   useEffect(() => {
     if (!moveDeckOpen) return;
+    if (decksCacheRef.current.length > 0) {
+      setMoveDecks(decksCacheRef.current);
+      return;
+    }
     anki
       .getDeckNames(false, true)
-      .then(setMoveDecks)
+      .then((list) => {
+        decksCacheRef.current = list;
+        setMoveDecks(list);
+      })
       .catch(() => setMoveDecks([]));
   }, [moveDeckOpen]);
 
@@ -657,6 +710,7 @@ export function BrowserPreviewContent({
 export interface BrowserPreviewPaneProps {
   activeItemId: number | null;
   isNotesMode: boolean;
+  cachedDecks?: anki.DeckNameId[];
   onMutated: () => void;
   onHidePane?: () => void;
 }
@@ -664,6 +718,7 @@ export interface BrowserPreviewPaneProps {
 export function BrowserPreviewPane({
   activeItemId,
   isNotesMode,
+  cachedDecks,
   onMutated,
   onHidePane,
 }: BrowserPreviewPaneProps) {
@@ -687,9 +742,10 @@ export function BrowserPreviewPane({
         </div>
       ) : (
         <BrowserPreviewContent
-          key={`${isNotesMode ? 'n' : 'c'}:${activeItemId}`}
+          key={isNotesMode ? 'n' : 'c'}
           itemId={activeItemId}
           isNotesMode={isNotesMode}
+          cachedDecks={cachedDecks}
           onMutated={onMutated}
         />
       )}
@@ -703,6 +759,7 @@ export function BrowserPreviewSheet({
   ids,
   activeItemId,
   isNotesMode,
+  cachedDecks,
   onSelectId,
   onMutated,
 }: {
@@ -711,6 +768,7 @@ export function BrowserPreviewSheet({
   ids: number[];
   activeItemId: number | null;
   isNotesMode: boolean;
+  cachedDecks?: anki.DeckNameId[];
   onSelectId: (id: number) => void;
   onMutated: () => void;
 }) {
@@ -733,9 +791,10 @@ export function BrowserPreviewSheet({
       {activeItemId !== null && (
         <div className="amgi-preview-sheet-body">
           <BrowserPreviewContent
-            key={`${isNotesMode ? 'n' : 'c'}:${activeItemId}`}
+            key={isNotesMode ? 'n' : 'c'}
             itemId={activeItemId}
             isNotesMode={isNotesMode}
+            cachedDecks={cachedDecks}
             onMutated={onMutated}
             hasPrev={hasPrev}
             hasNext={hasNext}

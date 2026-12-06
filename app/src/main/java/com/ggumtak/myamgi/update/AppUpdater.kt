@@ -67,12 +67,20 @@ object AppUpdater {
         latest: UpdateInfo.Latest,
         progress: (Int) -> Unit,
         failed: (String) -> Unit
-    ): Boolean = installWithContext(activity, latest, progress, failed)
+    ): Boolean = installWithContext(
+        context = activity,
+        latest = latest,
+        progress = { p -> main.post { progress(p) } },
+        failed = { err -> main.post { failed(err) } }
+    )
 
     /**
      * Starts the download + install in the background. Returns false when the install permission is
      * missing (the settings screen is opened) or when an update is already in progress ([inProgress];
      * then [failed] is not called, the caller reports [ALREADY_IN_PROGRESS]).
+     *
+     * Callbacks run directly on the background download thread so thread-safe callers (such as
+     * EventBus publishers) avoid bouncing ~100 progress ticks through the main Looper.
      */
     fun installWithContext(
         context: Context,
@@ -98,19 +106,18 @@ object AppUpdater {
         try {
             Thread {
                 try {
-                    val report: (Int) -> Unit = { p -> main.post { progress(p) } }
-                    val file = runCatching { fromPatch(app, latest, report) }.getOrNull()
-                        ?: runCatching { fetchApk(app, latest, report) }.getOrNull()
+                    val file = runCatching { fromPatch(app, latest, progress) }.getOrNull()
+                        ?: runCatching { fetchApk(app, latest, progress) }.getOrNull()
 
                     if (file == null) {
-                        main.post { failed("업데이트 다운로드에 실패했습니다.") }
+                        failed("업데이트 다운로드에 실패했습니다.")
                         return@Thread
                     }
 
                     val ok = runCatching { commit(app, file) }.isSuccess
                     if (!ok) {
                         file.delete()
-                        main.post { failed("업데이트 설치에 실패했습니다.") }
+                        failed("업데이트 설치에 실패했습니다.")
                     }
                 } finally {
                     inFlight.set(false)

@@ -37,6 +37,7 @@ import {
 import {
   DEFAULT_WIDE_COLUMNS,
   MOBILE_ACTIVE_COLUMNS,
+  MOBILE_NOTES_ACTIVE_COLUMNS,
   VirtualBrowserList,
 } from './VirtualBrowserList';
 import './browser.css';
@@ -228,21 +229,39 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
   }, [allColumns, isNotesMode]);
 
   const effectiveActiveColumns = useMemo(() => {
-    return isWide ? wideColumns : MOBILE_ACTIVE_COLUMNS;
-  }, [isWide, wideColumns]);
+    if (isWide) return wideColumns;
+    return isNotesMode ? MOBILE_NOTES_ACTIVE_COLUMNS : MOBILE_ACTIVE_COLUMNS;
+  }, [isWide, wideColumns, isNotesMode]);
+
+  const [cachedDecks, setCachedDecks] = useState<anki.DeckNameId[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    anki
+      .getDeckNames(false, true)
+      .then((list) => {
+        if (!cancelled) setCachedDecks(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [collectionVersion]);
 
   const isWideRef = useRef(isWide);
   isWideRef.current = isWide;
   const searchSeqRef = useRef(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
 
   const runSearch = useCallback(async () => {
     if (!ready || effectiveQuery === null) return;
     // Only the newest search may publish results (older responses can arrive later).
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     const seq = ++searchSeqRef.current;
     setLoadingSearch(true);
     setSearchError(null);
     try {
-
       let order: anki.SortOrder = { none: {} };
       if (sortColumn) {
         const colMeta = allColumns.find((c) => c.key === sortColumn);
@@ -257,9 +276,9 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
 
       const trimmed = effectiveQuery.trim();
       const resultIds = isNotesMode
-        ? await anki.searchNotes(trimmed, order)
-        : await anki.searchCards(trimmed, order);
-      if (seq !== searchSeqRef.current) return;
+        ? await anki.searchNotes(trimmed, order, controller.signal)
+        : await anki.searchCards(trimmed, order, controller.signal);
+      if (seq !== searchSeqRef.current || controller.signal.aborted) return;
 
       setIds(resultIds);
       setCacheGeneration((g) => g + 1);
@@ -277,7 +296,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
         return isWideRef.current && resultIds.length > 0 ? resultIds[0] : null;
       });
     } catch (err) {
-      if (seq !== searchSeqRef.current) return;
+      if (seq !== searchSeqRef.current || controller.signal.aborted) return;
       setSearchError(
         err instanceof Error ? err.message : '카드 검색에 실패했습니다.'
       );
@@ -295,6 +314,9 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
 
   useEffect(() => {
     void runSearch();
+    return () => {
+      searchAbortRef.current?.abort();
+    };
   }, [runSearch, collectionVersion]);
 
   const openItemEditor = useCallback(
@@ -734,6 +756,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
             <BrowserPreviewPane
               activeItemId={activeItemId}
               isNotesMode={isNotesMode}
+              cachedDecks={cachedDecks}
               onMutated={noopMutated}
               onHidePane={() => setShowWidePreview(false)}
             />
@@ -760,6 +783,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
           ids={ids}
           activeItemId={activeItemId}
           isNotesMode={isNotesMode}
+          cachedDecks={cachedDecks}
           onSelectId={(nextId) => setActiveItemId(nextId)}
           onMutated={noopMutated}
         />

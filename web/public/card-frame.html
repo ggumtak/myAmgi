@@ -451,28 +451,40 @@
           return filtered.join(' ');
         }
 
+        var lastSwipeActive = null;
         function updateSwipeTouchAction() {
           var active = Boolean(
             state.swipeEnabled && state.side === 'answer' && state.theme !== 'eink'
           );
+          if (active === lastSwipeActive) return;
+          lastSwipeActive = active;
           document.documentElement.classList.toggle('amgi-swipe-active', active);
         }
 
+        var appliedTheme = null;
         function applyTheme(theme) {
-          state.theme = resolveTheme(theme);
-          var root = document.documentElement;
-          root.classList.toggle('night-mode', state.theme === 'dark');
-          root.classList.toggle('eink-mode', state.theme === 'eink');
-          root.setAttribute('data-bs-theme', state.theme === 'dark' ? 'dark' : 'light');
-          root.setAttribute('data-theme', state.theme);
-          if (document.body) {
-            document.body.className = computeBodyClass(state.bodyClass);
+          var next = resolveTheme(theme);
+          if (appliedTheme !== next) {
+            state.theme = next;
+            appliedTheme = next;
+            var root = document.documentElement;
+            root.classList.toggle('night-mode', next === 'dark');
+            root.classList.toggle('eink-mode', next === 'eink');
+            root.setAttribute('data-bs-theme', next === 'dark' ? 'dark' : 'light');
+            root.setAttribute('data-theme', next);
+            updateSwipeTouchAction();
           }
-          updateSwipeTouchAction();
+          if (document.body) {
+            var nextBodyClass = computeBodyClass(state.bodyClass);
+            if (document.body.className !== nextBodyClass) {
+              document.body.className = nextBodyClass;
+            }
+          }
         }
 
         // Theme tokens from the app (CardFrame reads them from the parent's :root).
         var COLOR_KEY = /^[a-z0-9-]{1,32}$/;
+        var appliedColors = Object.create(null);
         function applyColors(colors) {
           if (!colors || typeof colors !== 'object') return;
           var rootStyle = document.documentElement.style;
@@ -480,6 +492,8 @@
             if (!Object.prototype.hasOwnProperty.call(colors, key) || !COLOR_KEY.test(key)) continue;
             var value = colors[key];
             if (typeof value !== 'string' || !value || /[;{}<]/.test(value)) continue;
+            if (appliedColors[key] === value) continue;
+            appliedColors[key] = value;
             rootStyle.setProperty('--amgi-' + key, value);
           }
         }
@@ -491,27 +505,36 @@
           if (el && el.textContent !== css) el.textContent = css;
         }
 
+        var appliedFontScale = null;
         function applyFontScale(fontScale) {
           var num = Number(fontScale);
           if (!Number.isFinite(num) || num <= 0) num = 1;
           num = Math.max(0.5, Math.min(3, num));
+          if (appliedFontScale === num) return;
           state.fontScale = num;
+          appliedFontScale = num;
           document.documentElement.style.setProperty('--card-font-scale', String(num));
         }
 
+        var appliedLineHeight = null;
         function applyLineHeight(lineHeight) {
           var num = Number(lineHeight);
           if (!Number.isFinite(num) || num <= 0) num = 1.6;
           num = Math.max(1.0, Math.min(3.0, num));
+          if (appliedLineHeight === num) return;
           state.lineHeight = num;
+          appliedLineHeight = num;
           document.documentElement.style.setProperty('--card-line-height', String(num));
         }
 
+        var appliedBottomInset = null;
         function applyBottomInset(bottomInset) {
           var num = Number(bottomInset);
           if (!Number.isFinite(num) || num < 0) num = 0;
           num = Math.min(200, Math.round(num));
+          if (appliedBottomInset === num) return;
           state.bottomInset = num;
+          appliedBottomInset = num;
           document.documentElement.style.setProperty('--amgi-bottom-inset', num + 'px');
         }
 
@@ -659,6 +682,7 @@
               if (tag || soundEl.matches('.replay-button, a[href^="playsound:"]')) {
                 event.preventDefault();
                 event.stopPropagation();
+                if (typeof soundEl.blur === 'function') soundEl.blur();
                 postToParent({ type: 'playSound', tag: tag });
                 return;
               }
@@ -759,6 +783,32 @@
         // Drag-safe (< 18px) and selection-safe tap-to-flip + safe horizontal swipe-to-grade
         var pointerStart = null;
         var swipeTrack = null; // { id, startX, startY, locked: '' | 'horizontal' | 'vertical', dx }
+        var swipeProgressRaf = 0;
+        var pendingSwipeDx = null;
+        var lastSentSwipeDx = null;
+
+        function cancelSwipeProgressRaf() {
+          if (swipeProgressRaf) {
+            cancelAnimationFrame(swipeProgressRaf);
+            swipeProgressRaf = 0;
+          }
+          pendingSwipeDx = null;
+        }
+
+        function scheduleSwipeProgress(dx) {
+          var rounded = Math.round(dx);
+          if (rounded === lastSentSwipeDx && pendingSwipeDx === null) return;
+          pendingSwipeDx = rounded;
+          if (swipeProgressRaf) return;
+          swipeProgressRaf = requestAnimationFrame(function () {
+            swipeProgressRaf = 0;
+            var val = pendingSwipeDx;
+            pendingSwipeDx = null;
+            if (val === null || val === lastSentSwipeDx) return;
+            lastSentSwipeDx = val;
+            postToParent({ type: 'cardSwipeProgress', dx: val });
+          });
+        }
 
         function hasSelectedText() {
           var sel = window.getSelection ? window.getSelection() : null;
@@ -776,8 +826,10 @@
         }
 
         function resetSwipeTrack(emitZero) {
+          cancelSwipeProgressRaf();
           var wasHorizontal = swipeTrack && swipeTrack.locked === 'horizontal';
           swipeTrack = null;
+          lastSentSwipeDx = null;
           if (emitZero && wasHorizontal) {
             postToParent({ type: 'cardSwipeProgress', dx: 0 });
           }
@@ -845,13 +897,15 @@
             }
             if (swipeTrack.locked !== 'horizontal') return;
             swipeTrack.dx = dx;
-            postToParent({ type: 'cardSwipeProgress', dx: dx });
+            scheduleSwipeProgress(dx);
           },
           { passive: true }
         );
 
         function finishSwipe(event, commit) {
           if (!swipeTrack || (event && event.pointerId !== swipeTrack.id)) return;
+          cancelSwipeProgressRaf();
+          lastSentSwipeDx = null;
           var locked = swipeTrack.locked;
           var finalDx =
             event && typeof event.clientX === 'number'
@@ -955,7 +1009,12 @@
         }
 
         function applyHanjaEnabled(enabled) {
-          state.hanjaEnabled = Boolean(enabled);
+          var next = Boolean(enabled);
+          if (next === state.hanjaEnabled) {
+            if (next && !hanjaScriptLoaded) loadHanjaScript();
+            return;
+          }
+          state.hanjaEnabled = next;
           document.documentElement.classList.toggle('hanja-off', !state.hanjaEnabled);
           if (state.hanjaEnabled) {
             if (!hanjaScriptLoaded) loadHanjaScript();
@@ -1001,39 +1060,73 @@
           liftedPrompt = null;
         }
 
-        function isPainted(el) {
-          // Text directly inside a display:contents span still paints in its parent.
-          while (getComputedStyle(el).display === 'contents' && el.parentElement) {
-            el = el.parentElement;
-          }
-          if (el.checkVisibility) {
-            return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-          }
-          for (var ancestor = el; ancestor; ancestor = ancestor.parentElement) {
-            var style = getComputedStyle(ancestor);
-            if (style.display === 'none' || style.opacity === '0') return false;
-          }
-          return getComputedStyle(el).visibility === 'visible';
-        }
-
         function alignShortQuestion() {
-          clearQuestionAlignment();
           // Phones too (2026-11-30): a deck that centres its word in its own full-height box
           // printed it below the middle of the screen, as on tablets before.
-          if (state.side !== 'question' ||
-              state.bodyClass.split(/\s+/).indexOf('amgi-study-question') < 0) return;
+          if (
+            state.side !== 'question' ||
+            state.bodyClass.split(/\s+/).indexOf('amgi-study-question') < 0
+          ) {
+            if (liftedPrompt) clearQuestionAlignment();
+            return;
+          }
+          var hadLift = liftedPrompt !== null;
+          if (hadLift) clearQuestionAlignment();
+
+          var height = window.innerHeight;
+          if (!hadLift && qaElement.offsetHeight > height / 3) return;
+
+          var displayCache = new Map();
+          var paintedCache = new Map();
+          function getDisplayCached(el) {
+            var d = displayCache.get(el);
+            if (d === undefined) {
+              d = getComputedStyle(el).display;
+              displayCache.set(el, d);
+            }
+            return d;
+          }
+          function isPaintedCached(el) {
+            if (!el) return false;
+            var cached = paintedCache.get(el);
+            if (cached !== undefined) return cached;
+            var cur = el;
+            // Text directly inside a display:contents span still paints in its parent.
+            while (getDisplayCached(cur) === 'contents' && cur.parentElement) {
+              cur = cur.parentElement;
+            }
+            var res;
+            if (cur !== el && paintedCache.has(cur)) {
+              res = paintedCache.get(cur);
+            } else if (cur.checkVisibility) {
+              res = cur.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+            } else {
+              res = true;
+              for (var ancestor = cur; ancestor; ancestor = ancestor.parentElement) {
+                var style = getComputedStyle(ancestor);
+                if (style.display === 'none' || style.opacity === '0') {
+                  res = false;
+                  break;
+                }
+              }
+              if (res) res = getComputedStyle(cur).visibility === 'visible';
+            }
+            paintedCache.set(el, res);
+            if (cur !== el) paintedCache.set(cur, res);
+            return res;
+          }
 
           // Imported decks often include a silent audio element, hidden controls, or
           // a table for layout. Only visible media/controls make this a rich prompt.
           var richElements = qaElement.querySelectorAll(richContent);
           for (var media of richElements) {
             var box = media.getBoundingClientRect();
-            if (box.width && box.height && isPainted(media)) return;
+            if (box.width && box.height && isPaintedCached(media)) return;
           }
 
           var range = document.createRange();
           var nodes = document.createTreeWalker(qaElement, NodeFilter.SHOW_TEXT);
-          var height = window.innerHeight;
+          var scrollY = window.scrollY;
           var top = Infinity;
           var bottom = -Infinity;
           var lineTop = -Infinity;
@@ -1048,7 +1141,7 @@
             if (!node.textContent.trim()) continue;
             range.selectNodeContents(node);
             var rect = range.getBoundingClientRect();
-            if (!rect.height || !rect.width || !isPainted(node.parentElement)) continue;
+            if (!rect.height || !rect.width || !isPaintedCached(node.parentElement)) continue;
             // Ordinary word fragments share a line; ruby readings may sit above their
             // base text. Several lines are judged after the walk.
             if (!node.parentElement.closest('rt, rp')) {
@@ -1059,7 +1152,7 @@
                 if (lineBottom <= lineTop) severalLines = true;
               }
               var block = node.parentElement;
-              while (block !== qaElement && /^(inline|contents|ruby)/.test(getComputedStyle(block).display)) {
+              while (block !== qaElement && /^(inline|contents|ruby)/.test(getDisplayCached(block))) {
                 block = block.parentElement;
               }
               if (paragraph && block !== paragraph) severalParagraphs = true;
@@ -1067,8 +1160,8 @@
             }
             if (!first) first = node;
             last = node;
-            top = Math.min(top, rect.top + window.scrollY);
-            bottom = Math.max(bottom, rect.bottom + window.scrollY);
+            top = Math.min(top, rect.top + scrollY);
+            bottom = Math.max(bottom, rect.bottom + scrollY);
             if (bottom - top > height / 3 || top < 0 || bottom > height) return;
           }
 
@@ -1084,7 +1177,7 @@
           if (target.nodeType === Node.TEXT_NODE) target = target.parentElement;
           // Translate the word's own box so full-height or fixed-position wrappers
           // and their backgrounds keep their original geometry.
-          while (target !== qaElement && /^(inline|contents)$/.test(getComputedStyle(target).display)) {
+          while (target !== qaElement && /^(inline|contents)$/.test(getDisplayCached(target))) {
             target = target.parentElement;
           }
           document.documentElement.style.setProperty('--amgi-prompt-offset', offset + 'px');
@@ -1102,9 +1195,31 @@
             reportScrollState(false);
           });
         }
-        new MutationObserver(queueQuestionAlignment).observe(qaElement, {
+        new MutationObserver(function (mutations) {
+          var relevant = false;
+          for (var i = 0; i < mutations.length; i++) {
+            var m = mutations[i];
+            if (m.type === 'attributes') {
+              if (state.side !== 'question') continue;
+              if (m.attributeName === 'class') {
+                var t = m.target;
+                var prev = m.oldValue || '';
+                var cur = t && t.getAttribute ? t.getAttribute('class') || '' : '';
+                if (
+                  prev.replace(/\bhjkey\b/g, '').trim() ===
+                  cur.replace(/\bhjkey\b/g, '').trim()
+                ) {
+                  continue;
+                }
+              }
+            }
+            relevant = true;
+            break;
+          }
+          if (relevant) queueQuestionAlignment();
+        }).observe(qaElement, {
           childList: true, characterData: true, subtree: true,
-          attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'],
+          attributes: true, attributeOldValue: true, attributeFilter: ['class', 'style', 'hidden', 'open'],
         });
         new ResizeObserver(queueQuestionAlignment).observe(qaElement);
         window.addEventListener('resize', queueQuestionAlignment);
@@ -1170,7 +1285,13 @@
             state.tapToFlip = msg.tapToFlip;
           }
           if (typeof msg.hanjaEnabled === 'boolean') {
-            applyHanjaEnabled(msg.hanjaEnabled);
+            if (msg.hanjaEnabled !== state.hanjaEnabled) {
+              state.hanjaEnabled = msg.hanjaEnabled;
+              document.documentElement.classList.toggle('hanja-off', !state.hanjaEnabled);
+            }
+            if (state.hanjaEnabled && !hanjaScriptLoaded) {
+              loadHanjaScript();
+            }
           } else if (state.hanjaEnabled === true && !hanjaScriptLoaded) {
             loadHanjaScript();
           }
@@ -1210,7 +1331,6 @@
           };
 
           var runAfterUpdate = function () {
-            triggerHanjaTap();
             // Schedule a post-render scan after reviewer.js finishes its queued DOM update
             setTimeout(triggerHanjaTap, 0);
             if (state.side === 'answer') {
@@ -1227,7 +1347,6 @@
           // so hooks pushed here would never run; runAfterUpdate's timers do the work.
           if (state.side === 'answer' && typeof window._showAnswer === 'function') {
             window._showAnswer(html, nextBodyClass);
-            setTimeout(resetShortCardScroll, 0);
             runAfterUpdate();
           } else if (typeof window._showQuestion === 'function') {
             window._showQuestion(html, preloadAnswerHtml, nextBodyClass);

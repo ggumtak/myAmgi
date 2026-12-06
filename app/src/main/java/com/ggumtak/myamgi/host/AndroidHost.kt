@@ -23,6 +23,9 @@ import com.ggumtak.myamgi.update.AppUpdater
 import com.ggumtak.myamgi.update.OtaAssetUpdater
 import com.ggumtak.myamgi.update.OtaUiUpdater
 import com.ggumtak.myamgi.update.UpdateInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -33,6 +36,7 @@ import java.io.InputStream
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -56,6 +60,7 @@ class AndroidPlatform(context: Context) : Platform {
     private var ttsEngine: TextToSpeech? = null
     @Volatile
     private var ttsReady = false
+    private var ttsInitFuture: CompletableFuture<TextToSpeech?>? = null
 
     @Volatile
     private var cachedApkLatest: UpdateInfo.Latest? = null
@@ -97,15 +102,22 @@ class AndroidPlatform(context: Context) : Platform {
     override fun share(file: File, name: String) {
         if (!file.isFile) throw HostError(404, "공유할 파일을 찾을 수 없습니다.")
         val safeName = HostApi.safeFileName(name)
-        val shareDir = File(app.cacheDir, "share").apply { mkdirs() }
-        val cutoff = System.currentTimeMillis() - 60L * 60L * 1000L
-        shareDir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
-
-        val staged = File(shareDir, safeName)
-        file.copyTo(staged, overwrite = true)
-
         val authority = "${BuildConfig.APPLICATION_ID}.fileprovider"
-        val uri = FileProvider.getUriForFile(app, authority, staged)
+
+        val canonicalFile = file.canonicalFile
+        val hostTmpDir = File(app.filesDir, "host_data/tmp").canonicalFile
+        val uri = if (canonicalFile.path.startsWith(hostTmpDir.path + File.separator)) {
+            FileProvider.getUriForFile(app, authority, canonicalFile, safeName)
+        } else {
+            val shareDir = File(app.cacheDir, "share").apply { mkdirs() }
+            val cutoff = System.currentTimeMillis() - 60L * 60L * 1000L
+            shareDir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+
+            val staged = File(shareDir, safeName)
+            file.copyTo(staged, overwrite = true)
+            FileProvider.getUriForFile(app, authority, staged)
+        }
+
         val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
 
@@ -160,6 +172,7 @@ class AndroidPlatform(context: Context) : Platform {
     }
 
     override fun ttsStop() {
+        if (ttsEngine == null) return
         synchronized(ttsLock) {
             runCatching { ttsEngine?.stop() }
         }
@@ -167,34 +180,73 @@ class AndroidPlatform(context: Context) : Platform {
 
     private fun ensureTts(): TextToSpeech? {
         ttsEngine?.takeIf { ttsReady }?.let { return it }
-        synchronized(ttsLock) {
+        // TextToSpeech delivers its OnInitListener callback on the main Looper; awaiting on the
+        // main thread would deadlock until timeout.
+        if (Looper.myLooper() == Looper.getMainLooper()) return null
+
+        var startNew = false
+        val future: CompletableFuture<TextToSpeech?> = synchronized(ttsLock) {
             ttsEngine?.takeIf { ttsReady }?.let { return it }
+            ttsInitFuture?.let { return@synchronized it }
+
             runCatching { ttsEngine?.shutdown() }
             ttsEngine = null
             ttsReady = false
+            val f = CompletableFuture<TextToSpeech?>()
+            ttsInitFuture = f
+            startNew = true
+            f
+        }
 
-            val latch = CountDownLatch(1)
-            var initSuccess = false
-            var created: TextToSpeech? = null
-            val startInit = Runnable {
-                created = TextToSpeech(app) { status ->
-                    initSuccess = (status == TextToSpeech.SUCCESS)
-                    latch.countDown()
+        if (startNew) {
+            val posted = mainHandler.post {
+                var created: TextToSpeech? = null
+                try {
+                    created = TextToSpeech(app) { status ->
+                        val ok = (status == TextToSpeech.SUCCESS)
+                        val engine = if (ok) created else null
+                        val stale = synchronized(ttsLock) {
+                            if (ttsInitFuture === future) {
+                                ttsInitFuture = null
+                                if (engine != null) {
+                                    ttsEngine = engine
+                                    ttsReady = true
+                                }
+                                false
+                            } else {
+                                true
+                            }
+                        }
+                        if (!ok || stale) {
+                            runCatching { created?.shutdown() }
+                            future.complete(null)
+                        } else {
+                            future.complete(engine)
+                        }
+                    }
+                } catch (_: Throwable) {
+                    synchronized(ttsLock) {
+                        if (ttsInitFuture === future) ttsInitFuture = null
+                    }
+                    runCatching { created?.shutdown() }
+                    future.complete(null)
                 }
             }
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                startInit.run()
-            } else {
-                mainHandler.post(startInit)
+            if (!posted) {
+                synchronized(ttsLock) {
+                    if (ttsInitFuture === future) ttsInitFuture = null
+                }
+                future.complete(null)
             }
-            val completed = latch.await(5, TimeUnit.SECONDS)
-            if (!completed || !initSuccess || created == null) {
-                runCatching { created?.shutdown() }
-                return null
+        }
+
+        return try {
+            future.get(5, TimeUnit.SECONDS)
+        } catch (_: Throwable) {
+            synchronized(ttsLock) {
+                if (ttsInitFuture === future) ttsInitFuture = null
             }
-            ttsEngine = created
-            ttsReady = true
-            return created
+            null
         }
     }
 
@@ -298,20 +350,35 @@ class AndroidPlatform(context: Context) : Platform {
         isCheckingUpdates = true
         lastUpdateError = null
         try {
-            val apkLatest = runCatching { AppUpdater.fetchLatestBlocking() }
+            val currentUi = serverRef?.ui?.version()
+            val (apkRes, uiRes) = runBlocking {
+                coroutineScope {
+                    val apkDeferred = async(Dispatchers.IO) {
+                        runCatching { AppUpdater.fetchLatestBlocking() }
+                    }
+                    val uiDeferred = async(Dispatchers.IO) {
+                        runCatching { OtaUiUpdater.check(currentUi) }
+                    }
+                    // Keep legacy OTA assets (e.g. hanja/anki-tap.js) fresh in parallel.
+                    val assetDeferred = async(Dispatchers.IO) {
+                        runCatching { OtaAssetUpdater.checkAndUpdate(app) }
+                    }
+                    val apk = apkDeferred.await()
+                    val ui = uiDeferred.await()
+                    assetDeferred.await()
+                    apk to ui
+                }
+            }
+
+            cachedApkLatest = apkRes
                 .onFailure { lastUpdateError = it.message }
                 .getOrNull()
-            cachedApkLatest = apkLatest
 
-            val currentUi = serverRef?.ui?.version()
-            val uiResult = runCatching { OtaUiUpdater.check(currentUi) }
+            val uiResult = uiRes
                 .onFailure { if (lastUpdateError == null) lastUpdateError = it.message }
                 .getOrNull()
             cachedUiAvailable = uiResult?.takeIf { !it.needsNewerApp }
             cachedUiNeedsApk = uiResult?.takeIf { it.needsNewerApp }
-
-            // Keep legacy OTA assets (e.g. hanja/anki-tap.js) fresh in background.
-            runCatching { runBlocking { OtaAssetUpdater.checkAndUpdate(app) } }
         } finally {
             isCheckingUpdates = false
         }
@@ -493,12 +560,16 @@ class AndroidPlatform(context: Context) : Platform {
 
     fun shutdown() {
         com.ggumtak.myamgi.sync.SyncForegroundService.update(app, false, null)
-        synchronized(ttsLock) {
+        val pending = synchronized(ttsLock) {
+            val f = ttsInitFuture
+            ttsInitFuture = null
             runCatching { ttsEngine?.stop() }
             runCatching { ttsEngine?.shutdown() }
             ttsEngine = null
             ttsReady = false
+            f
         }
+        pending?.complete(null)
     }
 
     private fun jsonOf(vararg pairs: Pair<String, Any?>): JsonObject =

@@ -99,19 +99,33 @@ const PTR_THRESHOLD = 60;
 const LONG_PRESS_SLOP_PX = 10;
 
 type DeckLoadMode = 'initial' | 'quiet' | 'user';
+type PullState = 'idle' | 'pulling' | 'armed';
 
-/** Whether the scroll container under `el` (or the page) is scrolled to the top. */
-function isScrolledToTop(el: EventTarget | null): boolean {
-  let node = el instanceof Element ? el : null;
-  while (node && node !== document.body && node !== document.documentElement) {
-    const style = window.getComputedStyle(node);
-    const scrollable =
-      /(auto|scroll|overlay)/.test(style.overflowY) && node.scrollHeight > node.clientHeight;
-    if (scrollable) return node.scrollTop <= 0;
-    node = node.parentElement;
+interface DeckListCache {
+  collectionVersion: number;
+  studyDayKey: string;
+  rolloverHour: number;
+  treeRoot: anki.DeckTreeNode;
+  currentDeckId: number | null;
+  answeredToday: number;
+  streakMetrics: HomeStreakMetrics | null;
+  avgMsPerCard: number | null;
+}
+
+let deckListCache: DeckListCache | null = null;
+
+/** Resolves the scroll container once on touchstart without calling getComputedStyle. */
+function findPtrScrollContainer(el: EventTarget | null): HTMLElement | null {
+  if (el instanceof Element) {
+    const matched = el.closest<HTMLElement>('.amgi-deck-split-left, .amgi-main');
+    if (matched) return matched;
   }
-  const pageTop = document.scrollingElement?.scrollTop ?? window.scrollY;
-  return pageTop <= 0 && window.scrollY <= 0;
+  return (document.scrollingElement as HTMLElement | null) ?? null;
+}
+
+function isContainerAtTop(scrollEl: HTMLElement | null): boolean {
+  if (scrollEl) return scrollEl.scrollTop <= 0;
+  return window.scrollY <= 0;
 }
 
 function setCollapsedInTree(
@@ -156,15 +170,31 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const dueOnly = prefs['decks.dueOnly'] === true;
   const sortBy: DeckSortMode = prefs['decks.sort'] === 'due' ? 'due' : 'name';
 
-  const [loading, setLoading] = useState(true);
+  const initialCacheHit =
+    deckListCache !== null &&
+    deckListCache.collectionVersion === collectionVersion &&
+    studyDayKey(new Date(), deckListCache.rolloverHour) === deckListCache.studyDayKey;
+
+  const [loading, setLoading] = useState(() => deckListCache === null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [treeRoot, setTreeRoot] = useState<anki.DeckTreeNode | null>(null);
-  const [currentDeckId, setCurrentDeckId] = useState<number | null>(null);
+  const [treeRoot, setTreeRoot] = useState<anki.DeckTreeNode | null>(
+    () => deckListCache?.treeRoot ?? null
+  );
+  const [treeVersion, setTreeVersion] = useState<number>(
+    () => deckListCache?.collectionVersion ?? -1
+  );
+  const [currentDeckId, setCurrentDeckId] = useState<number | null>(
+    () => deckListCache?.currentDeckId ?? null
+  );
   /** Cards answered today (all decks). */
-  const [answeredToday, setAnsweredToday] = useState(0);
-  const [streakMetrics, setStreakMetrics] = useState<HomeStreakMetrics | null>(null);
-  const [avgMsPerCard, setAvgMsPerCard] = useState<number | null>(null);
+  const [answeredToday, setAnsweredToday] = useState(() => deckListCache?.answeredToday ?? 0);
+  const [streakMetrics, setStreakMetrics] = useState<HomeStreakMetrics | null>(
+    () => deckListCache?.streakMetrics ?? null
+  );
+  const [avgMsPerCard, setAvgMsPerCard] = useState<number | null>(
+    () => deckListCache?.avgMsPerCard ?? null
+  );
   const [deckFilterQuery, setDeckFilterQuery] = useState('');
   const [selectedDeckId, setSelectedDeckId] = useState<number | null>(
     initialSelectedDeckId ?? null
@@ -211,9 +241,17 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     !loading
   );
 
-  // Pull-to-refresh state
+  // Pull-to-refresh state (discrete transitions to avoid 60Hz re-renders)
   const touchStartYRef = useRef<number | null>(null);
-  const [pullDistance, setPullDistance] = useState(0);
+  const ptrScrollElRef = useRef<HTMLElement | null>(null);
+  const pullStateRef = useRef<PullState>('idle');
+  const [pullState, setPullState] = useState<PullState>('idle');
+  const updatePullState = (next: PullState) => {
+    if (pullStateRef.current !== next) {
+      pullStateRef.current = next;
+      setPullState(next);
+    }
+  };
 
   // Long-press tracking with 10px touch forgiveness slop
   const longPressTimerRef = useRef<number | null>(null);
@@ -247,12 +285,27 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   }, [initialSelectedDeckId]);
 
   const loadGenRef = useRef(0);
-  const statsVersionRef = useRef<number | null>(null);
-  const lastRolloverHourRef = useRef<number>(0);
-  const lastStudyDayKeyRef = useRef<string | null>(null);
-  const treeRootRef = useRef<anki.DeckTreeNode | null>(null);
+  const statsVersionRef = useRef<number | null>(
+    initialCacheHit ? collectionVersion : null
+  );
+  const lastRolloverHourRef = useRef<number>(
+    initialCacheHit && deckListCache ? deckListCache.rolloverHour : 0
+  );
+  const lastStudyDayKeyRef = useRef<string | null>(
+    initialCacheHit && deckListCache ? deckListCache.studyDayKey : null
+  );
+  const treeRootRef = useRef<anki.DeckTreeNode | null>(treeRoot);
   treeRootRef.current = treeRoot;
+  const currentDeckIdRef = useRef<number | null>(currentDeckId);
+  currentDeckIdRef.current = currentDeckId;
+  const answeredTodayRef = useRef(answeredToday);
+  answeredTodayRef.current = answeredToday;
+  const streakMetricsRef = useRef<HomeStreakMetrics | null>(streakMetrics);
+  streakMetricsRef.current = streakMetrics;
+  const avgMsPerCardRef = useRef<number | null>(avgMsPerCard);
+  avgMsPerCardRef.current = avgMsPerCard;
   const toastedErrorRef = useRef<string | null>(null);
+  const lastQuietRefreshAtRef = useRef(0);
 
   /**
    * - `initial`: first load / collection changed; shows the loading card only when empty.
@@ -283,9 +336,15 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         ]);
         if (gen !== loadGenRef.current) return;
         setTreeRoot(tree);
+        setTreeVersion(collectionVersion);
+        const resolvedCurId = curId !== null ? curId : currentDeckIdRef.current;
         if (curId !== null) setCurrentDeckId(curId);
         setError(null);
         toastedErrorRef.current = null;
+
+        let nextAnsweredToday = answeredTodayRef.current;
+        let nextStreakMetrics = streakMetricsRef.current;
+        let nextAvgMsPerCard = avgMsPerCardRef.current;
         if (wantStats && g) {
           statsVersionRef.current = collectionVersion;
           const rolloverHour = g.rolloverHour ?? 0;
@@ -305,14 +364,32 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             todayCount: metrics.todayCount,
             weekDays: metrics.weekDays,
           });
-          setStreakMetrics(metrics);
-          setAnsweredToday(metrics.todayCount);
-          setAvgMsPerCard(computeAverageMsPerCard(g));
+          nextStreakMetrics = metrics;
+          nextAnsweredToday = metrics.todayCount;
+          nextAvgMsPerCard = computeAverageMsPerCard(g);
+          setStreakMetrics(nextStreakMetrics);
+          setAnsweredToday(nextAnsweredToday);
+          setAvgMsPerCard(nextAvgMsPerCard);
         } else if (wantStats && !g) {
           setHomeStreak(0);
+          nextStreakMetrics = null;
+          nextAvgMsPerCard = null;
           setStreakMetrics(null);
           setAvgMsPerCard(null);
         }
+
+        const cachedDayKey =
+          lastStudyDayKeyRef.current ?? studyDayKey(new Date(), lastRolloverHourRef.current);
+        deckListCache = {
+          collectionVersion,
+          studyDayKey: cachedDayKey,
+          rolloverHour: lastRolloverHourRef.current,
+          treeRoot: tree,
+          currentDeckId: resolvedCurId,
+          answeredToday: nextAnsweredToday,
+          streakMetrics: nextStreakMetrics,
+          avgMsPerCard: nextAvgMsPerCard,
+        };
       } catch (err) {
         if (gen !== loadGenRef.current) return;
         const message = err instanceof Error ? err.message : '덱 목록을 불러오지 못했습니다.';
@@ -338,12 +415,18 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   // Refresh counts when tab/window regains focus (also catches study-day rollover)
   useEffect(() => {
-    const onFocus = () => {
+    const triggerQuietRefresh = () => {
+      const now = Date.now();
+      if (now - lastQuietRefreshAtRef.current < 1000) return;
+      lastQuietRefreshAtRef.current = now;
       void loadDecks('quiet');
+    };
+    const onFocus = () => {
+      triggerQuietRefresh();
     };
     const onVis = () => {
       if (document.visibilityState === 'visible') {
-        void loadDecks('quiet');
+        triggerQuietRefresh();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -442,7 +525,14 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     e.stopPropagation();
     const nextCollapsed = !row.collapsed;
     // Optimistic: flip the row now so the list does not jump under the finger.
-    setTreeRoot((prev) => (prev ? setCollapsedInTree(prev, row.deckId, nextCollapsed) : prev));
+    setTreeRoot((prev) => {
+      if (!prev) return prev;
+      const next = setCollapsedInTree(prev, row.deckId, nextCollapsed);
+      if (deckListCache && deckListCache.treeRoot === prev) {
+        deckListCache = { ...deckListCache, treeRoot: next };
+      }
+      return next;
+    });
     try {
       await anki.setDeckCollapsed(row.deckId, nextCollapsed, anki.SetDeckCollapsedScope.REVIEWER);
     } catch (err) {
@@ -1117,37 +1207,46 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       ref={pageRef}
       className={`amgi-decks-page ${isWide ? 'is-split' : ''}`}
       onTouchStart={(e) => {
-        // In the split layout the list scrolls inside .amgi-deck-split-left, not the page.
-        if (e.touches.length === 1 && isScrolledToTop(e.target)) {
-          touchStartYRef.current = e.touches[0].clientY;
+        // Resolve the scroll container once on touchstart; no getComputedStyle during touchmove.
+        if (e.touches.length === 1) {
+          const scrollEl = findPtrScrollContainer(e.target);
+          ptrScrollElRef.current = scrollEl;
+          touchStartYRef.current = isContainerAtTop(scrollEl) ? e.touches[0].clientY : null;
         } else {
+          ptrScrollElRef.current = null;
           touchStartYRef.current = null;
         }
       }}
       onTouchMove={(e) => {
-        if (touchStartYRef.current === null || !isScrolledToTop(e.target)) {
+        if (touchStartYRef.current === null || !isContainerAtTop(ptrScrollElRef.current)) {
           touchStartYRef.current = null;
-          if (pullDistance !== 0) setPullDistance(0);
+          updatePullState('idle');
           return;
         }
         const dy = e.touches[0].clientY - touchStartYRef.current;
-        if (dy > 28) {
-          setPullDistance(Math.min(84, dy));
+        if (dy >= PTR_THRESHOLD) {
+          updatePullState('armed');
+        } else if (dy > 28) {
+          updatePullState('pulling');
         } else if (dy < 0) {
           touchStartYRef.current = null;
-          if (pullDistance !== 0) setPullDistance(0);
+          updatePullState('idle');
+        } else {
+          updatePullState('idle');
         }
       }}
       onTouchEnd={() => {
-        if (pullDistance >= PTR_THRESHOLD) {
+        if (pullStateRef.current === 'armed') {
           void loadDecks('user');
         }
         touchStartYRef.current = null;
-        setPullDistance(0);
+        ptrScrollElRef.current = null;
+        updatePullState('idle');
       }}
       onTouchCancel={() => {
         touchStartYRef.current = null;
-        setPullDistance(0);
+        ptrScrollElRef.current = null;
+        updatePullState('idle');
       }}
     >
       <input
@@ -1158,7 +1257,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         onChange={(e) => void handleEmptyImportFile(e)}
       />
 
-      {(pullDistance > 24 || refreshing) && (
+      {(pullState !== 'idle' || refreshing) && (
         <div className="amgi-ptr-banner" role="status">
           <IconRefresh size={18} className={refreshing ? 'amgi-spin' : undefined} />
           <span>
@@ -1166,7 +1265,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
               ? resolvedTheme === 'eink'
                 ? '목록 새로고침 중'
                 : '카운트를 새로고침하는 중…'
-              : pullDistance >= PTR_THRESHOLD
+              : pullState === 'armed'
                 ? '손을 놓으면 새로고침합니다'
                 : '당겨서 새로고침'}
           </span>
@@ -1178,7 +1277,12 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           <div className="amgi-deck-split-left">{renderHomeColumn()}</div>
           <div className="amgi-deck-split-right">
             {selectedDeckId ? (
-              <DeckOverviewPane deckId={selectedDeckId} onSelectDeck={setSelectedDeckId} />
+              <DeckOverviewPane
+                deckId={selectedDeckId}
+                onSelectDeck={setSelectedDeckId}
+                initialTreeRoot={treeVersion === collectionVersion ? treeRoot : null}
+                initialCurrentDeckId={treeVersion === collectionVersion ? currentDeckId : undefined}
+              />
             ) : (
               <EmptyState
                 title="덱을 선택해 주세요"

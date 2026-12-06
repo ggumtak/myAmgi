@@ -172,8 +172,9 @@ object FlashcardsOps {
 
     fun note(id: Long, projection: Array<out String>?): ProviderTable {
         val cols = FlashcardsContract.project(projection, Note.COLUMNS, Note.DEFAULT)
-        val exists = runCatching { AnkiEngine.getNote(id) }.isSuccess
-        return noteTable(if (exists) listOf(id) else emptyList(), cols)
+        val n = runCatching { AnkiEngine.getNote(id) }.getOrNull()
+            ?: return ProviderTable(cols, 0) { _, _ -> emptyArray() }
+        return ProviderTable(cols, 1) { _, c -> noteRow(id, n, c) }
     }
 
     private fun noteTable(ids: List<Long>, cols: Array<String>): ProviderTable {
@@ -184,18 +185,20 @@ object FlashcardsOps {
             // A note removed after the search (myAmgi's own editor, a sync) reads as empty, never as an error
             // thrown into the caller's cursor.
             val n = runCatching { AnkiEngine.getNote(id) }.getOrNull()
-            Array(c.size) {
-                when (c[it]) {
-                    Note.ID -> id
-                    Note.GUID -> n?.guid ?: ""
-                    Note.MID -> n?.notetypeId ?: 0L
-                    Note.MOD -> n?.mtimeSecs?.toLong() ?: 0L
-                    Note.USN -> n?.usn ?: 0
-                    Note.TAGS -> FlashcardsContract.formatTags(n?.tagsList.orEmpty())
-                    Note.FLDS -> FlashcardsContract.joinFields(n?.fieldsList.orEmpty())
-                    else -> null
-                }
-            }
+            noteRow(id, n, c)
+        }
+    }
+
+    private fun noteRow(id: Long, n: anki.notes.Note?, cols: Array<String>): Array<Any?> = Array(cols.size) {
+        when (cols[it]) {
+            Note.ID -> id
+            Note.GUID -> n?.guid ?: ""
+            Note.MID -> n?.notetypeId ?: 0L
+            Note.MOD -> n?.mtimeSecs?.toLong() ?: 0L
+            Note.USN -> n?.usn ?: 0
+            Note.TAGS -> FlashcardsContract.formatTags(n?.tagsList.orEmpty())
+            Note.FLDS -> FlashcardsContract.joinFields(n?.fieldsList.orEmpty())
+            else -> null
         }
     }
 

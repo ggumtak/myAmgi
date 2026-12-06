@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, useAppSync } from '../../context/AppContext';
 import { SheetOrDialog } from '../../ui';
 import { SyncCard } from './SyncCard';
 
@@ -7,7 +7,8 @@ export const SyncSheet: React.FC<{ open: boolean; onClose: () => void }> = ({
   open,
   onClose,
 }) => {
-  const { syncStatus, navigate } = useApp();
+  const { navigate } = useApp();
+  const { syncStatus } = useAppSync();
 
   const subtitle = syncStatus?.loggedIn
     ? syncStatus.user || 'AnkiWeb 연결됨'

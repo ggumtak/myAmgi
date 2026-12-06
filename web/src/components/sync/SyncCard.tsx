@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useId, useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, useAppSync } from '../../context/AppContext';
 import { host, HostApiError, type ProgressEvent, type SyncStatus } from '../../host';
 import {
   ActionMenu,
@@ -197,15 +197,13 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
     prefs,
     setPref,
     resolvedTheme,
-    syncStatus,
-    syncProgress,
-    mediaSyncProgress,
     refreshSyncStatus,
     startBackgroundSync,
     startMediaSync,
     abortMediaSync,
     openFullSyncDialog,
   } = useApp();
+  const { syncStatus, syncProgress, mediaSyncProgress } = useAppSync();
   const { showToast } = useToast();
 
   // Unique per instance: SyncCard is mounted in Settings and in the sync sheet at once.

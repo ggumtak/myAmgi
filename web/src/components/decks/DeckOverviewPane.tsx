@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
 import {
@@ -32,6 +32,8 @@ export interface DeckOverviewPaneProps {
   deckId: number;
   standalone?: boolean;
   onSelectDeck?: (deckId: number) => void;
+  initialTreeRoot?: anki.DeckTreeNode | null;
+  initialCurrentDeckId?: number | null;
 }
 
 interface FlatDeckInfo {
@@ -179,6 +181,8 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   deckId,
   standalone = false,
   onSelectDeck,
+  initialTreeRoot,
+  initialCurrentDeckId,
 }) => {
   const { collectionVersion, bumpCollection, navigate } = useApp();
   const { showToast } = useToast();
@@ -239,6 +243,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   } | null>(null);
 
   const [refreshTick, setRefreshTick] = useState(0);
+  const lastForcedRefreshRef = React.useRef(0);
   const shownDeckIdRef = React.useRef<number | null>(null);
 
   // 자세히 disclosure + modal state: reset cleanly whenever switching to another deck.
@@ -289,6 +294,9 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
 
   useEffect(() => {
     let cancelled = false;
+    const forcedRefresh = refreshTick !== lastForcedRefreshRef.current;
+    lastForcedRefreshRef.current = refreshTick;
+
     setLoading(true);
     setError(null);
     if (shownDeckIdRef.current !== deckId) {
@@ -302,12 +310,20 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
       setAvgMsPerCard(null);
     }
 
-    Promise.all([
-      anki.deckTree(),
-      anki.getDeck(deckId),
-      anki.getCurrentDeck().catch(() => null),
-    ])
-      .then(async ([tree, deck, curDeck]) => {
+    const treePromise: Promise<anki.DeckTreeNode> =
+      !forcedRefresh && initialTreeRoot != null
+        ? Promise.resolve(initialTreeRoot)
+        : anki.deckTree();
+    const curDeckIdPromise: Promise<number | null> =
+      !forcedRefresh && initialCurrentDeckId !== undefined
+        ? Promise.resolve(initialCurrentDeckId)
+        : anki
+            .getCurrentDeck()
+            .then((d) => anki.toNumber(d.id))
+            .catch(() => null);
+
+    Promise.all([treePromise, anki.getDeck(deckId), curDeckIdPromise])
+      .then(async ([tree, deck, curDeckId]) => {
         if (cancelled) return;
         const found = findDeckInTree(tree, deckId);
         setDeckInfo(found);
@@ -364,7 +380,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
         // CRITICAL: Never call setCurrentDeck(deckId) just to inspect a completed deck overview,
         // because setCurrentDeck advances Anki's undo counter and wipes Redo history.
         // Only call congratsInfo() when this deck is already the active current deck.
-        const isCurrentDeck = curDeck !== null && anki.toNumber(curDeck.id) === deckId;
+        const isCurrentDeck = curDeckId !== null && curDeckId === deckId;
         if (dueCount === 0 && isCurrentDeck) {
           try {
             const cg = await anki.congratsInfo();
@@ -387,7 +403,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [deckId, collectionVersion, refreshTick]);
+  }, [deckId, collectionVersion, refreshTick, initialTreeRoot, initialCurrentDeckId]);
 
   const handleSaveDescription = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -649,6 +665,12 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
     }
   };
 
+  const rawDescription = deckObj?.normal?.description ?? '';
+  const sanitizedDescription = useMemo(
+    () => sanitizeDeckHtml(rawDescription),
+    [rawDescription]
+  );
+
   const rootClass = `amgi-overview ${standalone ? 'amgi-overview-standalone' : ''}`.trim();
 
   if (loading && !deckInfo) {
@@ -683,8 +705,6 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   const totalDue = newCount + learnCount + reviewCount;
   const totalCards = deckInfo?.totalIncludingChildren ?? 0;
   const directChildren = deckInfo?.directChildren ?? [];
-  const rawDescription = deckObj?.normal?.description ?? '';
-  const sanitizedDescription = sanitizeDeckHtml(rawDescription);
   const filteredSearchTerm = deckObj?.filtered?.searchTerms?.[0]?.search ?? '';
   const deckSearchQuery = anki.buildSearchTerm('deck', displayName);
 

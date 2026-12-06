@@ -109,4 +109,34 @@ describe('session progress', () => {
     expect(fresh.stats().answered).toBe(0);
     clearSessionProgressCache();
   });
+
+  it('caches stats() across repeated reads and invalidates on record, undo, redo, and reset', () => {
+    const progress = new SessionProgress();
+    const initial = progress.stats();
+    expect(progress.stats()).toBe(initial);
+
+    progress.record(10, false, 1, { rating: 'again', msTaken: 3000 });
+    const afterMiss = progress.stats();
+    expect(afterMiss).not.toBe(initial);
+    expect(progress.stats()).toBe(afterMiss);
+    expect(progress.isPendingRedemption(10)).toBe(true);
+    expect(progress.predictNextCombo('good')).toBe(1);
+
+    progress.undo(1, 2);
+    const afterUndo = progress.stats();
+    expect(afterUndo).not.toBe(afterMiss);
+    expect(afterUndo.answered).toBe(0);
+    expect(progress.isPendingRedemption(10)).toBe(false);
+
+    progress.redo(2, 3);
+    const afterRedo = progress.stats();
+    expect(afterRedo).not.toBe(afterUndo);
+    expect(progress.isPendingRedemption(10)).toBe(true);
+
+    progress.reset();
+    const afterReset = progress.stats();
+    expect(afterReset).not.toBe(afterRedo);
+    expect(afterReset.answered).toBe(0);
+    expect(progress.stats()).toBe(afterReset);
+  });
 });

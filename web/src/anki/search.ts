@@ -13,26 +13,30 @@ export const BrowserRowColor = anki.search.BrowserRow.Color;
 
 export async function searchCards(
   query: string,
-  order: SortOrder = { none: {} }
+  order: SortOrder = { none: {} },
+  signal?: AbortSignal
 ): Promise<number[]> {
   const res = await rpc(
     'searchCards',
     anki.search.SearchRequest,
     anki.search.SearchResponse,
-    { search: query, order }
+    { search: query, order },
+    signal
   );
   return (res.ids ?? []).map((id) => toNumber(id));
 }
 
 export async function searchNotes(
   query: string,
-  order: SortOrder = { none: {} }
+  order: SortOrder = { none: {} },
+  signal?: AbortSignal
 ): Promise<number[]> {
   const res = await rpc(
     'searchNotes',
     anki.search.SearchRequest,
     anki.search.SearchResponse,
-    { search: query, order }
+    { search: query, order },
+    signal
   );
   return (res.ids ?? []).map((id) => toNumber(id));
 }
@@ -82,10 +86,17 @@ export async function browserColumns(): Promise<BrowserColumn[]> {
   return res.columns ?? [];
 }
 
-export async function browserRowForId(id: number | Long): Promise<BrowserRow> {
-  return rpc('browserRowForId', anki.generic.Int64, anki.search.BrowserRow, {
-    val: id,
-  });
+export async function browserRowForId(
+  id: number | Long,
+  signal?: AbortSignal
+): Promise<BrowserRow> {
+  return rpc(
+    'browserRowForId',
+    anki.generic.Int64,
+    anki.search.BrowserRow,
+    { val: id },
+    signal
+  );
 }
 
 export async function setActiveBrowserColumns(columns: string[]): Promise<void> {
@@ -199,13 +210,15 @@ export async function removeNoteTags(
 
 export async function completeTag(
   input: string,
-  matchLimit = 20
+  matchLimit = 20,
+  signal?: AbortSignal
 ): Promise<string[]> {
   const res = await rpc(
     'completeTag',
     anki.tags.CompleteTagRequest,
     anki.tags.CompleteTagResponse,
-    { input, matchLimit }
+    { input, matchLimit },
+    signal
   );
   return res.tags ?? [];
 }

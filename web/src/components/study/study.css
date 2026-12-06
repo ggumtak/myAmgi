@@ -612,7 +612,7 @@
   color: var(--on-color);
   cursor: pointer;
   font-family: inherit;
-  transition: transform 60ms ease-out, border-bottom-width 60ms ease-out;
+  transition: transform 60ms ease-out, background-color 0.12s ease;
   -webkit-tap-highlight-color: transparent;
 }
 

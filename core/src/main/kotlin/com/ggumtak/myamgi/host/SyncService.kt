@@ -176,6 +176,9 @@ class SyncService(
 
     private val stateLock = Any()
 
+    @Volatile
+    private var cachedState: JsonObject? = null
+
     private val notifyLock = Any()
     private var lastNotifiedRunning: Boolean = false
     private var lastNotifiedPhase: String = "idle"
@@ -188,15 +191,32 @@ class SyncService(
         val didFullSync: Boolean
     )
 
-    private fun state(): JsonObject = synchronized(stateLock) { readJsonObjectFile(stateFile) ?: JsonObject(emptyMap()) }
+    private fun state(): JsonObject {
+        cachedState?.let { return it }
+        return synchronized(stateLock) {
+            cachedState?.let { return it }
+            val loaded = readJsonObjectFile(stateFile) ?: JsonObject(emptyMap())
+            cachedState = loaded
+            loaded
+        }
+    }
 
-    private fun saveState(changes: Map<String, Any?>) = synchronized(stateLock) {
-        val merged = LinkedHashMap<String, JsonElement>(state())
-        for ((k, v) in changes) if (v == null) merged.remove(k) else merged[k] = toJson(v)
-        writeFileAtomically(stateFile, Json.encodeToString(JsonElement.serializer(), JsonObject(merged)).toByteArray())
-        runCatching {
-            stateFile.setReadable(false, false)
-            stateFile.setReadable(true, true)
+    private fun saveState(changes: Map<String, Any?>) {
+        synchronized(stateLock) {
+            val existing = state()
+            val merged = LinkedHashMap<String, JsonElement>(existing)
+            for ((k, v) in changes) if (v == null) merged.remove(k) else merged[k] = toJson(v)
+            val obj = JsonObject(merged)
+            if (obj == existing && stateFile.isFile) {
+                cachedState = obj
+                return
+            }
+            writeFileAtomically(stateFile, Json.encodeToString(JsonElement.serializer(), obj).toByteArray(Charsets.UTF_8))
+            cachedState = obj
+            runCatching {
+                stateFile.setReadable(false, false)
+                stateFile.setReadable(true, true)
+            }
         }
     }
 
@@ -209,7 +229,7 @@ class SyncService(
     fun status(): JsonObject {
         val s = state()
         return jsonOf(
-            "loggedIn" to (credentials() != null),
+            "loggedIn" to !s.str("hkey").isNullOrBlank(),
             "user" to s.str("user"),
             "endpoint" to s.str("endpoint"),
             "running" to running.get(),
@@ -520,7 +540,7 @@ class SyncService(
                 return jsonOf("ok" to false, "needsFullSync" to true)
             }
             val now = System.currentTimeMillis()
-            saveState(mapOf("lastSync" to now, "pendingServerMediaUsn" to null))
+            val colStateUpdates = mapOf<String, Any?>("lastSync" to now, "pendingServerMediaUsn" to null)
 
             // An abort that arrived after the collection finished still stops the follow-up media sync.
             val mediaEnabled = prefs.bool("sync.media", true) && !abortRequested.get()
@@ -534,9 +554,11 @@ class SyncService(
                 val skippedAtomically = mediaUsn != null && canCheckSkip && currentFp != null &&
                     tryFastSkipMediaLocked(mediaUsn, currentFp)
                 if (skippedAtomically) {
+                    saveState(colStateUpdates)
                     mediaSyncSkipped = true
                     log.info("media sync fast-skipped (usn=${outcome.mediaUsn})")
                 } else if (!forceMedia && mode == "normal" && !outcome.didFullSync && mediaRunning.get()) {
+                    saveState(colStateUpdates)
                     mediaSyncStarted = true
                     log.info("media sync already running in background")
                 } else {
@@ -544,10 +566,12 @@ class SyncService(
                         creds = creds,
                         serverMediaUsn = outcome.mediaUsn,
                         throwOnAuthFailure = false,
-                        rejectIfAlreadyRunning = false
+                        rejectIfAlreadyRunning = false,
+                        extraStateUpdates = colStateUpdates
                     )
                 }
             } else {
+                saveState(colStateUpdates)
                 synchronized(mediaLock) {
                     if (!mediaRunning.get()) {
                         mediaSkipped = false
@@ -666,7 +690,8 @@ class SyncService(
         creds: SyncCredentials,
         serverMediaUsn: Int?,
         throwOnAuthFailure: Boolean,
-        rejectIfAlreadyRunning: Boolean
+        rejectIfAlreadyRunning: Boolean,
+        extraStateUpdates: Map<String, Any?> = emptyMap()
     ): Boolean {
         val runId: Long
         val startCacheEpoch: Long
@@ -687,7 +712,12 @@ class SyncService(
             mediaAdded = null
             mediaRemoved = null
             mediaRunning.set(true)
-            saveState(mapOf("mediaComplete" to false))
+            val updates = if (extraStateUpdates.isEmpty()) {
+                mapOf("mediaComplete" to false)
+            } else {
+                LinkedHashMap<String, Any?>(extraStateUpdates).apply { put("mediaComplete", false) }
+            }
+            saveState(updates)
         }
         publishMediaProgress("start")
         publishState(forceNotify = true)

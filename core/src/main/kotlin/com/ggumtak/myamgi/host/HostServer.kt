@@ -12,14 +12,24 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.net.ServerSocket
+import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Base64
-import java.util.Date
+import java.util.Collections
 import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The loopback host every UI talks to (see docs/ARCHITECTURE.md, "Host server contract").
@@ -46,9 +56,24 @@ class HostServer(
     syncTransport: SyncTransport = EngineSyncTransport(),
     nativeBuild: Int = Int.MAX_VALUE
 ) {
+    private class CachedAsset(val bytes: ByteArray, val etag: String, val mime: String)
+
     val events = EventBus()
     val ui = UiBundle(uiBuiltIn, uiOtaDir, nativeBuild)
     val api: HostApi
+
+    private val tokenBytes: ByteArray = token.toByteArray(Charsets.UTF_8)
+
+    @Volatile
+    private var cachedCardFrame: Pair<String, CachedAsset>? = null
+    private val hotAnkiAssetCache = ConcurrentHashMap<String, CachedAsset>()
+
+    @Volatile
+    private var cachedHanjaScript: Pair<String, CachedAsset>? = null
+    private val svelteIndexCache = ConcurrentHashMap<String, CachedAsset>()
+
+    @Volatile
+    private var cachedRawSvelteHtml: String? = null
 
     private val http = Http(port)
 
@@ -56,7 +81,6 @@ class HostServer(
         dataDir.mkdirs()
         if (collectionDir != null) AnkiEngine.setCollectionDir(collectionDir)
         api = HostApi(dataDir, platform, ui, events, log, syncTransport)
-        runCatching { api.cleanTemp() }
     }
 
     val port: Int get() = http.listeningPort
@@ -65,7 +89,8 @@ class HostServer(
     val startUrl: String get() = "http://127.0.0.1:$port/?t=$token"
 
     fun start(): HostServer {
-        http.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true)
+        http.start(SOCKET_READ_TIMEOUT_MS, true)
+        Thread({ runCatching { api.cleanTemp() } }, "amgi-clean-temp").apply { isDaemon = true }.start()
         log.info("host listening on 127.0.0.1:$port")
         return this
     }
@@ -78,7 +103,54 @@ class HostServer(
     /** Publishes a shell event (`back`, `open-file`, ...) to the UI. */
     fun publish(event: String, data: JsonElement) = events.publish(event, data)
 
+    private class PooledAsyncRunner : NanoHTTPD.AsyncRunner {
+        private val running = Collections.newSetFromMap(ConcurrentHashMap<NanoHTTPD.ClientHandler, Boolean>())
+        private val threadId = AtomicLong(0L)
+        private val executor = ThreadPoolExecutor(
+            4,
+            64,
+            60L,
+            TimeUnit.SECONDS,
+            SynchronousQueue(),
+            ThreadFactory { r ->
+                Thread(r, "amgi-http-${threadId.incrementAndGet()}").apply { isDaemon = true }
+            }
+        )
+
+        override fun closeAll() {
+            for (handler in running.toList()) {
+                runCatching { handler.close() }
+            }
+            executor.shutdownNow()
+        }
+
+        override fun closed(clientHandler: NanoHTTPD.ClientHandler) {
+            running.remove(clientHandler)
+        }
+
+        override fun exec(code: NanoHTTPD.ClientHandler) {
+            running.add(code)
+            try {
+                executor.execute(code)
+            } catch (_: RejectedExecutionException) {
+                running.remove(code)
+                runCatching { code.close() }
+            }
+        }
+    }
+
     private inner class Http(port: Int) : NanoHTTPD("127.0.0.1", port) {
+        init {
+            setAsyncRunner(PooledAsyncRunner())
+            setServerSocketFactory(object : ServerSocketFactory {
+                override fun create(): ServerSocket = object : ServerSocket() {
+                    override fun accept(): Socket = super.accept().apply {
+                        runCatching { tcpNoDelay = true }
+                    }
+                }
+            })
+        }
+
         override fun useGzipWhenAccepted(r: Response): Boolean = false
 
         override fun serve(session: IHTTPSession): Response {
@@ -160,19 +232,19 @@ class HostServer(
 
         return when {
             uri == "/" || uri == "/ui" -> redirect("/ui/")
-            uri.startsWith("/ui/") && get -> serveUi(uri.removePrefix("/ui/"))
-            uri == "/media/$FRAME_NAME" && get -> serveUi(CARD_FRAME)
+            uri.startsWith("/ui/") && get -> serveUi(req, uri.removePrefix("/ui/"))
+            uri == "/media/$FRAME_NAME" && get -> serveUi(req, CARD_FRAME)
             uri.startsWith("/media/") && get -> serveMedia(req, uri.removePrefix("/media/"))
             uri.startsWith("/_anki/") && post -> ankiRpc(req, uri.removePrefix("/_anki/"))
-            uri.startsWith("/_anki/") && get -> serveAsset(ankiAssets, uri.removePrefix("/_anki/"))
-            uri.startsWith("/_app/") && get -> serveAsset(ankiAssets, "sveltekit/app/" + uri.removePrefix("/_app/"))
+            uri.startsWith("/_anki/") && get -> serveAsset(req, ankiAssets, uri.removePrefix("/_anki/"))
+            uri.startsWith("/_app/") && get -> serveAsset(req, ankiAssets, "sveltekit/app/" + uri.removePrefix("/_app/"))
             uri == "/api/host/events" && get -> sse()
-            uri == "/api/host/hanja-tap.js" && get -> serveHanjaTapScript()
+            uri == "/api/host/hanja-tap.js" && get -> serveHanjaTapScript(req)
             uri == "/api/host/upload" && post -> upload(req)
             uri == "/api/host/download" && get -> download(req)
             uri.startsWith("/api/host/") && post -> hostFunction(req, uri.removePrefix("/api/host/"))
             get && isSvelteRoute(uri) -> serveSvelteIndex(req)
-            get -> serveAsset(ankiAssets, "sveltekit/" + uri.trimStart('/'))
+            get -> serveAsset(req, ankiAssets, "sveltekit/" + uri.trimStart('/'))
             else -> text(405, "Method Not Allowed")
         }
     }
@@ -184,7 +256,7 @@ class HostServer(
     }
 
     private fun tokenMatches(candidate: String?): Boolean =
-        candidate != null && MessageDigest.isEqual(candidate.toByteArray(), token.toByteArray())
+        candidate != null && MessageDigest.isEqual(candidate.toByteArray(Charsets.UTF_8), tokenBytes)
 
     private fun authorized(req: Req): Boolean {
         if (tokenMatches(req.headers["x-amgi-token"])) return true
@@ -207,9 +279,21 @@ class HostServer(
 
     // --- Static files ---
 
-    private fun serveUi(rawPath: String): NanoHTTPD.Response {
+    private fun serveUi(req: Req, rawPath: String): NanoHTTPD.Response {
         val path = safeRelativePath(rawPath) ?: return text(403, "Forbidden")
         val effective = if (path.isEmpty() || path.endsWith("/")) path + "index.html" else path
+        if (effective == CARD_FRAME) {
+            val stamp = ui.cacheStamp()
+            val cached = cachedCardFrame?.takeIf { it.first == stamp }?.second
+            val asset = cached ?: run {
+                val stream = ui.open(CARD_FRAME) ?: return text(404, "Not Found")
+                val bytes = stream.use { it.readBytes() }
+                CachedAsset(bytes, strongEtag(bytes), Mime.of(CARD_FRAME)).also {
+                    cachedCardFrame = stamp to it
+                }
+            }
+            return cachedBytesResponse(req, asset.bytes, asset.mime, asset.etag, "no-cache")
+        }
         val stream = ui.open(effective)
         if (stream == null) {
             if (effective == "index.html") {
@@ -217,54 +301,76 @@ class HostServer(
             }
             return text(404, "Not Found")
         }
-        return noCache(streamResponse(stream, Mime.of(effective)))
+        val bytes = stream.use { it.readBytes() }
+        val cacheControl = if (effective.startsWith("assets/")) IMMUTABLE_CACHE_CONTROL else "no-cache"
+        return cachedBytesResponse(req, bytes, Mime.of(effective), strongEtag(bytes), cacheControl)
     }
 
-    private fun serveAsset(source: AssetSource, rawPath: String): NanoHTTPD.Response {
+    private fun serveAsset(req: Req, source: AssetSource, rawPath: String): NanoHTTPD.Response {
         val path = safeRelativePath(rawPath)?.takeIf { it.isNotEmpty() && !it.endsWith("/") }
             ?: return text(404, "Not Found")
+        val isHotAnkiAsset = source === ankiAssets && (path.startsWith("css/") || path.startsWith("js/"))
+        if (isHotAnkiAsset) {
+            hotAnkiAssetCache[path]?.let { cached ->
+                return cachedBytesResponse(req, cached.bytes, cached.mime, cached.etag, "no-cache")
+            }
+        }
         val stream = source.open(path) ?: return text(404, "Not Found")
-        val r = streamResponse(stream, Mime.of(path))
+        val bytes = stream.use { it.readBytes() }
+        val mime = Mime.of(path)
+        val etag = strongEtag(bytes)
+        if (isHotAnkiAsset && bytes.size <= HOT_ASSET_MAX_BYTES && hotAnkiAssetCache.size < HOT_ASSET_MAX_ENTRIES) {
+            hotAnkiAssetCache.putIfAbsent(path, CachedAsset(bytes, etag, mime))
+        }
         // Content-hashed SvelteKit chunks never change; everything else is revalidated.
-        if (path.startsWith("sveltekit/app/immutable/")) r.addHeader("Cache-Control", "max-age=31536000, immutable")
-        else noCache(r)
-        return r
+        val cacheControl = if (path.startsWith("sveltekit/app/immutable/")) IMMUTABLE_CACHE_CONTROL else "no-cache"
+        return cachedBytesResponse(req, bytes, mime, etag, cacheControl)
     }
 
-    private fun serveHanjaTapScript(): NanoHTTPD.Response {
-        val bytes = platform.hanjaTapScript().toByteArray(Charsets.UTF_8)
-        return noCache(
-            NanoHTTPD.newFixedLengthResponse(
-                status(200),
-                "application/javascript; charset=utf-8",
-                ByteArrayInputStream(bytes),
-                bytes.size.toLong()
-            )
-        )
+    private fun serveHanjaTapScript(req: Req): NanoHTTPD.Response {
+        val script = platform.hanjaTapScript()
+        val cached = cachedHanjaScript?.takeIf { it.first == script }?.second
+        val asset = cached ?: run {
+            val bytes = script.toByteArray(Charsets.UTF_8)
+            CachedAsset(bytes, strongEtag(bytes), "application/javascript; charset=utf-8").also {
+                cachedHanjaScript = script to it
+            }
+        }
+        return cachedBytesResponse(req, asset.bytes, asset.mime, asset.etag, "no-cache")
     }
 
     private fun serveSvelteIndex(req: Req): NanoHTTPD.Response {
-        val stream = ankiAssets.open("sveltekit/index.html") ?: return text(404, "Not Found")
-        val rawHtml = stream.use { it.readBytes().toString(Charsets.UTF_8) }
         val queryTheme = req.param("theme")?.trim()?.lowercase(Locale.ROOT)?.takeIf { it in VALID_THEMES }
         val prefTheme = api.prefs.all().str("theme")?.trim()?.lowercase(Locale.ROOT)?.takeIf { it in VALID_THEMES }
         val defaultTheme = if (platform.info().eink) "eink" else "auto"
         val fallbackTheme = queryTheme ?: prefTheme ?: defaultTheme
-        val injected = injectSvelteHead(rawHtml, fallbackTheme).toByteArray(Charsets.UTF_8)
-        return noCache(
-            NanoHTTPD.newFixedLengthResponse(
-                status(200),
-                "text/html; charset=utf-8",
-                ByteArrayInputStream(injected),
-                injected.size.toLong()
-            )
-        )
+        val asset = svelteIndexCache[fallbackTheme] ?: run {
+            val rawHtml = cachedRawSvelteHtml ?: run {
+                val stream = ankiAssets.open("sveltekit/index.html") ?: return text(404, "Not Found")
+                stream.use { it.readBytes().toString(Charsets.UTF_8) }.also { cachedRawSvelteHtml = it }
+            }
+            val bytes = injectSvelteHead(rawHtml, fallbackTheme).toByteArray(Charsets.UTF_8)
+            val created = CachedAsset(bytes, strongEtag(bytes), "text/html; charset=utf-8")
+            svelteIndexCache.putIfAbsent(fallbackTheme, created) ?: created
+        }
+        return cachedBytesResponse(req, asset.bytes, asset.mime, asset.etag, "no-cache")
     }
 
-    private fun streamResponse(stream: InputStream, mime: String): NanoHTTPD.Response {
-        // Asset streams (AssetManager, classpath) do not know their length; small files are buffered.
-        val bytes = stream.use { it.readBytes() }
-        return NanoHTTPD.newFixedLengthResponse(status(200), mime, ByteArrayInputStream(bytes), bytes.size.toLong())
+    private fun cachedBytesResponse(
+        req: Req,
+        bytes: ByteArray,
+        mime: String,
+        etag: String,
+        cacheControl: String
+    ): NanoHTTPD.Response {
+        val r = if (etagMatches(req.headers["if-none-match"], etag)) {
+            NanoHTTPD.newFixedLengthResponse(status(304), mime, "")
+        } else {
+            NanoHTTPD.newFixedLengthResponse(status(200), mime, ByteArrayInputStream(bytes), bytes.size.toLong())
+        }
+        r.addHeader("ETag", etag)
+        r.addHeader("Cache-Control", cacheControl)
+        return r
     }
 
     // --- Media ---
@@ -276,7 +382,7 @@ class HostServer(
         ) {
             return text(403, "Forbidden")
         }
-        val mediaDir = AnkiEngine.getMediaDir().canonicalFile
+        val mediaDir = AnkiEngine.getMediaDir()
         var file = File(mediaDir, rawName)
         // NanoHTTPD decodes '+' as a space; card HTML often references "a+b.mp3" literally.
         if (!file.isFile && rawName.contains(' ')) {
@@ -301,7 +407,12 @@ class HostServer(
             } else {
                 val (start, end) = spec
                 val input = FileInputStream(file)
-                input.skipFully(start)
+                try {
+                    input.skipFully(start)
+                } catch (t: Throwable) {
+                    runCatching { input.close() }
+                    throw t
+                }
                 NanoHTTPD.newFixedLengthResponse(status(206), mime, input, end - start + 1).apply {
                     addHeader("Content-Range", "bytes $start-$end/$length")
                 }
@@ -324,7 +435,8 @@ class HostServer(
     /** Every way of turning some spaces back into '+' (bounded), all-'+' first. */
     private fun plusVariants(name: String): Sequence<String> {
         val spaces = name.indices.filter { name[it] == ' ' }
-        if (spaces.size > 8) return sequenceOf(name.replace(' ', '+'))
+        if (spaces.isEmpty()) return emptySequence()
+        if (spaces.size > 4) return sequenceOf(name.replace(' ', '+'))
         val n = spaces.size
         return (1 until (1 shl n)).reversed().asSequence().map { mask ->
             val chars = name.toCharArray()
@@ -455,7 +567,7 @@ class HostServer(
         if (file.parentFile != root || !file.isFile) return jsonError(HostError(403, "이 파일은 내려받을 수 없습니다.", "path-not-allowed"))
         val name = HostApi.safeFileName(req.param("name") ?: file.name)
         val encoded = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-        val ascii = name.replace(Regex("[^A-Za-z0-9._ ()-]"), "_")
+        val ascii = name.replace(ASCII_FILENAME_REGEX, "_")
         return fileResponse(
             req, file, Mime.of(file.name),
             mapOf("Content-Disposition" to "attachment; filename=\"$ascii\"; filename*=UTF-8''$encoded")
@@ -483,6 +595,10 @@ class HostServer(
         const val FRAME_NAME = "__amgi_frame.html"
         const val CARD_FRAME = "card-frame.html"
         private const val PROTO_MIME = "application/binary"
+        private const val SOCKET_READ_TIMEOUT_MS = 30_000
+        private const val IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+        private const val HOT_ASSET_MAX_BYTES = 512 * 1024
+        private const val HOT_ASSET_MAX_ENTRIES = 64
 
         /** SvelteKit routes shipped in the backend artifact; all served by its index.html. */
         val SVELTE_ROUTES = listOf(
@@ -491,77 +607,81 @@ class HostServer(
         )
 
         private val VALID_THEMES = setOf("light", "dark", "eink", "auto")
+        private val SVELTE_HEAD_CLOSE_REGEX = Regex("</head>", RegexOption.IGNORE_CASE)
+        private val SVELTE_BODY_OPEN_REGEX = Regex("<body\\b", RegexOption.IGNORE_CASE)
+        private val ASCII_FILENAME_REGEX = Regex("[^A-Za-z0-9._ ()-]")
+        private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
+        private val SVELTE_STYLE_TAG = """
+            <style id="myamgi-anki-polish">
+            html, body, button, input, select, textarea, label, p, span, div, td, th {
+              word-break: keep-all;
+              overflow-wrap: break-word;
+              font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans CJK KR", "Noto Sans KR", system-ui, sans-serif;
+            }
+            html.night-mode, html.night-mode body {
+              background: #131F24 !important;
+            }
+            @supports not selector(::-webkit-scrollbar) {
+              * {
+                scrollbar-width: thin;
+                scrollbar-color: rgba(128, 128, 128, 0.32) transparent;
+              }
+            }
+            ::-webkit-scrollbar {
+              width: 4px;
+              height: 4px;
+            }
+            ::-webkit-scrollbar-track {
+              background: transparent;
+            }
+            ::-webkit-scrollbar-thumb {
+              background: rgba(128, 128, 128, 0.32);
+              border-radius: 999px;
+            }
+            ::-webkit-scrollbar-thumb:hover {
+              background: rgba(128, 128, 128, 0.52);
+            }
+            @media (pointer: coarse), (hover: none) {
+              * {
+                scrollbar-width: none;
+              }
+              ::-webkit-scrollbar {
+                width: 0;
+                height: 0;
+                display: none;
+              }
+            }
+            html.eink-mode, html.eink-mode body {
+              background: #FFFFFF !important;
+              color: #000000 !important;
+              --canvas: #FFFFFF;
+              --canvas-elevated: #FFFFFF;
+              --canvas-inset: #FFFFFF;
+              --canvas-overlay: #FFFFFF;
+              --fg: #000000;
+              --fg-subtle: #000000;
+              --border: #000000;
+              --border-subtle: #000000;
+              --border-strong: #000000;
+            }
+            html.eink-mode *, html.eink-mode *::before, html.eink-mode *::after {
+              transition: none !important;
+              animation: none !important;
+              box-shadow: none !important;
+              backdrop-filter: none !important;
+              -webkit-backdrop-filter: none !important;
+            }
+            html.eink-mode .card, html.eink-mode .bg-body-tertiary, html.eink-mode .list-group-item {
+              background: #FFFFFF !important;
+              color: #000000 !important;
+              border: 1.5px solid #000000 !important;
+            }
+            </style>
+        """.trimIndent()
 
         internal fun injectSvelteHead(rawHtml: String, fallbackTheme: String): String {
             val safeFallback = if (fallbackTheme in VALID_THEMES) fallbackTheme else "auto"
-            val styleTag = """
-                <style id="myamgi-anki-polish">
-                html, body, button, input, select, textarea, label, p, span, div, td, th {
-                  word-break: keep-all;
-                  overflow-wrap: break-word;
-                  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans CJK KR", "Noto Sans KR", system-ui, sans-serif;
-                }
-                html.night-mode, html.night-mode body {
-                  background: #131F24 !important;
-                }
-                @supports not selector(::-webkit-scrollbar) {
-                  * {
-                    scrollbar-width: thin;
-                    scrollbar-color: rgba(128, 128, 128, 0.32) transparent;
-                  }
-                }
-                ::-webkit-scrollbar {
-                  width: 4px;
-                  height: 4px;
-                }
-                ::-webkit-scrollbar-track {
-                  background: transparent;
-                }
-                ::-webkit-scrollbar-thumb {
-                  background: rgba(128, 128, 128, 0.32);
-                  border-radius: 999px;
-                }
-                ::-webkit-scrollbar-thumb:hover {
-                  background: rgba(128, 128, 128, 0.52);
-                }
-                @media (pointer: coarse), (hover: none) {
-                  * {
-                    scrollbar-width: none;
-                  }
-                  ::-webkit-scrollbar {
-                    width: 0;
-                    height: 0;
-                    display: none;
-                  }
-                }
-                html.eink-mode, html.eink-mode body {
-                  background: #FFFFFF !important;
-                  color: #000000 !important;
-                  --canvas: #FFFFFF;
-                  --canvas-elevated: #FFFFFF;
-                  --canvas-inset: #FFFFFF;
-                  --canvas-overlay: #FFFFFF;
-                  --fg: #000000;
-                  --fg-subtle: #000000;
-                  --border: #000000;
-                  --border-subtle: #000000;
-                  --border-strong: #000000;
-                }
-                html.eink-mode *, html.eink-mode *::before, html.eink-mode *::after {
-                  transition: none !important;
-                  animation: none !important;
-                  box-shadow: none !important;
-                  backdrop-filter: none !important;
-                  -webkit-backdrop-filter: none !important;
-                }
-                html.eink-mode .card, html.eink-mode .bg-body-tertiary, html.eink-mode .list-group-item {
-                  background: #FFFFFF !important;
-                  color: #000000 !important;
-                  border: 1.5px solid #000000 !important;
-                }
-                </style>
-            """.trimIndent()
-
             val scriptBody = """
                 (function(){
                   var q = new URLSearchParams(location.search).get('theme');
@@ -593,7 +713,7 @@ class HostServer(
             val scriptHash = Base64.getEncoder().encodeToString(
                 MessageDigest.getInstance("SHA-256").digest(scriptBody.toByteArray(Charsets.UTF_8))
             )
-            val injection = "$styleTag\n<script>$scriptBody</script>\n"
+            val injection = "$SVELTE_STYLE_TAG\n<script>$scriptBody</script>\n"
 
             // Allow our injected bootstrap script in SvelteKit's inline-script CSP if present.
             val withCsp = if (rawHtml.contains("script-src ")) {
@@ -602,11 +722,11 @@ class HostServer(
                 rawHtml
             }
 
-            val headClose = Regex("</head>", RegexOption.IGNORE_CASE).find(withCsp)
+            val headClose = SVELTE_HEAD_CLOSE_REGEX.find(withCsp)
             if (headClose != null) {
                 return withCsp.substring(0, headClose.range.first) + injection + withCsp.substring(headClose.range.first)
             }
-            val bodyOpen = Regex("<body\\b", RegexOption.IGNORE_CASE).find(withCsp)
+            val bodyOpen = SVELTE_BODY_OPEN_REGEX.find(withCsp)
             if (bodyOpen != null) {
                 return withCsp.substring(0, bodyOpen.range.first) + "<head>\n$injection</head>\n" + withCsp.substring(bodyOpen.range.first)
             }
@@ -635,22 +755,51 @@ class HostServer(
             return bytes.joinToString("") { "%02x".format(it) }
         }
 
-        private val STATUS_TEXT = mapOf(
+        private val STATUS_MAP: Map<Int, NanoHTTPD.Response.IStatus> = mapOf(
             200 to "OK", 206 to "Partial Content", 302 to "Found", 304 to "Not Modified", 400 to "Bad Request",
             401 to "Unauthorized", 403 to "Forbidden", 404 to "Not Found", 405 to "Method Not Allowed",
             409 to "Conflict", 413 to "Payload Too Large", 416 to "Range Not Satisfiable", 500 to "Internal Server Error",
             501 to "Not Implemented", 502 to "Bad Gateway"
-        )
+        ).mapValues { (code, text) ->
+            val desc = "$code $text"
+            object : NanoHTTPD.Response.IStatus {
+                override fun getDescription(): String = desc
+                override fun getRequestStatus(): Int = code
+            }
+        }
 
-        internal fun status(code: Int): NanoHTTPD.Response.IStatus = object : NanoHTTPD.Response.IStatus {
-            override fun getDescription(): String = "$code ${STATUS_TEXT[code] ?: "Status"}"
+        internal fun status(code: Int): NanoHTTPD.Response.IStatus = STATUS_MAP[code] ?: object : NanoHTTPD.Response.IStatus {
+            override fun getDescription(): String = "$code Status"
             override fun getRequestStatus(): Int = code
         }
 
         internal fun httpDate(millis: Long): String =
-            SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("GMT")
-            }.format(Date(millis / 1000 * 1000))
+            DateTimeFormatter.RFC_1123_DATE_TIME.format(
+                Instant.ofEpochSecond(Math.floorDiv(millis, 1000L)).atOffset(ZoneOffset.UTC)
+            )
+
+        internal fun strongEtag(bytes: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            val sb = StringBuilder(34)
+            sb.append('"')
+            for (i in 0 until 16) {
+                val v = digest[i].toInt() and 0xFF
+                sb.append(HEX_CHARS[v ushr 4])
+                sb.append(HEX_CHARS[v and 0x0F])
+            }
+            sb.append('"')
+            return sb.toString()
+        }
+
+        internal fun etagMatches(ifNoneMatch: String?, etag: String): Boolean {
+            if (ifNoneMatch.isNullOrBlank()) return false
+            val target = etag.removePrefix("W/").trim()
+            for (part in ifNoneMatch.split(',')) {
+                val candidate = part.trim()
+                if (candidate == "*" || candidate.removePrefix("W/").trim() == target) return true
+            }
+            return false
+        }
 
         /** Parses one `start-end` / `start-` / `-suffix` range; null if unsatisfiable or multi-range. */
         internal fun parseRange(spec: String, length: Long): Pair<Long, Long>? {

@@ -21,11 +21,16 @@ export const MOBILE_ACTIVE_COLUMNS = [
   'answer',
   'deck',
   'cardDue',
-  'cardIvl',
-  'noteTags',
-  'note',
-  'template',
   'noteFld',
+];
+
+export const MOBILE_NOTES_ACTIVE_COLUMNS = [
+  'question',
+  'answer',
+  'deck',
+  'cardDue',
+  'noteFld',
+  'note',
 ];
 
 export const DEFAULT_WIDE_COLUMNS = [
@@ -144,16 +149,29 @@ export function VirtualBrowserList({
 }: VirtualBrowserListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [viewportH, setViewportH] = useState(520);
-  const [scrollTop, setScrollTop] = useState(0);
+  const [startRow, setStartRow] = useState(0);
+  const startRowRef = useRef(0);
+  const scrollRafRef = useRef(0);
   const [, setRenderTick] = useState(0);
 
   // Must match the row heights in browser.css (.amgi-brow / .amgi-table-row).
   const rowHeight = isWide ? (isEink ? 56 : 52) : isEink ? 92 : 84;
+  const rowHeightRef = useRef(rowHeight);
+  rowHeightRef.current = rowHeight;
+
+  const updateStartRowFromScrollTop = (nextScrollTop: number, rh = rowHeightRef.current) => {
+    const nextRow = Math.max(0, Math.floor(nextScrollTop / rh));
+    if (nextRow !== startRowRef.current) {
+      startRowRef.current = nextRow;
+      setStartRow(nextRow);
+    }
+  };
 
   // Effective columns requested from backend (must match setActiveBrowserColumns)
   const effectiveColumns = useMemo(() => {
-    return isWide ? activeColumns : MOBILE_ACTIVE_COLUMNS;
-  }, [isWide, activeColumns]);
+    if (isWide) return activeColumns;
+    return isNotesMode ? MOBILE_NOTES_ACTIVE_COLUMNS : MOBILE_ACTIVE_COLUMNS;
+  }, [isWide, activeColumns, isNotesMode]);
 
   const columnSignature = useMemo(
     () => `${isNotesMode ? 'N' : 'C'}:${effectiveColumns.join(',')}`,
@@ -207,7 +225,7 @@ export function VirtualBrowserList({
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = 0;
-    setScrollTop(0);
+    updateStartRowFromScrollTop(0);
   }, [scrollResetKey]);
 
   // Result list replaced (e.g. shrank after a delete): keep the rendered window in sync
@@ -217,7 +235,7 @@ export function VirtualBrowserList({
     if (!el) return;
     const maxTop = Math.max(0, ids.length * rowHeight - el.clientHeight);
     if (el.scrollTop > maxTop) el.scrollTop = maxTop;
-    setScrollTop(el.scrollTop);
+    updateStartRowFromScrollTop(el.scrollTop, rowHeight);
   }, [ids, rowHeight]);
 
   // Keep the keyboard-navigated active row visible inside the virtualized scroller.
@@ -234,44 +252,48 @@ export function VirtualBrowserList({
     const viewBottom = viewTop + Math.max(rowHeight, el.clientHeight - stickyHeaderH);
     if (rowTop < viewTop) {
       el.scrollTop = rowTop;
-      setScrollTop(rowTop);
+      updateStartRowFromScrollTop(rowTop, rowHeight);
     } else if (rowBottom > viewBottom) {
       const nextTop = Math.max(0, rowBottom - Math.max(rowHeight, el.clientHeight - stickyHeaderH));
       el.scrollTop = nextTop;
-      setScrollTop(nextTop);
+      updateStartRowFromScrollTop(nextTop, rowHeight);
     }
   }, [scrollToActiveToken, activeItemId, ids, rowHeight, isWide]);
 
-  const startIdx = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
-  const endIdx = Math.ceil((scrollTop + viewportH) / rowHeight) + OVERSCAN + 1;
+  const startIdx = Math.max(0, startRow - OVERSCAN);
+  const endIdx = startRow + Math.ceil(viewportH / rowHeight) + OVERSCAN + 2;
   const visibleIds = useMemo(() => ids.slice(startIdx, endIdx), [ids, startIdx, endIdx]);
 
   useEffect(() => () => {
     fetchTokenRef.current++;
     cancelAnimationFrame(repaintFrame.current);
     repaintFrame.current = 0;
+    cancelAnimationFrame(scrollRafRef.current);
+    scrollRafRef.current = 0;
   }, []);
 
   // Anki shares the active columns across all row requests. Finish outstanding reads
   // before switching columns. Overlapping viewports can reuse reads already in flight.
   useEffect(() => {
     const token = fetchTokenRef.current;
+    const controller = new AbortController();
     let cancelled = false;
     const run = async () => {
-      if (cancelled) return;
+      if (cancelled || controller.signal.aborted) return;
       const missing = visibleIds.filter((id) => !isFresh(id));
       if (!missing.length) return;
       if (activeColsReadySigRef.current !== columnSignature) {
         await anki.setActiveBrowserColumns(effectiveColumns);
+        if (cancelled || controller.signal.aborted) return;
         activeColsReadySigRef.current = columnSignature;
       }
       let cursor = 0;
       const worker = async () => {
-        while (!cancelled && cursor < missing.length) {
+        while (!cancelled && !controller.signal.aborted && cursor < missing.length) {
           const id = missing[cursor++];
           try {
-            const row = await anki.browserRowForId(id);
-            if (token !== fetchTokenRef.current) return;
+            const row = await anki.browserRowForId(id, controller.signal);
+            if (token !== fetchTokenRef.current || cancelled) return;
             const cache = cacheRef.current;
             cache.delete(id);
             if (cache.size >= LRU_CACHE_LIMIT) {
@@ -282,18 +304,21 @@ export function VirtualBrowserList({
             if (!repaintFrame.current) {
               repaintFrame.current = requestAnimationFrame(() => {
                 repaintFrame.current = 0;
-                setRenderTick(tick => tick + 1);
+                setRenderTick((tick) => tick + 1);
               });
             }
           } catch {
-            // A row may have been deleted since the search.
+            // A row may have been deleted since the search or aborted on scroll.
           }
         }
       };
-      await Promise.all(Array.from({length: Math.min(missing.length, isEink ? 3 : 6)}, worker));
+      await Promise.all(Array.from({ length: Math.min(missing.length, isEink ? 3 : 6) }, worker));
     };
     rowQueue = rowQueue.then(run).catch(() => undefined);
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [visibleIds, effectiveColumns, isEink, columnSignature, cacheGeneration]);
 
   const colIndexMap = useMemo(() => {
@@ -326,6 +351,15 @@ export function VirtualBrowserList({
     longPressOriginRef.current = null;
   };
 
+  const handleScroll = () => {
+    if (scrollRafRef.current) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = 0;
+      const el = scrollRef.current;
+      if (el) updateStartRowFromScrollTop(el.scrollTop);
+    });
+  };
+
   const showEmpty = !loadingSearch && ids.length === 0;
   const totalHeight = ids.length * rowHeight;
 
@@ -333,7 +367,7 @@ export function VirtualBrowserList({
     <div
       ref={scrollRef}
       className="amgi-vlist-scroll"
-      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      onScroll={handleScroll}
       data-testid="virtual-browser-scroll"
     >
       {isWide && (

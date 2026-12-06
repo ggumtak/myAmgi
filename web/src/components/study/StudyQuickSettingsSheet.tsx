@@ -57,6 +57,8 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
 }) => {
   const { info, prefs, prefTheme, resolvedTheme, setPref } = useApp();
 
+  if (!open) return null;
+
   const fontScale = resolveFontScale(prefs);
   const fontPct = Math.round(fontScale * 100);
   const lineHeight = resolveLineHeight(prefs);

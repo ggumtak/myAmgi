@@ -31,14 +31,15 @@ class MyAmgiApp : Application() {
         super.onCreate()
         val profile = DeviceProfile.current(this)
         AndroidEngine.install(this)
-        // Load librsdroid.so up front; on failure the error resurfaces via collection.status / RPC.
-        runCatching { AnkiEngine.ensureNativeLoaded() }
 
         hostPlatform = AndroidPlatform(this)
         ensureHostServer()
 
         if (profile.warmBackendOnLaunch) {
-            appScope.launch {
+            appScope.launch(Dispatchers.IO) {
+                // Load librsdroid.so and warm the collection off the main thread;
+                // on failure the error resurfaces via collection.status / RPC.
+                runCatching { AnkiEngine.ensureNativeLoaded() }
                 runCatching { AnkiEngine.ensureOpen() }
             }
         }
@@ -51,16 +52,32 @@ class MyAmgiApp : Application() {
             val uiOtaDir = File(filesDir, "ui-ota")
             val hostDataDir = File(filesDir, "host_data")
             val collectionDir = AndroidEngine.collectionDir(this)
-            val server = HostServer(
-                uiBuiltIn = AndroidAssetSource(assets, "ui/"),
-                uiOtaDir = uiOtaDir,
-                ankiAssets = AndroidAssetSource(assets, "backend/"),
-                dataDir = hostDataDir,
-                platform = hostPlatform,
-                port = 0,
-                collectionDir = collectionDir,
-                nativeBuild = BuildConfig.VERSION_CODE
-            ).start()
+            fun startOnPort(port: Int): HostServer {
+                val candidate = HostServer(
+                    uiBuiltIn = AndroidAssetSource(assets, "ui/"),
+                    uiOtaDir = uiOtaDir,
+                    ankiAssets = AndroidAssetSource(assets, "backend/"),
+                    dataDir = hostDataDir,
+                    platform = hostPlatform,
+                    port = port,
+                    collectionDir = collectionDir,
+                    nativeBuild = BuildConfig.VERSION_CODE
+                )
+                return try {
+                    candidate.start()
+                } catch (t: Throwable) {
+                    runCatching { candidate.stop() }
+                    throw t
+                }
+            }
+            // Prefer a stable flavor-specific loopback port so WebView preserves its V8 Code Cache
+            // and HTTP cache across cold starts, falling back to an ephemeral port if unavailable.
+            val preferredPort = if (BuildConfig.FLAVOR_NAME == "comet") PREFERRED_PORT_COMET else PREFERRED_PORT_PRO
+            val server = try {
+                startOnPort(preferredPort)
+            } catch (_: Throwable) {
+                startOnPort(0)
+            }
             hostPlatform.serverRef = server
             hostServer = server
             hostStartError = null
@@ -69,6 +86,11 @@ class MyAmgiApp : Application() {
             hostStartError = t
             null
         }
+    }
+
+    companion object {
+        private const val PREFERRED_PORT_PRO = 47123
+        private const val PREFERRED_PORT_COMET = 47124
     }
 
     override fun onTerminate() {

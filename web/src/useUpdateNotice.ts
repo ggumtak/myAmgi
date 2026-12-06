@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useApp } from './context/AppContext';
+import { useApp, useAppSync } from './context/AppContext';
 import { host, type UpdateStatusResponse } from './host';
 import { hasOpenModal, useToast } from './ui';
 import { isCheckDue, noticeFromCheck, noticeKey, type UpdateNotice } from './updateNotice';
@@ -54,7 +54,8 @@ export interface UpdateNoticeState {
  * - Closing the banner hides that version for good; Settings › 업데이트 확인 still offers it.
  */
 export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState {
-  const { info, prefs, setPref, updateProgress } = useApp();
+  const { info, prefs, setPref } = useApp();
+  const { updateProgress } = useAppSync();
   const { showToast } = useToast();
   const [notice, setNotice] = useState<UpdateNotice | null>(null);
   const [status, setStatus] = useState<string | null>(null);

@@ -24,6 +24,7 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
   const [tags, setTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(80);
   const [busy, setBusy] = useState(false);
 
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
@@ -48,15 +49,22 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
   useEffect(() => {
     if (open) {
       setQuery('');
+      setLimit(80);
       void loadTags();
     }
   }, [open, loadTags]);
+
+  useEffect(() => {
+    setLimit(80);
+  }, [query]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return tags;
     return tags.filter((t) => t.toLowerCase().includes(q));
   }, [tags, query]);
+
+  const visibleTags = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
 
   const handleClearUnused = async () => {
     if (busy) return;
@@ -177,7 +185,7 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
           </p>
         ) : (
           <div className="amgi-cmd-list">
-            {filtered.map((tag) => (
+            {visibleTags.map((tag) => (
               <div key={tag} className="amgi-cmd-row amgi-tag-row">
                 <button
                   type="button"
@@ -217,6 +225,15 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
                 </div>
               </div>
             ))}
+            {filtered.length > limit && (
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-secondary amgi-btn-block"
+                onClick={() => setLimit((n) => n + 80)}
+              >
+                더 보기 ({(filtered.length - limit).toLocaleString('ko-KR')}개 남음)
+              </button>
+            )}
           </div>
         )}
       </SheetOrDialog>

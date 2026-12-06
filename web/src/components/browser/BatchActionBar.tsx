@@ -489,6 +489,18 @@ export function BatchActionBar({
     return () => window.removeEventListener('resize', updateActionFades);
   }, [count, updateActionFades]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    if (count > 0) {
+      root.dataset.hasBatchBar = '1';
+    } else {
+      delete root.dataset.hasBatchBar;
+    }
+    return () => {
+      delete root.dataset.hasBatchBar;
+    };
+  }, [count]);
+
   if (count === 0) return null;
 
   return (

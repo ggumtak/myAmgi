@@ -16,6 +16,7 @@ class EventBus(private val keepAliveMillis: Long = 15_000) {
     val subscriberCount: Int get() = subscribers.size
 
     fun publish(event: String, data: JsonElement) {
+        if (subscribers.isEmpty()) return
         val frame = "event: $event\ndata: ${data}\n\n".toByteArray(Charsets.UTF_8)
         for (s in subscribers) s.offer(frame)
     }
@@ -23,7 +24,7 @@ class EventBus(private val keepAliveMillis: Long = 15_000) {
     /** A blocking stream of SSE frames; closing it unsubscribes. */
     fun subscribe(initial: List<Pair<String, JsonElement>> = emptyList()): InputStream {
         val s = Subscriber()
-        s.offer("retry: 2000\n\n".toByteArray())
+        s.offer(RETRY_BYTES)
         for ((name, data) in initial) s.offer("event: $name\ndata: $data\n\n".toByteArray(Charsets.UTF_8))
         subscribers.add(s)
         return s
@@ -42,7 +43,15 @@ class EventBus(private val keepAliveMillis: Long = 15_000) {
         private var closed = false
 
         fun offer(frame: ByteArray) {
-            if (!closed) queue.offer(frame)
+            if (closed) return
+            if (!queue.offer(frame)) {
+                val dropped = queue.poll()
+                if (dropped === CLOSE_SENTINEL) {
+                    queue.offer(CLOSE_SENTINEL)
+                    return
+                }
+                if (!closed) queue.offer(frame)
+            }
         }
 
         override fun read(): Int {
@@ -62,14 +71,30 @@ class EventBus(private val keepAliveMillis: Long = 15_000) {
                     return n
                 }
                 // Comment frame keeps proxies/WebViews from timing the stream out and detects closed sockets.
-                current = queue.poll(keepAliveMillis, TimeUnit.MILLISECONDS) ?: ": keepalive\n\n".toByteArray()
+                val next = try {
+                    queue.poll(keepAliveMillis, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return -1
+                }
+                if (next === CLOSE_SENTINEL || closed) return -1
+                current = next ?: KEEPALIVE_BYTES
                 pos = 0
             }
         }
 
         override fun close() {
+            if (closed) return
             closed = true
             subscribers.remove(this)
+            queue.clear()
+            queue.offer(CLOSE_SENTINEL)
         }
+    }
+
+    companion object {
+        private val RETRY_BYTES = "retry: 2000\n\n".toByteArray(Charsets.UTF_8)
+        private val KEEPALIVE_BYTES = ": keepalive\n\n".toByteArray(Charsets.UTF_8)
+        private val CLOSE_SENTINEL = ByteArray(0)
     }
 }

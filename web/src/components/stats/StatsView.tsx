@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { toNumber } from '../../anki';
 import { useApp } from '../../context/AppContext';
@@ -123,139 +123,32 @@ function computeHeatLevel(count: number, maxCount: number): 0 | 1 | 2 | 3 | 4 {
   return 4;
 }
 
-export const StatsView: React.FC = () => {
-  const { collectionVersion, navigate, registerBackHandler } = useApp();
+type ReviewCountMap = NonNullable<anki.GraphsResponse['reviews']>['count'];
+type FutureDueData = anki.GraphsResponse['futureDue'];
+type ButtonsData = anki.GraphsResponse['buttons'];
+type HoursData = anki.GraphsResponse['hours'];
 
-  const [decks, setDecks] = useState<anki.DeckNameId[]>([]);
-  const [deckScope, setDeckScope] = useState<DeckScope>(() =>
-    typeof window !== 'undefined' ? scopeFromHash(window.location.hash) : { kind: 'all' }
-  );
-  const [selectedDeck, setSelectedDeck] = useState<string | null>(null);
-  const [deckPickerOpen, setDeckPickerOpen] = useState(false);
-
-  const [graphsData, setGraphsData] = useState<anki.GraphsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [loadErrorLog, setLoadErrorLog] = useState<string | undefined>(undefined);
-
-  const [futureRange, setFutureRange] = useState<StatsRangeDays>(30);
-  const [reviewRange, setReviewRange] = useState<StatsRangeDays>(30);
-  const [buttonPeriod, setButtonPeriod] = useState<StatsPeriodKey>('oneYear');
-  const [hourPeriod, setHourPeriod] = useState<StatsPeriodKey>('oneYear');
-
+const StatsHeatmapCard = memo(function StatsHeatmapCard({
+  reviewCountMap,
+  studyTodayDate,
+}: {
+  reviewCountMap: ReviewCountMap | undefined;
+  studyTodayDate: Date;
+}) {
   const [selectedHeatCell, setSelectedHeatCell] = useState<HeatCell | null>(null);
-  const [selectedDueIdx, setSelectedDueIdx] = useState<number | null>(null);
-  const [selectedReviewIdx, setSelectedReviewIdx] = useState<number | null>(null);
-  const [selectedHour, setSelectedHour] = useState<number | null>(null);
-  const [includeInactive, setIncludeInactive] = useState(false);
-  const [showOfficialIframe, setShowOfficialIframe] = useState(false);
-
   const heatScrollRef = useRef<HTMLDivElement | null>(null);
   const heatGridRef = useRef<HTMLDivElement | null>(null);
-  const loadGenRef = useRef(0);
-
-  // Sync deep link `#/stats?deck=<id>` on hashchange
-  useEffect(() => {
-    const onHashChange = () => {
-      const hash = window.location.hash || '';
-      const cleaned = hash.trim().replace(/^#/, '');
-      const pathname = cleaned.split('?')[0].replace(/\/+$/, '');
-      if (pathname === '/stats' || pathname === 'stats') {
-        setDeckScope(scopeFromHash(hash));
-      }
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
-
-  const searchQuery = selectedDeck ? anki.buildSearchTerm('deck', selectedDeck) : '';
-
-  const loadStats = useCallback(async () => {
-    const gen = ++loadGenRef.current;
-    setLoading(true);
-    setLoadError(null);
-    setLoadErrorLog(undefined);
-    try {
-      const deckList = await anki.getDeckNames(false, true).catch(() => [] as anki.DeckNameId[]);
-      if (gen !== loadGenRef.current) return;
-      setDecks(deckList);
-
-      let resolvedName: string | null = null;
-      if (deckScope.kind === 'name') {
-        resolvedName = deckScope.name;
-      } else if (deckScope.kind === 'id') {
-        const match = deckList.find((d) => toNumber(d.id) === deckScope.id);
-        if (match?.name) {
-          resolvedName = match.name;
-        } else {
-          const single = await anki.getDeck(deckScope.id).catch(() => null);
-          if (gen !== loadGenRef.current) return;
-          resolvedName = single?.name ?? null;
-        }
-      }
-
-      setSelectedDeck(resolvedName);
-      const effectiveSearch = resolvedName ? anki.buildSearchTerm('deck', resolvedName) : '';
-      const statsRes = await anki.graphs(effectiveSearch, STATS_FETCH_DAYS);
-      if (gen !== loadGenRef.current) return;
-
-      setGraphsData(statsRes);
-      setSelectedHeatCell(null);
-      setSelectedDueIdx(null);
-      setSelectedReviewIdx(null);
-      setSelectedHour(null);
-    } catch (err) {
-      if (gen !== loadGenRef.current) return;
-      setLoadError(
-        err instanceof Error ? err.message : '통계 데이터를 불러오는 중 오류가 발생했습니다.'
-      );
-      setLoadErrorLog(err instanceof Error ? err.stack || err.message : String(err));
-    } finally {
-      if (gen === loadGenRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [deckScope]);
 
   useEffect(() => {
-    void loadStats();
-  }, [loadStats, collectionVersion]);
-
-  useEffect(() => {
-    if (!showOfficialIframe) return;
-    const unregisterBack = registerBackHandler(() => {
-      setShowOfficialIframe(false);
-      return true;
-    });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setShowOfficialIframe(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      unregisterBack();
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [showOfficialIframe, registerBackHandler]);
-
-  // Auto-scroll 1-year heatmap to the rightmost (most recent) week
-  useEffect(() => {
-    if (!loading && heatScrollRef.current) {
+    setSelectedHeatCell(null);
+    if (heatScrollRef.current) {
       const el = heatScrollRef.current;
       el.scrollLeft = el.scrollWidth;
     }
-  }, [loading, graphsData]);
+  }, [reviewCountMap, studyTodayDate]);
 
-  const studyTodayDate = useMemo(
-    () => ankiToday(new Date(), graphsData?.rolloverHour ?? 0),
-    [graphsData]
-  );
-
-  // Build 365-day calendar heatmap + capped streaks (using 366 fetched days: -365..0)
   const heatmapInfo = useMemo(() => {
-    const countMap = graphsData?.reviews?.count ?? {};
+    const countMap = reviewCountMap ?? {};
     const dayCounts = new Map<number, number>();
     let totalYearReviews = 0;
     let activeDays = 0;
@@ -333,23 +226,548 @@ export const StatsView: React.FC = () => {
       longestStreak: streakInfo.longestStreak,
       longestCapped: streakInfo.longestCapped,
     };
-  }, [graphsData, studyTodayDate]);
+  }, [reviewCountMap, studyTodayDate]);
 
-  // Weekly comparison (this week -6..0 vs previous week -13..-7)
-  const weeklyDelta = useMemo(
-    () => computeWeeklyDelta(graphsData?.reviews?.count),
-    [graphsData]
+  const activeHeatOffset = selectedHeatCell?.offset ?? 0;
+
+  const handleHeatKeyDown = (e: React.KeyboardEvent, cell: HeatCell) => {
+    let delta = 0;
+    if (e.key === 'ArrowLeft') delta = -7;
+    else if (e.key === 'ArrowRight') delta = 7;
+    else if (e.key === 'ArrowUp') delta = -1;
+    else if (e.key === 'ArrowDown') delta = 1;
+    else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setSelectedHeatCell(cell);
+      return;
+    } else {
+      return;
+    }
+    const nextOffset = cell.offset + delta;
+    const target = heatmapInfo.cellByOffset.get(nextOffset);
+    if (!target) return;
+    e.preventDefault();
+    setSelectedHeatCell(target);
+    const el = heatGridRef.current?.querySelector<HTMLElement>(
+      `[data-heat-offset="${nextOffset}"]`
+    );
+    el?.focus();
+  };
+
+  return (
+    <section className="amgi-card amgi-stats-card amgi-stats-span-2">
+      <div className="amgi-stats-card-head">
+        <div>
+          <h2 className="amgi-stats-card-title">1년 학습 잔디</h2>
+          <p className="amgi-stats-card-sub">
+            지난 1년간 {heatmapInfo.totalYearReviews.toLocaleString('ko-KR')}번 복습 ·{' '}
+            {heatmapInfo.activeDays.toLocaleString('ko-KR')}일 학습
+          </p>
+        </div>
+        <div className="amgi-heat-chips">
+          <span className="amgi-chip amgi-heat-chip">
+            <span className="amgi-heat-chip-label">오늘</span>
+            <span className="amgi-heat-chip-val tabular">
+              {heatmapInfo.todayTotal.toLocaleString('ko-KR')}장
+            </span>
+          </span>
+          <span
+            className={`amgi-chip amgi-heat-chip ${
+              heatmapInfo.currentStreak > 0 ? 'is-streak' : ''
+            }`.trim()}
+          >
+            <IconFlame size={15} />
+            <span className="amgi-heat-chip-label">연속</span>
+            <span className="amgi-heat-chip-val tabular">
+              {heatmapInfo.currentStreak}
+              {heatmapInfo.currentCapped ? '+' : ''}일
+            </span>
+          </span>
+          <span className="amgi-chip amgi-heat-chip">
+            <span className="amgi-heat-chip-label">최장</span>
+            <span className="amgi-heat-chip-val tabular">
+              {heatmapInfo.longestStreak}
+              {heatmapInfo.longestCapped ? '+' : ''}일
+            </span>
+          </span>
+        </div>
+      </div>
+
+      <div className="amgi-heat-wrap">
+        <div className="amgi-heat-weekdays" aria-hidden="true">
+          <span className="amgi-heat-weekday-spacer" />
+          <span className="amgi-heat-weekday" />
+          <span className="amgi-heat-weekday">월</span>
+          <span className="amgi-heat-weekday" />
+          <span className="amgi-heat-weekday">수</span>
+          <span className="amgi-heat-weekday" />
+          <span className="amgi-heat-weekday">금</span>
+          <span className="amgi-heat-weekday" />
+        </div>
+
+        <div className="amgi-heat-scroll" ref={heatScrollRef}>
+          <div className="amgi-heat-inner">
+            <div className="amgi-heat-months" aria-hidden="true">
+              {heatmapInfo.weeks.map((week, wIdx) => (
+                <span key={wIdx} className="amgi-heat-month-cell">
+                  {week.monthLabel}
+                </span>
+              ))}
+            </div>
+            <div
+              ref={heatGridRef}
+              className="amgi-heat-grid"
+              role="grid"
+              aria-label="1년 학습 잔디"
+            >
+              {heatmapInfo.weeks.map((week, wIdx) => (
+                <div key={wIdx} className="amgi-heat-col" role="row">
+                  {week.cells.map((cell, dIdx) =>
+                    cell === null ? (
+                      <span
+                        key={`pad-${wIdx}-${dIdx}`}
+                        className="amgi-heat-cell is-pad"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span
+                        key={cell.offset}
+                        role="gridcell"
+                        tabIndex={cell.offset === activeHeatOffset ? 0 : -1}
+                        data-heat-offset={cell.offset}
+                        data-level={cell.level}
+                        aria-selected={selectedHeatCell?.offset === cell.offset}
+                        className={`amgi-heat-cell level-${cell.level} ${
+                          cell.offset === 0 ? 'is-today' : ''
+                        } ${
+                          selectedHeatCell?.offset === cell.offset ? 'is-selected' : ''
+                        }`.trim()}
+                        aria-label={`${formatKoFullDate(cell.date)}${
+                          cell.offset === 0 ? ' (오늘)' : ''
+                        } ${cell.count}장 학습`}
+                        onClick={() => setSelectedHeatCell(cell)}
+                        onKeyDown={(e) => handleHeatKeyDown(e, cell)}
+                      />
+                    )
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="amgi-heat-footer">
+        <span className="amgi-heat-inspect" aria-live="polite">
+          {selectedHeatCell
+            ? `${formatKoFullDate(selectedHeatCell.date)}${
+                selectedHeatCell.offset === 0 ? ' (오늘)' : ''
+              } · ${selectedHeatCell.count.toLocaleString('ko-KR')}장 학습`
+            : '날짜 칸을 누르면 상세 기록을 볼 수 있어요'}
+        </span>
+        <span className="amgi-heat-legend" aria-hidden="true">
+          <span>적음</span>
+          <span className="amgi-heat-legend-box level-0" />
+          <span className="amgi-heat-legend-box level-1" />
+          <span className="amgi-heat-legend-box level-2" />
+          <span className="amgi-heat-legend-box level-3" />
+          <span className="amgi-heat-legend-box level-4" />
+          <span>많음</span>
+        </span>
+      </div>
+    </section>
   );
+});
 
-  // Review History (7 / 30 / 90 / 365 days stacked: learning / young / mature)
+const StatsFutureDueCard = memo(function StatsFutureDueCard({
+  futureDue,
+  studyTodayDate,
+}: {
+  futureDue: FutureDueData | undefined;
+  studyTodayDate: Date;
+}) {
+  const [futureRange, setFutureRange] = useState<StatsRangeDays>(30);
+  const [selectedDueIdx, setSelectedDueIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedDueIdx(null);
+  }, [futureDue]);
+
+  const futureDueInfo = useMemo(() => {
+    const dueMap = futureDue?.futureDue ?? {};
+    const built = buildFutureDueBuckets(dueMap, studyTodayDate, futureRange);
+    const guideVal =
+      futureRange === 7 || futureRange === 30
+        ? built.avgPerDay
+        : Math.round(built.totalCount / Math.max(1, built.buckets.length));
+    const maxVal = Math.max(built.maxVal, guideVal, 1);
+    return {
+      ...built,
+      guideVal,
+      maxVal,
+      hasAny: built.totalCount > 0,
+    };
+  }, [futureDue, studyTodayDate, futureRange]);
+
+  const selectedDueBucket =
+    selectedDueIdx !== null ? futureDueInfo.buckets[selectedDueIdx] ?? null : null;
+
+  return (
+    <section className="amgi-card amgi-stats-card amgi-stats-span-2">
+      <div className="amgi-stats-card-head">
+        <div>
+          <h2 className="amgi-stats-card-title">
+            앞으로 {futureRange === 365 ? '1년' : `${futureRange}일`} 복습 예정
+          </h2>
+          <p className="amgi-stats-card-sub">
+            합계 {futureDueInfo.totalCount.toLocaleString('ko-KR')}장 · 하루 평균{' '}
+            {futureDueInfo.avgPerDay.toLocaleString('ko-KR')}장
+          </p>
+        </div>
+        <div className="amgi-stats-range-bar" role="group" aria-label="복습 예정 기간">
+          {RANGE_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className="amgi-chip amgi-stats-range-chip"
+              aria-pressed={futureRange === opt.value}
+              onClick={() => {
+                setFutureRange(opt.value);
+                setSelectedDueIdx(null);
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {!futureDueInfo.hasAny ? (
+        <div className="amgi-future-empty">앞으로 예정된 복습 카드가 없습니다.</div>
+      ) : (
+        <>
+          <div className="amgi-future-svg-wrap">
+            <svg
+              className="amgi-future-svg"
+              viewBox="0 0 420 156"
+              role="img"
+              aria-label={`앞으로 ${futureRange === 365 ? '1년' : `${futureRange}일`} 복습 예정 막대 그래프`}
+            >
+              {(() => {
+                const plotLeft = 10;
+                const plotRight = 410;
+                const plotTop = 24;
+                const plotBottom = 124;
+                const plotH = plotBottom - plotTop;
+                const plotW = plotRight - plotLeft;
+                const n = futureDueInfo.buckets.length;
+                const slotW = plotW / n;
+                const barW = Math.max(5, Math.min(34, slotW - 3));
+                const avgY =
+                  plotBottom -
+                  Math.min(1, futureDueInfo.guideVal / futureDueInfo.maxVal) * plotH;
+                const avgLabelY = avgY < plotTop + 14 ? avgY + 14 : avgY - 5;
+
+                return (
+                  <>
+                    <text
+                      x={plotLeft}
+                      y={14}
+                      textAnchor="start"
+                      className="amgi-future-axis-text"
+                    >
+                      최대 {futureDueInfo.maxVal.toLocaleString('ko-KR')}장
+                    </text>
+                    <line
+                      x1={plotLeft}
+                      x2={plotRight}
+                      y1={plotBottom + 1}
+                      y2={plotBottom + 1}
+                      className="amgi-chart-axis"
+                    />
+                    <line
+                      x1={plotLeft}
+                      x2={plotRight}
+                      y1={avgY}
+                      y2={avgY}
+                      className="amgi-future-guide"
+                    />
+                    <text
+                      x={plotRight}
+                      y={avgLabelY}
+                      textAnchor="end"
+                      className="amgi-future-axis-text"
+                    >
+                      {futureRange === 7 || futureRange === 30
+                        ? `평균 ${futureDueInfo.guideVal.toLocaleString('ko-KR')}장`
+                        : `구간 평균 ${futureDueInfo.guideVal.toLocaleString('ko-KR')}장`}
+                    </text>
+
+                    {futureDueInfo.buckets.map((b, idx) => {
+                      const barH =
+                        b.count > 0
+                          ? Math.max(3, (b.count / futureDueInfo.maxVal) * plotH)
+                          : 0;
+                      const x = plotLeft + idx * slotW + (slotW - barW) / 2;
+                      const y = plotBottom - barH;
+                      return (
+                        <g key={b.idx}>
+                          {barH > 0 && (
+                            <path
+                              d={topRoundedBar(x, y, barW, barH)}
+                              className={`amgi-future-bar ${
+                                b.isToday ? 'is-today' : ''
+                              } ${selectedDueIdx === b.idx ? 'is-selected' : ''}`}
+                            />
+                          )}
+                          <rect
+                            x={plotLeft + idx * slotW}
+                            y={plotTop}
+                            width={slotW}
+                            height={plotH + 10}
+                            className="amgi-chart-hit"
+                            onClick={() => setSelectedDueIdx(b.idx)}
+                          />
+                        </g>
+                      );
+                    })}
+
+                    {futureDueInfo.ticks.map((tick) => (
+                      <text
+                        key={tick.idx}
+                        x={plotLeft + tick.idx * slotW + slotW / 2}
+                        y={145}
+                        textAnchor={
+                          tick.idx === 0
+                            ? 'start'
+                            : tick.idx === n - 1
+                              ? 'end'
+                              : 'middle'
+                        }
+                        className="amgi-future-axis-text"
+                      >
+                        {tick.label}
+                      </text>
+                    ))}
+                  </>
+                );
+              })()}
+            </svg>
+          </div>
+          <div className="amgi-heat-inspect" aria-live="polite">
+            {selectedDueBucket
+              ? selectedDueBucket.startDay === selectedDueBucket.endDay
+                ? `${
+                    selectedDueBucket.startDay === 0
+                      ? '오늘'
+                      : `${selectedDueBucket.startDay}일 뒤`
+                  } (${formatKoShortDate(selectedDueBucket.startDate)}) · 복습 예정 ${selectedDueBucket.count.toLocaleString('ko-KR')}장`
+                : `${formatKoShortDate(selectedDueBucket.startDate)} ~ ${formatKoShortDate(
+                    selectedDueBucket.endDate
+                  )} (+${selectedDueBucket.startDay}~${selectedDueBucket.endDay}일) · 복습 예정 ${selectedDueBucket.count.toLocaleString('ko-KR')}장`
+              : '막대를 누르면 날짜별 복습 예정 카드 수를 볼 수 있어요'}
+          </div>
+        </>
+      )}
+    </section>
+  );
+});
+
+const StatsReviewHistoryCard = memo(function StatsReviewHistoryCard({
+  reviewCountMap,
+  studyTodayDate,
+}: {
+  reviewCountMap: ReviewCountMap | undefined;
+  studyTodayDate: Date;
+}) {
+  const [reviewRange, setReviewRange] = useState<StatsRangeDays>(30);
+  const [selectedReviewIdx, setSelectedReviewIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedReviewIdx(null);
+  }, [reviewCountMap]);
+
   const reviewHistory = useMemo(
-    () => buildReviewHistoryBuckets(graphsData?.reviews?.count, studyTodayDate, reviewRange),
-    [graphsData, studyTodayDate, reviewRange]
+    () => buildReviewHistoryBuckets(reviewCountMap, studyTodayDate, reviewRange),
+    [reviewCountMap, studyTodayDate, reviewRange]
   );
 
-  // Answer Button Distribution (selectable period: 1개월 / 3개월 / 1년 / 전체)
+  const selectedReviewBucket =
+    selectedReviewIdx !== null ? reviewHistory.buckets[selectedReviewIdx] ?? null : null;
+
+  return (
+    <section className="amgi-card amgi-stats-card amgi-stats-span-2">
+      <div className="amgi-stats-card-head">
+        <div>
+          <h2 className="amgi-stats-card-title">
+            최근 {reviewRange === 365 ? '1년' : `${reviewRange}일`} 학습량 추이
+          </h2>
+          <p className="amgi-stats-card-sub">
+            총 {reviewHistory.totalReviews.toLocaleString('ko-KR')}회 복습 ·{' '}
+            {reviewHistory.activeDays.toLocaleString('ko-KR')}일 활동 · 일 평균{' '}
+            {reviewHistory.avgPerDay.toLocaleString('ko-KR')}회
+          </p>
+        </div>
+        <div className="amgi-stats-range-bar" role="group" aria-label="학습량 추이 기간">
+          {RANGE_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className="amgi-chip amgi-stats-range-chip"
+              aria-pressed={reviewRange === opt.value}
+              onClick={() => {
+                setReviewRange(opt.value);
+                setSelectedReviewIdx(null);
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {reviewHistory.totalReviews === 0 ? (
+        <div className="amgi-future-empty">선택한 기간 동안 복습 기록이 없습니다.</div>
+      ) : (
+        <>
+          <div className="amgi-future-svg-wrap">
+            <svg
+              className="amgi-future-svg"
+              viewBox="0 0 420 156"
+              role="img"
+              aria-label={`최근 ${reviewRange === 365 ? '1년' : `${reviewRange}일`} 학습량 막대 그래프`}
+            >
+              {(() => {
+                const plotLeft = 10;
+                const plotRight = 410;
+                const plotTop = 24;
+                const plotBottom = 124;
+                const plotH = plotBottom - plotTop;
+                const plotW = plotRight - plotLeft;
+                const n = reviewHistory.buckets.length;
+                const slotW = plotW / n;
+                const barW = Math.max(5, Math.min(34, slotW - 3));
+
+                return (
+                  <>
+                    <text
+                      x={plotLeft}
+                      y={14}
+                      textAnchor="start"
+                      className="amgi-future-axis-text"
+                    >
+                      최대 {reviewHistory.maxVal.toLocaleString('ko-KR')}회
+                    </text>
+                    <line
+                      x1={plotLeft}
+                      x2={plotRight}
+                      y1={plotBottom + 1}
+                      y2={plotBottom + 1}
+                      className="amgi-chart-axis"
+                    />
+                    {reviewHistory.buckets.map((d) => {
+                      const x = plotLeft + d.idx * slotW + (slotW - barW) / 2;
+                      const matureH = (d.mature / reviewHistory.maxVal) * plotH;
+                      const youngH = (d.young / reviewHistory.maxVal) * plotH;
+                      const learnH = (d.learning / reviewHistory.maxVal) * plotH;
+                      const yMature = plotBottom - matureH;
+                      const yYoung = yMature - youngH;
+                      const yLearn = yYoung - learnH;
+                      const isSel = selectedReviewIdx === d.idx;
+                      const top = learnH > 0 ? 'learn' : youngH > 0 ? 'young' : 'mature';
+                      const seg = (
+                        kind: 'mature' | 'young' | 'learn',
+                        y: number,
+                        h: number
+                      ) => {
+                        const cls = `amgi-rev-bar amgi-rev-bar--${kind} ${isSel ? 'is-selected' : ''}`;
+                        const hh = Math.max(2, h);
+                        const yy = Math.min(y, plotBottom - hh);
+                        return top === kind ? (
+                          <path d={topRoundedBar(x, yy, barW, hh)} className={cls} />
+                        ) : (
+                          <rect x={x} y={yy} width={barW} height={hh} className={cls} />
+                        );
+                      };
+                      return (
+                        <g key={d.idx}>
+                          {matureH > 0 && seg('mature', yMature, matureH)}
+                          {youngH > 0 && seg('young', yYoung, youngH)}
+                          {learnH > 0 && seg('learn', yLearn, learnH)}
+                          <rect
+                            x={plotLeft + d.idx * slotW}
+                            y={plotTop}
+                            width={slotW}
+                            height={plotH + 10}
+                            className="amgi-chart-hit"
+                            onClick={() => setSelectedReviewIdx(d.idx)}
+                          />
+                        </g>
+                      );
+                    })}
+                    {reviewHistory.ticks.map((tick) => (
+                      <text
+                        key={tick.idx}
+                        x={plotLeft + tick.idx * slotW + slotW / 2}
+                        y={145}
+                        textAnchor={
+                          tick.idx === 0
+                            ? 'start'
+                            : tick.idx === n - 1
+                              ? 'end'
+                              : 'middle'
+                        }
+                        className="amgi-future-axis-text"
+                      >
+                        {tick.label}
+                      </text>
+                    ))}
+                  </>
+                );
+              })()}
+            </svg>
+          </div>
+
+          <div className="amgi-heat-footer">
+            <span className="amgi-heat-inspect" aria-live="polite">
+              {selectedReviewBucket
+                ? selectedReviewBucket.startOffset === selectedReviewBucket.endOffset
+                  ? `${formatKoShortDate(selectedReviewBucket.startDate)} · 총 ${selectedReviewBucket.total.toLocaleString('ko-KR')}회 (학습 ${selectedReviewBucket.learning} · 익힘 ${selectedReviewBucket.young} · 장기 ${selectedReviewBucket.mature})`
+                  : `${formatKoShortDate(selectedReviewBucket.startDate)} ~ ${formatKoShortDate(
+                      selectedReviewBucket.endDate
+                    )} · 총 ${selectedReviewBucket.total.toLocaleString('ko-KR')}회 (학습 ${selectedReviewBucket.learning} · 익힘 ${selectedReviewBucket.young} · 장기 ${selectedReviewBucket.mature})`
+                : '막대를 누르면 날짜별 세부 학습량을 볼 수 있어요'}
+            </span>
+            <span className="amgi-rev-legend">
+              <span>
+                <i className="amgi-rev-dot amgi-rev-dot--learn" />
+                학습
+              </span>
+              <span>
+                <i className="amgi-rev-dot amgi-rev-dot--young" />
+                익힘
+              </span>
+              <span>
+                <i className="amgi-rev-dot amgi-rev-dot--mature" />
+                장기
+              </span>
+            </span>
+          </div>
+        </>
+      )}
+    </section>
+  );
+});
+
+const StatsButtonDistCard = memo(function StatsButtonDistCard({
+  buttons,
+}: {
+  buttons: ButtonsData | undefined;
+}) {
+  const [buttonPeriod, setButtonPeriod] = useState<StatsPeriodKey>('oneYear');
+
   const buttonStats = useMemo(() => {
-    const src = graphsData?.buttons?.[buttonPeriod];
+    const src = buttons?.[buttonPeriod];
     const buildRow = (label: string, arr: number[] | null | undefined) => {
       const again = arr?.[0] ?? 0;
       const hard = arr?.[1] ?? 0;
@@ -366,26 +784,376 @@ export const StatsView: React.FC = () => {
     ];
     const grandTotal = rows.reduce((acc, r) => acc + r.total, 0);
     return { rows, grandTotal };
-  }, [graphsData, buttonPeriod]);
+  }, [buttons, buttonPeriod]);
 
-  // Hourly Breakdown (selectable period) + year-wide top focus hour insight (>=15 reviews)
+  const currentPeriodLabel =
+    PERIOD_OPTIONS.find((p) => p.value === buttonPeriod)?.label ?? '1년';
+
+  return (
+    <section className="amgi-card amgi-stats-card">
+      <div className="amgi-stats-card-head">
+        <div>
+          <h2 className="amgi-stats-card-title">답변 버튼 분포</h2>
+          <p className="amgi-stats-card-sub">
+            {currentPeriodLabel} 기준 총 {buttonStats.grandTotal.toLocaleString('ko-KR')}회 응답
+          </p>
+        </div>
+        <div className="amgi-stats-range-bar" role="group" aria-label="답변 버튼 기간">
+          {PERIOD_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className="amgi-chip amgi-stats-range-chip"
+              aria-pressed={buttonPeriod === opt.value}
+              onClick={() => setButtonPeriod(opt.value)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {buttonStats.grandTotal === 0 ? (
+        <div className="amgi-future-empty">선택한 기간에 답변 버튼 기록이 없습니다.</div>
+      ) : (
+        <div className="amgi-btn-dist-list">
+          {buttonStats.rows.map((row) => (
+            <div key={row.label} className="amgi-btn-dist-row">
+              <div className="amgi-btn-dist-top">
+                <span className="amgi-btn-dist-name">{row.label}</span>
+                <span className="amgi-btn-dist-pass">
+                  {row.total > 0
+                    ? `정답 ${row.passRate}% (${row.total.toLocaleString('ko-KR')}회)`
+                    : '기록 없음'}
+                </span>
+              </div>
+              <div className="amgi-btn-dist-bar">
+                {row.total > 0 && (
+                  <>
+                    {row.again > 0 && (
+                      <span
+                        className="amgi-btn-dist-seg amgi-btn-dist-seg--again"
+                        style={{ width: `${(row.again / row.total) * 100}%` }}
+                      />
+                    )}
+                    {row.hard > 0 && (
+                      <span
+                        className="amgi-btn-dist-seg amgi-btn-dist-seg--hard"
+                        style={{ width: `${(row.hard / row.total) * 100}%` }}
+                      />
+                    )}
+                    {row.good > 0 && (
+                      <span
+                        className="amgi-btn-dist-seg amgi-btn-dist-seg--good"
+                        style={{ width: `${(row.good / row.total) * 100}%` }}
+                      />
+                    )}
+                    {row.easy > 0 && (
+                      <span
+                        className="amgi-btn-dist-seg amgi-btn-dist-seg--easy"
+                        style={{ width: `${(row.easy / row.total) * 100}%` }}
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+          <div className="amgi-rev-legend">
+            <span>
+              <i className="amgi-rev-dot amgi-btn-dot--again" />
+              다시
+            </span>
+            <span>
+              <i className="amgi-rev-dot amgi-btn-dot--hard" />
+              어려움
+            </span>
+            <span>
+              <i className="amgi-rev-dot amgi-btn-dot--good" />
+              알맞음
+            </span>
+            <span>
+              <i className="amgi-rev-dot amgi-btn-dot--easy" />
+              쉬움
+            </span>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+});
+
+const StatsHourlyCard = memo(function StatsHourlyCard({
+  hours,
+}: {
+  hours: HoursData | undefined;
+}) {
+  const [hourPeriod, setHourPeriod] = useState<StatsPeriodKey>('oneYear');
+  const [selectedHour, setSelectedHour] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedHour(null);
+  }, [hours]);
+
   const hourlyStats = useMemo(() => {
-    const raw = graphsData?.hours?.[hourPeriod] ?? [];
-    const hours = Array.from({ length: 24 }, (_, h) => {
+    const raw = hours?.[hourPeriod] ?? [];
+    const list = Array.from({ length: 24 }, (_, h) => {
       const entry = raw[h];
       const total = entry?.total ?? 0;
       const correct = entry?.correct ?? 0;
       const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
       return { hour: h, total, correct, pct };
     });
-    const activeHours = hours.filter((h) => h.total > 0);
-    const bestHour = pickBestFocusHour(hours, MIN_FOCUS_HOUR_SAMPLES);
+    const activeHours = list.filter((h) => h.total > 0);
+    const bestHour = pickBestFocusHour(list, MIN_FOCUS_HOUR_SAMPLES);
     return {
-      hours,
+      hours: list,
       hasAny: activeHours.length > 0,
       bestHour,
     };
-  }, [graphsData, hourPeriod]);
+  }, [hours, hourPeriod]);
+
+  return (
+    <section className="amgi-card amgi-stats-card">
+      <div className="amgi-stats-card-head">
+        <div>
+          <h2 className="amgi-stats-card-title">시간대별 정답률</h2>
+          <p className="amgi-stats-card-sub">
+            {hourlyStats.bestHour
+              ? `최고 집중 시간: ${hourlyStats.bestHour.hour}시 (${hourlyStats.bestHour.pct}% · ${hourlyStats.bestHour.total.toLocaleString('ko-KR')}회)`
+              : '어느 시간대에 집중력이 가장 높은지 보여줍니다'}
+          </p>
+        </div>
+        <div className="amgi-stats-range-bar" role="group" aria-label="시간대별 기간">
+          {PERIOD_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className="amgi-chip amgi-stats-range-chip"
+              aria-pressed={hourPeriod === opt.value}
+              onClick={() => {
+                setHourPeriod(opt.value);
+                setSelectedHour(null);
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {!hourlyStats.hasAny ? (
+        <div className="amgi-future-empty">선택한 기간에 시간대별 기록이 없습니다.</div>
+      ) : (
+        <>
+          <div className="amgi-future-svg-wrap">
+            <svg
+              className="amgi-future-svg"
+              viewBox="0 0 380 150"
+              role="img"
+              aria-label="시간대별 학습 정답률 막대 그래프"
+            >
+              {(() => {
+                const plotLeft = 10;
+                const plotRight = 370;
+                const plotTop = 22;
+                const plotBottom = 120;
+                const plotH = plotBottom - plotTop;
+                const plotW = plotRight - plotLeft;
+                const slotW = plotW / 24;
+                const barW = Math.max(6, slotW - 3);
+                const guide80Y = plotBottom - 0.8 * plotH;
+                return (
+                  <>
+                    <line
+                      x1={plotLeft}
+                      x2={plotRight}
+                      y1={plotBottom + 1}
+                      y2={plotBottom + 1}
+                      className="amgi-chart-axis"
+                    />
+                    <line
+                      x1={plotLeft}
+                      x2={plotRight}
+                      y1={guide80Y}
+                      y2={guide80Y}
+                      className="amgi-future-guide"
+                    />
+                    <text
+                      x={plotRight}
+                      y={guide80Y - 5}
+                      textAnchor="end"
+                      className="amgi-future-axis-text"
+                    >
+                      80%
+                    </text>
+                    {hourlyStats.hours.map((h) => {
+                      const barH = h.total > 0 ? Math.max(4, (h.pct / 100) * plotH) : 0;
+                      const x = plotLeft + h.hour * slotW + (slotW - barW) / 2;
+                      const y = plotBottom - barH;
+                      return (
+                        <g key={h.hour}>
+                          {barH > 0 && (
+                            <path
+                              d={topRoundedBar(x, y, barW, barH)}
+                              className={`amgi-hour-bar ${selectedHour === h.hour ? 'is-selected' : ''}`}
+                            />
+                          )}
+                          <rect
+                            x={plotLeft + h.hour * slotW}
+                            y={plotTop}
+                            width={slotW}
+                            height={plotH + 8}
+                            className="amgi-chart-hit"
+                            onClick={() => setSelectedHour(h.hour)}
+                          />
+                        </g>
+                      );
+                    })}
+                    {[0, 6, 12, 18, 23].map((hr) => (
+                      <text
+                        key={hr}
+                        x={plotLeft + hr * slotW + slotW / 2}
+                        y={140}
+                        textAnchor={hr === 0 ? 'start' : hr === 23 ? 'end' : 'middle'}
+                        className="amgi-future-axis-text"
+                      >
+                        {hr}시
+                      </text>
+                    ))}
+                  </>
+                );
+              })()}
+            </svg>
+          </div>
+          <div className="amgi-heat-inspect" aria-live="polite">
+            {selectedHour !== null && hourlyStats.hours[selectedHour]
+              ? (() => {
+                  const h = hourlyStats.hours[selectedHour];
+                  return h.total > 0
+                    ? `${h.hour}시 · 정답률 ${h.pct}% (${h.correct}/${h.total}회)`
+                    : `${h.hour}시 · 학습 기록 없음`;
+                })()
+              : '시간대 막대를 누르면 상세 정답률을 볼 수 있어요'}
+          </div>
+        </>
+      )}
+    </section>
+  );
+});
+
+export const StatsView: React.FC = () => {
+  const { collectionVersion, navigate, registerBackHandler } = useApp();
+
+  const [decks, setDecks] = useState<anki.DeckNameId[]>([]);
+  const [deckScope, setDeckScope] = useState<DeckScope>(() =>
+    typeof window !== 'undefined' ? scopeFromHash(window.location.hash) : { kind: 'all' }
+  );
+  const [selectedDeck, setSelectedDeck] = useState<string | null>(null);
+  const [deckPickerOpen, setDeckPickerOpen] = useState(false);
+
+  const [graphsData, setGraphsData] = useState<anki.GraphsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorLog, setLoadErrorLog] = useState<string | undefined>(undefined);
+
+  const [includeInactive, setIncludeInactive] = useState(false);
+  const [showOfficialIframe, setShowOfficialIframe] = useState(false);
+
+  const loadGenRef = useRef(0);
+
+  // Sync deep link `#/stats?deck=<id>` on hashchange
+  useEffect(() => {
+    const onHashChange = () => {
+      const hash = window.location.hash || '';
+      const cleaned = hash.trim().replace(/^#/, '');
+      const pathname = cleaned.split('?')[0].replace(/\/+$/, '');
+      if (pathname === '/stats' || pathname === 'stats') {
+        setDeckScope(scopeFromHash(hash));
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const searchQuery = selectedDeck ? anki.buildSearchTerm('deck', selectedDeck) : '';
+
+  const loadStats = useCallback(async () => {
+    const gen = ++loadGenRef.current;
+    setLoading(true);
+    setLoadError(null);
+    setLoadErrorLog(undefined);
+    try {
+      const deckList = await anki.getDeckNames(false, true).catch(() => [] as anki.DeckNameId[]);
+      if (gen !== loadGenRef.current) return;
+      setDecks(deckList);
+
+      let resolvedName: string | null = null;
+      if (deckScope.kind === 'name') {
+        resolvedName = deckScope.name;
+      } else if (deckScope.kind === 'id') {
+        const match = deckList.find((d) => toNumber(d.id) === deckScope.id);
+        if (match?.name) {
+          resolvedName = match.name;
+        } else {
+          const single = await anki.getDeck(deckScope.id).catch(() => null);
+          if (gen !== loadGenRef.current) return;
+          resolvedName = single?.name ?? null;
+        }
+      }
+
+      setSelectedDeck(resolvedName);
+      const effectiveSearch = resolvedName ? anki.buildSearchTerm('deck', resolvedName) : '';
+      const statsRes = await anki.graphs(effectiveSearch, STATS_FETCH_DAYS);
+      if (gen !== loadGenRef.current) return;
+
+      setGraphsData(statsRes);
+    } catch (err) {
+      if (gen !== loadGenRef.current) return;
+      setLoadError(
+        err instanceof Error ? err.message : '통계 데이터를 불러오는 중 오류가 발생했습니다.'
+      );
+      setLoadErrorLog(err instanceof Error ? err.stack || err.message : String(err));
+    } finally {
+      if (gen === loadGenRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [deckScope]);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats, collectionVersion]);
+
+  useEffect(() => {
+    if (!showOfficialIframe) return;
+    const unregisterBack = registerBackHandler(() => {
+      setShowOfficialIframe(false);
+      return true;
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowOfficialIframe(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      unregisterBack();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showOfficialIframe, registerBackHandler]);
+
+  const studyTodayDate = useMemo(
+    () => ankiToday(new Date(), graphsData?.rolloverHour ?? 0),
+    [graphsData]
+  );
+
+  // Weekly comparison (this week -6..0 vs previous week -13..-7)
+  const weeklyDelta = useMemo(
+    () => computeWeeklyDelta(graphsData?.reviews?.count),
+    [graphsData]
+  );
 
   const insightFocusHour = useMemo(() => {
     const raw = graphsData?.hours?.oneYear ?? graphsData?.hours?.allTime ?? [];
@@ -399,33 +1167,21 @@ export const StatsView: React.FC = () => {
     return pickBestFocusHour(hours, MIN_FOCUS_HOUR_SAMPLES);
   }, [graphsData]);
 
-  // Future Due (7 / 30 / 90 / 365 days) + fixed 7-day & tomorrow counts for Today card
-  const futureDueInfo = useMemo(() => {
+  // Fixed 7-day, tomorrow, and backlog summary for Today & Insights cards
+  const futureDueSummary = useMemo(() => {
     const fd = graphsData?.futureDue;
     const dueMap = fd?.futureDue ?? {};
-    const built = buildFutureDueBuckets(dueMap, studyTodayDate, futureRange);
     const tomorrowCount = dueMap['1'] ?? 0;
     let next7Days = 0;
     for (let d = 1; d <= 7; d += 1) {
       next7Days += dueMap[String(d)] ?? 0;
     }
-    const dailyLoad = Math.round(fd?.dailyLoad ?? built.avgPerDay);
-    const guideVal =
-      futureRange === 7 || futureRange === 30
-        ? built.avgPerDay
-        : Math.round(built.totalCount / Math.max(1, built.buckets.length));
-    const maxVal = Math.max(built.maxVal, guideVal, 1);
     return {
-      ...built,
       tomorrowCount,
       next7Days,
-      dailyLoad,
-      guideVal,
-      maxVal,
       haveBacklog: Boolean(fd?.haveBacklog),
-      hasAny: built.totalCount > 0,
     };
-  }, [graphsData, studyTodayDate, futureRange]);
+  }, [graphsData]);
 
   // Card Counts distribution (accurate without inactive double-counting)
   const cardDist = useMemo(
@@ -474,37 +1230,6 @@ export const StatsView: React.FC = () => {
   const avgSec = answerCount > 0 ? (answerMillis / 1000 / answerCount).toFixed(1) : '0';
   const correctPct = answerCount > 0 ? Math.round((correctCount / answerCount) * 100) : 0;
 
-  const selectedDueBucket =
-    selectedDueIdx !== null ? futureDueInfo.buckets[selectedDueIdx] ?? null : null;
-  const selectedReviewBucket =
-    selectedReviewIdx !== null ? reviewHistory.buckets[selectedReviewIdx] ?? null : null;
-
-  const activeHeatOffset = selectedHeatCell?.offset ?? 0;
-
-  const handleHeatKeyDown = (e: React.KeyboardEvent, cell: HeatCell) => {
-    let delta = 0;
-    if (e.key === 'ArrowLeft') delta = -7;
-    else if (e.key === 'ArrowRight') delta = 7;
-    else if (e.key === 'ArrowUp') delta = -1;
-    else if (e.key === 'ArrowDown') delta = 1;
-    else if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      setSelectedHeatCell(cell);
-      return;
-    } else {
-      return;
-    }
-    const nextOffset = cell.offset + delta;
-    const target = heatmapInfo.cellByOffset.get(nextOffset);
-    if (!target) return;
-    e.preventDefault();
-    setSelectedHeatCell(target);
-    const el = heatGridRef.current?.querySelector<HTMLElement>(
-      `[data-heat-offset="${nextOffset}"]`
-    );
-    el?.focus();
-  };
-
   const browseOverdue = () => {
     const q = joinDeckSearchQuery(searchQuery, 'is:due prop:due<0');
     navigate(`#/browse?q=${encodeURIComponent(q)}`);
@@ -518,9 +1243,6 @@ export const StatsView: React.FC = () => {
   const officialPath = searchQuery
     ? `/graphs?search=${encodeURIComponent(searchQuery)}`
     : '/graphs';
-
-  const currentPeriodLabel =
-    PERIOD_OPTIONS.find((p) => p.value === buttonPeriod)?.label ?? '1년';
 
   return (
     <div className="amgi-stats-page">
@@ -599,10 +1321,10 @@ export const StatsView: React.FC = () => {
                 <div className="amgi-stats-metric-cell">
                   <span className="amgi-stats-metric-label">7일 내 복습 예정</span>
                   <span className="amgi-stats-metric-val">
-                    {futureDueInfo.next7Days.toLocaleString('ko-KR')}장
+                    {futureDueSummary.next7Days.toLocaleString('ko-KR')}장
                   </span>
                   <span className="amgi-stats-metric-sub">
-                    내일 {futureDueInfo.tomorrowCount.toLocaleString('ko-KR')}장
+                    내일 {futureDueSummary.tomorrowCount.toLocaleString('ko-KR')}장
                   </span>
                 </div>
               </div>
@@ -642,9 +1364,9 @@ export const StatsView: React.FC = () => {
                 </span>
               </div>
 
-              {(futureDueInfo.haveBacklog || cardDist.suspended > 0) && (
+              {(futureDueSummary.haveBacklog || cardDist.suspended > 0) && (
                 <div className="amgi-stats-quick-links">
-                  {futureDueInfo.haveBacklog && (
+                  {futureDueSummary.haveBacklog && (
                     <button
                       type="button"
                       className="amgi-chip amgi-stats-action-chip is-warn"
@@ -669,286 +1391,16 @@ export const StatsView: React.FC = () => {
             </section>
 
             {/* Card 2: 1년 학습 잔디 */}
-            <section className="amgi-card amgi-stats-card amgi-stats-span-2">
-              <div className="amgi-stats-card-head">
-                <div>
-                  <h2 className="amgi-stats-card-title">1년 학습 잔디</h2>
-                  <p className="amgi-stats-card-sub">
-                    지난 1년간 {heatmapInfo.totalYearReviews.toLocaleString('ko-KR')}번 복습 ·{' '}
-                    {heatmapInfo.activeDays.toLocaleString('ko-KR')}일 학습
-                  </p>
-                </div>
-                <div className="amgi-heat-chips">
-                  <span className="amgi-chip amgi-heat-chip">
-                    <span className="amgi-heat-chip-label">오늘</span>
-                    <span className="amgi-heat-chip-val tabular">
-                      {heatmapInfo.todayTotal.toLocaleString('ko-KR')}장
-                    </span>
-                  </span>
-                  <span
-                    className={`amgi-chip amgi-heat-chip ${
-                      heatmapInfo.currentStreak > 0 ? 'is-streak' : ''
-                    }`.trim()}
-                  >
-                    <IconFlame size={15} />
-                    <span className="amgi-heat-chip-label">연속</span>
-                    <span className="amgi-heat-chip-val tabular">
-                      {heatmapInfo.currentStreak}
-                      {heatmapInfo.currentCapped ? '+' : ''}일
-                    </span>
-                  </span>
-                  <span className="amgi-chip amgi-heat-chip">
-                    <span className="amgi-heat-chip-label">최장</span>
-                    <span className="amgi-heat-chip-val tabular">
-                      {heatmapInfo.longestStreak}
-                      {heatmapInfo.longestCapped ? '+' : ''}일
-                    </span>
-                  </span>
-                </div>
-              </div>
-
-              <div className="amgi-heat-wrap">
-                <div className="amgi-heat-weekdays" aria-hidden="true">
-                  <span className="amgi-heat-weekday-spacer" />
-                  <span className="amgi-heat-weekday" />
-                  <span className="amgi-heat-weekday">월</span>
-                  <span className="amgi-heat-weekday" />
-                  <span className="amgi-heat-weekday">수</span>
-                  <span className="amgi-heat-weekday" />
-                  <span className="amgi-heat-weekday">금</span>
-                  <span className="amgi-heat-weekday" />
-                </div>
-
-                <div className="amgi-heat-scroll" ref={heatScrollRef}>
-                  <div className="amgi-heat-inner">
-                    <div className="amgi-heat-months" aria-hidden="true">
-                      {heatmapInfo.weeks.map((week, wIdx) => (
-                        <span key={wIdx} className="amgi-heat-month-cell">
-                          {week.monthLabel}
-                        </span>
-                      ))}
-                    </div>
-                    <div
-                      ref={heatGridRef}
-                      className="amgi-heat-grid"
-                      role="grid"
-                      aria-label="1년 학습 잔디"
-                    >
-                      {heatmapInfo.weeks.map((week, wIdx) => (
-                        <div key={wIdx} className="amgi-heat-col" role="row">
-                          {week.cells.map((cell, dIdx) =>
-                            cell === null ? (
-                              <span
-                                key={`pad-${wIdx}-${dIdx}`}
-                                className="amgi-heat-cell is-pad"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <span
-                                key={cell.offset}
-                                role="gridcell"
-                                tabIndex={cell.offset === activeHeatOffset ? 0 : -1}
-                                data-heat-offset={cell.offset}
-                                data-level={cell.level}
-                                aria-selected={selectedHeatCell?.offset === cell.offset}
-                                className={`amgi-heat-cell level-${cell.level} ${
-                                  cell.offset === 0 ? 'is-today' : ''
-                                } ${
-                                  selectedHeatCell?.offset === cell.offset ? 'is-selected' : ''
-                                }`.trim()}
-                                aria-label={`${formatKoFullDate(cell.date)}${
-                                  cell.offset === 0 ? ' (오늘)' : ''
-                                } ${cell.count}장 학습`}
-                                onClick={() => setSelectedHeatCell(cell)}
-                                onKeyDown={(e) => handleHeatKeyDown(e, cell)}
-                              />
-                            )
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="amgi-heat-footer">
-                <span className="amgi-heat-inspect" aria-live="polite">
-                  {selectedHeatCell
-                    ? `${formatKoFullDate(selectedHeatCell.date)}${
-                        selectedHeatCell.offset === 0 ? ' (오늘)' : ''
-                      } · ${selectedHeatCell.count.toLocaleString('ko-KR')}장 학습`
-                    : '날짜 칸을 누르면 상세 기록을 볼 수 있어요'}
-                </span>
-                <span className="amgi-heat-legend" aria-hidden="true">
-                  <span>적음</span>
-                  <span className="amgi-heat-legend-box level-0" />
-                  <span className="amgi-heat-legend-box level-1" />
-                  <span className="amgi-heat-legend-box level-2" />
-                  <span className="amgi-heat-legend-box level-3" />
-                  <span className="amgi-heat-legend-box level-4" />
-                  <span>많음</span>
-                </span>
-              </div>
-            </section>
+            <StatsHeatmapCard
+              reviewCountMap={graphsData?.reviews?.count}
+              studyTodayDate={studyTodayDate}
+            />
 
             {/* Card 3: 앞으로 복습 예정 (7일 / 30일 / 90일 / 1년) */}
-            <section className="amgi-card amgi-stats-card amgi-stats-span-2">
-              <div className="amgi-stats-card-head">
-                <div>
-                  <h2 className="amgi-stats-card-title">
-                    앞으로 {futureRange === 365 ? '1년' : `${futureRange}일`} 복습 예정
-                  </h2>
-                  <p className="amgi-stats-card-sub">
-                    합계 {futureDueInfo.totalCount.toLocaleString('ko-KR')}장 · 하루 평균{' '}
-                    {futureDueInfo.avgPerDay.toLocaleString('ko-KR')}장
-                  </p>
-                </div>
-                <div className="amgi-stats-range-bar" role="group" aria-label="복습 예정 기간">
-                  {RANGE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className="amgi-chip amgi-stats-range-chip"
-                      aria-pressed={futureRange === opt.value}
-                      onClick={() => {
-                        setFutureRange(opt.value);
-                        setSelectedDueIdx(null);
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {!futureDueInfo.hasAny ? (
-                <div className="amgi-future-empty">앞으로 예정된 복습 카드가 없습니다.</div>
-              ) : (
-                <>
-                  <div className="amgi-future-svg-wrap">
-                    <svg
-                      className="amgi-future-svg"
-                      viewBox="0 0 420 156"
-                      role="img"
-                      aria-label={`앞으로 ${futureRange === 365 ? '1년' : `${futureRange}일`} 복습 예정 막대 그래프`}
-                    >
-                      {(() => {
-                        const plotLeft = 10;
-                        const plotRight = 410;
-                        const plotTop = 24;
-                        const plotBottom = 124;
-                        const plotH = plotBottom - plotTop;
-                        const plotW = plotRight - plotLeft;
-                        const n = futureDueInfo.buckets.length;
-                        const slotW = plotW / n;
-                        const barW = Math.max(5, Math.min(34, slotW - 3));
-                        const avgY =
-                          plotBottom -
-                          Math.min(1, futureDueInfo.guideVal / futureDueInfo.maxVal) * plotH;
-                        const avgLabelY = avgY < plotTop + 14 ? avgY + 14 : avgY - 5;
-
-                        return (
-                          <>
-                            <text
-                              x={plotLeft}
-                              y={14}
-                              textAnchor="start"
-                              className="amgi-future-axis-text"
-                            >
-                              최대 {futureDueInfo.maxVal.toLocaleString('ko-KR')}장
-                            </text>
-                            <line
-                              x1={plotLeft}
-                              x2={plotRight}
-                              y1={plotBottom + 1}
-                              y2={plotBottom + 1}
-                              className="amgi-chart-axis"
-                            />
-                            <line
-                              x1={plotLeft}
-                              x2={plotRight}
-                              y1={avgY}
-                              y2={avgY}
-                              className="amgi-future-guide"
-                            />
-                            <text
-                              x={plotRight}
-                              y={avgLabelY}
-                              textAnchor="end"
-                              className="amgi-future-axis-text"
-                            >
-                              {futureRange === 7 || futureRange === 30
-                                ? `평균 ${futureDueInfo.guideVal.toLocaleString('ko-KR')}장`
-                                : `구간 평균 ${futureDueInfo.guideVal.toLocaleString('ko-KR')}장`}
-                            </text>
-
-                            {futureDueInfo.buckets.map((b, idx) => {
-                              const barH =
-                                b.count > 0
-                                  ? Math.max(3, (b.count / futureDueInfo.maxVal) * plotH)
-                                  : 0;
-                              const x = plotLeft + idx * slotW + (slotW - barW) / 2;
-                              const y = plotBottom - barH;
-                              return (
-                                <g key={b.idx}>
-                                  {barH > 0 && (
-                                    <path
-                                      d={topRoundedBar(x, y, barW, barH)}
-                                      className={`amgi-future-bar ${
-                                        b.isToday ? 'is-today' : ''
-                                      } ${selectedDueIdx === b.idx ? 'is-selected' : ''}`}
-                                    />
-                                  )}
-                                  <rect
-                                    x={plotLeft + idx * slotW}
-                                    y={plotTop}
-                                    width={slotW}
-                                    height={plotH + 10}
-                                    className="amgi-chart-hit"
-                                    onClick={() => setSelectedDueIdx(b.idx)}
-                                  />
-                                </g>
-                              );
-                            })}
-
-                            {futureDueInfo.ticks.map((tick) => (
-                              <text
-                                key={tick.idx}
-                                x={plotLeft + tick.idx * slotW + slotW / 2}
-                                y={145}
-                                textAnchor={
-                                  tick.idx === 0
-                                    ? 'start'
-                                    : tick.idx === n - 1
-                                      ? 'end'
-                                      : 'middle'
-                                }
-                                className="amgi-future-axis-text"
-                              >
-                                {tick.label}
-                              </text>
-                            ))}
-                          </>
-                        );
-                      })()}
-                    </svg>
-                  </div>
-                  <div className="amgi-heat-inspect" aria-live="polite">
-                    {selectedDueBucket
-                      ? selectedDueBucket.startDay === selectedDueBucket.endDay
-                        ? `${
-                            selectedDueBucket.startDay === 0
-                              ? '오늘'
-                              : `${selectedDueBucket.startDay}일 뒤`
-                          } (${formatKoShortDate(selectedDueBucket.startDate)}) · 복습 예정 ${selectedDueBucket.count.toLocaleString('ko-KR')}장`
-                        : `${formatKoShortDate(selectedDueBucket.startDate)} ~ ${formatKoShortDate(
-                            selectedDueBucket.endDate
-                          )} (+${selectedDueBucket.startDay}~${selectedDueBucket.endDay}일) · 복습 예정 ${selectedDueBucket.count.toLocaleString('ko-KR')}장`
-                      : '막대를 누르면 날짜별 복습 예정 카드 수를 볼 수 있어요'}
-                  </div>
-                </>
-              )}
-            </section>
+            <StatsFutureDueCard
+              futureDue={graphsData?.futureDue}
+              studyTodayDate={studyTodayDate}
+            />
           </div>
 
           <Disclosure
@@ -1078,387 +1530,16 @@ export const StatsView: React.FC = () => {
               </section>
 
               {/* Card 5: 학습량 추이 (7일 / 30일 / 90일 / 1년) */}
-              <section className="amgi-card amgi-stats-card amgi-stats-span-2">
-                <div className="amgi-stats-card-head">
-                  <div>
-                    <h2 className="amgi-stats-card-title">
-                      최근 {reviewRange === 365 ? '1년' : `${reviewRange}일`} 학습량 추이
-                    </h2>
-                    <p className="amgi-stats-card-sub">
-                      총 {reviewHistory.totalReviews.toLocaleString('ko-KR')}회 복습 ·{' '}
-                      {reviewHistory.activeDays.toLocaleString('ko-KR')}일 활동 · 일 평균{' '}
-                      {reviewHistory.avgPerDay.toLocaleString('ko-KR')}회
-                    </p>
-                  </div>
-                  <div className="amgi-stats-range-bar" role="group" aria-label="학습량 추이 기간">
-                    {RANGE_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        className="amgi-chip amgi-stats-range-chip"
-                        aria-pressed={reviewRange === opt.value}
-                        onClick={() => {
-                          setReviewRange(opt.value);
-                          setSelectedReviewIdx(null);
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {reviewHistory.totalReviews === 0 ? (
-                  <div className="amgi-future-empty">
-                    선택한 기간 동안 복습 기록이 없습니다.
-                  </div>
-                ) : (
-                  <>
-                    <div className="amgi-future-svg-wrap">
-                      <svg
-                        className="amgi-future-svg"
-                        viewBox="0 0 420 156"
-                        role="img"
-                        aria-label={`최근 ${reviewRange === 365 ? '1년' : `${reviewRange}일`} 학습량 막대 그래프`}
-                      >
-                        {(() => {
-                          const plotLeft = 10;
-                          const plotRight = 410;
-                          const plotTop = 24;
-                          const plotBottom = 124;
-                          const plotH = plotBottom - plotTop;
-                          const plotW = plotRight - plotLeft;
-                          const n = reviewHistory.buckets.length;
-                          const slotW = plotW / n;
-                          const barW = Math.max(5, Math.min(34, slotW - 3));
-
-                          return (
-                            <>
-                              <text
-                                x={plotLeft}
-                                y={14}
-                                textAnchor="start"
-                                className="amgi-future-axis-text"
-                              >
-                                최대 {reviewHistory.maxVal.toLocaleString('ko-KR')}회
-                              </text>
-                              <line
-                                x1={plotLeft}
-                                x2={plotRight}
-                                y1={plotBottom + 1}
-                                y2={plotBottom + 1}
-                                className="amgi-chart-axis"
-                              />
-                              {reviewHistory.buckets.map((d) => {
-                                const x = plotLeft + d.idx * slotW + (slotW - barW) / 2;
-                                const matureH = (d.mature / reviewHistory.maxVal) * plotH;
-                                const youngH = (d.young / reviewHistory.maxVal) * plotH;
-                                const learnH = (d.learning / reviewHistory.maxVal) * plotH;
-                                const yMature = plotBottom - matureH;
-                                const yYoung = yMature - youngH;
-                                const yLearn = yYoung - learnH;
-                                const isSel = selectedReviewIdx === d.idx;
-                                const top = learnH > 0 ? 'learn' : youngH > 0 ? 'young' : 'mature';
-                                const seg = (
-                                  kind: 'mature' | 'young' | 'learn',
-                                  y: number,
-                                  h: number
-                                ) => {
-                                  const cls = `amgi-rev-bar amgi-rev-bar--${kind} ${isSel ? 'is-selected' : ''}`;
-                                  const hh = Math.max(2, h);
-                                  const yy = Math.min(y, plotBottom - hh);
-                                  return top === kind ? (
-                                    <path d={topRoundedBar(x, yy, barW, hh)} className={cls} />
-                                  ) : (
-                                    <rect x={x} y={yy} width={barW} height={hh} className={cls} />
-                                  );
-                                };
-                                return (
-                                  <g key={d.idx}>
-                                    {matureH > 0 && seg('mature', yMature, matureH)}
-                                    {youngH > 0 && seg('young', yYoung, youngH)}
-                                    {learnH > 0 && seg('learn', yLearn, learnH)}
-                                    <rect
-                                      x={plotLeft + d.idx * slotW}
-                                      y={plotTop}
-                                      width={slotW}
-                                      height={plotH + 10}
-                                      className="amgi-chart-hit"
-                                      onClick={() => setSelectedReviewIdx(d.idx)}
-                                    />
-                                  </g>
-                                );
-                              })}
-                              {reviewHistory.ticks.map((tick) => (
-                                <text
-                                  key={tick.idx}
-                                  x={plotLeft + tick.idx * slotW + slotW / 2}
-                                  y={145}
-                                  textAnchor={
-                                    tick.idx === 0
-                                      ? 'start'
-                                      : tick.idx === n - 1
-                                        ? 'end'
-                                        : 'middle'
-                                  }
-                                  className="amgi-future-axis-text"
-                                >
-                                  {tick.label}
-                                </text>
-                              ))}
-                            </>
-                          );
-                        })()}
-                      </svg>
-                    </div>
-
-                    <div className="amgi-heat-footer">
-                      <span className="amgi-heat-inspect" aria-live="polite">
-                        {selectedReviewBucket
-                          ? selectedReviewBucket.startOffset === selectedReviewBucket.endOffset
-                            ? `${formatKoShortDate(selectedReviewBucket.startDate)} · 총 ${selectedReviewBucket.total.toLocaleString('ko-KR')}회 (학습 ${selectedReviewBucket.learning} · 익힘 ${selectedReviewBucket.young} · 장기 ${selectedReviewBucket.mature})`
-                            : `${formatKoShortDate(selectedReviewBucket.startDate)} ~ ${formatKoShortDate(
-                                selectedReviewBucket.endDate
-                              )} · 총 ${selectedReviewBucket.total.toLocaleString('ko-KR')}회 (학습 ${selectedReviewBucket.learning} · 익힘 ${selectedReviewBucket.young} · 장기 ${selectedReviewBucket.mature})`
-                          : '막대를 누르면 날짜별 세부 학습량을 볼 수 있어요'}
-                      </span>
-                      <span className="amgi-rev-legend">
-                        <span>
-                          <i className="amgi-rev-dot amgi-rev-dot--learn" />
-                          학습
-                        </span>
-                        <span>
-                          <i className="amgi-rev-dot amgi-rev-dot--young" />
-                          익힘
-                        </span>
-                        <span>
-                          <i className="amgi-rev-dot amgi-rev-dot--mature" />
-                          장기
-                        </span>
-                      </span>
-                    </div>
-                  </>
-                )}
-              </section>
+              <StatsReviewHistoryCard
+                reviewCountMap={graphsData?.reviews?.count}
+                studyTodayDate={studyTodayDate}
+              />
 
               {/* Card 6: 답변 버튼 분포 */}
-              <section className="amgi-card amgi-stats-card">
-                <div className="amgi-stats-card-head">
-                  <div>
-                    <h2 className="amgi-stats-card-title">답변 버튼 분포</h2>
-                    <p className="amgi-stats-card-sub">
-                      {currentPeriodLabel} 기준 총 {buttonStats.grandTotal.toLocaleString('ko-KR')}회 응답
-                    </p>
-                  </div>
-                  <div className="amgi-stats-range-bar" role="group" aria-label="답변 버튼 기간">
-                    {PERIOD_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        className="amgi-chip amgi-stats-range-chip"
-                        aria-pressed={buttonPeriod === opt.value}
-                        onClick={() => setButtonPeriod(opt.value)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {buttonStats.grandTotal === 0 ? (
-                  <div className="amgi-future-empty">선택한 기간에 답변 버튼 기록이 없습니다.</div>
-                ) : (
-                  <div className="amgi-btn-dist-list">
-                    {buttonStats.rows.map((row) => (
-                      <div key={row.label} className="amgi-btn-dist-row">
-                        <div className="amgi-btn-dist-top">
-                          <span className="amgi-btn-dist-name">{row.label}</span>
-                          <span className="amgi-btn-dist-pass">
-                            {row.total > 0
-                              ? `정답 ${row.passRate}% (${row.total.toLocaleString('ko-KR')}회)`
-                              : '기록 없음'}
-                          </span>
-                        </div>
-                        <div className="amgi-btn-dist-bar">
-                          {row.total > 0 && (
-                            <>
-                              {row.again > 0 && (
-                                <span
-                                  className="amgi-btn-dist-seg amgi-btn-dist-seg--again"
-                                  style={{ width: `${(row.again / row.total) * 100}%` }}
-                                />
-                              )}
-                              {row.hard > 0 && (
-                                <span
-                                  className="amgi-btn-dist-seg amgi-btn-dist-seg--hard"
-                                  style={{ width: `${(row.hard / row.total) * 100}%` }}
-                                />
-                              )}
-                              {row.good > 0 && (
-                                <span
-                                  className="amgi-btn-dist-seg amgi-btn-dist-seg--good"
-                                  style={{ width: `${(row.good / row.total) * 100}%` }}
-                                />
-                              )}
-                              {row.easy > 0 && (
-                                <span
-                                  className="amgi-btn-dist-seg amgi-btn-dist-seg--easy"
-                                  style={{ width: `${(row.easy / row.total) * 100}%` }}
-                                />
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                    <div className="amgi-rev-legend">
-                      <span>
-                        <i className="amgi-rev-dot amgi-btn-dot--again" />
-                        다시
-                      </span>
-                      <span>
-                        <i className="amgi-rev-dot amgi-btn-dot--hard" />
-                        어려움
-                      </span>
-                      <span>
-                        <i className="amgi-rev-dot amgi-btn-dot--good" />
-                        알맞음
-                      </span>
-                      <span>
-                        <i className="amgi-rev-dot amgi-btn-dot--easy" />
-                        쉬움
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </section>
+              <StatsButtonDistCard buttons={graphsData?.buttons} />
 
               {/* Card 7: 시간대별 학습 정답률 */}
-              <section className="amgi-card amgi-stats-card">
-                <div className="amgi-stats-card-head">
-                  <div>
-                    <h2 className="amgi-stats-card-title">시간대별 정답률</h2>
-                    <p className="amgi-stats-card-sub">
-                      {hourlyStats.bestHour
-                        ? `최고 집중 시간: ${hourlyStats.bestHour.hour}시 (${hourlyStats.bestHour.pct}% · ${hourlyStats.bestHour.total.toLocaleString('ko-KR')}회)`
-                        : '어느 시간대에 집중력이 가장 높은지 보여줍니다'}
-                    </p>
-                  </div>
-                  <div className="amgi-stats-range-bar" role="group" aria-label="시간대별 기간">
-                    {PERIOD_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        className="amgi-chip amgi-stats-range-chip"
-                        aria-pressed={hourPeriod === opt.value}
-                        onClick={() => {
-                          setHourPeriod(opt.value);
-                          setSelectedHour(null);
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {!hourlyStats.hasAny ? (
-                  <div className="amgi-future-empty">선택한 기간에 시간대별 기록이 없습니다.</div>
-                ) : (
-                  <>
-                    <div className="amgi-future-svg-wrap">
-                      <svg
-                        className="amgi-future-svg"
-                        viewBox="0 0 380 150"
-                        role="img"
-                        aria-label="시간대별 학습 정답률 막대 그래프"
-                      >
-                        {(() => {
-                          const plotLeft = 10;
-                          const plotRight = 370;
-                          const plotTop = 22;
-                          const plotBottom = 120;
-                          const plotH = plotBottom - plotTop;
-                          const plotW = plotRight - plotLeft;
-                          const slotW = plotW / 24;
-                          const barW = Math.max(6, slotW - 3);
-                          const guide80Y = plotBottom - 0.8 * plotH;
-                          return (
-                            <>
-                              <line
-                                x1={plotLeft}
-                                x2={plotRight}
-                                y1={plotBottom + 1}
-                                y2={plotBottom + 1}
-                                className="amgi-chart-axis"
-                              />
-                              <line
-                                x1={plotLeft}
-                                x2={plotRight}
-                                y1={guide80Y}
-                                y2={guide80Y}
-                                className="amgi-future-guide"
-                              />
-                              <text
-                                x={plotRight}
-                                y={guide80Y - 5}
-                                textAnchor="end"
-                                className="amgi-future-axis-text"
-                              >
-                                80%
-                              </text>
-                              {hourlyStats.hours.map((h) => {
-                                const barH = h.total > 0 ? Math.max(4, (h.pct / 100) * plotH) : 0;
-                                const x = plotLeft + h.hour * slotW + (slotW - barW) / 2;
-                                const y = plotBottom - barH;
-                                return (
-                                  <g key={h.hour}>
-                                    {barH > 0 && (
-                                      <path
-                                        d={topRoundedBar(x, y, barW, barH)}
-                                        className={`amgi-hour-bar ${selectedHour === h.hour ? 'is-selected' : ''}`}
-                                      />
-                                    )}
-                                    <rect
-                                      x={plotLeft + h.hour * slotW}
-                                      y={plotTop}
-                                      width={slotW}
-                                      height={plotH + 8}
-                                      className="amgi-chart-hit"
-                                      onClick={() => setSelectedHour(h.hour)}
-                                    />
-                                  </g>
-                                );
-                              })}
-                              {[0, 6, 12, 18, 23].map((hr) => (
-                                <text
-                                  key={hr}
-                                  x={plotLeft + hr * slotW + slotW / 2}
-                                  y={140}
-                                  textAnchor={hr === 0 ? 'start' : hr === 23 ? 'end' : 'middle'}
-                                  className="amgi-future-axis-text"
-                                >
-                                  {hr}시
-                                </text>
-                              ))}
-                            </>
-                          );
-                        })()}
-                      </svg>
-                    </div>
-                    <div className="amgi-heat-inspect" aria-live="polite">
-                      {selectedHour !== null && hourlyStats.hours[selectedHour]
-                        ? (() => {
-                            const h = hourlyStats.hours[selectedHour];
-                            return h.total > 0
-                              ? `${h.hour}시 · 정답률 ${h.pct}% (${h.correct}/${h.total}회)`
-                              : `${h.hour}시 · 학습 기록 없음`;
-                          })()
-                        : '시간대 막대를 누르면 상세 정답률을 볼 수 있어요'}
-                    </div>
-                  </>
-                )}
-              </section>
+              <StatsHourlyCard hours={graphsData?.hours} />
 
               {/* Card 8 (Optional): 복습 기억률 (True Retention) — single surface, 6 periods */}
               {hasRetentionData && (

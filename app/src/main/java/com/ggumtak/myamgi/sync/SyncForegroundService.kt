@@ -8,7 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -32,14 +31,15 @@ import com.ggumtak.myamgi.ui.MainActivity
 class SyncForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
     private var lastStartId: Int = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        val statusText = intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS
+        val initialStatus = synchronized(lock) { latestStatus }
+            ?: intent?.getStringExtra(EXTRA_STATUS)
+            ?: DEFAULT_STATUS
 
         // Always answer the start with startForeground() first, even for a stop request.
         ensureChannel()
@@ -47,11 +47,11 @@ class SyncForegroundService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
-                    buildNotification(statusText),
+                    buildNotification(initialStatus),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                 )
             } else {
-                startForeground(NOTIFICATION_ID, buildNotification(statusText))
+                startForeground(NOTIFICATION_ID, buildNotification(initialStatus))
             }
             true
         } catch (e: Exception) {
@@ -61,17 +61,36 @@ class SyncForegroundService : Service() {
         }
 
         if (!started) {
-            instance = null
+            synchronized(lock) {
+                startPending = false
+                if (instance === this) instance = null
+            }
             releaseLocks()
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
-        instance = this
-        if (intent?.action == ACTION_STOP || !wantRunning) {
+        var shouldStop = false
+        var refreshedStatus: String? = null
+        synchronized(lock) {
+            startPending = false
+            if (intent?.action == ACTION_STOP || !wantRunning) {
+                if (instance === this) instance = null
+                shouldStop = true
+            } else {
+                instance = this
+                val current = latestStatus
+                if (current != null && current != initialStatus) {
+                    refreshedStatus = current
+                }
+            }
+        }
+
+        if (shouldStop) {
             stopSelfCleanly()
         } else {
             acquireLocks()
+            refreshedStatus?.let { refresh(it) }
         }
         return START_NOT_STICKY
     }
@@ -81,14 +100,17 @@ class SyncForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        synchronized(lock) {
+            if (instance === this) instance = null
+        }
         releaseLocks()
         super.onDestroy()
     }
 
     /** Main thread. Stops the service when sync is no longer running. */
     private fun reconcile() {
-        if (!wantRunning) stopSelfCleanly()
+        val shouldStop = synchronized(lock) { !wantRunning && instance === this }
+        if (shouldStop) stopSelfCleanly()
     }
 
     /** Main thread. Updates the ongoing notification text without another start request. */
@@ -111,26 +133,6 @@ class SyncForegroundService : Service() {
                 wl.acquire(WAKE_LOCK_TIMEOUT_MS)
             }
         }
-        runCatching {
-            val wm = applicationContext.getSystemService(WifiManager::class.java)
-            if (wm != null) {
-                val lock = wifiLock ?: run {
-                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                    } else {
-                        @Suppress("DEPRECATION")
-                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                    }
-                    wm.createWifiLock(mode, WIFI_LOCK_TAG).apply {
-                        setReferenceCounted(false)
-                        wifiLock = this
-                    }
-                }
-                if (!lock.isHeld) {
-                    lock.acquire()
-                }
-            }
-        }
     }
 
     private fun releaseLocks() {
@@ -138,10 +140,6 @@ class SyncForegroundService : Service() {
             wakeLock?.let { if (it.isHeld) it.release() }
         }
         wakeLock = null
-        runCatching {
-            wifiLock?.let { if (it.isHeld) it.release() }
-        }
-        wifiLock = null
     }
 
     /**
@@ -149,7 +147,9 @@ class SyncForegroundService : Service() {
      * (`stopSelf(startId)`); a newer request gets its own onStartCommand/startForeground.
      */
     private fun stopSelfCleanly() {
-        if (instance === this) instance = null
+        synchronized(lock) {
+            if (instance === this) instance = null
+        }
         releaseLocks()
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -163,17 +163,20 @@ class SyncForegroundService : Service() {
     }
 
     private fun ensureChannel() {
+        if (channelCreated) return
         val mgr = getSystemService(NotificationManager::class.java) ?: return
-        if (mgr.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "AnkiWeb 동기화",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "백그라운드에서 AnkiWeb 동기화를 진행하는 동안 상태를 표시합니다."
-            setShowBadge(false)
+        if (mgr.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "AnkiWeb 동기화",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "백그라운드에서 AnkiWeb 동기화를 진행하는 동안 상태를 표시합니다."
+                setShowBadge(false)
+            }
+            mgr.createNotificationChannel(channel)
         }
-        mgr.createNotificationChannel(channel)
+        channelCreated = true
     }
 
     private fun buildNotification(statusText: String): Notification {
@@ -203,7 +206,6 @@ class SyncForegroundService : Service() {
         private const val EXTRA_STATUS = "status"
         private const val DEFAULT_STATUS = "AnkiWeb과 카드·학습 기록을 맞추는 중…"
         private const val WAKE_LOCK_TAG = "myAmgi:SyncWakeLock"
-        private const val WIFI_LOCK_TAG = "myAmgi:SyncWifiLock"
         private const val WAKE_LOCK_TIMEOUT_MS = 60L * 60L * 1000L
 
         private val mainHandler = Handler(Looper.getMainLooper())
@@ -213,9 +215,19 @@ class SyncForegroundService : Service() {
         @Volatile
         private var wantRunning: Boolean = false
 
-        /** The running service once it is in the foreground (main-thread writes). */
+        /** The running service once it is in the foreground (guarded by [lock] on writes). */
         @Volatile
         private var instance: SyncForegroundService? = null
+
+        /** True after `startForegroundService()` succeeds until `onStartCommand()` answers it. */
+        private var startPending: Boolean = false
+
+        /** Most recent status text requested while running or starting (guarded by [lock]). */
+        private var latestStatus: String? = null
+
+        /** Avoids redundant `getNotificationChannel()` Binder IPCs once created in this process. */
+        @Volatile
+        private var channelCreated: Boolean = false
 
         /**
          * Called from any thread by the host when sync starts, changes phase, or ends.
@@ -227,14 +239,23 @@ class SyncForegroundService : Service() {
             synchronized(lock) {
                 wantRunning = running
                 if (!running) {
+                    latestStatus = null
                     // No stopService(): the service stops itself on the main thread, and only after
                     // any pending startForegroundService() was answered with startForeground().
-                    mainHandler.post { instance?.reconcile() }
+                    val svc = instance
+                    if (svc != null) {
+                        mainHandler.post { svc.reconcile() }
+                    }
                     return
                 }
+                latestStatus = statusText?.takeIf { it.isNotBlank() }
                 val svc = instance
                 if (svc != null) {
                     mainHandler.post { svc.refresh(statusText) }
+                    return
+                }
+                if (startPending) {
+                    // A startForegroundService() is already queued; onStartCommand() will read latestStatus.
                     return
                 }
                 val intent = Intent(appCtx, SyncForegroundService::class.java).apply {
@@ -247,6 +268,7 @@ class SyncForegroundService : Service() {
                     } else {
                         appCtx.startService(intent)
                     }
+                    startPending = true
                 } catch (e: Exception) {
                     // ForegroundServiceStartNotAllowedException / IllegalStateException / SecurityException
                     Log.w(TAG, "foreground service not started; sync continues without it", e)

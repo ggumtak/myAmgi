@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
-import { useApp, type PrefTheme } from '../../context/AppContext';
+import { useApp, useAppSync, type PrefTheme } from '../../context/AppContext';
 import {
   host,
   HostApiError,
@@ -141,12 +141,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     setPrefs,
     prefTheme,
     resolvedTheme,
-    syncStatus,
     bumpCollection,
-    updateProgress,
     navigate,
     registerBackHandler,
   } = useApp();
+  const { syncStatus, updateProgress } = useAppSync();
   const { page, openUpdate } = parseSettingsSubPath(subPath);
   const fromStudy = isSettingsFromStudy(subPath);
   const { showToast } = useToast();
@@ -249,16 +248,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   }, [loadAnkiPrefs, loadHostMeta]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadAnkiPrefs();
+  }, [loadAnkiPrefs]);
 
+  const needsHostMeta =
+    page === null || page === 'backup' || page === 'tools' || page === 'about';
+  const hostMetaLoadedRef = useRef(false);
   useEffect(() => {
-    if (!info) return;
+    if (!needsHostMeta || hostMetaLoadedRef.current) return;
+    hostMetaLoadedRef.current = true;
+    void loadHostMeta();
+  }, [needsHostMeta, loadHostMeta]);
+
+  const needsUpdateStatus = page === null || page === 'about' || openUpdate;
+  const updateStatusLoadedRef = useRef(false);
+  useEffect(() => {
+    if (!info || !needsUpdateStatus) return;
     if (info.platform !== 'android') {
       setUpdateUnsupported(true);
       setUpdateStatus({ supported: false, currentVersion: info.appVersion });
       return;
     }
+    if (updateStatusLoadedRef.current) return;
+    updateStatusLoadedRef.current = true;
 
     let cancelled = false;
     host
@@ -278,7 +290,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     return () => {
       cancelled = true;
     };
-  }, [info]);
+  }, [info, needsUpdateStatus]);
 
   const refreshBackups = useCallback(async () => {
     try {

@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -25,9 +26,10 @@ const FRAME_COLOR_TOKENS = [
   'red-soft',
 ] as const;
 
+let frameColorsCache: { theme: ResolvedTheme; colors: FrameThemeColors } | null = null;
+
 /**
- * Reads the resolved theme tokens from the app's root element. Called when a message is sent,
- * after the app has applied `data-theme`, so the frame always gets the current palette.
+ * Reads the resolved theme tokens from the app's root element.
  */
 function readFrameColors(): FrameThemeColors {
   const out: FrameThemeColors = {};
@@ -38,6 +40,19 @@ function readFrameColors(): FrameThemeColors {
     if (value) out[token] = value;
   }
   return out;
+}
+
+/**
+ * Cached theme tokens keyed by `theme`; refreshed on theme changes inside a single rAF
+ * after the app has applied `data-theme`.
+ */
+function getFrameColors(theme: ResolvedTheme, forceRefresh = false): FrameThemeColors {
+  if (!forceRefresh && frameColorsCache && frameColorsCache.theme === theme) {
+    return frameColorsCache.colors;
+  }
+  const colors = readFrameColors();
+  frameColorsCache = { theme, colors };
+  return colors;
 }
 
 let fontFaceCssCache: string | null = null;
@@ -146,7 +161,8 @@ export interface CardFrameHandle {
 }
 
 type FrameOutboundMessage =
-  | ({ type: 'render'; colors: FrameThemeColors; fontFaces: string } & CardRenderPayload)
+  | ({ type: 'render'; colors: FrameThemeColors } & CardRenderPayload)
+  | { type: 'setFontFaces'; css: string }
   | { type: 'setTheme'; theme: ResolvedTheme; colors: FrameThemeColors }
   | { type: 'setFontScale'; fontScale: number }
   | { type: 'setLineHeight'; lineHeight: number }
@@ -158,8 +174,8 @@ type FrameOutboundMessage =
   | { type: 'hanjaKey'; action: 'open' | 'next' | 'prev' }
   | { type: 'getTypedAnswer' };
 
-export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
-  function CardFrame(
+export const CardFrame = memo(
+  forwardRef<CardFrameHandle, CardFrameProps>(function CardFrame(
     {
       className,
       style,
@@ -191,6 +207,15 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
     const readyRef = useRef(false);
     const queueRef = useRef<FrameOutboundMessage[]>([]);
     const typedAnswerResolversRef = useRef<Array<(val: string) => void>>([]);
+    const lastSentRef = useRef<{
+      theme?: ResolvedTheme;
+      fontScale?: number;
+      lineHeight?: number;
+      tapToFlip?: boolean;
+      hanjaEnabled?: boolean;
+      swipeEnabled?: boolean;
+      bottomInset?: number;
+    }>({});
 
     const callbacksRef = useRef({
       onFrameReady,
@@ -275,11 +300,16 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
         if (!data || typeof data !== 'object') return;
 
         switch (data.type) {
-          case 'frameReady':
+          case 'frameReady': {
             readyRef.current = true;
+            const fontFaces = collectFontFaceCss();
+            if (fontFaces) {
+              win.postMessage({ type: 'setFontFaces', css: fontFaces }, window.location.origin);
+            }
             flushQueue();
             callbacksRef.current.onFrameReady?.();
             break;
+          }
           case 'rendered':
             callbacksRef.current.onRendered?.(
               data.side === 'answer' ? 'answer' : 'question'
@@ -379,49 +409,61 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       };
     }, [flushQueue]);
 
-    // Sync theme/fontScale/lineHeight/interaction props dynamically. The app sets `data-theme`
-    // on the root in an effect that runs after this one, so read the token colours on the next frame.
+    // Sync theme dynamically. The app sets `data-theme` on the root in an effect that runs
+    // after this one, so refresh the cached token colours once on the next animation frame.
     useEffect(() => {
-      postToFrame({ type: 'setTheme', theme, colors: readFrameColors() });
-      if (typeof requestAnimationFrame !== 'function') return;
+      if (typeof requestAnimationFrame !== 'function') {
+        const colors = getFrameColors(theme, true);
+        lastSentRef.current.theme = theme;
+        postToFrame({ type: 'setTheme', theme, colors });
+        return;
+      }
       const raf = requestAnimationFrame(() => {
-        postToFrame({ type: 'setTheme', theme, colors: readFrameColors() });
+        const colors = getFrameColors(theme, true);
+        lastSentRef.current.theme = theme;
+        postToFrame({ type: 'setTheme', theme, colors });
       });
       return () => cancelAnimationFrame(raf);
     }, [theme, postToFrame]);
 
     useEffect(() => {
-      if (fontScale !== undefined) {
+      if (fontScale !== undefined && lastSentRef.current.fontScale !== fontScale) {
+        lastSentRef.current.fontScale = fontScale;
         postToFrame({ type: 'setFontScale', fontScale });
       }
     }, [fontScale, postToFrame]);
 
     useEffect(() => {
-      if (lineHeight !== undefined) {
+      if (lineHeight !== undefined && lastSentRef.current.lineHeight !== lineHeight) {
+        lastSentRef.current.lineHeight = lineHeight;
         postToFrame({ type: 'setLineHeight', lineHeight });
       }
     }, [lineHeight, postToFrame]);
 
     useEffect(() => {
-      if (tapToFlip !== undefined) {
+      if (tapToFlip !== undefined && lastSentRef.current.tapToFlip !== tapToFlip) {
+        lastSentRef.current.tapToFlip = tapToFlip;
         postToFrame({ type: 'setTapToFlip', tapToFlip });
       }
     }, [tapToFlip, postToFrame]);
 
     useEffect(() => {
-      if (hanjaEnabled !== undefined) {
+      if (hanjaEnabled !== undefined && lastSentRef.current.hanjaEnabled !== hanjaEnabled) {
+        lastSentRef.current.hanjaEnabled = hanjaEnabled;
         postToFrame({ type: 'setHanjaEnabled', hanjaEnabled });
       }
     }, [hanjaEnabled, postToFrame]);
 
     useEffect(() => {
-      if (swipeEnabled !== undefined) {
+      if (swipeEnabled !== undefined && lastSentRef.current.swipeEnabled !== swipeEnabled) {
+        lastSentRef.current.swipeEnabled = swipeEnabled;
         postToFrame({ type: 'setSwipeEnabled', swipeEnabled });
       }
     }, [swipeEnabled, postToFrame]);
 
     useEffect(() => {
-      if (bottomInset !== undefined) {
+      if (bottomInset !== undefined && lastSentRef.current.bottomInset !== bottomInset) {
+        lastSentRef.current.bottomInset = bottomInset;
         postToFrame({ type: 'setBottomInset', bottomInset });
       }
     }, [bottomInset, postToFrame]);
@@ -431,27 +473,45 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
       () => ({
         render(payload: CardRenderPayload) {
           const defs = defaultsRef.current;
+          const nextTheme = payload.theme ?? defs.theme;
+          const nextFontScale = payload.fontScale ?? defs.fontScale;
+          const nextLineHeight = payload.lineHeight ?? defs.lineHeight;
+          const nextTapToFlip = payload.tapToFlip ?? defs.tapToFlip;
+          const nextHanjaEnabled = payload.hanjaEnabled ?? defs.hanjaEnabled;
+          const nextSwipeEnabled = payload.swipeEnabled ?? defs.swipeEnabled;
+          const nextBottomInset = payload.bottomInset ?? defs.bottomInset;
+          lastSentRef.current = {
+            theme: nextTheme,
+            fontScale: nextFontScale,
+            lineHeight: nextLineHeight,
+            tapToFlip: nextTapToFlip,
+            hanjaEnabled: nextHanjaEnabled,
+            swipeEnabled: nextSwipeEnabled,
+            bottomInset: nextBottomInset,
+          };
           postToFrame({
             type: 'render',
-            colors: readFrameColors(),
-            fontFaces: collectFontFaceCss(),
+            colors: getFrameColors(nextTheme),
             ...payload,
-            theme: payload.theme ?? defs.theme,
-            fontScale: payload.fontScale ?? defs.fontScale,
-            lineHeight: payload.lineHeight ?? defs.lineHeight,
-            tapToFlip: payload.tapToFlip ?? defs.tapToFlip,
-            hanjaEnabled: payload.hanjaEnabled ?? defs.hanjaEnabled,
-            swipeEnabled: payload.swipeEnabled ?? defs.swipeEnabled,
-            bottomInset: payload.bottomInset ?? defs.bottomInset,
+            theme: nextTheme,
+            fontScale: nextFontScale,
+            lineHeight: nextLineHeight,
+            tapToFlip: nextTapToFlip,
+            hanjaEnabled: nextHanjaEnabled,
+            swipeEnabled: nextSwipeEnabled,
+            bottomInset: nextBottomInset,
           });
         },
         setTheme(nextTheme: ResolvedTheme) {
-          postToFrame({ type: 'setTheme', theme: nextTheme, colors: readFrameColors() });
+          lastSentRef.current.theme = nextTheme;
+          postToFrame({ type: 'setTheme', theme: nextTheme, colors: getFrameColors(nextTheme, true) });
         },
         setFontScale(nextScale: number) {
+          lastSentRef.current.fontScale = nextScale;
           postToFrame({ type: 'setFontScale', fontScale: nextScale });
         },
         setLineHeight(nextLineHeight: number) {
+          lastSentRef.current.lineHeight = nextLineHeight;
           postToFrame({ type: 'setLineHeight', lineHeight: nextLineHeight });
         },
         scrollCard(direction, repeat) {
@@ -505,7 +565,7 @@ export const CardFrame = forwardRef<CardFrameHandle, CardFrameProps>(
         }}
       />
     );
-  }
+  })
 );
 
 export default CardFrame;

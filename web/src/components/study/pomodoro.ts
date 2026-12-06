@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /**
  * Pomodoro for the reviewer (owner's request, 2026-11-30): study for a set time, then a
@@ -195,19 +195,37 @@ export function usePomodoro(
     if (!enabled) return;
     let last = Date.now();
     const step = () => {
+      const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+      if (!visible) {
+        last = Date.now();
+        return;
+      }
       const now = Date.now();
       const live = liveRef.current;
-      const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
-      current = tick(current, now - last, now, live.studying && visible, live);
+      current = tick(current, now - last, now, live.studying, live);
       last = now;
       if (current.phase === 'breakDue' && live.studying && live.atQuestion) {
         current = startBreak(current, now, live);
       }
       publish();
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'hidden') {
+        last = Date.now();
+        step();
+      }
+    };
     step();
     const id = window.setInterval(step, 1000);
-    return () => window.clearInterval(id);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    return () => {
+      window.clearInterval(id);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
   }, [enabled, publish]);
 
   // A due break starts the moment the next question appears, without waiting for a tick.
@@ -235,16 +253,23 @@ export function usePomodoro(
     publish();
   }, [publish]);
 
-  if (!enabled) return null;
-  const now = Date.now();
-  return {
-    phase: current.phase,
-    minutesLeft:
-      current.phase === 'break' ? breakMinutesLeft(current, now) : focusMinutesLeft(current, settings),
-    restart,
-    extendFocus: extendFocusBy,
-    takeBreakNow,
-  };
+  const phase = current.phase;
+  const minutesLeft = enabled
+    ? phase === 'break'
+      ? breakMinutesLeft(current, Date.now())
+      : focusMinutesLeft(current, settings)
+    : 0;
+
+  return useMemo<PomodoroView | null>(() => {
+    if (!enabled) return null;
+    return {
+      phase,
+      minutesLeft,
+      restart,
+      extendFocus: extendFocusBy,
+      takeBreakNow,
+    };
+  }, [enabled, phase, minutesLeft, restart, extendFocusBy, takeBreakNow]);
 }
 
 /** Test hook: the module-level round. */

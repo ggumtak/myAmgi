@@ -26,6 +26,14 @@ export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
 export type { HostKeyEvent };
 
+export interface AppSyncContextValue {
+  syncStatus: SyncStatus | null;
+  syncProgress: ProgressEvent | null;
+  mediaSyncProgress: ProgressEvent | null;
+  /** Last `progress` event with `op: "update"` (APK download / UI bundle apply), or null. */
+  updateProgress: ProgressEvent | null;
+}
+
 export interface AppContextValue {
   info: HostInfo | null;
   prefs: HostPrefs;
@@ -33,11 +41,6 @@ export interface AppContextValue {
   resolvedTheme: ResolvedTheme;
   setPref: (key: string, value: unknown) => Promise<void>;
   setPrefs: (patch: Record<string, unknown>) => Promise<void>;
-  syncStatus: SyncStatus | null;
-  syncProgress: ProgressEvent | null;
-  mediaSyncProgress: ProgressEvent | null;
-  /** Last `progress` event with `op: "update"` (APK download / UI bundle apply), or null. */
-  updateProgress: ProgressEvent | null;
   /** Fetches `sync.status`, stores it and returns it. Rejects on failure. */
   refreshSyncStatus: () => Promise<SyncStatus>;
   startBackgroundSync: (
@@ -111,6 +114,7 @@ function isResumeSyncScreen(hash: string): boolean {
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+const AppSyncContext = createContext<AppSyncContextValue | null>(null);
 
 function normalizePrefTheme(raw: unknown, einkDevice: boolean): PrefTheme {
   if (raw === 'light' || raw === 'dark' || raw === 'eink' || raw === 'auto') {
@@ -168,10 +172,70 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [collectionVersion, setCollectionVersion] = useState(0);
   const [pendingColpkg, setPendingColpkg] = useState<OpenFileEvent | null>(null);
   const [colpkgReplacing, setColpkgReplacing] = useState(false);
-  const [cardInputFocused, setCardInputFocusedState] = useState(false);
-  const setCardInputFocused = useCallback((focused: boolean) => {
-    setCardInputFocusedState(Boolean(focused));
+
+  const volumeKeyStudy =
+    typeof prefs['study.volumeKeys'] === 'boolean'
+      ? prefs['study.volumeKeys']
+      : Boolean(info?.eink);
+  const volumeKeyStudyRef = useRef(volumeKeyStudy);
+  volumeKeyStudyRef.current = volumeKeyStudy;
+  const cardInputFocusedRef = useRef(false);
+  const lastSentStudyStateRef = useRef<{
+    inStudy: boolean;
+    volumeKeyStudy: boolean;
+    isInputFocused: boolean;
+  } | null>(null);
+
+  const pushStudyState = useCallback(() => {
+    const hash = window.location.hash || '#/decks';
+    const inStudy = hash.startsWith('#/study/');
+    const volKeys = volumeKeyStudyRef.current;
+    const active = document.activeElement;
+    const tag = active?.tagName?.toLowerCase();
+    const isInputFocused =
+      cardInputFocusedRef.current ||
+      Boolean(
+        active &&
+          (tag === 'input' ||
+            tag === 'textarea' ||
+            tag === 'select' ||
+            (active as HTMLElement).isContentEditable)
+      );
+    const last = lastSentStudyStateRef.current;
+    if (
+      last &&
+      last.inStudy === inStudy &&
+      last.volumeKeyStudy === volKeys &&
+      last.isInputFocused === isInputFocused
+    ) {
+      return;
+    }
+    lastSentStudyStateRef.current = { inStudy, volumeKeyStudy: volKeys, isInputFocused };
+    try {
+      const shell = (
+        window as unknown as {
+          AndroidShell?: {
+            setStudyState?: (
+              inStudy: boolean,
+              volumeKeyStudy: boolean,
+              isInputFocused: boolean
+            ) => void;
+          };
+        }
+      ).AndroidShell;
+      shell?.setStudyState?.(inStudy, volKeys, isInputFocused);
+    } catch {
+      // Ignore shell bridge errors
+    }
   }, []);
+
+  const setCardInputFocused = useCallback(
+    (focused: boolean) => {
+      cardInputFocusedRef.current = Boolean(focused);
+      pushStudyState();
+    },
+    [pushStudyState]
+  );
 
   const backHandlersRef = useRef<Set<() => boolean>>(new Set());
   const keyHandlersRef = useRef<Set<(ev: HostKeyEvent) => boolean>>(new Set());
@@ -505,9 +569,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Set below, once runAutoSync exists.
   const resumeSyncRef = useRef<(st: SyncStatus) => void>(() => undefined);
+  const lastResumeAtRef = useRef(0);
   useEffect(() => {
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastResumeAtRef.current < 1000) return;
+      lastResumeAtRef.current = now;
       void host
         .syncStatus()
         .then((st) => {
@@ -537,8 +605,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const onHashChange = () => {
       setAddSheetOpen(false);
       setSyncSheetOpen(false);
-      // A card iframe that unmounts may never report its blur.
-      setCardInputFocusedState(false);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -599,54 +665,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [resolvedTheme]);
 
-  // Sync study & volume-key state to AndroidShell on route, focus, or pref changes
+  // Sync study & volume-key state to AndroidShell only when values actually change
   useEffect(() => {
-    const pushStudyState = () => {
-      const hash = window.location.hash || '#/decks';
-      const inStudy = hash.startsWith('#/study/');
-      const volumeKeyStudy =
-        typeof prefs['study.volumeKeys'] === 'boolean'
-          ? prefs['study.volumeKeys']
-          : Boolean(info?.eink);
-      const active = document.activeElement;
-      const tag = active?.tagName?.toLowerCase();
-      const isInputFocused =
-        cardInputFocused ||
-        Boolean(
-          active &&
-            (tag === 'input' ||
-              tag === 'textarea' ||
-              tag === 'select' ||
-              (active as HTMLElement).isContentEditable)
-        );
-      try {
-        const shell = (
-          window as unknown as {
-            AndroidShell?: {
-              setStudyState?: (
-                inStudy: boolean,
-                volumeKeyStudy: boolean,
-                isInputFocused: boolean
-              ) => void;
-            };
-          }
-        ).AndroidShell;
-        shell?.setStudyState?.(inStudy, volumeKeyStudy, isInputFocused);
-      } catch {
-        // Ignore shell bridge errors
-      }
-    };
-
     pushStudyState();
-    window.addEventListener('hashchange', pushStudyState);
+  }, [volumeKeyStudy, pushStudyState]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      // A card iframe that unmounts may never report its blur.
+      cardInputFocusedRef.current = false;
+      pushStudyState();
+    };
+    window.addEventListener('hashchange', onHashChange);
     document.addEventListener('focusin', pushStudyState);
     document.addEventListener('focusout', pushStudyState);
     return () => {
-      window.removeEventListener('hashchange', pushStudyState);
+      window.removeEventListener('hashchange', onHashChange);
       document.removeEventListener('focusin', pushStudyState);
       document.removeEventListener('focusout', pushStudyState);
     };
-  }, [prefs, info?.eink, cardInputFocused]);
+  }, [pushStudyState]);
 
   /*
    * Automatic sync ("sync.auto"): once at startup and, best effort, when the page is
@@ -964,10 +1002,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resolvedTheme,
       setPref,
       setPrefs,
-      syncStatus,
-      syncProgress,
-      mediaSyncProgress,
-      updateProgress,
       refreshSyncStatus,
       startBackgroundSync,
       startMediaSync,
@@ -999,10 +1033,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resolvedTheme,
       setPref,
       setPrefs,
-      syncStatus,
-      syncProgress,
-      mediaSyncProgress,
-      updateProgress,
       refreshSyncStatus,
       startBackgroundSync,
       startMediaSync,
@@ -1029,42 +1059,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ]
   );
 
+  const syncValue = useMemo<AppSyncContextValue>(
+    () => ({
+      syncStatus,
+      syncProgress,
+      mediaSyncProgress,
+      updateProgress,
+    }),
+    [syncStatus, syncProgress, mediaSyncProgress, updateProgress]
+  );
+
   return (
     <AppContext.Provider value={value}>
-      {children}
-      <SheetOrDialog
-        open={pendingColpkg !== null}
-        onClose={() => {
-          if (!colpkgReplacing) setPendingColpkg(null);
-        }}
-        title="컬렉션 바꾸기 (.colpkg)"
-        subtitle={pendingColpkg?.name || pendingColpkg?.path}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              disabled={colpkgReplacing}
-              onClick={() => setPendingColpkg(null)}
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-danger"
-              disabled={colpkgReplacing}
-              onClick={handleConfirmColpkg}
-            >
-              {colpkgReplacing ? '가져오는 중...' : '백업 후 교체'}
-            </button>
-          </>
-        }
-      >
-        <p className="amgi-prose" style={{ margin: 0 }}>
-          <strong>{pendingColpkg?.name || '선택한 파일'}</strong>로 현재 전체 컬렉션을
-          교체합니다. 교체하기 전에 현재 컬렉션의 안전 백업이 자동으로 생성됩니다.
-        </p>
-      </SheetOrDialog>
+      <AppSyncContext.Provider value={syncValue}>
+        {children}
+        <SheetOrDialog
+          open={pendingColpkg !== null}
+          onClose={() => {
+            if (!colpkgReplacing) setPendingColpkg(null);
+          }}
+          title="컬렉션 바꾸기 (.colpkg)"
+          subtitle={pendingColpkg?.name || pendingColpkg?.path}
+          footer={
+            <>
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-secondary"
+                disabled={colpkgReplacing}
+                onClick={() => setPendingColpkg(null)}
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-danger"
+                disabled={colpkgReplacing}
+                onClick={handleConfirmColpkg}
+              >
+                {colpkgReplacing ? '가져오는 중...' : '백업 후 교체'}
+              </button>
+            </>
+          }
+        >
+          <p className="amgi-prose" style={{ margin: 0 }}>
+            <strong>{pendingColpkg?.name || '선택한 파일'}</strong>로 현재 전체 컬렉션을
+            교체합니다. 교체하기 전에 현재 컬렉션의 안전 백업이 자동으로 생성됩니다.
+          </p>
+        </SheetOrDialog>
+      </AppSyncContext.Provider>
     </AppContext.Provider>
   );
 }
@@ -1073,6 +1115,14 @@ export function useApp(): AppContextValue {
   const ctx = useContext(AppContext);
   if (!ctx) {
     throw new Error('useApp must be used within an AppProvider');
+  }
+  return ctx;
+}
+
+export function useAppSync(): AppSyncContextValue {
+  const ctx = useContext(AppSyncContext);
+  if (!ctx) {
+    throw new Error('useAppSync must be used within an AppProvider');
   }
   return ctx;
 }

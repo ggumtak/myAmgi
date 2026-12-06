@@ -457,9 +457,6 @@ button {
   -webkit-user-select: none;
   transition:
     transform 60ms ease-out,
-    border-bottom-width 60ms ease-out,
-    min-height 60ms ease-out,
-    margin-bottom 60ms ease-out,
     background-color 0.12s ease,
     filter 0.12s ease;
 }
@@ -694,8 +691,6 @@ a.amgi-card {
   -webkit-tap-highlight-color: transparent;
   transition:
     transform 60ms ease-out,
-    border-bottom-width 60ms ease-out,
-    margin-bottom 60ms ease-out,
     background-color 0.12s ease,
     border-color 0.12s ease;
 }
@@ -2334,7 +2329,7 @@ button.amgi-chip {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 60ms ease-out, border-bottom-width 60ms ease-out;
+  transition: transform 60ms ease-out, background-color 0.12s ease;
 }
 
 .amgi-fab:active {
@@ -2846,30 +2841,30 @@ button.amgi-chip {
   pointer-events: none;
 }
 
-body:not(:has(.amgi-bottomnav)):not(:has(.amgi-answer-bar)) .amgi-toast-region {
+:root[data-toast-layout="plain"] .amgi-toast-region {
   bottom: calc(20px + var(--safe-bottom));
 }
 
-body:has(.amgi-fab) .amgi-toast-region {
+:root[data-toast-layout="fab"] .amgi-toast-region {
   bottom: calc(var(--bottomnav-h) + var(--safe-bottom) + 84px);
 }
 
-body:has(.amgi-batch-bar) .amgi-toast-region {
+:root[data-has-batch-bar="1"] .amgi-toast-region {
   bottom: calc(var(--bottomnav-h) + var(--safe-bottom) + 92px);
 }
 
 @media (min-width: 840px) {
   .amgi-toast-region,
-  body:has(.amgi-fab) .amgi-toast-region {
+  :root[data-toast-layout="fab"] .amgi-toast-region {
     bottom: calc(24px + var(--safe-bottom));
   }
 
-  body:has(.amgi-batch-bar) .amgi-toast-region {
+  :root[data-has-batch-bar="1"] .amgi-toast-region {
     bottom: calc(96px + var(--safe-bottom));
   }
 }
 
-body:has(.amgi-answer-bar) .amgi-toast-region {
+:root[data-toast-layout="study"] .amgi-toast-region {
   /* Clear the 64px rating row, its 16px footer inset, and a small gap. */
   bottom: calc(88px + var(--safe-bottom));
 }

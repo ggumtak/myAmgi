@@ -14,8 +14,11 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import com.ggumtak.myamgi.engine.AndroidEngine
 import com.ggumtak.myamgi.engine.AnkiEngine
+import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import java.io.InputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * AnkiDroid `FlashCardsContract`-compatible ContentProvider (see [FlashcardsContract] for every path, column and
@@ -52,6 +55,8 @@ class MyAmgiProvider : ContentProvider() {
         private const val MATCH_TEMPLATE_AFMT_FILE = 12
         private const val MATCH_NOTE_ID = 13
 
+        private const val MAX_PIPE_WRITE_BYTES = 16 * 1024 * 1024
+
         const val METHOD_GET_CAPABILITIES = "get_capabilities"
         const val METHOD_BEGIN_CHUNK_SESSION = "begin_chunk_session"
         const val METHOD_APPEND_CHUNK = "append_chunk"
@@ -62,7 +67,14 @@ class MyAmgiProvider : ContentProvider() {
         fun permissionFor(packageName: String) = "$packageName.permission.READ_WRITE_DATABASE"
     }
 
-    private val ioExecutor = Executors.newCachedThreadPool()
+    private val ioExecutor = run {
+        val threadId = AtomicInteger(0)
+        Executors.newFixedThreadPool(2) { runnable ->
+            Thread(runnable, "myamgi-provider-io-${threadId.incrementAndGet()}").apply {
+                isDaemon = true
+            }
+        }
+    }
 
     @Volatile
     private var authority: String = ""
@@ -228,7 +240,7 @@ class MyAmgiProvider : ContentProvider() {
                 ioExecutor.execute {
                     try {
                         val text = ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input ->
-                            input.readBytes().toString(Charsets.UTF_8)
+                            readLimitedUtf8(input, MAX_PIPE_WRITE_BYTES)
                         }
                         FlashcardsOps.writeTarget(notetypeId, target, ord, text)
                     } catch (_: Throwable) {
@@ -243,6 +255,22 @@ class MyAmgiProvider : ContentProvider() {
                 throw FileNotFoundException("Unsupported mode '$mode' for $uri")
             }
         }
+    }
+
+    private fun readLimitedUtf8(input: InputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) {
+                throw IllegalArgumentException("Pipe write exceeded maximum size of $maxBytes bytes")
+            }
+            out.write(buf, 0, n)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     /**

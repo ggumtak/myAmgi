@@ -28,5 +28,32 @@ export function useMediaWidth(): number {
 
 /** True when the viewport is at least `minWidth` wide (e.g. `useMinWidth(BP_SPLIT)`). */
 export function useMinWidth(minWidth: number): boolean {
-  return useMediaWidth() >= minWidth;
+  const [matches, setMatches] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return BP_SPLIT >= minWidth;
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia(`(min-width: ${minWidth}px)`).matches;
+    }
+    return window.innerWidth >= minWidth;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (typeof window.matchMedia !== 'function') {
+      const onResize = () => setMatches(window.innerWidth >= minWidth);
+      onResize();
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }
+    const mq = window.matchMedia(`(min-width: ${minWidth}px)`);
+    setMatches(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setMatches(e.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, [minWidth]);
+
+  return matches;
 }

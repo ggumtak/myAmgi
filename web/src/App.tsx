@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from './anki';
-import { AppProvider, useApp } from './context/AppContext';
+import { AppProvider, useApp, useAppSync } from './context/AppContext';
 import { host, signalUiReady } from './host';
 import {
   ActionMenu,
@@ -24,35 +24,61 @@ import {
   IconTag,
   IconUndo,
   IconUpload,
+  LoadingState,
   SheetOrDialog,
   ToastProvider,
   useToast,
   BP_RAIL,
   BP_SPLIT,
   useHomeStreak,
-  useMediaWidth,
+  useMinWidth,
 } from './ui';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
 import { AddActionSheet } from './components/decks/AddActionSheet';
-import { StudyView } from './components/study/StudyView';
-import { BrowserView } from './components/browser/BrowserView';
-import { NoteEditorView } from './components/editor/NoteEditorView';
-import { NoteTypeListView } from './components/notetypes/NoteTypeListView';
-import { NoteTypeEditorView } from './components/notetypes/NoteTypeEditorView';
-import { DeckOptionsView } from './components/options/DeckOptionsView';
-import { StatsView } from './components/stats/StatsView';
-import { SettingsView } from './components/settings/SettingsView';
 import { parseSettingsSubPath, settingsPageTitle } from './components/settings/settingsPages';
 import { SyncSheet } from './components/sync/SyncSheet';
 import { formatMediaProgressText, formatSyncProgressText } from './components/sync/SyncCard';
 import { FullSyncDialog } from './components/sync/FullSyncDialog';
-import { AnkiIframeView } from './components/shared/AnkiIframeView';
-import { TagManagerSheet } from './components/shared/TagManagerSheet';
-import { CommandPalette } from './components/shared/CommandPalette';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
 import { useUpdateNotice } from './useUpdateNotice';
 import { AppErrorBoundary, GlobalErrorToaster } from './ErrorBoundary';
+
+const loadStudyView = () =>
+  import('./components/study/StudyView').then((m) => ({ default: m.StudyView }));
+const StudyView = lazy(loadStudyView);
+const BrowserView = lazy(() =>
+  import('./components/browser/BrowserView').then((m) => ({ default: m.BrowserView }))
+);
+const NoteEditorView = lazy(() =>
+  import('./components/editor/NoteEditorView').then((m) => ({ default: m.NoteEditorView }))
+);
+const NoteTypeListView = lazy(() =>
+  import('./components/notetypes/NoteTypeListView').then((m) => ({ default: m.NoteTypeListView }))
+);
+const NoteTypeEditorView = lazy(() =>
+  import('./components/notetypes/NoteTypeEditorView').then((m) => ({
+    default: m.NoteTypeEditorView,
+  }))
+);
+const DeckOptionsView = lazy(() =>
+  import('./components/options/DeckOptionsView').then((m) => ({ default: m.DeckOptionsView }))
+);
+const StatsView = lazy(() =>
+  import('./components/stats/StatsView').then((m) => ({ default: m.StatsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const AnkiIframeView = lazy(() =>
+  import('./components/shared/AnkiIframeView').then((m) => ({ default: m.AnkiIframeView }))
+);
+const TagManagerSheet = lazy(() =>
+  import('./components/shared/TagManagerSheet').then((m) => ({ default: m.TagManagerSheet }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/shared/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
 
 type RootTab = 'decks' | 'browse' | 'stats' | 'settings';
 
@@ -160,20 +186,275 @@ function parseHashRoute(rawHash: string): ParsedRoute {
   return { kind: 'decks' };
 }
 
+function useSyncPress() {
+  const {
+    refreshSyncStatus,
+    startBackgroundSync,
+    openSyncSheet,
+    openFullSyncDialog,
+  } = useApp();
+  const { syncStatus } = useAppSync();
+  const { showToast } = useToast();
+
+  return useCallback(async () => {
+    let status = syncStatus;
+    if (!status) {
+      // Status not loaded yet (first call failed or still pending): fetch it before
+      // deciding, instead of treating "unknown" as "logged out".
+      try {
+        status = await refreshSyncStatus();
+      } catch (err) {
+        showToast(
+          err instanceof Error && err.message
+            ? `동기화 상태를 확인하지 못했습니다: ${err.message}`
+            : '동기화 상태를 확인하지 못했습니다.',
+          'error'
+        );
+        return;
+      }
+    }
+    const syncStatusNow = status;
+    if (!syncStatusNow.loggedIn) {
+      openSyncSheet();
+      return;
+    }
+    if (syncStatusNow.running || syncStatusNow.mediaRunning) {
+      openSyncSheet();
+      return;
+    }
+    if (syncStatusNow.needsFullSync) {
+      openFullSyncDialog();
+      return;
+    }
+    if (syncStatusNow.lastError || syncStatusNow.mediaError) {
+      openSyncSheet();
+      return;
+    }
+    startBackgroundSync('normal');
+  }, [
+    syncStatus,
+    refreshSyncStatus,
+    showToast,
+    openSyncSheet,
+    openFullSyncDialog,
+    startBackgroundSync,
+  ]);
+}
+
+function TopBarSyncButton() {
+  const { syncStatus } = useAppSync();
+  const handleSyncPress = useSyncPress();
+
+  const isCollectionSyncing = Boolean(syncStatus?.running);
+  const isMediaSyncing = Boolean(syncStatus?.mediaRunning);
+  const isMediaOnlyBar = !isCollectionSyncing && isMediaSyncing;
+  const needsFullSync = Boolean(syncStatus?.needsFullSync);
+  const hasSyncError = Boolean(syncStatus?.lastError);
+  const hasMediaError = Boolean(syncStatus?.mediaError);
+  const isLoggedOut = syncStatus !== null && !syncStatus.loggedIn;
+
+  const syncAriaLabel = isCollectionSyncing
+    ? '동기화 중'
+    : isMediaSyncing
+      ? '미디어 백그라운드 동기화 중'
+      : needsFullSync
+        ? '전체 동기화 필요'
+        : hasSyncError
+          ? '동기화 오류'
+          : hasMediaError
+            ? '미디어 동기화 오류'
+            : isLoggedOut
+              ? '동기화 로그인 필요'
+              : '동기화';
+
+  return (
+    <button
+      type="button"
+      className={`amgi-sync-btn ${isCollectionSyncing ? 'is-syncing' : ''} ${
+        isMediaOnlyBar ? 'is-media-syncing' : ''
+      }`.trim()}
+      aria-label={syncAriaLabel}
+      title={syncAriaLabel}
+      onClick={() => void handleSyncPress()}
+    >
+      <IconSync size={24} />
+      <span className="amgi-sync-chip">동기화 중</span>
+      {!isCollectionSyncing && isMediaSyncing && (
+        <span className="amgi-sync-dot is-media" aria-hidden="true" />
+      )}
+      {!isCollectionSyncing && !isMediaSyncing && hasSyncError && (
+        <span className="amgi-sync-badge-error" aria-hidden="true">
+          !
+        </span>
+      )}
+      {!isCollectionSyncing &&
+        !isMediaSyncing &&
+        !hasSyncError &&
+        (needsFullSync || hasMediaError) && (
+          <span className="amgi-sync-dot is-warn" aria-hidden="true" />
+        )}
+      {!isCollectionSyncing &&
+        !isMediaSyncing &&
+        !hasSyncError &&
+        !needsFullSync &&
+        !hasMediaError &&
+        isLoggedOut && <span className="amgi-sync-dot" aria-hidden="true" />}
+    </button>
+  );
+}
+
+function SyncProgressBanner() {
+  const { resolvedTheme, syncSheetOpen, openSyncSheet, abortMediaSync } = useApp();
+  const { syncStatus, syncProgress, mediaSyncProgress } = useAppSync();
+  const [mediaBarDismissed, setMediaBarDismissed] = useState(false);
+
+  const isCollectionSyncing = Boolean(syncStatus?.running);
+  const isMediaSyncing = Boolean(syncStatus?.mediaRunning);
+
+  useEffect(() => {
+    if (isMediaSyncing) {
+      setMediaBarDismissed(false);
+    }
+  }, [isMediaSyncing]);
+
+  const showSyncBar =
+    !syncSheetOpen && (isCollectionSyncing || (isMediaSyncing && !mediaBarDismissed));
+  if (!showSyncBar) return null;
+
+  const isMediaOnlyBar = !isCollectionSyncing && isMediaSyncing;
+
+  return (
+    <div className="amgi-bg-sync-wrap">
+      <div
+        className={`amgi-bg-sync-bar ${isMediaOnlyBar ? 'amgi-bg-sync-bar--media' : ''}`.trim()}
+        role="status"
+        aria-live="polite"
+      >
+        <button
+          type="button"
+          className="amgi-bg-sync-bar-main"
+          onClick={openSyncSheet}
+          data-compact="true"
+        >
+          <span className="amgi-bg-sync-indicator" aria-hidden="true">
+            {isCollectionSyncing ? (
+              <IconSync
+                size={16}
+                className={resolvedTheme === 'eink' ? undefined : 'amgi-spin'}
+              />
+            ) : (
+              <span className="amgi-bg-sync-dot" />
+            )}
+          </span>
+          <span className="amgi-bg-sync-bar-text">
+            {isCollectionSyncing
+              ? formatSyncProgressText(syncStatus, syncProgress, mediaSyncProgress)
+              : formatMediaProgressText(syncStatus, mediaSyncProgress)}
+          </span>
+        </button>
+        <div className="amgi-bg-sync-bar-actions">
+          <button
+            type="button"
+            className="amgi-bg-sync-bar-stop"
+            onClick={() => {
+              if (isCollectionSyncing) {
+                void host.syncAbort().catch(() => undefined);
+              } else {
+                void abortMediaSync();
+              }
+            }}
+            data-compact="true"
+          >
+            중단
+          </button>
+          {isMediaOnlyBar && (
+            <button
+              type="button"
+              className="amgi-bg-sync-bar-hide"
+              onClick={() => setMediaBarDismissed(true)}
+              aria-label="미디어 동기화 상태 숨기기"
+              title="숨기기"
+              data-compact="true"
+            >
+              <IconClose size={18} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function UpdateNoticeBanner({ active }: { active: boolean }) {
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  // Automatic update check; a UI bundle update reloads on its own only at launch while the
+  // user is on a root tab (not studying or editing) with no sheet open. Everything else is
+  // offered in the banner above the root tabs.
+  const update = useUpdateNotice(() => activeRef.current);
+
+  if (!update.notice || !active) return null;
+
+  return (
+    <div className="amgi-update-banner-wrap">
+      <div className="amgi-update-banner" role="status" aria-live="polite">
+        <span className="amgi-update-banner-icon" aria-hidden="true">
+          <IconDownload size={20} />
+        </span>
+        <span className="amgi-update-banner-text">
+          {update.status ??
+            (update.notice.kind === 'apk'
+              ? `새 버전 ${update.notice.version} 업데이트가 있습니다`
+              : `새 화면 ${update.notice.version} 업데이트가 있습니다`)}
+        </span>
+        <button
+          type="button"
+          className="amgi-update-banner-action"
+          disabled={update.busy}
+          onClick={update.apply}
+        >
+          {update.busy ? '진행 중' : '업데이트'}
+        </button>
+        <button
+          type="button"
+          className="amgi-update-banner-close"
+          aria-label="업데이트 알림 닫기"
+          disabled={update.busy}
+          onClick={update.dismiss}
+        >
+          <IconClose size={18} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CommandPaletteSlot({
+  onClose,
+  onOpenTags,
+}: {
+  onClose: () => void;
+  onOpenTags: () => void;
+}) {
+  const handleSyncPress = useSyncPress();
+  return (
+    <Suspense fallback={null}>
+      <CommandPalette
+        open
+        onClose={onClose}
+        onOpenTags={onOpenTags}
+        onRunSync={() => void handleSyncPress()}
+      />
+    </Suspense>
+  );
+}
+
 function AppShell() {
   const {
     prefs,
-    syncStatus,
-    syncProgress,
-    mediaSyncProgress,
     resolvedTheme,
-    refreshSyncStatus,
-    startBackgroundSync,
-    abortMediaSync,
-    openSyncSheet,
     closeSyncSheet,
     syncSheetOpen,
-    openFullSyncDialog,
     closeFullSyncDialog,
     fullSyncOpen,
     openAddSheet,
@@ -189,7 +470,8 @@ function AppShell() {
   const [hash, setHash] = useState(() =>
     typeof window !== 'undefined' ? window.location.hash || '#/decks' : '#/decks'
   );
-  const windowWidth = useMediaWidth();
+  const isWideSplit = useMinWidth(BP_SPLIT);
+  const isRail = useMinWidth(BP_RAIL);
   const homeStreak = useHomeStreak();
   const mainRef = useRef<HTMLElement>(null);
 
@@ -200,7 +482,6 @@ function AppShell() {
   );
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [mediaBarDismissed, setMediaBarDismissed] = useState(false);
   const [emptyCardsReport, setEmptyCardsReport] = useState<anki.EmptyCardsReport | null>(
     null
   );
@@ -208,19 +489,24 @@ function AppShell() {
   const [cleaningEmpty, setCleaningEmpty] = useState(false);
   const [exportingColpkg, setExportingColpkg] = useState(false);
 
-  const isCollectionSyncing = Boolean(syncStatus?.running);
-  const isMediaSyncing = Boolean(syncStatus?.mediaRunning);
-
   // Tell the native shell (watchdog) that the UI mounted. Once per page load.
   useEffect(() => {
     signalUiReady();
   }, []);
 
+  // Prefetch StudyView on idle so opening a deck feels instant.
   useEffect(() => {
-    if (isMediaSyncing) {
-      setMediaBarDismissed(false);
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(() => void loadStudyView(), { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
     }
-  }, [isMediaSyncing]);
+    const timer = window.setTimeout(() => void loadStudyView(), 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -258,7 +544,6 @@ function AppShell() {
   }, [overflowOpen, collectionVersion]);
 
   const route = useMemo(() => parseHashRoute(hash), [hash]);
-  const isWideSplit = windowWidth >= BP_SPLIT;
   const isStudy = route.kind === 'study';
 
   const handleGlobalUndo = useCallback(async () => {
@@ -357,16 +642,27 @@ function AppShell() {
     }
   }, [route.kind]);
 
-  // Automatic update check; a UI bundle update reloads on its own only at launch while the
-  // user is on a root tab (not studying or editing) with no sheet open. Everything else is
-  // offered in the banner above the root tabs.
-  const update = useUpdateNotice(() => activeTab !== null);
-
   const showTopBar = !isStudy && !hasOwnTopbar;
   const showNavChrome = activeTab !== null;
   const isDecksRoot =
     route.kind === 'decks' || (route.kind === 'deck' && isWideSplit);
-  const showFab = isDecksRoot && windowWidth < BP_RAIL;
+  const showFab = isDecksRoot && !isRail;
+
+  // Keep toast vertical offset in sync without global body:has(...) CSS selectors.
+  const toastLayout = isStudy
+    ? 'study'
+    : showFab
+      ? 'fab'
+      : showNavChrome
+        ? 'nav'
+        : 'plain';
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.toastLayout = toastLayout;
+    return () => {
+      delete root.dataset.toastLayout;
+    };
+  }, [toastLayout]);
 
   // <main> is the scroll container: start a different screen at the top. Selecting a
   // deck in the ≥1024px split keeps the same screen (and its scroll position).
@@ -403,50 +699,6 @@ function AppShell() {
         return { title: 'myAmgi', showBack: false };
     }
   }, [route, isWideSplit]);
-
-  const handleSyncPress = useCallback(async () => {
-    let status = syncStatus;
-    if (!status) {
-      // Status not loaded yet (first call failed or still pending): fetch it before
-      // deciding, instead of treating "unknown" as "logged out".
-      try {
-        status = await refreshSyncStatus();
-      } catch (err) {
-        showToast(
-          err instanceof Error && err.message
-            ? `동기화 상태를 확인하지 못했습니다: ${err.message}`
-            : '동기화 상태를 확인하지 못했습니다.',
-          'error'
-        );
-        return;
-      }
-    }
-    const syncStatusNow = status;
-    if (!syncStatusNow.loggedIn) {
-      openSyncSheet();
-      return;
-    }
-    if (syncStatusNow.running || syncStatusNow.mediaRunning) {
-      openSyncSheet();
-      return;
-    }
-    if (syncStatusNow.needsFullSync) {
-      openFullSyncDialog();
-      return;
-    }
-    if (syncStatusNow.lastError || syncStatusNow.mediaError) {
-      openSyncSheet();
-      return;
-    }
-    startBackgroundSync('normal');
-  }, [
-    syncStatus,
-    refreshSyncStatus,
-    showToast,
-    openSyncSheet,
-    openFullSyncDialog,
-    startBackgroundSync,
-  ]);
 
   const handleCheckEmptyCards = useCallback(async () => {
     if (checkingEmpty) return;
@@ -590,7 +842,9 @@ function AppShell() {
   // Per-route boundary: a crashing screen shows an error card instead of a blank
   // page, and navigating elsewhere clears it.
   const renderRouteContent = () => (
-    <AppErrorBoundary resetOnHashChange>{renderRouteSwitch()}</AppErrorBoundary>
+    <AppErrorBoundary resetOnHashChange>
+      <Suspense fallback={<LoadingState fill />}>{renderRouteSwitch()}</Suspense>
+    </AppErrorBoundary>
   );
 
   const renderRouteSwitch = () => {
@@ -642,30 +896,6 @@ function AppShell() {
     { id: 'stats', label: '통계', hash: '#/stats', icon: IconStats },
     { id: 'settings', label: '설정', hash: '#/settings', icon: IconSettings },
   ];
-
-  const needsFullSync = Boolean(syncStatus?.needsFullSync);
-  const hasSyncError = Boolean(syncStatus?.lastError);
-  const hasMediaError = Boolean(syncStatus?.mediaError);
-  const isLoggedOut = syncStatus !== null && !syncStatus.loggedIn;
-
-  const syncAriaLabel = isCollectionSyncing
-    ? '동기화 중'
-    : isMediaSyncing
-      ? '미디어 백그라운드 동기화 중'
-      : needsFullSync
-        ? '전체 동기화 필요'
-        : hasSyncError
-          ? '동기화 오류'
-          : hasMediaError
-            ? '미디어 동기화 오류'
-            : isLoggedOut
-              ? '동기화 로그인 필요'
-              : '동기화';
-
-  const showSyncBar =
-    !syncSheetOpen &&
-    (isCollectionSyncing || (isMediaSyncing && !mediaBarDismissed));
-  const isMediaOnlyBar = !isCollectionSyncing && isMediaSyncing;
 
   const fullWidthContainer =
     route.kind === 'browse' ||
@@ -741,38 +971,7 @@ function AppShell() {
               </button>
             )}
 
-            <button
-              type="button"
-              className={`amgi-sync-btn ${isCollectionSyncing ? 'is-syncing' : ''} ${
-                isMediaOnlyBar ? 'is-media-syncing' : ''
-              }`.trim()}
-              aria-label={syncAriaLabel}
-              title={syncAriaLabel}
-              onClick={() => void handleSyncPress()}
-            >
-              <IconSync size={24} />
-              <span className="amgi-sync-chip">동기화 중</span>
-              {!isCollectionSyncing && isMediaSyncing && (
-                <span className="amgi-sync-dot is-media" aria-hidden="true" />
-              )}
-              {!isCollectionSyncing && !isMediaSyncing && hasSyncError && (
-                <span className="amgi-sync-badge-error" aria-hidden="true">
-                  !
-                </span>
-              )}
-              {!isCollectionSyncing &&
-                !isMediaSyncing &&
-                !hasSyncError &&
-                (needsFullSync || hasMediaError) && (
-                  <span className="amgi-sync-dot is-warn" aria-hidden="true" />
-                )}
-              {!isCollectionSyncing &&
-                !isMediaSyncing &&
-                !hasSyncError &&
-                !needsFullSync &&
-                !hasMediaError &&
-                isLoggedOut && <span className="amgi-sync-dot" aria-hidden="true" />}
-            </button>
+            <TopBarSyncButton />
 
             {isDecksRoot && (
               <button
@@ -788,99 +987,9 @@ function AppShell() {
         </header>
       )}
 
-      {update.notice && activeTab !== null && (
-        <div className="amgi-update-banner-wrap">
-          <div className="amgi-update-banner" role="status" aria-live="polite">
-            <span className="amgi-update-banner-icon" aria-hidden="true">
-              <IconDownload size={20} />
-            </span>
-            <span className="amgi-update-banner-text">
-              {update.status ??
-                (update.notice.kind === 'apk'
-                  ? `새 버전 ${update.notice.version} 업데이트가 있습니다`
-                  : `새 화면 ${update.notice.version} 업데이트가 있습니다`)}
-            </span>
-            <button
-              type="button"
-              className="amgi-update-banner-action"
-              disabled={update.busy}
-              onClick={update.apply}
-            >
-              {update.busy ? '진행 중' : '업데이트'}
-            </button>
-            <button
-              type="button"
-              className="amgi-update-banner-close"
-              aria-label="업데이트 알림 닫기"
-              disabled={update.busy}
-              onClick={update.dismiss}
-            >
-              <IconClose size={18} />
-            </button>
-          </div>
-        </div>
-      )}
+      <UpdateNoticeBanner active={activeTab !== null} />
 
-      {showSyncBar && (
-        <div className="amgi-bg-sync-wrap">
-          <div
-            className={`amgi-bg-sync-bar ${isMediaOnlyBar ? 'amgi-bg-sync-bar--media' : ''}`.trim()}
-            role="status"
-            aria-live="polite"
-          >
-            <button
-              type="button"
-              className="amgi-bg-sync-bar-main"
-              onClick={openSyncSheet}
-              data-compact="true"
-            >
-              <span className="amgi-bg-sync-indicator" aria-hidden="true">
-                {isCollectionSyncing ? (
-                  <IconSync
-                    size={16}
-                    className={resolvedTheme === 'eink' ? undefined : 'amgi-spin'}
-                  />
-                ) : (
-                  <span className="amgi-bg-sync-dot" />
-                )}
-              </span>
-              <span className="amgi-bg-sync-bar-text">
-                {isCollectionSyncing
-                  ? formatSyncProgressText(syncStatus, syncProgress, mediaSyncProgress)
-                  : formatMediaProgressText(syncStatus, mediaSyncProgress)}
-              </span>
-            </button>
-            <div className="amgi-bg-sync-bar-actions">
-              <button
-                type="button"
-                className="amgi-bg-sync-bar-stop"
-                onClick={() => {
-                  if (isCollectionSyncing) {
-                    void host.syncAbort().catch(() => undefined);
-                  } else {
-                    void abortMediaSync();
-                  }
-                }}
-                data-compact="true"
-              >
-                중단
-              </button>
-              {isMediaOnlyBar && (
-                <button
-                  type="button"
-                  className="amgi-bg-sync-bar-hide"
-                  onClick={() => setMediaBarDismissed(true)}
-                  aria-label="미디어 동기화 상태 숨기기"
-                  title="숨기기"
-                  data-compact="true"
-                >
-                  <IconClose size={18} />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <SyncProgressBanner />
 
       <div className="amgi-shell-body">
         {showNavChrome && (
@@ -1102,16 +1211,17 @@ function AppShell() {
       />
       <SyncSheet open={syncSheetOpen} onClose={closeSyncSheet} />
       <FullSyncDialog open={fullSyncOpen} onClose={closeFullSyncDialog} />
-      <TagManagerSheet
-        open={tagManagerOpen}
-        onClose={() => setTagManagerOpen(false)}
-      />
-      <CommandPalette
-        open={commandOpen}
-        onClose={() => setCommandOpen(false)}
-        onOpenTags={() => setTagManagerOpen(true)}
-        onRunSync={() => void handleSyncPress()}
-      />
+      {tagManagerOpen && (
+        <Suspense fallback={null}>
+          <TagManagerSheet open={tagManagerOpen} onClose={() => setTagManagerOpen(false)} />
+        </Suspense>
+      )}
+      {commandOpen && (
+        <CommandPaletteSlot
+          onClose={() => setCommandOpen(false)}
+          onOpenTags={() => setTagManagerOpen(true)}
+        />
+      )}
     </div>
   );
 }

@@ -3,9 +3,13 @@ package com.ggumtak.myamgi.update
 import android.content.Context
 import com.ggumtak.myamgi.BuildConfig
 import com.ggumtak.myamgi.host.UiBundle
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
@@ -31,10 +35,13 @@ object OtaUiUpdater {
         val needsNewerApp: Boolean = false
     )
 
-    private val client: OkHttpClient by lazy {
+    private data class ParsedVersionMeta(val version: String, val minBuild: Int)
+
+    /** Shared OkHttpClient for OTA UI and asset updaters to avoid duplicate connection/thread pools. */
+    internal val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -47,6 +54,22 @@ object OtaUiUpdater {
 
     fun bundleUrl(repo: String = BuildConfig.GITHUB_REPO): String =
         UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, UI_BUNDLE_ZIP, repo)
+
+    private fun parseVersionMeta(bytes: ByteArray): ParsedVersionMeta? {
+        val obj = runCatching {
+            Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
+        }.getOrNull() ?: return null
+        val version = (obj["version"] as? JsonPrimitive)?.contentOrNull?.trim()
+            ?.takeIf { it.isNotEmpty() && it.any(Char::isDigit) }
+            ?: return null
+        // Missing minBuild = 0; an unreadable value is treated as "needs a newer app" (fail safe).
+        val minBuild = when (val raw = obj["minBuild"]) {
+            null, is JsonNull -> 0
+            is JsonPrimitive -> raw.contentOrNull?.trim()?.toIntOrNull() ?: Int.MAX_VALUE
+            else -> Int.MAX_VALUE
+        }
+        return ParsedVersionMeta(version = version, minBuild = minBuild)
+    }
 
     /**
      * Checks `ui-version.json` and `ui-bundle.zip` on `update-files`.
@@ -64,17 +87,13 @@ object OtaUiUpdater {
             .header("User-Agent", "myAmgi-Android/${BuildConfig.VERSION_CODE}")
             .build()
 
-        val versionBytes = client.newCall(versionReq).execute().use { resp ->
+        val versionBytes = httpClient.newCall(versionReq).execute().use { resp ->
             if (!resp.isSuccessful) return null
             resp.body?.bytes() ?: return null
         }
-        val remoteVersion = runCatching {
-            ByteArrayInputStream(versionBytes).use { UiBundle.parseVersion(it) }
-        }.getOrNull() ?: return null
-        // Missing minBuild = 0; an unreadable value is treated as "needs a newer app" (fail safe).
-        val minBuild = runCatching {
-            ByteArrayInputStream(versionBytes).use { UiBundle.parseMinBuild(it) }
-        }.getOrDefault(Int.MAX_VALUE)
+        val meta = parseVersionMeta(versionBytes) ?: return null
+        val remoteVersion = meta.version
+        val minBuild = meta.minBuild
 
         val baseline = currentUiVersion?.takeIf { it.isNotBlank() } ?: "0"
         if (UiBundle.compareVersions(remoteVersion, baseline) <= 0) {
@@ -97,7 +116,7 @@ object OtaUiUpdater {
             .header("User-Agent", "myAmgi-Android/${BuildConfig.VERSION_CODE}")
             .build()
 
-        val sizeBytes = client.newCall(headReq).execute().use { resp ->
+        val sizeBytes = httpClient.newCall(headReq).execute().use { resp ->
             if (!resp.isSuccessful) return null
             resp.header("Content-Length")?.toLongOrNull() ?: (resp.body?.contentLength() ?: -1L)
         }
@@ -143,15 +162,13 @@ object OtaUiUpdater {
                 "UI 번들에 ui-version.json이 없습니다."
             }
 
-            val extractedVersion = versionFile.inputStream().use { UiBundle.parseVersion(it) }
+            val meta = parseVersionMeta(versionFile.readBytes())
                 ?: throw IllegalStateException("유효한 UI 버전 정보를 읽을 수 없습니다.")
+            val extractedVersion = meta.version
             if (!expectedVersion.isNullOrBlank() && extractedVersion != expectedVersion) {
                 throw IllegalStateException("UI 번들 버전 불일치 ($extractedVersion != $expectedVersion)")
             }
-            val extractedMinBuild = runCatching {
-                versionFile.inputStream().use { UiBundle.parseMinBuild(it) }
-            }.getOrDefault(Int.MAX_VALUE)
-            if (extractedMinBuild > BuildConfig.VERSION_CODE) {
+            if (meta.minBuild > BuildConfig.VERSION_CODE) {
                 throw IllegalStateException("이 화면 업데이트를 쓰려면 먼저 앱을 업데이트해야 합니다.")
             }
 
@@ -179,7 +196,7 @@ object OtaUiUpdater {
             .header("User-Agent", "myAmgi-Android/${BuildConfig.VERSION_CODE}")
             .build()
 
-        client.newCall(req).execute().use { resp ->
+        httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("UI 번들 다운로드 실패 (HTTP ${resp.code})")
             }
@@ -229,11 +246,20 @@ object OtaUiUpdater {
             while (true) {
                 val entry = zis.nextEntry ?: break
                 val rawName = entry.name.replace('\\', '/').trimStart('/')
-                if (rawName.isEmpty() || rawName == ".") {
+                if (rawName.isEmpty() || rawName == "." || rawName == "./") {
                     zis.closeEntry()
                     continue
                 }
-                val outFile = File(canonicalDest, rawName).canonicalFile
+                require(rawName.indexOf('\u0000') < 0) {
+                    "잘못된 압축 경로입니다: ${entry.name}"
+                }
+                // Staging dir starts empty and ZipInputStream creates only regular files/dirs,
+                // so lexical normalization against canonicalDest prevents Zip Slip without per-entry realpath().
+                val outFile = File(canonicalDest, rawName).normalize()
+                if (outFile == canonicalDest && entry.isDirectory) {
+                    zis.closeEntry()
+                    continue
+                }
                 require(outFile.path.startsWith(destPrefix)) {
                     "잘못된 압축 경로입니다: ${entry.name}"
                 }

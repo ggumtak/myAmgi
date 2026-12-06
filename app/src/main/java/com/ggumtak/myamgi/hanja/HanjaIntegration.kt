@@ -35,16 +35,20 @@ object HanjaIntegration {
     private const val APK_SCRIPT_ENTRY = "assets/anki-tap.js"
     private const val LOCAL_ASSET_PATH = "hanja/anki-tap.js"
 
+    private const val SOURCE_DIR_CACHE_TTL_NANOS = 30_000_000_000L
+
     private val cacheLock = Any()
+    private val lookupLock = Any()
 
-    @Volatile
+    private var cachedSourceDir: String? = null
+    private var cachedSourceDirAtNanos: Long = Long.MIN_VALUE
+
     private var cachedApkPath: String? = null
-
-    @Volatile
     private var cachedApkLastModified: Long = -1L
+    private var cachedApkScriptWithRunner: String? = null
 
-    @Volatile
-    private var cachedApkScript: String? = null
+    private var cachedFallbackStamp: Long = Long.MIN_VALUE
+    private var cachedFallbackScriptWithRunner: String? = null
 
     fun isInstalled(context: Context): Boolean {
         return getInstalledSourceDir(context) != null
@@ -56,30 +60,51 @@ object HanjaIntegration {
             val apkFile = File(sourceDir)
             if (apkFile.isFile) {
                 val mtime = apkFile.lastModified()
+                val apkPath = apkFile.absolutePath
                 synchronized(cacheLock) {
-                    if (cachedApkPath == apkFile.absolutePath &&
+                    if (cachedApkPath == apkPath &&
                         cachedApkLastModified == mtime &&
-                        cachedApkScript != null
+                        cachedApkScriptWithRunner != null
                     ) {
-                        return "apk:$HANJA_PACKAGE" to withRunner(cachedApkScript!!)
+                        return "apk:$HANJA_PACKAGE" to cachedApkScriptWithRunner!!
                     }
                 }
                 val extracted = extractTapScriptFromApk(apkFile)
                 if (!extracted.isNullOrBlank()) {
+                    val ready = withRunner(extracted)
                     synchronized(cacheLock) {
-                        cachedApkPath = apkFile.absolutePath
+                        cachedApkPath = apkPath
                         cachedApkLastModified = mtime
-                        cachedApkScript = extracted
+                        cachedApkScriptWithRunner = ready
                     }
-                    return "apk:$HANJA_PACKAGE" to withRunner(extracted)
+                    return "apk:$HANJA_PACKAGE" to ready
                 }
+            }
+        }
+
+        val otaOverride = File(AssetLoader.otaDir(context), LOCAL_ASSET_PATH)
+        val fallbackStamp = if (otaOverride.isFile && otaOverride.length() > 0L) {
+            otaOverride.lastModified() xor otaOverride.length()
+        } else {
+            -1L
+        }
+        synchronized(cacheLock) {
+            if (cachedFallbackStamp == fallbackStamp && cachedFallbackScriptWithRunner != null) {
+                return "asset:$LOCAL_ASSET_PATH" to cachedFallbackScriptWithRunner!!
             }
         }
 
         val fallback = runCatching {
             AssetLoader.readText(context, LOCAL_ASSET_PATH)
         }.getOrDefault("")
-        return "asset:$LOCAL_ASSET_PATH" to (if (fallback.isBlank()) fallback else withRunner(fallback))
+        val ready = if (fallback.isBlank()) fallback else withRunner(fallback)
+        if (ready.isNotBlank()) {
+            synchronized(cacheLock) {
+                cachedFallbackStamp = fallbackStamp
+                cachedFallbackScriptWithRunner = ready
+            }
+        }
+        return "asset:$LOCAL_ASSET_PATH" to ready
     }
 
     /**
@@ -108,16 +133,28 @@ object HanjaIntegration {
     // Keep just one lookup above this activity until the reviewer resumes.
     private var lookupOwner: WeakReference<Activity>? = null
 
-    @Synchronized
     fun reviewerResumed(activity: Activity) {
-        if (lookupOwner?.get() === activity) lookupOwner = null
+        synchronized(lookupLock) {
+            if (lookupOwner?.get() === activity) lookupOwner = null
+        }
+        synchronized(cacheLock) {
+            cachedSourceDirAtNanos = Long.MIN_VALUE
+        }
     }
 
-    @Synchronized
     fun launchLookup(activity: Activity, intent: Intent) {
-        if (lookupOwner?.get() === activity) return
-        activity.startActivity(intent)
-        lookupOwner = WeakReference(activity)
+        synchronized(lookupLock) {
+            if (lookupOwner?.get() === activity) return
+            lookupOwner = WeakReference(activity)
+        }
+        try {
+            activity.startActivity(intent)
+        } catch (t: Throwable) {
+            synchronized(lookupLock) {
+                if (lookupOwner?.get() === activity) lookupOwner = null
+            }
+            throw t
+        }
     }
 
     fun handleIntentUrl(activity: Activity, url: String): Boolean {
@@ -172,6 +209,12 @@ object HanjaIntegration {
     }
 
     private fun getInstalledSourceDir(context: Context): String? {
+        val now = System.nanoTime()
+        synchronized(cacheLock) {
+            if (cachedSourceDirAtNanos != Long.MIN_VALUE && (now - cachedSourceDirAtNanos) < SOURCE_DIR_CACHE_TTL_NANOS) {
+                return cachedSourceDir
+            }
+        }
         val pm = context.packageManager
         val appInfo = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -180,7 +223,12 @@ object HanjaIntegration {
                 @Suppress("DEPRECATION")
                 pm.getApplicationInfo(HANJA_PACKAGE, 0)
             }
-        }.getOrNull() ?: return null
-        return appInfo.sourceDir?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+        val resolved = appInfo?.sourceDir?.takeIf { it.isNotBlank() }
+        synchronized(cacheLock) {
+            cachedSourceDir = resolved
+            cachedSourceDirAtNanos = now
+        }
+        return resolved
     }
 }

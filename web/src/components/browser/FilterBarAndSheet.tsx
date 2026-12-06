@@ -270,6 +270,7 @@ export function FilterBarAndSheet({
   const [decks, setDecks] = useState<anki.DeckNameId[]>([]);
   const [allTags, setAllTags] = useState<string[]>([]);
   const [tagFilter, setTagFilter] = useState('');
+  const [tagLimit, setTagLimit] = useState(80);
   const [deckFilter, setDeckFilter] = useState('');
   const [notetypes, setNotetypes] = useState<anki.NotetypeNameId[]>([]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -308,12 +309,17 @@ export function FilterBarAndSheet({
         .then((list) => setNotetypes(list))
         .catch(() => setNotetypes([]));
     } else if (sheet === 'tag') {
+      setTagLimit(80);
       anki
         .getAllTags()
         .then((list) => setAllTags(list))
         .catch(() => setAllTags([]));
     }
   }, [sheet]);
+
+  useEffect(() => {
+    setTagLimit(80);
+  }, [tagFilter]);
 
   const filteredDecks = useMemo(() => {
     const q = deckFilter.trim().toLowerCase();
@@ -327,6 +333,8 @@ export function FilterBarAndSheet({
     if (!q) return list;
     return list.filter((t) => t.toLowerCase().includes(q));
   }, [allTags, tagFilter]);
+
+  const visibleTags = useMemo(() => filteredTags.slice(0, tagLimit), [filteredTags, tagLimit]);
 
   const deckLabel = filters.deck ? `덱: ${filters.deck}` : '덱: 전체';
   const stateLabel =
@@ -675,20 +683,31 @@ export function FilterBarAndSheet({
             {filteredTags.length === 0 ? (
               <div className="amgi-filter-empty">일치하는 태그가 없습니다.</div>
             ) : (
-              filteredTags.map((tag) => {
-                const selected = filters.tags.includes(tag);
-                return (
+              <>
+                {visibleTags.map((tag) => {
+                  const selected = filters.tags.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      className={`amgi-filter-option ${selected ? 'selected' : ''}`}
+                      onClick={() => toggleTag(tag)}
+                    >
+                      <span>{tag === 'marked' ? '표시됨 (별표 ★)' : tag}</span>
+                      {selected && <IconCheck size={18} />}
+                    </button>
+                  );
+                })}
+                {filteredTags.length > tagLimit && (
                   <button
-                    key={tag}
                     type="button"
-                    className={`amgi-filter-option ${selected ? 'selected' : ''}`}
-                    onClick={() => toggleTag(tag)}
+                    className="amgi-btn amgi-btn-secondary amgi-btn-block"
+                    onClick={() => setTagLimit((n) => n + 80)}
                   >
-                    <span>{tag === 'marked' ? '표시됨 (별표 ★)' : tag}</span>
-                    {selected && <IconCheck size={18} />}
+                    더 보기 ({(filteredTags.length - tagLimit).toLocaleString('ko-KR')}개 남음)
                   </button>
-                );
-              })
+                )}
+              </>
             )}
           </div>
         </div>

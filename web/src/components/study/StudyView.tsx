@@ -35,6 +35,7 @@ import {
   LoadingState,
   SheetOrDialog,
   Switch,
+  hasOpenModal,
   playStudySound,
   triggerHaptic,
   useHomeStreak,
@@ -143,10 +144,8 @@ const FLAG_OPTIONS = [
 const TYPEANS_REGEX = /\[\[type:((?:(?:cloze|nc):)*)([^\]]+)\]\]/gi;
 const HAS_TYPEANS_TAG = /\[\[type:[^\]]+\]\]/i;
 const HAS_TYPEANS_INPUT = /\bid\s*=\s*["']?typeans\b/i;
+const HAS_AV_TAG = /\[(?:sound:|anki:tts|anki:play)/i;
 const PLAY_TAG_REGEX = /\[anki:play:(q|a):(\d+)\]/g;
-
-/** Minimum ms after answer reveal before a rating tap is accepted (prevents accidental double-tap). */
-const ANSWER_GRACE_MS = 260;
 
 /** Minimum ms after starting platform TTS during which stopAudio() will still issue platformTtsStop(). */
 const TTS_STOP_WINDOW_MS = 30_000;
@@ -328,16 +327,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   // The card on screen as the queue handed it out; a background refresh compares against it.
   const shownCardRef = useRef<NonNullable<anki.QueuedCard['card']> | null>(null);
 
-  // 260ms answer-reveal tap grace guard (protects against double-tapping "정답 보기")
-  const answerRevealedAtRef = useRef<number>(0);
-  const awaitingAnswerRenderRef = useRef<boolean>(false);
-
   // Per-session RPC caches so answering a card doesn't re-fetch deck metadata & prefs every time.
   const deckObjCacheRef = useRef<{ deckId: number; deck: anki.Deck } | null>(null);
   const ankiPrefsCacheRef = useRef<anki.Preferences | null>(null);
 
   const cardFrameRef = useRef<CardFrameHandle | null>(null);
   const whiteboardRef = useRef<WhiteboardOverlayHandle | null>(null);
+  const cardStageRef = useRef<HTMLDivElement | null>(null);
+  const swipeOverlayRef = useRef<HTMLDivElement | null>(null);
+  const swipeDxRef = useRef<number>(0);
+  const timerSpanRef = useRef<HTMLSpanElement | null>(null);
+  const lastDisplayedSecsRef = useRef<number>(0);
   const frameReadyRef = useRef(false);
   const lastAnswerPayloadRef = useRef<{
     cardId: number;
@@ -364,8 +364,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const deckConfigCacheRef = useRef<Map<number, Promise<anki.DeckConfig['config'] | null>>>(
     new Map()
   );
+  const notetypeCacheRef = useRef<Map<number, Promise<anki.Notetype | null>>>(new Map());
   const preparedCacheRef = useRef<
-    Map<number, { hidePlayBtns: boolean; result: Promise<PreparedCardData> }>
+    Map<
+      number,
+      { hidePlayBtns: boolean; intervalsStale?: boolean; result: Promise<PreparedCardData> }
+    >
   >(new Map());
 
   const [loading, setLoading] = useState(true);
@@ -387,10 +391,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const [activeFlag, setActiveFlag] = useState(0);
   const [isMarked, setIsMarked] = useState(false);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
-  const [elapsedSecs, setElapsedSecs] = useState(0);
   const [speedFocusTriggered, setSpeedFocusTriggered] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
-  const [swipeDx, setSwipeDx] = useState(0);
+  const [swipeState, setSwipeState] = useState<{
+    dir: 'left' | 'right' | null;
+    ready: boolean;
+  }>({ dir: null, ready: false });
   const [microFeedback, setMicroFeedback] = useState<MicroFeedback | null>(null);
 
   // Congrats state (when queue is empty)
@@ -426,6 +432,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const [busyModal, setBusyModal] = useState(false);
 
   const isEink = resolvedTheme === 'eink';
+  const isEinkRef = useRef(isEink);
+  isEinkRef.current = isEink;
 
   const syncSessionState = useCallback(() => {
     setProgress(session.snapshot());
@@ -456,6 +464,50 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     setShowAnswer(value);
   }, []);
 
+  const updateTimerDisplay = useCallback((secs: number, force = false) => {
+    if (!force && secs === lastDisplayedSecsRef.current) return;
+    lastDisplayedSecsRef.current = secs;
+    const el = timerSpanRef.current;
+    if (el) {
+      el.textContent = `${secs}초`;
+      el.setAttribute('aria-label', `이 카드를 본 시간 ${secs}초`);
+    }
+  }, []);
+
+  const applySwipeDx = useCallback((dx: number) => {
+    swipeDxRef.current = dx;
+    const clamped = Math.max(-120, Math.min(120, dx));
+    const stage = cardStageRef.current;
+    if (stage) {
+      if (!isEinkRef.current && dx !== 0) {
+        stage.style.transform = `translateX(${(clamped * 0.42).toFixed(1)}px) rotate(${(
+          (clamped / 120) *
+          3.2
+        ).toFixed(2)}deg)`;
+        stage.style.transition = 'none';
+      } else {
+        stage.style.transform = '';
+        stage.style.transition = '';
+      }
+    }
+    const overlay = swipeOverlayRef.current;
+    if (overlay) {
+      overlay.style.opacity = String(Math.min(1, Math.max(0.25, Math.abs(dx) / 68)));
+    }
+    const active = !isEinkRef.current && Math.abs(clamped) >= 16;
+    const nextDir: 'left' | 'right' | null = active ? (clamped < 0 ? 'left' : 'right') : null;
+    const nextReady = !isEinkRef.current && Math.abs(dx) >= 68;
+    setSwipeState((prev) =>
+      prev.dir === nextDir && prev.ready === nextReady
+        ? prev
+        : { dir: nextDir, ready: nextReady }
+    );
+  }, []);
+
+  const resetSwipeVisual = useCallback(() => {
+    applySwipeDx(0);
+  }, [applySwipeDx]);
+
   const getCardElapsedMs = useCallback(() => {
     const running =
       cardResumeAtRef.current !== null
@@ -469,9 +521,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
     cardResumeAtRef.current = visible ? Date.now() : null;
     speedFocusFiredRef.current = false;
-    setElapsedSecs(0);
+    updateTimerDisplay(0, true);
     setSpeedFocusTriggered(false);
-  }, []);
+  }, [updateTimerDisplay]);
 
   // Unified preference resolvers from studyPrefs.ts
   const twoButtonMode = useMemo(() => resolveTwoButtonMode(prefs, info), [prefs, info]);
@@ -526,8 +578,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   soundEnabledRef.current = soundEnabled;
   const hapticsEnabledRef = useRef(hapticsEnabled);
   hapticsEnabledRef.current = hapticsEnabled;
-  const isEinkRef = useRef(isEink);
-  isEinkRef.current = isEink;
 
   const stopAudio = useCallback(() => {
     audioAbortRef.current.aborted = true;
@@ -633,6 +683,24 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     []
   );
 
+  const getNotetypeCached = useCallback(
+    async (notetypeId: Parameters<typeof anki.toNumber>[0]): Promise<anki.Notetype | null> => {
+      const nid = anki.toNumber(notetypeId);
+      if (!nid) return null;
+      const cached = notetypeCacheRef.current.get(nid);
+      if (cached) return cached;
+      const request = anki.getNotetype(nid).catch(() => {
+        if (notetypeCacheRef.current.get(nid) === request) {
+          notetypeCacheRef.current.delete(nid);
+        }
+        return null;
+      });
+      notetypeCacheRef.current.set(nid, request);
+      return request;
+    },
+    []
+  );
+
   const prepareQueuedCard = useCallback(
     async (
       qCard: NonNullable<anki.QueuedCards['cards']>[number],
@@ -640,7 +708,33 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     ): Promise<PreparedCardData> => {
       const cid = anki.toNumber(qCard.card?.id);
       const cached = preparedCacheRef.current.get(cid);
-      if (cached && cached.hidePlayBtns === hidePlayBtns) return cached.result;
+      if (cached && cached.hidePlayBtns === hidePlayBtns) {
+        if (!cached.intervalsStale) return cached.result;
+        // Static rendered card fields (html/css/avTags/note/fields/deckConfig) are unchanged;
+        // only recompute intervals when an answered card immediately reappears in the queue.
+        const refreshed = Promise.all([
+          cached.result,
+          qCard.states
+            ? anki.describeNextStates(qCard.states).catch(() => [])
+            : Promise.resolve([]),
+        ]).then(([base, intervalsRaw]) => ({
+          ...base,
+          intervals: intervalsRaw.map(stripBidiIsolates),
+        }));
+        preparedCacheRef.current.set(cid, {
+          hidePlayBtns,
+          intervalsStale: false,
+          result: refreshed,
+        });
+        try {
+          return await refreshed;
+        } catch (err) {
+          if (preparedCacheRef.current.get(cid)?.result === refreshed) {
+            preparedCacheRef.current.delete(cid);
+          }
+          throw err;
+        }
+      }
 
       const prepare = async (): Promise<PreparedCardData> => {
         const noteId = anki.toNumber(qCard.card?.noteId);
@@ -659,9 +753,19 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         const rawBack = concatTemplateNodes(rendered.answerNodes);
 
         const [qAv, aAv, notetype] = await Promise.all([
-          anki.extractAvTags(rawFront, true),
-          anki.extractAvTags(rawBack, false),
-          HAS_TYPEANS_TAG.test(rawBack) ? anki.getNotetype(note.notetypeId) : null,
+          HAS_AV_TAG.test(rawFront)
+            ? anki.extractAvTags(rawFront, true)
+            : Promise.resolve({
+                text: rawFront,
+                avTags: [] as anki.ExtractAvTagsResponse['avTags'],
+              }),
+          HAS_AV_TAG.test(rawBack)
+            ? anki.extractAvTags(rawBack, false)
+            : Promise.resolve({
+                text: rawBack,
+                avTags: [] as anki.ExtractAvTagsResponse['avTags'],
+              }),
+          HAS_TYPEANS_TAG.test(rawBack) ? getNotetypeCached(note.notetypeId) : null,
         ]);
 
         const qHtml = replaceFrontTypeInput(
@@ -685,7 +789,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         };
       };
       const result = prepare();
-      preparedCacheRef.current.set(cid, { hidePlayBtns, result });
+      preparedCacheRef.current.set(cid, { hidePlayBtns, intervalsStale: false, result });
       try {
         return await result;
       } catch (err) {
@@ -695,7 +799,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         throw err;
       }
     },
-    [deckId, getDeckConfigCached]
+    [deckId, getDeckConfigCached, getNotetypeCached]
   );
 
   const sendFrontToFrame = useCallback(
@@ -813,7 +917,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       preserveCurrentCache = false,
       mode: LoadMode = 'reset',
       knownUndoStatus?: Awaited<ReturnType<typeof anki.undoStatus>> | null,
-      opts?: { forceMetaRefresh?: boolean; expandGoal?: boolean; expectedTopCardId?: number }
+      opts?: {
+        forceMetaRefresh?: boolean;
+        expandGoal?: boolean;
+        expectedTopCardId?: number;
+        prefetchedQueued?: anki.QueuedCards;
+      }
     ) => {
       const gen = ++loadGenRef.current;
       const isStale = () => gen !== loadGenRef.current;
@@ -834,26 +943,32 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           ankiPrefsCacheRef.current !== null;
 
         let deckObj: anki.Deck;
+        let prefsRes: anki.Preferences | null;
         if (useCachedMeta) {
           deckObj = deckObjCacheRef.current!.deck;
+          prefsRes = ankiPrefsCacheRef.current;
         } else {
-          deckObj = await anki.getStudyDeck(deckId);
+          const [fetchedDeck, fetchedPrefs] = await Promise.all([
+            anki.getStudyDeck(deckId),
+            anki.getPreferences().catch(() => null),
+          ]);
           if (isStale()) return;
+          deckObj = fetchedDeck;
+          prefsRes = fetchedPrefs;
           deckObjCacheRef.current = { deckId, deck: deckObj };
+          if (prefsRes) {
+            ankiPrefsCacheRef.current = prefsRes;
+          }
         }
 
         const fetchLimit = info?.eink ? 2 : 3;
-        const [prefsRes, initialQRes, initialUndoRes] = await Promise.all([
-          useCachedMeta
-            ? Promise.resolve(ankiPrefsCacheRef.current)
-            : anki.getPreferences().catch(() => null),
-          anki.getQueuedCards(fetchLimit, false),
+        const [initialQRes, initialUndoRes] = await Promise.all([
+          opts?.prefetchedQueued
+            ? Promise.resolve(opts.prefetchedQueued)
+            : anki.getQueuedCards(fetchLimit, false),
           knownUndoStatus === undefined ? anki.undoStatus().catch(() => null) : knownUndoStatus,
         ]);
         if (isStale()) return;
-        if (prefsRes) {
-          ankiPrefsCacheRef.current = prefsRes;
-        }
 
         let qRes = initialQRes;
         let undoRes = initialUndoRes;
@@ -908,10 +1023,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           shownCardRef.current = null;
           lastAnswerPayloadRef.current = null;
           revealingRef.current = false;
-          awaitingAnswerRenderRef.current = false;
           setPrepared(null);
           setShowAnswerSync(false);
-          setSwipeDx(0);
+          resetSwipeVisual();
           setCanScrollDown(false);
           setActiveFlag(0);
           setIsMarked(false);
@@ -965,10 +1079,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         shownCardRef.current = firstCard.card ?? null;
         lastAnswerPayloadRef.current = null;
         revealingRef.current = false;
-        awaitingAnswerRenderRef.current = false;
         setPrepared(firstPrepared);
         setShowAnswerSync(false);
-        setSwipeDx(0);
+        resetSwipeVisual();
         setCanScrollDown(false);
         setNextLearnTargetMs(null);
         setWaitSecsLeft(0);
@@ -1017,6 +1130,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       autoPlayAudio,
       playAvTagList,
       setShowAnswerSync,
+      resetSwipeVisual,
       resetCardTimer,
       showToast,
     ]
@@ -1029,6 +1143,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   useEffect(() => {
     if (loadedDeckIdRef.current !== deckId) {
       deckConfigCacheRef.current.clear();
+      notetypeCacheRef.current.clear();
       deckObjCacheRef.current = null;
       ankiPrefsCacheRef.current = null;
       loadedVersionRef.current = collectionVersion;
@@ -1048,6 +1163,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       // A sync during undo must refresh the restored card after the reset has finished.
       loadedVersionRef.current = collectionVersion;
       deckConfigCacheRef.current.clear();
+      notetypeCacheRef.current.clear();
       deckObjCacheRef.current = null;
       ankiPrefsCacheRef.current = null;
       void loadQueueAndActiveCard(false, 'quiet', undefined, { forceMetaRefresh: true });
@@ -1114,6 +1230,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     wasOnBreakRef.current = onBreak;
   }, [onBreak, stopAudio, resetCardTimer]);
 
+  const onBreakRef = useRef(onBreak);
+  onBreakRef.current = onBreak;
+  const hasActiveCardRef = useRef(activeCard !== null);
+  hasActiveCardRef.current = activeCard !== null;
+
   // Pause card elapsed timer whenever app is hidden (e.g. Hanja lookup overlay or app switch)
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -1122,7 +1243,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           cardActiveMsRef.current += Math.max(0, Date.now() - cardResumeAtRef.current);
           cardResumeAtRef.current = null;
         }
-      } else if (!onBreak && activeCard) {
+      } else if (!onBreakRef.current && hasActiveCardRef.current) {
         if (cardResumeAtRef.current === null) {
           cardResumeAtRef.current = Date.now();
         }
@@ -1130,7 +1251,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [onBreak, activeCard]);
+  }, []);
 
   // Keep screen awake while actively reviewing cards (releases on break, congrats, hidden, or unmount).
   // Uses AndroidShell native FLAG_KEEP_SCREEN_ON when available, plus Web Wake Lock fallback.
@@ -1273,75 +1394,101 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     [activeCard]
   );
 
-  const handleShowAnswer = useCallback(
-    async (explicitTyped?: string) => {
-      if (!prepared || showAnswerRef.current || revealingRef.current) return;
-      if (currentCardIdRef.current !== prepared.cardId) return;
-      revealingRef.current = true;
-      const cardId = prepared.cardId;
-      try {
-        if (interruptAudio) {
-          stopAudio();
-        }
+  const revealAnswerNow = useCallback(
+    (data: PreparedCardData, answerHtml: string) => {
+      // The card may have changed while we were waiting.
+      if (currentCardIdRef.current !== data.cardId || showAnswerRef.current) return;
+      setShowAnswerSync(true);
+      setSpeedFocusTriggered(false);
+      resetSwipeVisual();
+      triggerHaptic('flip', hapticsEnabled);
 
-        let typed = explicitTyped;
-        if (typed === undefined && frontHasTypeAnswer(prepared)) {
-          typed = (await cardFrameRef.current?.getTypedAnswer()) ?? '';
-        }
+      sendAnswerToFrame(
+        {
+          cardId: data.cardId,
+          html: answerHtml,
+          css: data.css,
+          bodyClass: 'card',
+        },
+        data.aAvTags.length
+      );
 
-        const answerHtml = await resolveTypeAnswerHtml(prepared, typed ?? '');
-        // The card may have changed while we were waiting.
-        if (currentCardIdRef.current !== cardId || showAnswerRef.current) return;
-        answerRevealedAtRef.current = Date.now();
-        awaitingAnswerRenderRef.current = true;
-        setShowAnswerSync(true);
-        setSpeedFocusTriggered(false);
-        setSwipeDx(0);
-        triggerHaptic('flip', hapticsEnabled);
-
-        sendAnswerToFrame(
-          {
-            cardId: prepared.cardId,
-            html: answerHtml,
-            css: prepared.css,
-            bodyClass: 'card',
-          },
-          prepared.aAvTags.length
-        );
-
-        const deckDisableAutoplay = Boolean(prepared.deckConfig?.disableAutoplay);
-        if (autoPlayAudio && !deckDisableAutoplay && prepared.aAvTags.length > 0) {
-          const skipQ = Boolean(prepared.deckConfig?.skipQuestionWhenReplayingAnswer);
-          const tagsToPlay = skipQ
-            ? prepared.aAvTags.filter(
-                (t) =>
-                  !prepared.qAvTags.some(
-                    (qt) => qt.soundOrVideo && qt.soundOrVideo === t.soundOrVideo
-                  )
-              )
-            : prepared.aAvTags;
-          if (tagsToPlay.length > 0) {
-            void playAvTagList(tagsToPlay);
-          }
-        }
-      } finally {
-        if (currentCardIdRef.current === cardId) {
-          revealingRef.current = false;
+      const deckDisableAutoplay = Boolean(data.deckConfig?.disableAutoplay);
+      if (autoPlayAudio && !deckDisableAutoplay && data.aAvTags.length > 0) {
+        const skipQ = Boolean(data.deckConfig?.skipQuestionWhenReplayingAnswer);
+        const tagsToPlay = skipQ
+          ? data.aAvTags.filter(
+              (t) =>
+                !data.qAvTags.some(
+                  (qt) => qt.soundOrVideo && qt.soundOrVideo === t.soundOrVideo
+                )
+            )
+          : data.aAvTags;
+        if (tagsToPlay.length > 0) {
+          void playAvTagList(tagsToPlay);
         }
       }
     },
     [
-      prepared,
-      interruptAudio,
-      stopAudio,
-      resolveTypeAnswerHtml,
       setShowAnswerSync,
+      resetSwipeVisual,
       hapticsEnabled,
       sendAnswerToFrame,
       autoPlayAudio,
       playAvTagList,
     ]
   );
+
+  const handleShowAnswer = useCallback(
+    (explicitTyped?: string) => {
+      if (!prepared || showAnswerRef.current || revealingRef.current) return;
+      if (currentCardIdRef.current !== prepared.cardId) return;
+
+      if (interruptAudio) {
+        stopAudio();
+      }
+
+      const needsTypeAnswer =
+        frontHasTypeAnswer(prepared) || HAS_TYPEANS_TAG.test(prepared.aHtmlTemplate);
+      if (!needsTypeAnswer) {
+        // Synchronous fast path: showAnswerRef.current flips immediately so a 0ms Space -> 1/2/3/4
+        // Bluetooth keyboard sequence never drops the rating key on a microtask race.
+        revealAnswerNow(prepared, prepared.aHtmlTemplate);
+        return;
+      }
+
+      revealingRef.current = true;
+      const cardId = prepared.cardId;
+      const data = prepared;
+      void (async () => {
+        try {
+          let typed = explicitTyped;
+          if (typed === undefined && frontHasTypeAnswer(data)) {
+            typed = (await cardFrameRef.current?.getTypedAnswer()) ?? '';
+          }
+          const answerHtml = await resolveTypeAnswerHtml(data, typed ?? '');
+          revealAnswerNow(data, answerHtml);
+        } finally {
+          if (currentCardIdRef.current === cardId) {
+            revealingRef.current = false;
+          }
+        }
+      })();
+    },
+    [
+      prepared,
+      interruptAudio,
+      stopAudio,
+      revealAnswerNow,
+      resolveTypeAnswerHtml,
+    ]
+  );
+
+  // Sync timer DOM text when timer visibility turns on mid-card
+  useEffect(() => {
+    if (!showTimer) return;
+    updateTimerDisplay(Math.min(capSecs, Math.floor(getCardElapsedMs() / 1000)), true);
+  }, [showTimer, capSecs, prepared?.cardId, getCardElapsedMs, updateTimerDisplay]);
 
   // Card timer + Speed Focus reminder loop (question side only, pauses while hidden or dialog open)
   useEffect(() => {
@@ -1352,12 +1499,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const elapsedMs = getCardElapsedMs();
       if (showTimer) {
-        setElapsedSecs(Math.min(capSecs, Math.floor(elapsedMs / 1000)));
+        updateTimerDisplay(Math.min(capSecs, Math.floor(elapsedMs / 1000)));
       }
       if (
         speedFocusSecs > 0 &&
         !speedFocusFiredRef.current &&
-        !document.querySelector('[role="dialog"]') &&
+        !hasOpenModal() &&
         elapsedMs >= speedFocusSecs * 1000
       ) {
         speedFocusFiredRef.current = true;
@@ -1365,7 +1512,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         playStudySound('nudge', { enabled: soundEnabledRef.current });
         triggerHaptic('flip', hapticsEnabledRef.current);
         if (speedFocusAutoReveal) {
-          void handleShowAnswer();
+          handleShowAnswer();
         }
       }
     };
@@ -1381,28 +1528,27 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     speedFocusSecs,
     speedFocusAutoReveal,
     getCardElapsedMs,
+    updateTimerDisplay,
     handleShowAnswer,
   ]);
 
   // Reset swipe drag whenever answer hides or whiteboard opens
   useEffect(() => {
     if (!showAnswer || whiteboardOpen || isEink) {
-      setSwipeDx(0);
+      resetSwipeVisual();
     }
-  }, [showAnswer, whiteboardOpen, isEink]);
+  }, [showAnswer, whiteboardOpen, isEink, resetSwipeVisual]);
 
   const handleRate = useCallback(
     async (rating: anki.Rating) => {
       if (answeringRef.current || !showAnswerRef.current) return;
-      // 260ms grace guard prevents double-tapping "정답 보기" from immediately grading the card.
-      if (Date.now() - answerRevealedAtRef.current < ANSWER_GRACE_MS) return;
       if (!activeCard || !activeCard.card || !activeCard.states) return;
       const cid = activeCard.card.id!;
       const cidNum = anki.toNumber(cid);
       if (cidNum !== currentCardIdRef.current) return;
       answeringRef.current = true;
       setAnswering(true);
-      setSwipeDx(0);
+      resetSwipeVisual();
       // Anything loading in the background now describes a stale queue.
       loadGenRef.current++;
       stopAudio();
@@ -1449,17 +1595,27 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         );
         // A review to upload: the automatic sync on hide uses its short interval again.
         markLocalActivity();
-        // The answered card may come straight back (learning step); it is a new review.
+        // The answered card may come straight back (learning step); keep static rendered fields
+        // cached and mark only scheduling intervals stale so re-shows avoid a 6-RPC cache miss.
         currentCardIdRef.current = null;
-        preparedCacheRef.current.delete(cidNum);
-        // Link to Anki's undo step so undoing a flag or edit never undoes a grade here.
-        const status = await anki.undoStatus().catch(() => null);
+        const cachedEntry = preparedCacheRef.current.get(cidNum);
+        if (cachedEntry) {
+          cachedEntry.intervalsStale = true;
+        }
+        // Link to Anki's undo step in parallel with fetching the updated queue.
+        const fetchLimit = info?.eink ? 2 : 3;
+        const [status, prefetchedQueued] = await Promise.all([
+          anki.undoStatus().catch(() => null),
+          anki.getQueuedCards(fetchLimit, false).catch(() => null),
+        ]);
         session.record(cidNum, passed, status?.lastStep, {
           rating: ratingKey,
           msTaken,
         });
         syncSessionState();
-        await loadQueueAndActiveCard(true, 'reset', status);
+        await loadQueueAndActiveCard(true, 'reset', status, {
+          prefetchedQueued: prefetchedQueued ?? undefined,
+        });
       } catch (err) {
         if (err instanceof anki.AnkiError) {
           // The backend refused the answer: the card changed under the reviewer (edited or
@@ -1485,11 +1641,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     [
       activeCard,
       prepared,
+      info?.eink,
       session,
       soundEnabled,
       hapticsEnabled,
       showMicroFeedback,
       getCardElapsedMs,
+      resetSwipeVisual,
       stopAudio,
       syncSessionState,
       loadQueueAndActiveCard,
@@ -1605,6 +1763,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         await anki.addNoteTags([nid], 'marked');
         setIsMarked(true);
         showToast('노트에 별표를 표시했습니다.', 'info');
+      }
+      if (activeCard?.card?.id != null) {
+        preparedCacheRef.current.delete(anki.toNumber(activeCard.card.id));
       }
       markLocalActivity();
       setCanUndo(true);
@@ -2075,7 +2236,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       ctrl?: boolean;
       meta?: boolean;
     }): boolean => {
-      if (document.querySelector('[role="dialog"]')) return false;
+      if (hasOpenModal()) return false;
       if (!activeCard || ev.alt) return false;
       // While the whiteboard is open, handle Escape and stroke undo/redo even if keyboard
       // focus remained inside the card iframe, never letting them undo an Anki review.
@@ -2119,7 +2280,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
-      if (document.querySelector('[role="dialog"]')) return;
+      if (hasOpenModal()) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -2197,7 +2358,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   // Host SSE hardware key listener
   useEffect(() => {
     return registerKeyHandler((ev) => {
-      if (document.querySelector('[role="dialog"]')) return false;
+      if (hasOpenModal()) return false;
       const keyStr = ev.action || ev.key || '';
       if (!keyStr || ev.alt) return false;
       return handleStudyKeyAction(keyStr, {
@@ -2266,6 +2427,85 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     prepared !== null && sessionStats.pendingRedemptionIds.has(prepared.cardId);
 
   const canSwipeNow = swipeEnabled && showAnswer && !isEink && !whiteboardOpen && !answering;
+  const canSwipeNowRef = useRef(canSwipeNow);
+  canSwipeNowRef.current = canSwipeNow;
+
+  const handleFrameReady = useCallback(() => {
+    frameReadyRef.current = true;
+    if (!prepared) return;
+    if (
+      showAnswerRef.current &&
+      lastAnswerPayloadRef.current &&
+      lastAnswerPayloadRef.current.cardId === prepared.cardId
+    ) {
+      sendAnswerToFrame(lastAnswerPayloadRef.current, prepared.aAvTags.length);
+    } else if (!showAnswerRef.current) {
+      sendFrontToFrame(prepared);
+    }
+  }, [prepared, sendAnswerToFrame, sendFrontToFrame]);
+
+  const handleCardTap = useCallback(() => {
+    if (!showAnswerRef.current && tapToFlip) {
+      handleShowAnswer();
+    }
+  }, [tapToFlip, handleShowAnswer]);
+
+  const handleTypeAnsSubmit = useCallback(
+    (val: string) => {
+      if (!showAnswerRef.current) {
+        handleShowAnswer(val);
+      }
+    },
+    [handleShowAnswer]
+  );
+
+  const handleHanjaLookup = useCallback(
+    (text: string, sentence?: string) => {
+      if (!hanjaEnabled) return;
+      suppressNextHiddenSync();
+      void host.host.hanjaLookup({ text, sentence }).catch(() => undefined);
+    },
+    [hanjaEnabled, suppressNextHiddenSync]
+  );
+
+  const handleSwipeProgress = useCallback(
+    (dx: number) => {
+      if (canSwipeNowRef.current) {
+        applySwipeDx(dx);
+      } else if (dx === 0 && swipeDxRef.current !== 0) {
+        resetSwipeVisual();
+      }
+    },
+    [applySwipeDx, resetSwipeVisual]
+  );
+
+  const handleSwipe = useCallback(
+    (dir: 'left' | 'right') => {
+      if (!canSwipeNowRef.current) return;
+      resetSwipeVisual();
+      void handleRate(dir === 'left' ? anki.Rating.AGAIN : anki.Rating.GOOD);
+    },
+    [resetSwipeVisual, handleRate]
+  );
+
+  const handleWhiteboardPenOnlyChange = useCallback(
+    (next: boolean) => {
+      void setPref('study.whiteboardPenOnly', next);
+    },
+    [setPref]
+  );
+
+  const handleWhiteboardShowGridChange = useCallback(
+    (next: boolean) => {
+      void setPref('study.whiteboardGrid', next);
+    },
+    [setPref]
+  );
+
+  const handleWhiteboardClose = useCallback(() => {
+    setWhiteboardOpen(false);
+  }, []);
+
   const frameBottomInset =
     currentSideAvTags.length > 0 || (speedFocusTriggered && !showAnswer) ? 64 : 0;
 
@@ -2286,7 +2526,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const activeCountQueue: number = activeQueue;
 
   const flagLabel = FLAG_OPTIONS.find((f) => f.flag === activeFlag)?.label ?? '깃발 없음';
-  const focusRoundStats = session.focusRoundStats();
+  const focusRoundStats = onBreak ? session.focusRoundStats() : null;
 
   // Answer-button hints: the first key bound to each action (none when unbound).
   const keyHint = (action: StudyActionId): string => {
@@ -2317,22 +2557,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     </button>
   );
 
-  // Compute subtle horizontal swipe card transform + overlay state
-  const clampedSwipeDx = Math.max(-120, Math.min(120, swipeDx));
-  const swipeActive = !isEink && Math.abs(clampedSwipeDx) >= 16;
-  const swipeDir: 'left' | 'right' | null =
-    swipeActive ? (clampedSwipeDx < 0 ? 'left' : 'right') : null;
-  const swipeReady = Math.abs(swipeDx) >= 68;
-  const swipeStyle: React.CSSProperties | undefined =
-    !isEink && swipeDx !== 0
-      ? {
-          transform: `translateX(${(clampedSwipeDx * 0.42).toFixed(1)}px) rotate(${(
-            (clampedSwipeDx / 120) *
-            3.2
-          ).toFixed(2)}deg)`,
-          transition: 'none',
-        }
-      : undefined;
+  const { dir: swipeDir, ready: swipeReady } = swipeState;
 
   const currentDeckIdForActions = activeCard?.card?.deckId
     ? anki.toNumber(activeCard.card.deckId)
@@ -2517,7 +2742,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 : '준비되시면 다음 집중을 시작하세요.'}
             </p>
 
-            {focusRoundStats.answered > 0 && (
+            {focusRoundStats && focusRoundStats.answered > 0 && (
               <div className="amgi-study-congrats-chips tabular">
                 <span className="amgi-chip amgi-chip-review">
                   이번 집중 {focusRoundStats.answered}장
@@ -2768,6 +2993,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         <>
           <main className="amgi-study-stage">
             <div
+              ref={cardStageRef}
               className={`amgi-card amgi-study-card ${activeFlag > 0 ? 'has-flag' : ''} ${
                 swipeDir === 'left'
                   ? 'is-swiping-left'
@@ -2775,7 +3001,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                     ? 'is-swiping-right'
                     : ''
               }`}
-              style={swipeStyle}
             >
               {activeFlag > 0 && !isEink && (
                 <div
@@ -2818,10 +3043,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 <div className="amgi-study-card-top-right">
                   {showTimer && (
                     <span
+                      ref={timerSpanRef}
                       className="amgi-study-timer tabular"
-                      aria-label={`이 카드를 본 시간 ${elapsedSecs}초`}
+                      aria-label="이 카드를 본 시간 0초"
                     >
-                      {elapsedSecs}초
+                      0초
                     </span>
                   )}
 
@@ -2858,11 +3084,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               {/* Swipe-to-grade overlay pill (non-eink answer side only) */}
               {swipeDir && (
                 <div
+                  ref={swipeOverlayRef}
                   className={`amgi-study-swipe-overlay amgi-study-swipe-${swipeDir} ${
                     swipeReady ? 'is-ready' : ''
                   }`}
                   style={{
-                    opacity: Math.min(1, Math.max(0.25, Math.abs(swipeDx) / 68)),
+                    opacity: Math.min(1, Math.max(0.25, Math.abs(swipeDxRef.current) / 68)),
                   }}
                   aria-hidden="true"
                 >
@@ -2888,53 +3115,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                   hanjaEnabled={hanjaEnabled}
                   swipeEnabled={canSwipeNow}
                   bottomInset={frameBottomInset}
-                  onFrameReady={() => {
-                    frameReadyRef.current = true;
-                    if (!prepared) return;
-                    if (
-                      showAnswerRef.current &&
-                      lastAnswerPayloadRef.current &&
-                      lastAnswerPayloadRef.current.cardId === prepared.cardId
-                    ) {
-                      sendAnswerToFrame(lastAnswerPayloadRef.current, prepared.aAvTags.length);
-                    } else if (!showAnswerRef.current) {
-                      sendFrontToFrame(prepared);
-                    }
-                  }}
-                  onRendered={(side) => {
-                    if (side === 'answer' && awaitingAnswerRenderRef.current) {
-                      awaitingAnswerRenderRef.current = false;
-                      answerRevealedAtRef.current = Date.now();
-                    }
-                  }}
-                  onCardTap={() => {
-                    if (!showAnswerRef.current && tapToFlip) {
-                      void handleShowAnswer();
-                    }
-                  }}
+                  onFrameReady={handleFrameReady}
+                  onCardTap={handleCardTap}
                   onPlaySound={handlePlaySoundTag}
-                  onTypeAnsSubmit={(val) => {
-                    if (!showAnswerRef.current) {
-                      void handleShowAnswer(val);
-                    }
-                  }}
-                  onHanjaLookup={(text, sentence) => {
-                    if (!hanjaEnabled) return;
-                    suppressNextHiddenSync();
-                    void host.host.hanjaLookup({ text, sentence }).catch(() => undefined);
-                  }}
+                  onTypeAnsSubmit={handleTypeAnsSubmit}
+                  onHanjaLookup={handleHanjaLookup}
                   onBridgeCommand={handleBridgeCommand}
                   onKey={handleKeyboardShortcut}
                   onInputFocusChange={setCardInputFocused}
                   onScrollStateChange={setCanScrollDown}
-                  onSwipeProgress={(dx) => {
-                    if (canSwipeNow) setSwipeDx(dx);
-                  }}
-                  onSwipe={(dir) => {
-                    if (!canSwipeNow) return;
-                    setSwipeDx(0);
-                    void handleRate(dir === 'left' ? anki.Rating.AGAIN : anki.Rating.GOOD);
-                  }}
+                  onSwipeProgress={handleSwipeProgress}
+                  onSwipe={handleSwipe}
                 />
               </div>
 
@@ -2966,7 +3157,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                     <button
                       type="button"
                       className="amgi-study-pill amgi-study-pill-nudge"
-                      onClick={() => void handleShowAnswer()}
+                      onClick={() => handleShowAnswer()}
                     >
                       <IconZap size={16} strokeWidth={2.2} />
                       <span>정답을 확인해 볼까요?</span>
@@ -2993,10 +3184,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 cardKey={prepared.cardId}
                 theme={resolvedTheme}
                 penOnly={whiteboardPenOnly}
-                onPenOnlyChange={(next) => void setPref('study.whiteboardPenOnly', next)}
+                onPenOnlyChange={handleWhiteboardPenOnlyChange}
                 showGrid={whiteboardGrid}
-                onShowGridChange={(next) => void setPref('study.whiteboardGrid', next)}
-                onClose={() => setWhiteboardOpen(false)}
+                onShowGridChange={handleWhiteboardShowGridChange}
+                onClose={handleWhiteboardClose}
               />
             </div>
           </main>
@@ -3042,14 +3233,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       )}
 
       {/* In-Reviewer Quick Settings ("Aa") Sheet */}
-      <StudyQuickSettingsSheet
-        open={quickSettingsOpen}
-        onClose={() => setQuickSettingsOpen(false)}
-      />
+      {quickSettingsOpen && (
+        <StudyQuickSettingsSheet
+          open
+          onClose={() => setQuickSettingsOpen(false)}
+        />
+      )}
 
       {/* Pomodoro Quick Controls Sheet */}
+      {pomodoroSheetOpen && (
       <SheetOrDialog
-        open={pomodoroSheetOpen}
+        open
         onClose={() => setPomodoroSheetOpen(false)}
         title="뽀모도로 집중 타이머"
         subtitle={
@@ -3148,10 +3342,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           )}
         </div>
       </SheetOrDialog>
+      )}
 
       {/* Flag Picker Sheet */}
+      {flagPickerOpen && (
       <SheetOrDialog
-        open={flagPickerOpen}
+        open
         onClose={() => setFlagPickerOpen(false)}
         title="깃발 선택"
       >
@@ -3178,10 +3374,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           ))}
         </div>
       </SheetOrDialog>
+      )}
 
       {/* Grouped Overflow Menu Sheet with Quick Actions Bar & 1-Tap Flag Dots */}
+      {overflowOpen && (
       <SheetOrDialog
-        open={overflowOpen}
+        open
         onClose={() => setOverflowOpen(false)}
         title="학습 도구"
         subtitle={deckName}
@@ -3531,10 +3729,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           </div>
         </div>
       </SheetOrDialog>
+      )}
 
       {/* Keyboard Shortcuts Guide Sheet: the current bindings by group */}
+      {shortcutsOpen && (
       <SheetOrDialog
-        open={shortcutsOpen}
+        open
         onClose={() => setShortcutsOpen(false)}
         title="학습 단축키"
         subtitle="설정 › 키보드·리모컨에서 바꿀 수 있어요"
@@ -3591,10 +3791,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           </div>
         </div>
       </SheetOrDialog>
+      )}
 
       {/* Forget Card Modal */}
+      {forgetOpen && (
       <SheetOrDialog
-        open={forgetOpen}
+        open
         onClose={() => {
           if (!busyModal) setForgetOpen(false);
         }}
@@ -3645,10 +3847,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           </div>
         </div>
       </SheetOrDialog>
+      )}
 
       {/* Set Due Date Modal */}
+      {dueDialogOpen && (
       <SheetOrDialog
-        open={dueDialogOpen}
+        open
         onClose={() => {
           if (!busyModal) setDueDialogOpen(false);
         }}
@@ -3699,10 +3903,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           </div>
         </form>
       </SheetOrDialog>
+      )}
 
       {/* Delete Note Confirm Modal */}
+      {deleteConfirmOpen && (
       <SheetOrDialog
-        open={deleteConfirmOpen}
+        open
         onClose={() => {
           if (!busyModal) setDeleteConfirmOpen(false);
         }}
@@ -3733,26 +3939,28 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           되돌리기(Ctrl+Z)로 복구할 수 있습니다.
         </p>
       </SheetOrDialog>
+      )}
 
       {/* Card Info Modal */}
+      {cardInfoId !== null && (
       <SheetOrDialog
-        open={cardInfoId !== null}
+        open
         onClose={() => setCardInfoId(null)}
         title="카드 정보"
         maxWidth={640}
       >
-        {cardInfoId !== null && (
-          <iframe
-            className="amgi-cardinfo-frame"
-            title="카드 정보"
-            src={`/card-info/${cardInfoId}?theme=${encodeURIComponent(resolvedTheme)}`}
-          />
-        )}
+        <iframe
+          className="amgi-cardinfo-frame"
+          title="카드 정보"
+          src={`/card-info/${cardInfoId}?theme=${encodeURIComponent(resolvedTheme)}`}
+        />
       </SheetOrDialog>
+      )}
 
       {/* Custom Study Modal from Congrats Screen */}
+      {customOpen && (
       <SheetOrDialog
-        open={customOpen}
+        open
         onClose={() => {
           if (!busyModal) setCustomOpen(false);
         }}
@@ -3904,6 +4112,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           </div>
         </div>
       </SheetOrDialog>
+      )}
     </div>
   );
 };

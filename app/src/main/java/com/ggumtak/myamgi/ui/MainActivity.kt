@@ -10,7 +10,6 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -60,6 +59,7 @@ import com.ggumtak.myamgi.host.HostServer
 import com.ggumtak.myamgi.update.OtaUiUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -67,7 +67,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -102,6 +101,8 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var isWebLoaded: Boolean = false
 
+    private val openFileLock = Any()
+    private var openFileFlushJob: Job? = null
     @Volatile
     private var pendingOpenFileEvent: JsonObject? = null
 
@@ -109,6 +110,10 @@ class MainActivity : AppCompatActivity() {
     @ColorInt
     private var currentBarColor: Int = Color.WHITE
     private var currentBarsLight: Boolean = true
+    private var hasAppliedBarStyle: Boolean = false
+    private var lastBarWebView: WebView? = null
+    private var appliedKeepScreenOn: Boolean = false
+    private var appliedHideStatusBar: Boolean = false
     private var lastNightMode: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -116,6 +121,7 @@ class MainActivity : AppCompatActivity() {
     /** Set by `AndroidShell.uiReady()` once the web UI has mounted; reset on every top-level page load. */
     @Volatile
     private var uiReadySignalled: Boolean = false
+    private var bootWatchdogCheckJob: Job? = null
     private var bootWatchdogDialog: AlertDialog? = null
     private val bootWatchdog = Runnable { onBootWatchdogFired() }
 
@@ -282,6 +288,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyKeepScreenOn(enabled: Boolean) {
+        if (appliedKeepScreenOn == enabled) return
+        appliedKeepScreenOn = enabled
         if (enabled) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -301,8 +309,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyStatusBarPreference() {
+        val hide = focusPrefs.getBoolean("hideStatusBar", false)
+        if (appliedHideStatusBar == hide) return
+        appliedHideStatusBar = hide
         val bars = WindowCompat.getInsetsController(window, window.decorView)
-        if (focusPrefs.getBoolean("hideStatusBar", false)) {
+        if (hide) {
             bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             bars.hide(WindowInsetsCompat.Type.statusBars())
         } else {
@@ -367,6 +378,8 @@ class MainActivity : AppCompatActivity() {
         cancelBootWatchdog()
         bootWatchdogDialog?.let { runCatching { it.dismiss() } }
         bootWatchdogDialog = null
+        focusDialog?.let { runCatching { it.dismiss() } }
+        focusDialog = null
         webView?.let { destroyWebView(it) }
         webView = null
         uiScope.cancel()
@@ -414,31 +427,43 @@ class MainActivity : AppCompatActivity() {
     private fun armBootWatchdog(server: HostServer) {
         cancelBootWatchdog()
         if (bootWatchdogShown || uiReadySignalled) return
-        if (!runCatching { server.ui.otaActive() }.getOrDefault(false)) return
-        mainHandler.postDelayed(bootWatchdog, BOOT_WATCHDOG_MS)
+        bootWatchdogCheckJob = uiScope.launch {
+            val active = withContext(Dispatchers.IO) {
+                runCatching { server.ui.otaActive() }.getOrDefault(false)
+            }
+            if (!active || isFinishing || isDestroyed || bootWatchdogShown || uiReadySignalled) return@launch
+            mainHandler.postDelayed(bootWatchdog, BOOT_WATCHDOG_MS)
+        }
     }
 
     private fun cancelBootWatchdog() {
+        bootWatchdogCheckJob?.cancel()
+        bootWatchdogCheckJob = null
         mainHandler.removeCallbacks(bootWatchdog)
     }
 
     private fun onBootWatchdogFired() {
         val server = app.hostServer ?: return
         if (isFinishing || isDestroyed || uiReadySignalled || bootWatchdogShown) return
-        if (!runCatching { server.ui.otaActive() }.getOrDefault(false)) return
-        bootWatchdogShown = true
-        bootWatchdogDialog = AlertDialog.Builder(this)
-            .setTitle("화면을 불러오지 못했습니다")
-            .setMessage("업데이트된 화면이 시작되지 않습니다. 앱에 들어 있는 기본 화면으로 되돌릴 수 있습니다.")
-            .setCancelable(false)
-            .setPositiveButton("기본 화면으로 복구") { _, _ ->
-                bootWatchdogDialog = null
-                restoreBuiltInUi(server)
+        uiScope.launch {
+            val active = withContext(Dispatchers.IO) {
+                runCatching { server.ui.otaActive() }.getOrDefault(false)
             }
-            .setNegativeButton("계속 기다리기") { _, _ ->
-                bootWatchdogDialog = null
-            }
-            .show()
+            if (!active || isFinishing || isDestroyed || uiReadySignalled || bootWatchdogShown) return@launch
+            bootWatchdogShown = true
+            bootWatchdogDialog = AlertDialog.Builder(this@MainActivity)
+                .setTitle("화면을 불러오지 못했습니다")
+                .setMessage("업데이트된 화면이 시작되지 않습니다. 앱에 들어 있는 기본 화면으로 되돌릴 수 있습니다.")
+                .setCancelable(false)
+                .setPositiveButton("기본 화면으로 복구") { _, _ ->
+                    bootWatchdogDialog = null
+                    restoreBuiltInUi(server)
+                }
+                .setNegativeButton("계속 기다리기") { _, _ ->
+                    bootWatchdogDialog = null
+                }
+                .show()
+        }
     }
 
     private fun restoreBuiltInUi(server: HostServer) {
@@ -470,7 +495,6 @@ class MainActivity : AppCompatActivity() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                databaseEnabled = true
                 mediaPlaybackRequiresUserGesture = false
                 allowFileAccess = false
                 allowContentAccess = false
@@ -482,10 +506,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        CookieManager.getInstance().apply {
-            setAcceptCookie(true)
-            setAcceptThirdPartyCookies(wv, true)
-        }
+        CookieManager.getInstance().setAcceptCookie(true)
 
         wv.addJavascriptInterface(AndroidShellBridge(), "AndroidShell")
 
@@ -574,6 +595,8 @@ class MainActivity : AppCompatActivity() {
         rootContainer.addView(wv)
         webView = wv
         applySystemBars(initialBgHex, initialLightBars)
+        // rootContainer + WebView now cover the viewport; drop windowBackground to avoid GPU overdraw.
+        window.setBackgroundDrawable(null)
         wv.loadUrl(server.startUrl)
     }
 
@@ -692,7 +715,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             staged.onSuccess { payload ->
-                pendingOpenFileEvent = payload
+                synchronized(openFileLock) {
+                    pendingOpenFileEvent = payload
+                }
                 flushPendingOpenFileEvent(server)
             }.onFailure { err ->
                 Toast.makeText(this@MainActivity, "파일을 열지 못했습니다: ${err.message}", Toast.LENGTH_LONG).show()
@@ -701,19 +726,39 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun flushPendingOpenFileEvent(server: HostServer) {
-        if (pendingOpenFileEvent == null) return
-        uiScope.launch(Dispatchers.IO) {
-            repeat(50) {
-                val payload = pendingOpenFileEvent ?: return@launch
-                if (server.events.subscriberCount > 0) {
-                    synchronized(this@MainActivity) {
-                        val current = pendingOpenFileEvent ?: return@launch
-                        pendingOpenFileEvent = null
-                        server.publish("open-file", current)
+        synchronized(openFileLock) {
+            if (pendingOpenFileEvent == null || openFileFlushJob?.isActive == true) return
+            openFileFlushJob = uiScope.launch(Dispatchers.IO) {
+                try {
+                    var attempts = 0
+                    while (attempts < 50) {
+                        val toPublish = synchronized(openFileLock) {
+                            val current = pendingOpenFileEvent
+                            if (current == null) {
+                                openFileFlushJob = null
+                                return@launch
+                            }
+                            if (server.events.subscriberCount > 0) {
+                                pendingOpenFileEvent = null
+                                current
+                            } else {
+                                null
+                            }
+                        }
+                        if (toPublish != null) {
+                            server.publish("open-file", toPublish)
+                            continue
+                        }
+                        attempts++
+                        delay(200)
                     }
-                    return@launch
+                } finally {
+                    synchronized(openFileLock) {
+                        if (openFileFlushJob === coroutineContext[Job]) {
+                            openFileFlushJob = null
+                        }
+                    }
                 }
-                delay(200)
             }
         }
     }
@@ -751,14 +796,13 @@ class MainActivity : AppCompatActivity() {
             return super.dispatchKeyEvent(event)
         }
 
-        val currentUrl = webView?.url
-        val onStudy = isInStudyScreen || (currentUrl?.contains("#/study/") == true)
-        val keyboardType = event.device?.keyboardType ?: InputDevice.KEYBOARD_TYPE_NONE
-        val volActive = if (onStudy && StudyKeyRouting.isVolumeKey(event.keyCode)) {
-            resolveVolumeKeyStudyActive(server)
+        val onStudy = isInStudyScreen || (webView?.url?.contains("#/study/") == true)
+        val keyboardType = if (StudyKeyRouting.isDpadKey(event.keyCode)) {
+            event.device?.keyboardType ?: InputDevice.KEYBOARD_TYPE_NONE
         } else {
-            false
+            InputDevice.KEYBOARD_TYPE_NONE
         }
+        val volActive = onStudy && StudyKeyRouting.isVolumeKey(event.keyCode) && isVolumeKeyStudyEnabled
 
         return when (
             val decision = StudyKeyRouting.decide(
@@ -778,13 +822,6 @@ class MainActivity : AppCompatActivity() {
                 true
             }
         }
-    }
-
-    private fun resolveVolumeKeyStudyActive(server: HostServer): Boolean {
-        val prefVal = runCatching {
-            server.api.prefs.all()["study.volumeKeys"]?.jsonPrimitive?.booleanOrNull
-        }.getOrNull()
-        return prefVal ?: isVolumeKeyStudyEnabled
     }
 
     private fun publishKeyEvent(server: HostServer, keyName: String, event: KeyEvent) {
@@ -809,12 +846,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applySystemBarsColor(@ColorInt color: Int, isLight: Boolean) {
+        val wv = webView
+        val barsUnchanged = hasAppliedBarStyle && currentBarColor == color && currentBarsLight == isLight
+        if (barsUnchanged && lastBarWebView === wv) return
+
         currentBarColor = color
         currentBarsLight = isLight
+        wv?.setBackgroundColor(color)
+        lastBarWebView = wv
+
+        if (barsUnchanged) return
+        hasAppliedBarStyle = true
         rootContainer.setBackgroundColor(color)
-        window.decorView.setBackgroundColor(color)
-        window.setBackgroundDrawable(ColorDrawable(color))
-        webView?.setBackgroundColor(color)
 
         @Suppress("DEPRECATION")
         run {
