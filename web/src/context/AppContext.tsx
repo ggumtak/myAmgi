@@ -21,6 +21,7 @@ import {
   type SyncStatus,
 } from '../host';
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
+import { autoSyncRetryDelayMs } from './autoSyncRetry';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -403,6 +404,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [applySyncStatus]);
 
   const syncInFlightRef = useRef(false);
+  /** A network failure of an automatic sync that still has to be made up for. */
+  const autoSyncRetryRef = useRef<{ pending: boolean; attempt: number; timer?: number }>({
+    pending: false,
+    attempt: 0,
+  });
+  const clearAutoSyncRetry = useCallback(() => {
+    const retry = autoSyncRetryRef.current;
+    if (retry.timer !== undefined) window.clearTimeout(retry.timer);
+    autoSyncRetryRef.current = { pending: false, attempt: 0 };
+  }, []);
   const startBackgroundSync = useCallback(
     (
       mode: 'normal' | 'upload' | 'download' = 'normal',
@@ -444,6 +455,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (res.ok) {
+            clearAutoSyncRetry();
             observeLastSync(res.lastSync);
             const doneMsg =
               mode === 'download'
@@ -481,7 +493,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           syncInFlightRef.current = false;
         });
     },
-    [refreshSyncStatus, observeLastSync, showToast]
+    [clearAutoSyncRetry, refreshSyncStatus, observeLastSync, showToast]
   );
 
   const mediaSyncInFlightRef = useRef(false);
@@ -693,13 +705,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
    */
   const lastAutoSyncAtRef = useRef(0);
   const autoSyncErrorShownRef = useRef(false);
+  const retryAutoSyncRef = useRef<(restart?: boolean) => void>(() => undefined);
   const runAutoSync = useCallback(() => {
     if (syncInFlightRef.current) return;
     syncInFlightRef.current = true;
+    const previousAutoSyncAt = lastAutoSyncAtRef.current;
     lastAutoSyncAtRef.current = Date.now();
     host
       .syncRun('normal')
       .then(async (res) => {
+        clearAutoSyncRetry();
         if (res.needsFullSync) {
           setFullSyncOpen(true);
         } else if (res.ok) {
@@ -710,7 +725,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
       })
       .catch(async (err) => {
         await refreshSyncStatus().catch(() => undefined);
-        if (isNetworkError(err)) return;
+        if (isNetworkError(err)) {
+          // Not a sync: the interval limits of the resume/hide triggers must not count it.
+          lastAutoSyncAtRef.current = previousAutoSyncAt;
+          const retry = autoSyncRetryRef.current;
+          retry.pending = true;
+          if (retry.timer !== undefined) window.clearTimeout(retry.timer);
+          retry.timer = undefined;
+          const delay = autoSyncRetryDelayMs(retry.attempt);
+          if (delay !== null) {
+            retry.attempt += 1;
+            retry.timer = window.setTimeout(() => {
+              autoSyncRetryRef.current.timer = undefined;
+              retryAutoSyncRef.current();
+            }, delay);
+          }
+          return;
+        }
+        clearAutoSyncRetry();
         if (err instanceof HostApiError && err.status === 409) return; // busy / aborted
         if (autoSyncErrorShownRef.current) return;
         autoSyncErrorShownRef.current = true;
@@ -725,7 +757,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .finally(() => {
         syncInFlightRef.current = false;
       });
-  }, [observeLastSync, refreshSyncStatus, showToast]);
+  }, [clearAutoSyncRetry, observeLastSync, refreshSyncStatus, showToast]);
+
+  /*
+   * Makes up for an automatic sync that failed on the network. Runs from the retry timer,
+   * on coming back to the app (`restart`: a fresh schedule) and on reaching a screen where
+   * a sync is welcome. A retry that finds the app hidden or on another screen stays pending.
+   */
+  retryAutoSyncRef.current = (restart = false) => {
+    const retry = autoSyncRetryRef.current;
+    if (!retry.pending) return;
+    const st = syncStatusRef.current;
+    if (prefsRef.current['sync.auto'] !== true || !st || !st.loggedIn || st.needsFullSync) {
+      clearAutoSyncRetry();
+      return;
+    }
+    if (document.visibilityState === 'hidden') return;
+    if (!isResumeSyncScreen(window.location.hash || '')) return;
+    if (st.running || syncInFlightRef.current) return;
+    if (restart) retry.attempt = 0;
+    if (retry.timer !== undefined) window.clearTimeout(retry.timer);
+    retry.timer = undefined;
+    runAutoSync();
+  };
+
+  useEffect(() => {
+    const onHash = () => retryAutoSyncRef.current();
+    window.addEventListener('hashchange', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      clearAutoSyncRetry();
+    };
+  }, [clearAutoSyncRetry]);
 
   /*
    * Deck options are part of the collection, so they reach the owner's other devices with
@@ -753,6 +816,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (prefsRef.current['sync.auto'] !== true) return;
     if (!st.loggedIn || st.running || st.needsFullSync || syncInFlightRef.current) return;
     if (!isResumeSyncScreen(window.location.hash || '')) return;
+    if (autoSyncRetryRef.current.pending) {
+      retryAutoSyncRef.current(true);
+      return;
+    }
     const lastAt = Math.max(lastAutoSyncAtRef.current, st.lastSync ?? 0);
     if (Date.now() - lastAt < RESUME_SYNC_MIN_INTERVAL_MS) return;
     runAutoSync();
