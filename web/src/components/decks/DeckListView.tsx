@@ -285,9 +285,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   }, [initialSelectedDeckId]);
 
   const loadGenRef = useRef(0);
-  const statsVersionRef = useRef<number | null>(
-    initialCacheHit ? collectionVersion : null
-  );
+  // Always null at mount: reviews do not change collectionVersion, so today's count and the
+  // streak must be fetched again whenever the list is shown.
+  const statsVersionRef = useRef<number | null>(null);
   const lastRolloverHourRef = useRef<number>(
     initialCacheHit && deckListCache ? deckListCache.rolloverHour : 0
   );

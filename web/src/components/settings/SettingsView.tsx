@@ -693,6 +693,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
         setUpdateMessage('최신 버전은 GitHub 릴리스에서 확인할 수 있습니다.');
       } else if (res?.available) {
         setUpdateMessage(`새 버전(${res.version || '최신'})이 준비되었습니다.`);
+      } else if (res?.error || res?.message) {
+        setUpdateMessage(res.error || res.message || null);
       } else {
         setUpdateMessage(null);
         setUpdateSheetOpen(false);

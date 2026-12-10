@@ -2237,7 +2237,20 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       meta?: boolean;
     }): boolean => {
       if (hasOpenModal()) return false;
-      if (!activeCard || ev.alt) return false;
+      if (ev.alt) return false;
+      if (!activeCard) {
+        // End-of-queue screen: only undo/redo make sense without a card.
+        const token = eventToToken({
+          key: ev.key,
+          code: ev.code,
+          ctrl: ev.ctrl,
+          meta: ev.meta,
+          shift: ev.shift,
+          source: 'keyboard',
+        });
+        const action = token ? keyIndex.get(token) : undefined;
+        if (action !== 'undo' && action !== 'redo') return false;
+      }
       // While the whiteboard is open, handle Escape and stroke undo/redo even if keyboard
       // focus remained inside the card iframe, never letting them undo an Anki review.
       if (whiteboardOpen) {
@@ -2267,7 +2280,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         source: 'keyboard',
       });
     },
-    [activeCard, whiteboardOpen, handleStudyKeyAction]
+    [activeCard, whiteboardOpen, handleStudyKeyAction, keyIndex]
   );
 
   const isEmptyDeck =
@@ -2316,7 +2329,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             navigate(`#/note/new?deck=${deckId}`);
           } else if (nextDueDeck) {
             resetSessionProgress(deckId);
-            navigate(`#/study/${nextDueDeck.deckId}`);
+            window.location.replace(`#/study/${nextDueDeck.deckId}`);
           } else {
             resetSessionProgress(deckId);
             navigate('#/decks');
@@ -2954,7 +2967,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                       className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-study-next-deck-btn"
                       onClick={() => {
                         resetSessionProgress(deckId);
-                        navigate(`#/study/${nextDueDeck.deckId}`);
+                        window.location.replace(`#/study/${nextDueDeck.deckId}`);
                       }}
                     >
                       <span className="amgi-study-next-deck-label">
@@ -4004,17 +4017,20 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                   .then(async () => {
                     setCustomOpen(false);
                     markLocalActivity();
-                    bumpCollection();
                     deckObjCacheRef.current = null;
                     if (
                       customPreset === 'newLimitDelta' ||
                       customPreset === 'reviewLimitDelta'
                     ) {
+                      // Bump afterwards: its quiet reload would supersede this one and
+                      // leave the session goal unexpanded.
                       await loadQueueAndActiveCard(false, 'reset', undefined, {
                         forceMetaRefresh: true,
                         expandGoal: true,
                       });
+                      bumpCollection();
                     } else {
+                      bumpCollection();
                       const filteredId = await anki.customStudySessionDeckId();
                       if (filteredId && filteredId !== deckId) {
                         resetSessionProgress(filteredId);
