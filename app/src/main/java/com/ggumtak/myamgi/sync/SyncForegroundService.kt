@@ -116,6 +116,8 @@ class SyncForegroundService : Service() {
     /** Main thread. Updates the ongoing notification text without another start request. */
     private fun refresh(statusText: String?) {
         if (!wantRunning || instance !== this) return
+        // Renews the wake lock's timeout: a long media sync must not outlive it.
+        acquireLocks()
         runCatching {
             getSystemService(NotificationManager::class.java)
                 ?.notify(NOTIFICATION_ID, buildNotification(statusText ?: DEFAULT_STATUS))

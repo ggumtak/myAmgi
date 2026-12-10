@@ -135,7 +135,7 @@ class SyncService(
     private val onRunningChanged: (Boolean, String?) -> Unit = { _, _ -> },
     private val mediaStateProbe: MediaStateProbe = MediaStateProbe { AnkiEngine.mediaFingerprint() },
     private val retryBackoffMillis: Long = 2000L,
-    private val maxMediaRetries: Int = 2,
+    private val maxMediaRetries: Int = 5,
     private val notificationThrottleMillis: Long = 1500L
 ) {
     private val running = AtomicBoolean(false)
@@ -432,6 +432,7 @@ class SyncService(
             publishMediaProgress("done")
         }
         needsFullSync = false
+        lastError = null
         publishState(forceNotify = true)
         return status()
     }
@@ -835,7 +836,9 @@ class SyncService(
                 if (needsRestart) {
                     retryAttempt++
                     log.warn("media sync retry $retryAttempt/$maxMediaRetries")
-                    if (!sleepInterruptibly(retryBackoffMillis * retryAttempt, runId)) return
+                    // 2 s, 4 s, 8 s ... capped at 60 s: long enough for Wi-Fi to come back after a wake-up.
+                    val backoff = (retryBackoffMillis shl (retryAttempt - 1).coerceAtMost(10)).coerceAtMost(60_000L)
+                    if (!sleepInterruptibly(backoff, runId)) return
                     if (mediaRunId.get() != runId) return
                     if (mediaAbortRequested.get()) continue
                     transport.startMediaSync(creds)
@@ -1033,7 +1036,10 @@ class SyncService(
     private fun networkError(prefix: String, e: Exception): HostError {
         val detail = e.message ?: e.toString()
         val msg = if (e is BackendNetworkException) "$prefix: 네트워크에 연결할 수 없습니다." else "$prefix: $detail"
-        return HostError(502, msg, HostLog.stackOf(e), e)
+        // 502 means "network, worth a silent retry" to the UI; anything else must be shown.
+        val network = generateSequence<Throwable>(e) { it.cause }.take(32)
+            .any { it is BackendNetworkException || it is IOException }
+        return HostError(if (network) 502 else 500, msg, HostLog.stackOf(e), e)
     }
 
     companion object {

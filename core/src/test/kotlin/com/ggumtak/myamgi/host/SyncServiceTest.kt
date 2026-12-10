@@ -783,4 +783,15 @@ class SyncServiceTest {
         assertFalse(throttledUpdates[1].first)
         assertNull(throttledUpdates[1].second)
     }
+
+    @Test
+    fun onlyNetworkFailuresAnswer502AndLogoutClearsTheError() {
+        service.login("me", "pw", null)
+        transport.beforeCollectionReturns = { throw IllegalStateException("database is locked") }
+        expectError(500) { service.run("normal") }
+        assertEquals("동기화하지 못했습니다: database is locked", service.status().strOrNull("lastError"))
+        transport.beforeCollectionReturns = { throw java.io.IOException("connection reset") }
+        expectError(502) { service.run("normal") }
+        assertNull(service.logout().strOrNull("lastError"))
+    }
 }
