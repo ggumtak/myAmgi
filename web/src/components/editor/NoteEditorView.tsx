@@ -141,6 +141,8 @@ export const NoteEditorView: React.FC<{
     setDirtyState(next);
   }, []);
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
+  /** Where "discard" goes instead of back (set by the duplicate banner). */
+  const leaveTargetRef = useRef<string | null>(null);
   const [missingClozeConfirmOpen, setMissingClozeConfirmOpen] = useState(false);
   const pendingExitAfterSaveRef = useRef(false);
   const [pasteStrips, setPasteStrips] = useState(false);
@@ -766,7 +768,14 @@ export const NoteEditorView: React.FC<{
       const q = await anki.buildSearchString({
         dupe: { notetypeId: notetype.id, firstField: fields[0] ?? '' },
       });
-      navigate(`#/browse?q=${encodeURIComponent(q)}`);
+      const target = `#/browse?q=${encodeURIComponent(q)}`;
+      if (dirtyRef.current) {
+        // Leaving drops the typed note: ask first, like the back button does.
+        leaveTargetRef.current = target;
+        setDiscardDialogOpen(true);
+        return;
+      }
+      navigate(target);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '중복 노트를 찾지 못했습니다.', 'error');
     }
@@ -1409,14 +1418,20 @@ export const NoteEditorView: React.FC<{
       {/* Discard Unsaved Changes Confirm */}
       <SheetOrDialog
         open={discardDialogOpen}
-        onClose={() => setDiscardDialogOpen(false)}
+        onClose={() => {
+          leaveTargetRef.current = null;
+          setDiscardDialogOpen(false);
+        }}
         title="수정 내용 확인"
         footer={
           <>
             <button
               type="button"
               className="amgi-btn amgi-btn-secondary"
-              onClick={() => setDiscardDialogOpen(false)}
+              onClick={() => {
+                leaveTargetRef.current = null;
+                setDiscardDialogOpen(false);
+              }}
             >
               계속 편집
             </button>
@@ -1424,9 +1439,12 @@ export const NoteEditorView: React.FC<{
               type="button"
               className="amgi-btn amgi-btn-danger"
               onClick={() => {
+                const target = leaveTargetRef.current;
+                leaveTargetRef.current = null;
                 setDiscardDialogOpen(false);
                 setDirty(false);
-                goBack(isAddMode ? '#/decks' : '#/browse', { force: true });
+                if (target) navigate(target);
+                else goBack(isAddMode ? '#/decks' : '#/browse', { force: true });
               }}
             >
               버리고 나가기
@@ -1436,6 +1454,7 @@ export const NoteEditorView: React.FC<{
               disabled={saving}
               className="amgi-btn amgi-btn-primary"
               onClick={() => {
+                leaveTargetRef.current = null;
                 setDiscardDialogOpen(false);
                 void handleSubmit({ exitAfterSave: true });
               }}

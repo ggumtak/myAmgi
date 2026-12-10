@@ -44,6 +44,9 @@ import './browser.css';
 
 const BROWSER_TABLE_SHOW_NOTES_MODE = 0;
 
+/** The last search, so coming back from the editor shows the same results. */
+let lastBrowserSearch: { queryText: string; filters: BrowserFilterState } | null = null;
+
 export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery }) => {
   const {
     prefs,
@@ -63,7 +66,10 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
   // Chip state is the source of truth for the structured part of the search; the search box
   // holds only the user's free text. They are combined in `effectiveQuery`.
   const initialParsed = useMemo(
-    () => parseQueryToFilters(initialQuery ?? ''),
+    () =>
+      !initialQuery && lastBrowserSearch
+        ? { ...lastBrowserSearch.filters, freeText: lastBrowserSearch.queryText }
+        : parseQueryToFilters(initialQuery ?? ''),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
@@ -73,6 +79,9 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
     ...initialParsed,
     freeText: '',
   }));
+  useEffect(() => {
+    lastBrowserSearch = { queryText, filters };
+  }, [queryText, filters]);
   const [effectiveQuery, setEffectiveQuery] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
