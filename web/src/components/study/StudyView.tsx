@@ -8,6 +8,7 @@ import { useStudyRollover } from '../stats/useStudyRollover';
 import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
 import { HatchFriends } from './HatchFriends';
+import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
 import { firstReviewMessage } from './streak';
@@ -111,6 +112,7 @@ export interface StudyViewProps {
 }
 
 interface PreparedCardData {
+  cardDeckId: number;
   cardId: number;
   rawFront: string;
   css: string;
@@ -778,6 +780,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
         return {
           cardId: cid,
+          cardDeckId,
           rawFront,
           css: rendered.css ?? '',
           qHtml,
@@ -804,6 +807,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     [deckId, getDeckConfigCached, getNotetypeCached]
   );
 
+  const { inspectStrokes, controls } = useStrokeControls(prepared?.cardDeckId ?? deckId);
+
   const sendFrontToFrame = useCallback(
     (data: PreparedCardData) => {
       questionReadyRef.current = false;
@@ -821,9 +826,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         hanjaEnabled,
         swipeEnabled: false,
         bottomInset: data.qAvTags.length > 0 ? 64 : 0,
-      });
+      }, inspectStrokes(data.qHtml));
     },
-    [resolvedTheme, fontScale, lineHeight, tapToFlip, hanjaEnabled]
+    [inspectStrokes, resolvedTheme, fontScale, lineHeight, tapToFlip, hanjaEnabled]
   );
 
   const sendAnswerToFrame = useCallback(
@@ -850,9 +855,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         hanjaEnabled,
         swipeEnabled: swipeEnabled && !isEink && !whiteboardOpen,
         bottomInset: aAvTagCount > 0 ? 64 : 0,
-      });
+      }, inspectStrokes(payload.html));
     },
-    [resolvedTheme, fontScale, lineHeight, hanjaEnabled, swipeEnabled, isEink, whiteboardOpen]
+    [inspectStrokes, resolvedTheme, fontScale, lineHeight, hanjaEnabled, swipeEnabled, isEink, whiteboardOpen]
   );
 
   /**
@@ -3157,6 +3162,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 </div>
               )}
 
+              {controls}
               <div className="amgi-study-frame-wrap">
                 <CardFrame
                   ref={cardFrameRef}
