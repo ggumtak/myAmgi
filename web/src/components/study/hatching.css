@@ -17,6 +17,13 @@
   font-weight: 800;
   border: 0;
 }
+:root[data-theme="light"] :is(.amgi-streak, .amgi-study-screen, .amgi-hatch-game) {
+  --orange-text: #994d00;
+}
+.amgi-sheet-dialog:has(.amgi-hatch-game) .amgi-sheet-footer .amgi-btn-primary {
+  --btn-fill: var(--green-text);
+  --btn-line: var(--green-text);
+}
 .amgi-friends strong { font-weight: 900; }
 .amgi-friends.is-ready { color: var(--orange-text); background: var(--orange-soft); }
 .amgi-friends.is-compact {
@@ -81,7 +88,7 @@
   background: transparent;
   flex: 1;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   font-size: 14px;
   padding: 0 4px;
   color: var(--text-2);
@@ -117,29 +124,34 @@
   width: 100%;
   aspect-ratio: 1.82;
   max-height: clamp(145px, 27dvh, 230px);
-  background: radial-gradient(ellipse at 50% 74%, #fffec4, transparent 58%),
-              linear-gradient(#8fd4ff, #d5f1ff 64%, #ffe3d7);
+  background: radial-gradient(ellipse 42% 86% at 50% 64%, #fff9ce 12%, #fff5ce96 47%, transparent 82%),
+              linear-gradient(#54bec0, #a3e9dc 62%, #fff1d4);
   overflow: hidden;
 }
 :root[data-theme="dark"] .amgi-hatch-sky, .amgi-hatch-sky.is-royal {
-  background: radial-gradient(ellipse at 50% 80%, #ffc974, transparent 60%),
-              linear-gradient(#37327f, #7765d6 59%, #e1a7ff);
+  background: radial-gradient(ellipse 42% 86% at 50% 64%, #ffdfa3 5%, #fdbcad6b 46%, transparent 82%),
+              linear-gradient(#24205c, #6155a5 57%, #dca7e8);
 }
 .amgi-hatch-stage {
   position: absolute;
-  inset: 0;
-  width: 100%;
+  bottom: 0;
+  left: 50%;
+  translate: -50% 0;
+  width: auto;
+  min-width: 100%;
+  max-width: none;
   height: 100%;
   user-select: none;
   pointer-events: none;
 }
 .amgi-toy-shadow {
   position: absolute;
-  width: 36%;
-  height: 12%;
-  left: 32%;
+  width: 34%;
+  height: 11%;
+  left: 33%;
   bottom: 14%;
-  background: radial-gradient(ellipse, #51436670, #39306900 68%);
+  background: radial-gradient(ellipse, #58311b70, #61341b40 32%, transparent 70%);
+  pointer-events: none;
 }
 .amgi-hatch-egg, .amgi-hatch-friend, .amgi-hatch-split {
   display: block;
@@ -147,32 +159,34 @@
   left: 50%;
   translate: -50% 0;
   aspect-ratio: 1;
-  bottom: 14%;
-  height: 80%;
+  bottom: 15%;
+  height: 75%;
   background: transparent;
   padding: 0;
 }
-.amgi-hatch-friend { height: 86%; bottom: 13%; }
+.amgi-hatch-friend { height: 79%; bottom: 14%; }
 .amgi-hatch-friend > span { display: block; width: 100%; }
-.amgi-hatch-egg:disabled { filter: saturate(.55); }
-.amgi-hatch-egg img[hidden] { display: none; }
+.amgi-hatch-egg:disabled:not(.is-cracked) { filter: saturate(.55); }
 .amgi-hatch-split {
-  height: 140%;
-  bottom: -16%;
+  /* The opening camera covers 1.75 × the still. Align their centres. */
+  height: 131.25%;
+  bottom: -13.125%;
+  z-index: 1;
   overflow: hidden;
   pointer-events: none;
 }
 .amgi-hatch-game :is(.amgi-hatch-pin, .amgi-hatch-look) {
   position: absolute;
-  top: 8px;
+  top: 6px;
+  z-index: 2;
   background: var(--surface);
-  box-shadow: 0 2px 3px #473c7330;
+  box-shadow: 0 2px 4px #172f5126;
   font-size: 12px;
   letter-spacing: -.02em;
   padding: 0 10px;
-  min-height: 34px;
+  min-height: 44px;
   gap: 4px;
-  border-radius: 18px;
+  border-radius: 24px;
 }
 .amgi-hatch-pin { right: 8px; }
 .amgi-hatch-look { left: 8px; }
@@ -196,7 +210,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 36px;
+  /* Reserve the next-egg button's space so the stage stays put at the second tap. */
+  min-height: 44px;
   font-weight: 700;
 }
 .amgi-hatch-head strong { font-size: 15px; font-weight: 900; }
@@ -206,7 +221,7 @@
   background: var(--green-soft);
   border-radius: 16px;
   font-size: 14px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 8px 0 13px;
 }
 .amgi-friend-album {
@@ -258,24 +273,34 @@
   filter: brightness(0) saturate(0);
   opacity: .17;
 }
+/* A small pool of light anchors each unlocked miniature above its label. */
+:root:not([data-theme="eink"]) .amgi-friend-album.is-collection button:enabled .amgi-toy {
+  background: radial-gradient(ellipse 42% 6% at 50% 91%, #34274238, transparent);
+}
 .amgi-friend-album.is-collection .amgi-friend-meter { color: var(--orange); }
+.amgi-friend-album.is-collection .amgi-friend-meter svg[fill="none"] { color: var(--text-2); opacity: .55; }
+:root[data-theme="light"] .amgi-friend-album.is-collection svg[fill="currentColor"] { stroke: #b56606; }
 .amgi-friend-album .amgi-toy { width: 97%; max-width: 50px; }
 .amgi-friend-album.is-collection .amgi-toy { width: clamp(42px, 7.5dvh, 72px); }
 .amgi-friend-album.is-collection button { gap: 1px; font-size: 13px; }
 .amgi-hatch-glints > i {
-  width: 4%;
+  width: 3.5%;
   aspect-ratio: .76;
   background: white;
   position: absolute;
-  top: 33%;
-  left: 24%;
+  top: 30%;
+  left: 12%;
   clip-path: polygon(50% 0, 63% 38%, 100% 50%, 63% 62%, 50% 100%, 37% 62%, 0 50%, 37% 38%);
 }
-.amgi-hatch-glints i:nth-child(2) { top: 14%; left: 31%; width: 2.4%; }
-.amgi-hatch-glints i:nth-child(3) { top: 28%; left: 76%; width: 3.2%; }
-.amgi-hatch-glints i:nth-child(4) { top: 47%; left: 70%; width: 2%; }
+.amgi-hatch-glints i:nth-child(2) { top: 13%; left: 27%; width: 2.1%; }
+.amgi-hatch-glints i:nth-child(3) { top: 33%; left: 73%; width: 2.6%; }
+.amgi-hatch-glints i:nth-child(4) { top: 41%; left: 89%; width: 1.9%; }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Keep the painted backdrop separate from the rocking shell while the sheet is open. */
+  :root:not([data-theme="eink"]) :is(.amgi-hatch-stage, .amgi-hatch-egg:enabled) {
+    will-change: transform;
+  }
   :root:not([data-theme="eink"]) .amgi-hatch-egg:enabled {
     animation: amgi-egg-rock .66s .1s ease-in-out 2;
     transform-origin: center 91%;
@@ -290,42 +315,51 @@
     animation: amgi-star-charge .35s ease-out;
   }
   :root:not([data-theme="eink"]) .amgi-hatch-game button:active { scale: .97; }
-  :root:not([data-theme="eink"]) .amgi-hatch-glints i { animation: amgi-wish 1s ease 3; }
+  :root:not([data-theme="eink"]) .amgi-hatch-glints i { animation: amgi-wish 1.3s ease 2; }
   :root:not([data-theme="eink"]) .amgi-hatch-glints i:nth-child(2n) { animation-delay: .34s; }
   :root:not([data-theme="eink"]) .is-hatching {
-    animation: amgi-hatch-pop .72s .16s both;
+    animation: amgi-hatch-pop .5s .09s ease-out both;
     transform-origin: center 85%;
   }
-  :root:not([data-theme="eink"]) .is-hatching .amgi-toy-strip.is-playing { animation-delay: .46s; }
   :root:not([data-theme="eink"]) .is-greeting { animation: amgi-wiggle .4s ease-out; }
-  :root:not([data-theme="eink"]) .amgi-hatch-split .amgi-toy-strip.is-playing { animation-duration: .69s; }
-  .amgi-hatch-rays {
+  :root:not([data-theme="eink"]) .amgi-hatch-split .amgi-toy-strip.is-playing { animation-duration: .48s; }
+  :root:not([data-theme="eink"]) .is-reveal .amgi-toy-shadow { animation: amgi-contact .5s .09s ease-out; }
+  .amgi-hatch-burst {
     position: absolute;
     inset: 0;
-    background: repeating-conic-gradient(from 3deg, #fff4baac 0deg 9deg, transparent 12deg 25deg);
-    mask-image: radial-gradient(ellipse, black, transparent 70%);
-    animation: amgi-sunrise 1.2s .06s both;
-  }
-  .amgi-hatch-confetti > i {
-    position: absolute;
     pointer-events: none;
-    left: 50%;
-    top: 51%;
-    height: 50%;
-    transform-origin: top;
   }
-  .amgi-hatch-confetti i::before {
+  .amgi-hatch-burst::before {
     content: '';
     position: absolute;
-    width: 7px;
-    height: 11px;
-    border-radius: 3px;
-    background: #ffb10e;
-    animation: amgi-spark-shower .85s .22s cubic-bezier(.13,.69,.29,1) both;
+    inset: 2% 20%;
+    background: radial-gradient(ellipse, #fff8c7 25%, transparent 70%);
+    animation: amgi-sunrise .55s ease-out both;
   }
-  .amgi-hatch-confetti i:nth-child(3n)::before { background: #7a62ff; }
-  .amgi-hatch-confetti i:nth-child(3n + 2)::before { background: #ff6c92; animation-delay: .28s; }
-  .amgi-hatch-confetti i:nth-child(2n)::before { height: 7px; border-radius: 50%; }
+  .amgi-hatch-burst i {
+    position: absolute;
+    top: 52%;
+    left: 50%;
+    width: 50%;
+    height: 50%;
+    transform-origin: 0 0;
+    animation: amgi-spark-shower .65s .1s cubic-bezier(.14,.7,.3,1) both;
+  }
+  .amgi-hatch-burst i::before {
+    content: '';
+    display: block;
+    width: 11%;
+    aspect-ratio: 1;
+    background: #ffcf58;
+    clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%);
+  }
+  .amgi-hatch-burst i:nth-child(even)::before { background: #fffdf0; width: 7%; }
+  .amgi-hatch-burst i:nth-child(1) { --x: -70%; --y: -73%; }
+  .amgi-hatch-burst i:nth-child(2) { --x: -89%; --y: -13%; animation-delay: .16s; }
+  .amgi-hatch-burst i:nth-child(3) { --x: -64%; --y: 30%; }
+  .amgi-hatch-burst i:nth-child(4) { --x: 55%; --y: -66%; }
+  .amgi-hatch-burst i:nth-child(5) { --x: 80%; --y: -22%; animation-delay: .16s; }
+  .amgi-hatch-burst i:nth-child(6) { --x: 58%; --y: 26%; }
 }
 @keyframes amgi-egg-rock {
   25% { transform: rotate(10deg); }
@@ -343,23 +377,26 @@
   56% { transform: translateY(-2px) scale(1.18); }
 }
 @keyframes amgi-hatch-pop {
-  0% { opacity: 0; transform: translateY(-3%) scale(.08); }
-  28% { opacity: 1; transform: translateY(-17%) scale(.61); }
-  58% { transform: translateY(-6%) scale(1.02); }
-  79% { transform: scale(1.07,.93); }
-  93% { transform: scale(.98,1.02); }
+  0% { opacity: 0; transform: translateY(-14%) scale(.26); }
+  26% { opacity: 1; transform: translateY(-17%) scale(.65); }
+  55% { transform: translateY(-5%) scale(1.015); }
+  74% { transform: scale(1.05,.94); }
+  89% { transform: scale(.99,1.02); }
   100% { opacity: 1; transform: none; }
+}
+@keyframes amgi-contact {
+  34% { opacity: .36; transform: scale(.6); }
+  74% { opacity: 1; transform: scale(1.07); }
 }
 @keyframes amgi-wiggle {
   30% { transform: rotate(-4deg) translateY(-4%); }
   68% { transform: rotate(3deg); }
 }
-@keyframes amgi-sunrise { 0%,100% { opacity: 0; } 28% { opacity: 1; } }
+@keyframes amgi-sunrise { 0%,100% { opacity: 0; } 32% { opacity: 1; } }
 @keyframes amgi-spark-shower {
-  0% { bottom: 95%; opacity: 0; transform: scale(.2); }
-  22% { opacity: 1; }
-  78% { opacity: 1; }
-  100% { bottom: -15%; opacity: 0; transform: rotate(340deg) scale(.64); }
+  0% { opacity: 0; transform: scale(.25); }
+  24%,65% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(.7); }
 }
 @media (max-width: 380px) {
   .amgi-topbar .amgi-wordmark svg { display: none; }
@@ -374,9 +411,6 @@
   .amgi-hatch-head strong { font-size: 13px; }
   .amgi-hatch-head button { font-size: 12px; }
   .amgi-hatch-game :is(.amgi-hatch-pin, .amgi-hatch-look) svg { display: none; }
-}
-@media (max-height: 540px) {
-  .amgi-study-screen > .amgi-friends:not(.is-ready) { display: none; }
 }
 :root[data-theme="eink"] .amgi-friends { border: 1px solid currentColor; }
 :root[data-theme="eink"] .amgi-friends.is-compact { border: none; }
@@ -409,17 +443,26 @@
   .amgi-hatch-game.is-book .amgi-friend-album button { padding: 2px 0 3px; }
   .amgi-hatch-game.is-book .amgi-friend-album .amgi-toy { width: clamp(40px, 7dvh, 50px); }
 }
+/* Split view: keep the lit stage and the dialog entrance, skip full-window blending. */
+@media (min-width: 1024px) {
+  .amgi-overlay:has(.amgi-hatch-game) { animation: none; }
+  .amgi-hatch-game :is(.amgi-hatch-tabs button, .amgi-hatch-pin, .amgi-hatch-look) { box-shadow: none; }
+  .amgi-friend-icon { filter: none; }
+  :root:not([data-theme="eink"]) .amgi-hatch-burst::before { content: none; }
+  :root:not([data-theme="eink"]) .amgi-friend-album.is-collection button:enabled .amgi-toy {
+    background: none;
+  }
+}
 @media (max-height: 695px) {
   .amgi-hatch-game .amgi-hatch-sky { max-height: 135px; }
   .amgi-hatch-game.is-book .amgi-hatch-sky { max-height: 123px; }
   .amgi-hatch-game .amgi-hatch-caption { padding: 5px 3px; }
   .amgi-hatch-game .amgi-hatch-caption strong { font-size: 18px; }
   .amgi-hatch-game.is-book .amgi-friend-album .amgi-toy { width: 40px; }
-  .amgi-hatch-game .amgi-hatch-tabs button { min-height: 34px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-theme="eink"]) .amgi-hatch-game.is-reveal :is(.amgi-hatch-caption, .amgi-hatch-pin, .amgi-hatch-look, .amgi-friend-album button[aria-pressed="true"]) {
-    animation: amgi-new-friend .25s .32s ease-out backwards;
+    animation: amgi-new-friend .2s .22s ease-out backwards;
   }
 }
 @keyframes amgi-new-friend {

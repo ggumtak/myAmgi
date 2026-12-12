@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from './anki';
 import { AppProvider, useApp, useAppSync } from './context/AppContext';
 import { host, signalUiReady } from './host';
@@ -40,13 +40,27 @@ import { parseSettingsSubPath, settingsPageTitle } from './components/settings/s
 import { SyncSheet } from './components/sync/SyncSheet';
 import { formatMediaProgressText, formatSyncProgressText } from './components/sync/SyncCard';
 import { FullSyncDialog } from './components/sync/FullSyncDialog';
+import type { StudyViewProps } from './components/study/StudyView';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
 import { useUpdateNotice } from './useUpdateNotice';
 import { AppErrorBoundary, GlobalErrorToaster } from './ErrorBoundary';
 
-const loadStudyView = () =>
-  import('./components/study/StudyView').then((m) => ({ default: m.StudyView }));
-const StudyView = lazy(loadStudyView);
+// React.lazy still suspends on a first render when only import() was prefetched.
+// Use the resolved component on warm entries. Keep one type for the entire study
+// session, even when the idle fetch finishes during a cold entry.
+let prefetchedStudy: typeof import('./components/study/StudyView').StudyView | undefined;
+async function loadStudyView() {
+  const { StudyView } = await import('./components/study/StudyView');
+  prefetchedStudy = StudyView;
+  return { default: StudyView };
+}
+const LazyStudyView = lazy(loadStudyView);
+function StudyView(props: StudyViewProps) {
+  const [entry] = useState(() => prefetchedStudy ?? LazyStudyView);
+  // Allow the existing loading indicator to paint before mounting the card frame.
+  const Screen = useDeferredValue(entry, null);
+  return Screen ? <Screen {...props} /> : <LoadingState fill />;
+}
 const BrowserView = lazy(() =>
   import('./components/browser/BrowserView').then((m) => ({ default: m.BrowserView }))
 );
@@ -493,20 +507,6 @@ function AppShell() {
     signalUiReady();
   }, []);
 
-  // Prefetch StudyView on idle so opening a deck feels instant.
-  useEffect(() => {
-    const w = window as unknown as {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(() => void loadStudyView(), { timeout: 2500 });
-      return () => w.cancelIdleCallback?.(id);
-    }
-    const timer = window.setTimeout(() => void loadStudyView(), 1500);
-    return () => window.clearTimeout(timer);
-  }, []);
-
   useEffect(() => {
     const onHashChange = () => {
       setHash(window.location.hash || '#/decks');
@@ -544,6 +544,22 @@ function AppShell() {
 
   const route = useMemo(() => parseHashRoute(hash), [hash]);
   const isStudy = route.kind === 'study';
+
+  // Don't compete with the initial deck tree and graph requests for the home screen.
+  const canPrefetchStudy = route.kind === 'deck' || (route.kind === 'decks' && homeStreak !== null);
+  useEffect(() => {
+    if (!canPrefetchStudy || prefetchedStudy) return;
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(() => void loadStudyView(), { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => void loadStudyView(), 1500);
+    return () => window.clearTimeout(timer);
+  }, [canPrefetchStudy]);
 
   const handleGlobalUndo = useCallback(async () => {
     try {
@@ -942,7 +958,7 @@ function AppShell() {
           </div>
 
           <div className="amgi-topbar-right">
-            {isDecksRoot && homeStreak && <HatchFriends key={homeStreak.dayKey} compact streak={homeStreak} />}
+            {isDecksRoot && homeStreak && <HatchFriends key={homeStreak.dayKey} placement="home" streak={homeStreak} />}
             {isDecksRoot && homeStreak && (
               <button
                 type="button"

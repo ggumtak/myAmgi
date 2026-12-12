@@ -527,33 +527,67 @@ def egg(kind):
 
 
 def stage(night):
-    """Transparent sky lets CSS set a different background for each collectible."""
-    bpy.context.scene.render.resolution_y=args.size//2
-    camera(1.57,6.60,.19)
-    for z,w,h,c in [(.34,1.60,.19,'6458ca' if night else '8acab9'),
-                     (.438,1.621,.064,'ffb738'),(.544,1.653,.196,'b4caff' if night else 'fffdf6')]:
-        bpy.ops.mesh.primitive_cylinder_add(vertices=128,radius=w,depth=h,location=(0,0,z))
+    """Two transparent plates, sharing the original portrait camera and foot line."""
+    # Extra sky on the sides lets narrow and short sheets crop without stretching the dial.
+    bpy.context.scene.render.resolution_y=args.size*2//5
+    camera(1.57,8.25,.145)
+    porcelain = 'd1dfff' if night else 'fffbeb'
+    enamel = '5552a0' if night else '138d89'
+    brass = mat('ffc05f','metal')
+    pearl = mat(porcelain,'satin')
+
+    def tier(name, z, radius, depth, material):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=128,radius=radius,depth=depth,location=(0,0,z))
         platform=bpy.context.object
-        platform.name='Music box'
-        bevel(platform,min(.076,h*.4))
-        platform.data.materials.append(mat(c,'metal' if c=='ffb738' else 'satin'))
-    def cloud(x,y,z,w,c):
-        for a,b,r in [(-.66,0,.37),(-.23,.155,.55),(.25,.06,.447),(.63,-.01,.318)]:
-            ball('Sugar cloud',None,(x+a*w,y,z+b*w),(r*w,.44*w,r*.92*w),c,n=48)
+        platform.name=name
+        bevel(platform,min(.06,depth*.42))
+        platform.data.materials.append(material)
+
+    # Turned lacquer, a fine gilt rim and a star clasp on the apron.
+    tier('Base',.015,1.45,.25,mat(enamel,'satin'))
+    tier('Foot',.18,1.46,.12,brass)
+    tier('Enamel',.33,1.43,.26,mat(enamel,'satin'))
+    tier('Gilt edge',.46,1.52,.083,brass)
+    tier('Porcelain',.534,1.53,.102,pearl)
+    tier('Inlay',.586,1.38,.016,brass)
+    tier('Velvet',.598,1.34,.015,mat(porcelain,'ink'))
+    star(None,(0,-1.48,.332),.147,'ffd267',(-.15,0,0))
     for s in (-1,1):
-        cloud(s*1.7,2.5,.24,1.85,'7888de' if night else 'd4e9ff')
-        cloud(s*3.1,2.24,.58,1.26,'a199eb' if night else 'fff3e6')
-        cloud(s*2.34,.53,.0,1.05,'625fcd' if night else 'd1e8ff')
-        cloud(s*3.31,-.15,.23,1.31,'a099f2' if night else 'fff2f9')
-        star(None,(2.13*s,1.45,1.34+.24*s),.212 if s<0 else .176,'ffd34e',(-.26,s*.35,s*.33))
-        ball('Dew',None,(2.52*s,1.25,1.765+.102*s),(.071,)*3,mat('fff0df','satin'))
-        ball('Dew',None,(1.77*s,1.55,.817+.08*s),(.075,)*3,mat('ffc185','satin'))
-    cloud(-2.73,2.3,2.14,.664,'b6b1f7' if night else 'fffaf5')
-    cloud(3.164,2.3,1.81,.67,'9494e8' if night else 'fffaf5')
-    cloud(0,1.12,-.60,1.83,"6b65ca" if night else "ddeafe")
-    area('Softbox',(-2,-5,7),640,5.0,(1,.9,.85))
-    area('Rim',(0,3.5,4.75),540,4,(.92,.9,1))
-    area('Fill',(3,-6,4),285,4,(.7,.82,1))
+        for i in range(1,9):
+            a = i*.17
+            r = .049 if i%2==0 else .025
+            ball('Beading',None,(1.43*sin(a)*s,-1.43*cos(a),.33),(r,r,r),brass,n=16)
+
+    # The clockwork sits behind the toy, leaving a clear centre for every pose.
+    for r,tube,finish in ((1.48,.026,brass),(1.405,.011,mat('ffecad','light'))):
+        bpy.ops.mesh.primitive_torus_add(major_radius=r,minor_radius=tube,
+            major_segments=144,minor_segments=12,location=(0,1.55,1.32),rotation=(pi/2,0,0))
+        o=bpy.context.object
+        o.name='Orrery'
+        o.data.materials.append(finish)
+        for polygon in o.data.polygons:
+            polygon.use_smooth=True
+    for s in (-1,1):
+        for i in range(1,9):
+            a=i*pi/12
+            r=.060 if i%3==0 else .035
+            ball('Hour',None,(s*1.48*sin(a),1.51,1.32+1.48*cos(a)),(r,)*3,pearl,n=20)
+        star(None,(1.83*s,.86,1.39-.18*s),.193,'ffbf32',(-.26,s*.3,s*.38))
+        ball('Dew',None,(2.21*s,1.25,1.10+.12*s),(.068,)*3,pearl)
+        ball('Dew',None,(1.72*s,1.25,.83-.068*s),(.045,)*3,brass)
+        for x,y,z,r,c in [
+                (1.6,2.18,-.37,1.04,'6059bf' if night else '8bd6cf'),
+                (2.66,2.2,-.21,1.30,'656fc9' if night else '97e0db'),
+                (3.41,1.52,.22,1.53,'7882dd' if night else 'c0f4ef'),
+                (1.88,.22,-.25,.87,'7877cb' if night else 'ffe4cf'),
+                (2.66,.32,-.06,1.11,'9684d9' if night else 'fff1dd'),
+                (3.57,-.30,.22,1.56,'b39bed' if night else 'fff9ef')]:
+            ball('Sugar cloud',None,(x*s,y,z),(r*.72,r*.44,r*.65),c,n=48)
+
+    area('Peach key',(-3.5,-4,6),480,3.6,(1,.87,.71))
+    area('Rim',(1.2,3.8,4.5),505,3,(1,.81,.53))
+    area('Sky fill',(3,-5,3.5),235,4,(.6,.84,1))
+    area('Footlight',(0,-4,.1),50,3,(1,.77,.55),aim=(0,0,.3))
 
 
 def render(name):

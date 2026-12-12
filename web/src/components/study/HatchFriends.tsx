@@ -1,12 +1,12 @@
-import { useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal, preload } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { resolveHaptics, resolveSoundEffects } from '../../studyPrefs';
 import {
   IconBook, IconCheck, IconChevronRight, IconSpark, IconStar, playStudySound,
-  SheetOrDialog, triggerHaptic, type HomeStreak,
+  BP_SPLIT, SheetOrDialog, triggerHaptic, useMinWidth, type HomeStreak,
 } from '../../ui';
-import { AnimationStrip, artUrl, Egg, FriendArt, useFigureMotion } from './FriendArt';
+import { artUrl, Egg, FriendArt, useFigureMotion } from './FriendArt';
 import {
   APPEARANCES, CROWN_DAYS, collected, eggProgress, FRIENDS, friendsToday, HATCH_AT,
   homeCompanion, readAlbum, visit, type Friend,
@@ -28,7 +28,10 @@ function progressFor(streak: HomeStreak, prefs: Record<string, unknown>) {
 }
 
 /** No interruption on earning an egg. The learner decides when to open it. */
-export function HatchFriends({ streak, compact = false }: { streak: HomeStreak; compact?: boolean }) {
+export function HatchFriends({ streak, placement = 'result' }: {
+  streak: HomeStreak; placement?: 'home' | 'review' | 'result';
+}) {
+  const compact = placement !== 'result';
   const { prefs } = useApp();
   const [open, setOpen] = useState(false);
   const { ready, earned, hatched, remaining, filled, steps } = progressFor(streak, prefs);
@@ -52,16 +55,30 @@ export function HatchFriends({ streak, compact = false }: { streak: HomeStreak; 
         </>}
       </button>
       {open && createPortal(
-        <HatchSheet key={streak.dayKey} streak={streak} compact={compact} close={() => setOpen(false)} />,
+        <HatchSheet key={streak.dayKey} streak={streak} fromHome={placement === 'home'} close={() => setOpen(false)} />,
         document.body
       )}
     </>
   );
 }
 
-function HatchSheet({ streak, compact, close }: { streak: HomeStreak; compact: boolean; close: () => void }) {
+// Start on reveal so a slow image cannot replay the shell over a friend who has landed.
+function Shell() {
+  const [done, setDone] = useState(false);
+  if (done) return null;
+  return (
+    <span className="amgi-hatch-split" aria-hidden="true">
+      <img className="amgi-toy-strip is-playing" alt="" draggable={false} src={artUrl('split-wave')}
+        onAnimationEnd={() => setDone(true)} onError={() => setDone(true)} />
+    </span>
+  );
+}
+
+function HatchSheet({ streak, fromHome, close }: { streak: HomeStreak; fromHome: boolean; close: () => void }) {
   const { prefs, setPrefs, resolvedTheme, info } = useApp();
-  const motion = useFigureMotion(resolvedTheme);
+  const motion = useFigureMotion(resolvedTheme) && !!info;
+  const wide = useMinWidth(BP_SPLIT);
+  const animateShell = motion && !wide;
   const { ready, earned, hatched, remaining } = progressFor(streak, prefs);
   const lineup = friendsToday(streak.dayKey);
   const album = readAlbum(prefs);
@@ -73,6 +90,7 @@ function HatchSheet({ streak, compact, close }: { streak: HomeStreak; compact: b
   const [basic, setBasic] = useState(pick?.friend === newest && !pick.crowned);
   const [surprise, setSurprise] = useState<'first' | 'crown' | 'again' | null>(null);
   const [greeting, setGreeting] = useState(false);
+  const [landed, setLanded] = useState(false);
   const [play, setPlay] = useState(0);
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
@@ -82,6 +100,22 @@ function HatchSheet({ streak, compact, close }: { streak: HomeStreak; compact: b
   const pinned = !!pick && pick.friend === friend && pick.crowned === crowned;
   const allDone = hatched === FRIENDS.length;
   const count = collected(album);
+
+  const showEgg = !!ready && !book && !friend;
+  useEffect(() => {
+    if (!showEgg) return;
+    if (!cracked) {
+      // Decode the small still while the sheet opens, before the first tap.
+      const still = new Image();
+      still.src = artUrl('cracked');
+      void still.decode().catch(() => {}); // The visible image can retry on tap.
+      return;
+    }
+    if (!animateShell) return;
+    // Give the crack a frame before fetching the optional shell animation.
+    const timer = window.setTimeout(() => preload(artUrl('split-wave'), { as: 'image' }), 32);
+    return () => window.clearTimeout(timer);
+  }, [showEgg, cracked, animateShell]);
 
   function feedback(hatch: boolean) {
     if (resolvedTheme === 'eink') return;
@@ -119,6 +153,7 @@ function HatchSheet({ streak, compact, close }: { streak: HomeStreak; compact: b
     });
     if (ok) {
       const unlocked = updated !== album && updated[next]?.length === CROWN_DAYS;
+      setLanded(false);
       setSelected(next);
       setBasic(!unlocked && pick?.friend === next && !pick.crowned);
       setCracked(false);
@@ -161,7 +196,7 @@ function HatchSheet({ streak, compact, close }: { streak: HomeStreak; compact: b
   return (
     <SheetOrDialog open title="오늘의 친구" onClose={close} maxWidth={440}
       footer={<button type="button" className="amgi-btn amgi-btn-primary" onClick={close}>
-        {compact ? '홈으로' : '학습으로 돌아가기'}
+        {fromHome ? '홈으로' : '학습으로 돌아가기'}
       </button>}>
       <div className={`amgi-hatch-game ${book ? 'is-book' : ''} ${surprise ? 'is-reveal' : ''}`}>
         <div className="amgi-hatch-tabs" role="group" aria-label="친구 보기">
@@ -175,25 +210,23 @@ function HatchSheet({ streak, compact, close }: { streak: HomeStreak; compact: b
 
         <div className="amgi-hatch-scene">
           <div className={`amgi-hatch-sky ${crowned ? 'is-royal' : ''}`}>
-            <img className="amgi-hatch-stage" alt="" draggable={false}
-              src={artUrl(resolvedTheme === 'dark' || crowned ? 'night' : 'garden')} />
+            {resolvedTheme !== 'eink' && <img className="amgi-hatch-stage" alt="" draggable={false}
+              src={artUrl(resolvedTheme === 'dark' || crowned ? 'night' : 'garden')} />}
             <span className="amgi-hatch-glints" aria-hidden="true"><i/><i/><i/><i/></span>
             <span className="amgi-toy-shadow" />
+            {animateShell && surprise && <Shell />}
             {friend ? (
               <>
-                {surprise && motion && <span className="amgi-hatch-rays" aria-hidden="true" />}
+                {surprise && motion && <span className="amgi-hatch-burst" aria-hidden="true">
+                  <i/><i/><i/><i/><i/><i/>
+                </span>}
                 <button type="button" className="amgi-hatch-friend" aria-label={`${bios[friend][0]}에게 인사하기`}
                   onClick={() => { setSurprise(null); setGreeting(!greeting); setPlay(n => n + 1); feedback(false); }}>
-                  <span key={friend + play + crowned} className={surprise ? 'is-hatching' : 'is-greeting'}>
-                    <FriendArt friend={friend} crowned={crowned} play={motion} />
+                  <span key={friend + play + crowned} className={surprise ? 'is-hatching' : 'is-greeting'}
+                    onAnimationEnd={e => { if (e.animationName === 'amgi-hatch-pop') setLanded(true); }}>
+                    <FriendArt friend={friend} crowned={crowned} play={motion && (!surprise || landed)} />
                   </span>
                 </button>
-                {surprise && motion && <>
-                  <span className="amgi-hatch-split" aria-hidden="true"><AnimationStrip name="split" /></span>
-                  <span className="amgi-hatch-confetti" aria-hidden="true">
-                    {Array.from({ length: 12 }, (_, i) => <i key={i} style={{ transform: `rotate(${30 * i}deg)` }}/>)}
-                  </span>
-                </>}
                 {days >= CROWN_DAYS &&
                   <button type="button" className="amgi-hatch-look" disabled={busy}
                     onClick={() => { setSurprise(null); setGreeting(false); setBasic(!basic); }}>
@@ -210,7 +243,6 @@ function HatchSheet({ streak, compact, close }: { streak: HomeStreak; compact: b
                 disabled={!ready || busy} className={`amgi-hatch-egg ${cracked ? 'is-cracked' : ''}`}
                 onClick={() => book ? changePage(false) : void tapEgg()}>
                 <Egg cracked={cracked} />
-                {motion && cracked && <img src={artUrl('split-wave')} hidden alt="" />}
               </button>
             )}
           </div>

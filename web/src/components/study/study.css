@@ -35,7 +35,7 @@
 
 .amgi-study-top-btn.amgi-btn {
   flex-shrink: 0;
-  color: var(--text-3);
+  color: var(--text-2);
   --btn-h: 44px;
 }
 
@@ -83,8 +83,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 36px;
-  padding: 0 16px;
+  min-height: 44px;
+  padding: 0 12px 0 16px;
   width: 100%;
   max-width: 844px;
   margin: 0 auto;
@@ -104,6 +104,19 @@
 
 .amgi-study-info-right {
   flex: 0 0 auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.amgi-study-info .amgi-friends.is-compact { margin: 0; }
+.amgi-study-info .amgi-friend-icon { width: 30px; }
+.amgi-study-info .amgi-egg-count { right: 2px; top: 3px; }
+
+@media (max-width: 440px) {
+  .amgi-study-info, .amgi-study-info-left, .amgi-study-info-right { gap: 4px; }
+  .amgi-study-info { flex-wrap: wrap; }
+  .amgi-study-deck-name { flex: 1 1 auto; width: 48px; }
+  .amgi-study-info-right { margin-left: auto; }
 }
 
 .amgi-study-deck-name {
@@ -113,7 +126,7 @@
   white-space: nowrap;
   font-size: 13px;
   font-weight: 800;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 /* Pomodoro: clickable minute badge beside the deck name */
@@ -122,7 +135,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 8px;
   border: none;
   border-radius: var(--radius-pill);
@@ -130,7 +143,6 @@
   font-size: 13px;
   font-weight: 800;
   color: var(--text-2);
-  opacity: 0.85;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
@@ -162,7 +174,7 @@
   flex-shrink: 0;
   font-size: 12px;
   font-weight: 700;
-  color: var(--text-3);
+  color: var(--text-2);
   white-space: nowrap;
 }
 
@@ -177,7 +189,7 @@
 }
 
 .amgi-study-count-sep {
-  color: var(--text-3);
+  color: var(--text-2);
   font-weight: 800;
 }
 
@@ -192,14 +204,15 @@
 .amgi-study-count--new { color: var(--count-new); }
 .amgi-study-count--learn { color: var(--count-learn); }
 .amgi-study-count--review { color: var(--count-review); }
-.amgi-study-count.is-zero { color: var(--text-3); }
+.amgi-study-count.is-zero { color: var(--text-2); }
 
 .amgi-study-count.is-current {
   border-bottom-color: currentColor;
 }
 
 .amgi-study-count-label {
-  font-weight: 800;
+  font-weight: 700;
+  font-size: 12px;
 }
 
 /* --- Card ------------------------------------------------------------------ */
@@ -266,22 +279,22 @@
 .amgi-study-flag-stripe-6 { background: var(--flag-6); }
 .amgi-study-flag-stripe-7 { background: var(--flag-7); }
 
-/* Share one row so feedback can't cover the clock when both badges are visible. */
+/* Keep controls outside the scrollable card frame, even on large type and long prompts. */
 .amgi-study-card-badges {
-  position: absolute;
-  top: 4px;
-  left: 12px;
-  right: 4px;
-  z-index: 5;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  pointer-events: none;
+  min-height: 48px;
+  padding: 4px 4px 0 14px;
 }
 
-.amgi-study-card.has-flag .amgi-study-card-badges {
-  top: 8px;
+.amgi-study-card.has-flag .amgi-study-card-badges { padding-top: 8px; }
+
+.amgi-study-side {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-2);
 }
 
 .amgi-study-card-top-left {
@@ -518,30 +531,32 @@
 /* Touch-only scroll cue when card overflows below the fold */
 .amgi-study-scroll-hint {
   display: none;
-  pointer-events: auto;
-  margin-left: auto;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  border: var(--outline) solid var(--line);
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--blue-text);
+  font-size: 13px;
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
 }
 
+.amgi-study-card-badges:has(.amgi-study-badge-btn, .amgi-study-card-top-left) .amgi-study-scroll-hint span {
+  display: none;
+}
+
 @media (pointer: coarse), (hover: none) {
-  .amgi-study-scroll-hint {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
+  .amgi-study-scroll-hint { display: inline-flex; }
 }
 
 /* --- Answer bar ------------------------------------------------------------ */
 .amgi-answer-bar {
+  --answer-height: 64px;
   flex-shrink: 0;
   background: var(--bg);
   padding: 0 12px calc(12px + var(--safe-bottom));
@@ -553,10 +568,10 @@
   margin: 0 auto;
 }
 
-.amgi-show-answer-btn.amgi-btn {
+.amgi-show-answer-btn.amgi-btn,
+:root[data-theme="eink"] .amgi-show-answer-btn.amgi-btn {
   width: 100%;
-  min-height: 58px;
-  height: 58px;
+  --btn-h: var(--answer-height);
   font-size: 17px;
   font-weight: 900;
   gap: 10px;
@@ -615,17 +630,16 @@
 .amgi-rate-btn {
   position: relative;
   min-width: 0;
-  height: 62px;
+  min-height: var(--answer-height);
   padding: 0 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  border: 0;
-  border-bottom: var(--edge) solid transparent;
+  border: var(--outline) solid currentColor;
+  border-bottom-width: var(--edge);
   border-radius: 14px;
-  color: var(--on-color);
   cursor: pointer;
   font-family: inherit;
   transition: transform 60ms ease-out, background-color 0.12s ease;
@@ -662,21 +676,28 @@
   max-width: 100%;
   padding: 0 2px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.96;
-}
-
-.amgi-rate-grid-2 .amgi-rate-btn {
-  height: 64px;
 }
 
 .amgi-rate-grid-2 .amgi-rate-label {
   font-size: 17px;
 }
 
-.amgi-rate-again { background: var(--again); border-bottom-color: var(--again-edge); }
-.amgi-rate-hard { background: var(--hard); border-bottom-color: var(--hard-edge); }
-.amgi-rate-good { background: var(--good); border-bottom-color: var(--good-edge); }
-.amgi-rate-easy { background: var(--easy); border-bottom-color: var(--easy-edge); }
+.amgi-study-screen .amgi-btn-primary:enabled {
+  --btn-fill: var(--green-text);
+  --btn-line: var(--green-text);
+}
+
+/* Equal weight for all grades. Keep the interval as legible as the name. */
+.amgi-rate-again { color: var(--again-text); background: var(--again-bg); }
+.amgi-rate-hard { color: var(--hard-text); background: var(--hard-bg); }
+.amgi-rate-good { color: var(--good-text); background: var(--good-bg); }
+.amgi-rate-easy { color: var(--easy-text); background: var(--easy-bg); }
+
+:root[data-theme="light"] .amgi-rate-grid-4,
+:root[data-theme="light"] .amgi-rate-grid-2 {
+  --again-text: #ad2424;
+  --hard-text: var(--orange-text);
+}
 
 @media (min-width: 840px) {
   .amgi-study-stage {
@@ -703,22 +724,11 @@
   }
 
   .amgi-answer-bar {
+    --answer-height: 52px;
     padding: 0 12px calc(6px + var(--safe-bottom));
   }
 
-  .amgi-show-answer-btn.amgi-btn {
-    min-height: 48px;
-    height: 48px;
-    font-size: 15px;
-  }
-
-  .amgi-rate-btn {
-    height: 50px;
-  }
-
-  .amgi-rate-grid-2 .amgi-rate-btn {
-    height: 52px;
-  }
+  .amgi-show-answer-btn.amgi-btn { font-size: 15px; }
 }
 
 /* --- Loading / error / break / end of queue -------------------------------- */
@@ -783,6 +793,11 @@
   overflow-y: auto;
 }
 
+.amgi-study-congrats-wrap:has(.amgi-study-congrats) {
+  align-items: flex-start;
+  padding-block: 12px calc(16px + var(--safe-bottom));
+}
+
 .amgi-study-congrats {
   width: 100%;
   max-width: 440px;
@@ -794,30 +809,41 @@
   margin: auto 0;
 }
 
+.amgi-study-congrats-heading {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1fr auto;
+  text-align: left;
+  gap: 4px 8px;
+  align-items: center;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 .amgi-study-congrats-check {
+  grid-column: 2;
+  grid-row: 1 / 3;
   position: relative;
-  width: 92px;
-  height: 92px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--green-soft);
   color: var(--green);
-  margin-bottom: 4px;
 }
 
+.amgi-study-congrats-check > svg { width: 32px; }
 .amgi-study-congrats-check:has(.amgi-buddy) {
   background: transparent;
-  width: 128px;
-  height: 128px;
+  width: clamp(66px, 21vw, 88px);
+  height: auto;
+  aspect-ratio: 1;
 }
 
-.amgi-study-congrats-check .amgi-buddy {
-  width: 128px;
-  max-width: none;
-  flex-shrink: 0;
-}
+.amgi-study-congrats-check .amgi-buddy { width: 100%; }
+.amgi-study-congrats-heading .amgi-study-burst { transform: scale(.48); }
 
 .amgi-study-congrats-check.is-empty {
   background: var(--surface-2);
@@ -883,15 +909,17 @@
 
 .amgi-study-congrats-title {
   margin: 0;
-  font-size: 24px;
+  align-self: end;
+  font-size: clamp(22px, 6.2vw, 26px);
   font-weight: 900;
   letter-spacing: -0.02em;
   color: var(--text);
 }
 
 .amgi-study-congrats-text {
+  align-self: start;
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.55;
   color: var(--text-2);
@@ -926,14 +954,15 @@
 }
 
 .amgi-study-summary-val {
-  font-size: 18px;
+  font-size: 21px;
   font-weight: 900;
   color: var(--text);
   line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .amgi-study-summary-lbl {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text-2);
 }
@@ -961,6 +990,25 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
+}
+
+.amgi-study-day-total {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.amgi-study-congrats .amgi-friends {
+  width: 100%;
+  margin: 0;
+  min-height: 52px;
+}
+
+@media (max-height: 680px) {
+  .amgi-study-congrats { gap: 9px; }
+  .amgi-study-congrats .amgi-study-congrats-actions { margin-top: 2px; gap: 8px; }
+  .amgi-study-summary-card.amgi-card { padding-block: 10px; }
 }
 
 .amgi-study-congrats-wait {
@@ -1582,8 +1630,9 @@
 }
 
 /* Answer buttons: white with outline + edge and their names; "good" is black-filled */
+:root[data-theme="eink"] .amgi-answer-bar { --answer-height: 64px; }
+
 :root[data-theme="eink"] .amgi-rate-btn {
-  height: 64px;
   background: var(--surface);
   color: var(--text);
   border: var(--outline) solid var(--line);
@@ -1593,11 +1642,6 @@
 :root[data-theme="eink"] .amgi-rate-good {
   background: var(--text);
   color: var(--surface);
-}
-
-:root[data-theme="eink"] .amgi-show-answer-btn.amgi-btn {
-  min-height: 60px;
-  height: 60px;
 }
 
 :root[data-theme="eink"] .amgi-study-break-icon,

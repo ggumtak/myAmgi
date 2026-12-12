@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { figureName } from '../../src/components/study/FriendArt';
 import { FRIENDS } from '../../src/components/study/hatching';
@@ -18,13 +18,25 @@ describe('collectible renders', () => {
   });
   it.each([...names, 'reader', 'cheer'])('has a still and a 20-frame atlas for %s', name => {
     expect(size(name)).toEqual([512, 512]);
-    expect(size(name + '-wave')).toEqual([5 * 288, 4 * 288]);
+    const side = ['reader', 'cheer'].includes(name) ? 192 : 224;
+    expect(size(name + '-wave')).toEqual([5 * side, 4 * side]);
+  });
+  it('keeps both the full set and a single egg opening within the WebP budgets', () => {
+    const bytes = name => statSync(new URL(`../../public/friends/${name}.webp`, import.meta.url)).size;
+    const pair = name => bytes(name) + bytes(name + '-wave');
+    const shell = bytes('egg') + bytes('cracked') + bytes('split-wave');
+    const day = bytes('garden');
+    const night = bytes('night');
+    const total = [...names, 'reader', 'cheer'].reduce((sum, name) => sum + pair(name), shell + day + night);
+    expect(total).toBeLessThan(2_900_000);
+    // A crown unlock can switch the stage from day to night.
+    for (const name of names) expect(shell + day + night + pair(name)).toBeLessThan(450_000);
   });
   it('includes both shell states, the opening and both stages', () => {
     expect(size('egg')).toEqual([480, 480]);
     expect(size('cracked')).toEqual(size('egg'));
-    expect(size('split-wave')).toEqual([5 * 352, 4 * 352]);
-    expect(size('garden')).toEqual([960, 480]);
+    expect(size('split-wave')).toEqual([5 * 288, 4 * 288]);
+    expect(size('garden')).toEqual([1100, 440]);
     expect(size('night')).toEqual(size('garden'));
   });
 });
