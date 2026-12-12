@@ -40,6 +40,40 @@ export interface StrokePlayer {
   play: (speed: number, still: boolean) => void;
 }
 
+export function cssStrokePlayer(
+  svg: SVGSVGElement, animations: Animation[], replay: HTMLButtonElement | null
+): StrokePlayer | null {
+  if (!animations.length) return null;
+  const clipped = replay ? new Set(svg.querySelectorAll('path[clip-path]')) : null;
+  for (const animation of animations) {
+    const effect = animation.effect as KeyframeEffect;
+    if (!('animationName' in animation) || effect?.target?.localName !== 'path' ||
+        animation.playState === 'paused' || !(Number(effect.getTiming().duration) > 0)) return null;
+    // An embedded AnimCJK document must have exactly one zk animation per
+    // clipped path. Never change other CSS animations, including card chrome.
+    const offsets = effect.getKeyframes().map(frame => frame.strokeDashoffset);
+    if (clipped && (animation.animationName !== 'zk' || !clipped.delete(effect.target) ||
+        !/^0(?:px)?$/.test(String(offsets[offsets.length - 1])) || effect.getTiming().iterations !== 1)) return null;
+    if (new Set(offsets.filter(value => value !== undefined)).size < 2) return null;
+  }
+  if (clipped?.size) return null;
+  const play = (speed: number, still: boolean) => {
+    for (const animation of animations) {
+      // playbackRate covers both the strokes and their staggered CSS delays.
+      animation.playbackRate = speed;
+      if (still) {
+        const timing = animation.effect!.getTiming();
+        animation.pause();
+        animation.currentTime = (timing.delay ?? 0) + Number(timing.duration) - 0.001;
+      } else {
+        animation.currentTime = 0;
+        animation.play();
+      }
+    }
+  };
+  return { svg, replay, play };
+}
+
 export function strokePlayer(qa: HTMLElement): StrokePlayer | null {
   const svgs = qa.querySelectorAll<SVGSVGElement>('svg:not(.replay-button svg)');
   const svg = svgs[0];
@@ -52,31 +86,7 @@ export function strokePlayer(qa: HTMLElement): StrokePlayer | null {
   const replay = buttons[0] ?? null;
   const animations = svg.getAnimations({ subtree: true });
   const nodes = svg.querySelectorAll('animate,animateTransform,animateMotion,set');
-  if (!nodes.length) {
-    if (replay || !animations.length) return null;
-    for (const animation of animations) {
-      const effect = animation.effect as KeyframeEffect;
-      if (!('animationName' in animation) || effect?.target?.localName !== 'path' ||
-          animation.playState === 'paused' || !(Number(effect.getTiming().duration) > 0)) return null;
-      const offsets = effect.getKeyframes().map(frame => frame.strokeDashoffset);
-      if (new Set(offsets.filter(value => value !== undefined)).size < 2) return null;
-    }
-    const play = (speed: number, still: boolean) => {
-      for (const animation of animations) {
-        // playbackRate covers both the strokes and their staggered CSS delays.
-        animation.playbackRate = speed;
-        if (still) {
-          const timing = animation.effect!.getTiming();
-          animation.pause();
-          animation.currentTime = (timing.delay ?? 0) + Number(timing.duration) - 0.001;
-        } else {
-          animation.currentTime = 0;
-          animation.play();
-        }
-      }
-    };
-    return { svg, replay: null, play };
-  }
+  if (!nodes.length) return replay ? null : cssStrokePlayer(svg, animations, null);
 
   // SMIL has no playbackRate. Keep original absolute clocks, including the
   // optional declarative button trigger, so repeated changes never compound.
