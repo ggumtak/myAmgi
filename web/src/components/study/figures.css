@@ -1,0 +1,111 @@
+.amgi-toy {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  user-select: none;
+  pointer-events: none;
+}
+
+.amgi-toy-still {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.amgi-toy-strip {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: block;
+  max-width: none;
+  width: 500%;
+  height: 400%;
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-theme="eink"]) .amgi-toy-strip.is-playing {
+    visibility: visible;
+    animation: amgi-pose 1s steps(1, end) both;
+  }
+  :root:not([data-theme="eink"]) .amgi-toy-strip.is-playing + .amgi-toy-still {
+    visibility: hidden;
+  }
+}
+@keyframes amgi-pose {
+  0%   { transform: translate(0, 0); }
+  5%   { transform: translate(-20%, 0); }
+  10%  { transform: translate(-40%, 0); }
+  15%  { transform: translate(-60%, 0); }
+  20%  { transform: translate(-80%, 0); }
+  25%  { transform: translate(0, -25%); }
+  30%  { transform: translate(-20%, -25%); }
+  35%  { transform: translate(-40%, -25%); }
+  40%  { transform: translate(-60%, -25%); }
+  45%  { transform: translate(-80%, -25%); }
+  50%  { transform: translate(0, -50%); }
+  55%  { transform: translate(-20%, -50%); }
+  60%  { transform: translate(-40%, -50%); }
+  65%  { transform: translate(-60%, -50%); }
+  70%  { transform: translate(-80%, -50%); }
+  75%  { transform: translate(0, -75%); }
+  80%  { transform: translate(-20%, -75%); }
+  85%  { transform: translate(-40%, -75%); }
+  90%  { transform: translate(-60%, -75%); }
+  95%,100% { transform: translate(-80%, -75%); }
+}
+
+.amgi-buddy {
+  display: grid;
+  place-items: center;
+  position: relative;
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+.amgi-buddy > .amgi-toy {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+.amgi-buddy::before {
+  content: '';
+  position: absolute;
+  bottom: 3%;
+  left: 50%;
+  width: 68%;
+  height: 12%;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse, #21595e40, #21595e00 71%);
+}
+.amgi-buddy::after {
+  content: '';
+  background: #ffbd28;
+  width: 14px;
+  height: 18px;
+  position: absolute;
+  top: 23%;
+  left: 5%;
+  clip-path: polygon(50% 0, 64% 37%, 100% 50%, 64% 63%, 50% 100%, 36% 63%, 0 50%, 36% 37%);
+}
+.amgi-buddy.is-happy::after { width: 20px; height: 23px; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-theme="eink"]) .amgi-buddy::after {
+    animation: amgi-wish .77s .27s ease-in-out 2;
+  }
+  :root:not([data-theme="eink"]) .amgi-buddy.is-happy > .amgi-toy {
+    animation: amgi-hop .75s .18s ease-in-out;
+    transform-origin: 50% 96%;
+  }
+}
+@keyframes amgi-wish {
+  0%,100% { transform: scale(.78) rotate(0); }
+  50% { transform: scale(1.17) rotate(43deg); }
+}
+@keyframes amgi-hop {
+  18% { transform: scale(1.05,.93); }
+  46% { transform: translateY(-10%) rotate(-5deg); }
+  73% { transform: scale(1.05,.96); }
+}

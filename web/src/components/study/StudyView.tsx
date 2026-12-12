@@ -2691,7 +2691,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             )}
             {sessionStats.combo >= 3 && !onBreak && (
               <span
-                className="amgi-study-combo tabular"
+                className={`amgi-study-combo tabular ${isComboMilestone(sessionStats.combo) ? 'is-milestone' : ''}`}
                 aria-label={`${sessionStats.combo}연속 정답`}
               >
                 {!isEink && <IconFlameFilled size={13} />}

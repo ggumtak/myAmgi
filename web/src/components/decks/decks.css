@@ -1329,3 +1329,29 @@
 }
 .amgi-custom-submit input { width: 92px; text-align: center; }
 .amgi-custom-submit [role="alert"] { margin: 0; font-size: 14px; color: var(--red-text); }
+
+/* A short greeting on the home screen, never during recall. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-theme="eink"]) .amgi-week-link .is-today.is-done .amgi-streak-dot {
+    animation: amgi-streak-stamp .5s .15s ease-out;
+  }
+  :root:not([data-theme="eink"]) .amgi-goal-copy .amgi-progress-fill {
+    overflow: hidden;
+  }
+  :root:not([data-theme="eink"]) .amgi-goal-copy .amgi-progress-fill::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 26%, #fff8, transparent 74%);
+    animation: amgi-goal-gleam .82s .42s ease both;
+  }
+}
+@keyframes amgi-streak-stamp {
+  0% { transform: scale(.75) rotate(-16deg); }
+  49% { transform: scale(1.14) rotate(6deg); }
+  78% { transform: scale(.97); }
+}
+@keyframes amgi-goal-gleam {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
