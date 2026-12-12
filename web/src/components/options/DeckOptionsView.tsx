@@ -1470,7 +1470,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   />
                   <SettingRow
                     label="카드 타이머 표시"
-                    description="카드를 푸는 데 걸린 시간을 화면에 표시해요"
+                    description="정답을 열면 멈춰요. 4초 이상 걸리면 시간을 강조해요."
                     htmlFor="opt-show-timer"
                     control={
                       <Switch
@@ -1484,8 +1484,8 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     }
                   />
                   <SettingRow
-                    label="정답 확인 시 멈춤"
-                    description="켜면 정답을 펼칠 때, 끄면 채점할 때까지 시간을 재요"
+                    label="다른 Anki 앱에서 정답 확인 시 멈춤"
+                    description="동기화할 덱 설정이에요. myAmgi에서는 항상 정답을 열 때 멈춰요."
                     htmlFor="opt-stop-timer-answer"
                     control={
                       <Switch
@@ -1558,7 +1558,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       </div>
                     </div>
                     <span className="amgi-options-subrow-desc">
-                      타이머는 계속 흐르고 통계에는 설정한 시간까지만 기록돼요 (10~600초)
+                      정답을 열기까지 걸린 시간 중 최대 이 시간까지만 통계에 기록해요 (10~600초)
                     </span>
                   </div>
                 </SectionCard>

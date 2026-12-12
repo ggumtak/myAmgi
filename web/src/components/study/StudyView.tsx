@@ -8,7 +8,7 @@ import { useStudyRollover } from '../stats/useStudyRollover';
 import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
 import { HatchFriends } from './HatchFriends';
-import { CardTimer } from './cardTimer';
+import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
 import { firstReviewMessage } from './streak';
 import { useApp } from '../../context/AppContext';
@@ -213,7 +213,7 @@ function replaceFrontTypeInput(html: string): string {
 
 function formatDurationKo(millis: number): string {
   if (millis > 0 && millis < 1000) return '1초 미만';
-  const totalSecs = Math.max(0, Math.round(millis / 1000));
+  const totalSecs = Math.max(0, Math.floor(millis / 1000));
   if (totalSecs < 60) return `${totalSecs}초`;
   const mins = Math.floor(totalSecs / 60);
   const secs = totalSecs % 60;
@@ -349,9 +349,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const cardStageRef = useRef<HTMLDivElement | null>(null);
   const swipeOverlayRef = useRef<HTMLDivElement | null>(null);
   const swipeDxRef = useRef<number>(0);
+  const timerBadgeRef = useRef<HTMLSpanElement | null>(null);
   const timerSpanRef = useRef<HTMLSpanElement | null>(null);
-  const lastDisplayedSecsRef = useRef<number>(0);
   const frameReadyRef = useRef(false);
+  const questionReadyRef = useRef(false);
   const lastAnswerPayloadRef = useRef<{
     cardId: number;
     html: string;
@@ -470,15 +471,19 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     setShowAnswer(value);
   }, []);
 
-  const updateTimerDisplay = useCallback((secs: number, force = false) => {
-    if (!force && secs === lastDisplayedSecsRef.current) return;
-    lastDisplayedSecsRef.current = secs;
+  // Keep clock updates local to the badge so they don't re-render the reviewer.
+  const updateTimerDisplay = useCallback((ms: number) => {
+    const badge = timerBadgeRef.current;
     const el = timerSpanRef.current;
-    if (el) {
-      el.textContent = `${secs}초`;
-      el.setAttribute('aria-label', `이 카드를 본 시간 ${secs}초`);
-    }
-  }, []);
+    if (!badge || !el) return;
+    const { text, overThreshold } = recallDisplay(ms);
+    if (el.textContent !== text) el.textContent = text;
+    badge.toggleAttribute('data-four-seconds', overThreshold);
+    badge.setAttribute(
+      'aria-label',
+      `생각한 시간 ${text}${overThreshold ? ', 4초 이상' : ''}${timer.frozen ? ', 멈춤' : ''}`
+    );
+  }, [timer]);
 
   const applySwipeDx = useCallback((dx: number) => {
     swipeDxRef.current = dx;
@@ -517,7 +522,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const resetCardTimer = useCallback(() => {
     timer.reset();
     speedFocusFiredRef.current = false;
-    updateTimerDisplay(0, true);
+    updateTimerDisplay(0);
     setSpeedFocusTriggered(false);
   }, [timer, updateTimerDisplay]);
 
@@ -801,6 +806,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
   const sendFrontToFrame = useCallback(
     (data: PreparedCardData) => {
+      questionReadyRef.current = false;
       lastAnswerPayloadRef.current = null;
       cardFrameRef.current?.render({
         side: 'question',
@@ -1313,7 +1319,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   }, [activeCard, loading, error, nextLearnTargetMs, loadQueueAndActiveCard]);
 
   const showTimer = Boolean(prepared?.deckConfig?.showTimer);
-  const stopOnReveal = Boolean(prepared?.deckConfig?.stopTimerOnAnswer);
 
   const resolveTypeAnswerHtml = useCallback(
     async (data: PreparedCardData, typedAnswer: string): Promise<string> => {
@@ -1369,7 +1374,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     (data: PreparedCardData, answerHtml: string) => {
       // The card may have changed while we were waiting.
       if (currentCardIdRef.current !== data.cardId || showAnswerRef.current) return;
-      if (data.deckConfig?.stopTimerOnAnswer) timer.setRunning(false);
       setShowAnswerSync(true);
       setSpeedFocusTriggered(false);
       resetSwipeVisual();
@@ -1403,7 +1407,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     },
     [
       setShowAnswerSync,
-      timer,
       resetSwipeVisual,
       hapticsEnabled,
       sendAnswerToFrame,
@@ -1416,6 +1419,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     (explicitTyped?: string) => {
       if (!prepared || showAnswerRef.current || revealingRef.current) return;
       if (currentCardIdRef.current !== prepared.cardId) return;
+
+      // Capture the first reveal request before audio cleanup, IPC or typed-answer comparison.
+      timer.freezeOnReveal();
+      updateTimerDisplay(timer.elapsed());
 
       if (interruptAudio) {
         stopAudio();
@@ -1450,6 +1457,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     },
     [
       prepared,
+      timer,
+      updateTimerDisplay,
       interruptAudio,
       stopAudio,
       revealAnswerNow,
@@ -1461,17 +1470,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   // deck's recording limit caps the logged duration, not the live stopwatch.
   const syncTimer = useCallback(() => {
     timer.setRunning(
-      frameVisible && frameReadyRef.current && !onBreak && !answeringRef.current &&
-      !(stopOnReveal && showAnswerRef.current) && !hasOpenModal() &&
-      document.visibilityState !== 'hidden'
+      frameVisible && frameReadyRef.current && questionReadyRef.current && !onBreak &&
+      !answeringRef.current && !hasOpenModal() && document.visibilityState !== 'hidden'
     );
-  }, [timer, frameVisible, onBreak, stopOnReveal]);
+  }, [timer, frameVisible, onBreak]);
 
   useEffect(() => {
     let id: number | undefined;
     const tick = () => {
+      if (timer.frozen) return;
       const elapsed = timer.elapsed();
-      if (showTimer) updateTimerDisplay(Math.floor(elapsed / 1000));
+      if (showTimer) updateTimerDisplay(elapsed);
       if (!showAnswer && speedFocusSecs > 0 && !speedFocusFiredRef.current &&
           elapsed >= speedFocusSecs * 1000 && !hasOpenModal() && document.visibilityState !== 'hidden') {
         speedFocusFiredRef.current = true;
@@ -1480,16 +1489,19 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         triggerHaptic('flip', hapticsEnabledRef.current);
         if (speedFocusAutoReveal) handleShowAnswer();
       }
-      if (showTimer || (!showAnswer && speedFocusSecs && !speedFocusFiredRef.current)) {
+      if (!timer.frozen && (showTimer || (speedFocusSecs && !speedFocusFiredRef.current))) {
         id = window.setTimeout(tick, Math.ceil(1000 - elapsed % 1000));
       }
     };
     const refresh = () => {
       window.clearTimeout(id);
       syncTimer();
-      if (showTimer) updateTimerDisplay(Math.floor(timer.elapsed() / 1000), true);
-      if (frameVisible && !onBreak && !answering && !(showAnswer && stopOnReveal) &&
-          !hasOpenModal() && document.visibilityState !== 'hidden') tick();
+      if (frameVisible && !onBreak && !answering && !timer.frozen &&
+          !hasOpenModal() && document.visibilityState !== 'hidden') {
+        tick();
+      } else if (showTimer) {
+        updateTimerDisplay(timer.elapsed());
+      }
     };
     const unsubscribe = subscribeToModalChanges(refresh);
     document.addEventListener('visibilitychange', refresh);
@@ -1501,7 +1513,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     };
   }, [
     timer, syncTimer, prepared, frameVisible, onBreak, answering, showAnswer, showTimer,
-    stopOnReveal, speedFocusSecs, speedFocusAutoReveal, updateTimerDisplay, handleShowAnswer,
+    speedFocusSecs, speedFocusAutoReveal, updateTimerDisplay, handleShowAnswer,
   ]);
 
   // Reset swipe drag whenever answer hides or whiteboard opens
@@ -1540,7 +1552,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       );
 
       try {
-        timer.setRunning(false);
         const msTaken = anki.recordedAnswerMs(timer.elapsed(), prepared?.deckConfig?.capAnswerTimeToSecs);
         await anki.answerCard(
           cid,
@@ -2445,7 +2456,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const handleFrameReady = useCallback(() => {
     frameReadyRef.current = true;
     if (!prepared) return;
-    syncTimer();
     if (
       showAnswerRef.current &&
       lastAnswerPayloadRef.current &&
@@ -2455,7 +2465,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     } else if (!showAnswerRef.current) {
       sendFrontToFrame(prepared);
     }
-  }, [prepared, sendAnswerToFrame, sendFrontToFrame, syncTimer]);
+  }, [prepared, sendAnswerToFrame, sendFrontToFrame]);
+
+  const handleCardRendered = useCallback((side: 'question' | 'answer') => {
+    if (side !== 'question') return;
+    questionReadyRef.current = true;
+    syncTimer();
+  }, [syncTimer]);
 
   const handleCardTap = useCallback(() => {
     if (!showAnswerRef.current && tapToFlip) {
@@ -3031,78 +3047,80 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 />
               )}
 
-              {/* Top-left subtle redemption / micro-feedback indicators */}
-              {(isCurrentCardRedemption || microFeedback) && (
-                <div className="amgi-study-card-top-left">
-                  {isCurrentCardRedemption && !microFeedback && (
-                    <span className="amgi-study-redemption-chip" aria-label="방금 틀린 카드 다시 도전">
-                      <IconRefresh size={13} />
-                      <span>다시 도전</span>
-                    </span>
-                  )}
-                  {microFeedback && (
-                    <span
-                      key={microFeedback.id}
-                      role="status"
-                      aria-live="polite"
-                      className={`amgi-study-feedback-chip amgi-study-feedback-${microFeedback.tone}`}
-                    >
-                      {microFeedback.tone === 'mature' ? (
-                        <IconAward size={14} />
-                      ) : microFeedback.tone === 'milestone' ? (
-                        <IconFlameFilled size={14} />
-                      ) : (
-                        <IconCheck size={14} />
-                      )}
-                      <span>{microFeedback.text}</span>
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Top-right 1-tap clickable mark & flag badges + timer */}
-              {(activeFlag > 0 || isMarked || showTimer) && (
-                <div className="amgi-study-card-top-right">
-                  {showTimer && (
-                    <span className="amgi-study-timer tabular" role="timer">
-                      {showAnswer && stopOnReveal ? (
-                        <svg width="13" height="13" viewBox="0 0 16 16" role="img" aria-label="멈춤">
-                          <path d="M5 3v10M11 3v10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-                        </svg>
-                      ) : <IconClock size={14} aria-hidden="true" />}
-                      <span ref={timerSpanRef} aria-label="이 카드를 본 시간 0초">0초</span>
-                    </span>
-                  )}
-
-                  {isMarked && (
-                    <button
-                      type="button"
-                      className="amgi-study-badge-btn amgi-study-mark compact"
-                      data-compact="true"
-                      aria-label="별표 표시 해제"
-                      title="별표 표시 해제 (*)"
-                      onClick={() => void handleToggleMark()}
-                    >
-                      <IconStar size={20} strokeWidth={2.2} />
-                    </button>
-                  )}
-
-                  {activeFlag > 0 && (
-                    <button
-                      type="button"
-                      className="amgi-study-badge-btn amgi-study-flag-btn compact"
-                      data-compact="true"
-                      aria-label={`${flagLabel} 깃발 변경`}
-                      title={`${flagLabel} 깃발 변경`}
-                      onClick={() => setFlagPickerOpen(true)}
-                    >
-                      <span className={`amgi-flag-badge amgi-flag-${activeFlag}`}>
-                        {activeFlag}
+              <div className="amgi-study-card-badges">
+                {/* Top-left subtle redemption / micro-feedback indicators */}
+                {(isCurrentCardRedemption || microFeedback) && (
+                  <div className="amgi-study-card-top-left">
+                    {isCurrentCardRedemption && !microFeedback && (
+                      <span className="amgi-study-redemption-chip" aria-label="방금 틀린 카드 다시 도전">
+                        <IconRefresh size={13} />
+                        <span>다시 도전</span>
                       </span>
-                    </button>
-                  )}
-                </div>
-              )}
+                    )}
+                    {microFeedback && (
+                      <span
+                        key={microFeedback.id}
+                        role="status"
+                        aria-live="polite"
+                        className={`amgi-study-feedback-chip amgi-study-feedback-${microFeedback.tone}`}
+                      >
+                        {microFeedback.tone === 'mature' ? (
+                          <IconAward size={14} />
+                        ) : microFeedback.tone === 'milestone' ? (
+                          <IconFlameFilled size={14} />
+                        ) : (
+                          <IconCheck size={14} />
+                        )}
+                        <span>{microFeedback.text}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Top-right 1-tap clickable mark & flag badges + timer */}
+                {(activeFlag > 0 || isMarked || showTimer) && (
+                  <div className="amgi-study-card-top-right">
+                    {showTimer && (
+                      <span ref={timerBadgeRef} className="amgi-study-timer tabular" role="timer">
+                        {showAnswer ? (
+                          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M5 3v10M11 3v10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+                          </svg>
+                        ) : <IconClock size={14} aria-hidden="true" />}
+                        <span ref={timerSpanRef} />
+                      </span>
+                    )}
+
+                    {isMarked && (
+                      <button
+                        type="button"
+                        className="amgi-study-badge-btn amgi-study-mark compact"
+                        data-compact="true"
+                        aria-label="별표 표시 해제"
+                        title="별표 표시 해제 (*)"
+                        onClick={() => void handleToggleMark()}
+                      >
+                        <IconStar size={20} strokeWidth={2.2} />
+                      </button>
+                    )}
+
+                    {activeFlag > 0 && (
+                      <button
+                        type="button"
+                        className="amgi-study-badge-btn amgi-study-flag-btn compact"
+                        data-compact="true"
+                        aria-label={`${flagLabel} 깃발 변경`}
+                        title={`${flagLabel} 깃발 변경`}
+                        onClick={() => setFlagPickerOpen(true)}
+                      >
+                        <span className={`amgi-flag-badge amgi-flag-${activeFlag}`}>
+                          {activeFlag}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* Swipe-to-grade overlay pill (non-eink answer side only) */}
               {swipeDir && (
@@ -3139,6 +3157,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                   swipeEnabled={canSwipeNow}
                   bottomInset={frameBottomInset}
                   onFrameReady={handleFrameReady}
+                  onRendered={handleCardRendered}
                   onCardTap={handleCardTap}
                   onPlaySound={handlePlaySoundTag}
                   onTypeAnsSubmit={handleTypeAnsSubmit}

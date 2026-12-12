@@ -266,21 +266,27 @@
 .amgi-study-flag-stripe-6 { background: var(--flag-6); }
 .amgi-study-flag-stripe-7 { background: var(--flag-7); }
 
-/* Top-left redemption & micro-feedback chips (100% non-blocking) */
-.amgi-study-card-top-left {
+/* Share one row so feedback can't cover the clock when both badges are visible. */
+.amgi-study-card-badges {
   position: absolute;
-  top: 10px;
+  top: 4px;
   left: 12px;
+  right: 4px;
   z-index: 5;
   display: flex;
   align-items: center;
   gap: 6px;
+  min-height: 40px;
   pointer-events: none;
-  max-width: calc(100% - 140px);
 }
 
-.amgi-study-card.has-flag .amgi-study-card-top-left {
-  top: 14px;
+.amgi-study-card.has-flag .amgi-study-card-badges {
+  top: 8px;
+}
+
+.amgi-study-card-top-left {
+  display: flex;
+  min-width: 0;
 }
 
 .amgi-study-redemption-chip {
@@ -304,7 +310,8 @@
   border-radius: var(--radius-pill);
   font-size: 13px;
   font-weight: 900;
-  white-space: nowrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   animation: amgi-chip-pop 180ms ease-out;
 }
 
@@ -333,18 +340,11 @@
 
 /* Top-right clickable mark/flag controls + timer */
 .amgi-study-card-top-right {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  z-index: 5;
+  margin-left: auto;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 2px;
-  pointer-events: none;
-}
-
-.amgi-study-card.has-flag .amgi-study-card-top-right {
-  top: 8px;
 }
 
 .amgi-study-badge-btn {
@@ -381,20 +381,32 @@
   fill: var(--yellow);
 }
 
-/* Card timer: crisp 13px top right of the card, beside badges */
+/* Recall time stays visible while the user reads the answer and chooses a grade. */
 .amgi-study-timer {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 800;
   line-height: 1;
-  color: var(--text-2);
+  color: var(--text);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
+  gap: 5px;
+  padding: 7px 10px;
   background: var(--surface-2);
   border-radius: 20px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   pointer-events: none;
+}
+
+.amgi-study-timer:only-child {
+  margin-right: 6px;
+}
+
+.amgi-study-timer[data-four-seconds] {
+  color: var(--orange-text);
+  background: var(--orange-soft);
+  outline: 2px solid var(--orange);
+  outline-offset: -2px;
 }
 
 /* Swipe-to-grade overlay pill (non-eink answer side) */
@@ -1509,6 +1521,11 @@
 :root[data-theme="eink"] .amgi-study-timer {
   opacity: 1;
   color: var(--text);
+}
+
+:root[data-theme="eink"] .amgi-study-timer[data-four-seconds] {
+  background: var(--text);
+  color: var(--surface);
 }
 
 :root[data-theme="eink"] .amgi-study-redemption-chip {

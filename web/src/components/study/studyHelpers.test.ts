@@ -154,9 +154,13 @@ describe('Korean study time formatting', () => {
     expect(formatEstimatedRemainingKo(10000, 400)).toBe('약 1시간 7분');
     expect(formatEstimatedRemainingKo(0, 10)).toBeNull();
 
-    expect(formatAvgSecsKo(4250)).toBe('4.3초');
-    expect(formatAvgSecsKo(14800)).toBe('15초');
+    expect(formatAvgSecsKo(3999.99)).toBe('3초');
+    expect(formatAvgSecsKo(4000)).toBe('4초');
+    expect(formatAvgSecsKo(4250)).toBe('4초');
+    expect(formatAvgSecsKo(14800)).toBe('14초');
+    expect(formatAvgSecsKo(59999)).toBe('59초');
     expect(formatAvgSecsKo(72000)).toBe('1분 12초');
+    expect(formatAvgSecsKo(119999)).toBe('1분 59초');
 
     expect(formatCountdownKo(45)).toBe('45초');
     expect(formatCountdownKo(125)).toBe('2분 5초');

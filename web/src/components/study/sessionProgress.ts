@@ -150,7 +150,7 @@ export class SessionProgress {
     }
 
     const answered = this.answers.length;
-    const avgMs = answered > 0 ? Math.round(totalMs / answered) : 0;
+    const avgMs = answered > 0 ? totalMs / answered : 0;
 
     let rollingAvgMs = 0;
     if (answered >= 3) {

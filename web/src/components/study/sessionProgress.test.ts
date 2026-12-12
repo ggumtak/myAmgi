@@ -7,6 +7,14 @@ import {
 } from './sessionProgress';
 
 describe('session progress', () => {
+  it('does not round a mean below 4 seconds up to the threshold', () => {
+    const progress = new SessionProgress();
+    progress.start(2);
+    progress.record(1, true, 1, { rating: 'good', msTaken: 3999 });
+    progress.record(2, false, 2, { rating: 'again', msTaken: 4000 });
+    expect(progress.stats().avgMs).toBe(3999.5);
+  });
+
   it('counts unique cards by their latest grade and keeps the starting goal', () => {
     const progress = new SessionProgress();
     progress.start(4);

@@ -190,14 +190,13 @@ export function formatEstimatedRemainingKo(
   return remMins > 0 ? `약 ${hours}시간 ${remMins}분` : `약 ${hours}시간`;
 }
 
-/** Formats average seconds per card for the session summary card (e.g. `4.2초`, `1분 12초`). */
+/** Use completed seconds just like the card timer, even near a minute boundary. */
 export function formatAvgSecsKo(avgMs: number): string {
   if (!Number.isFinite(avgMs) || avgMs <= 0) return '0초';
-  const secs = avgMs / 1000;
-  if (secs < 10) return `${secs.toFixed(1)}초`;
-  if (secs < 60) return `${Math.round(secs)}초`;
+  const secs = Math.floor(avgMs / 1000);
+  if (secs < 60) return `${secs}초`;
   const mins = Math.floor(secs / 60);
-  const rem = Math.round(secs % 60);
+  const rem = secs % 60;
   return rem > 0 ? `${mins}분 ${rem}초` : `${mins}분`;
 }
 

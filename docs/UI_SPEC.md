@@ -113,7 +113,8 @@ Full window, no tab bar.
 - **Top bar** (56px): close `✕` (ghost icon button) · session progress bar (`.amgi-progress`, done ÷ (done + remaining), fills the row) · undo · overflow `⋮`.
   Overflow: 노트 편집, 깃발, 표시(mark), 필기장, 오디오 다시 재생, 카드 숨기기, 일시 중지, 잊기, 복습 날짜 지정, 카드 정보, 덱 옵션, 2버튼/4버튼 전환, 키보드 단축키, 노트 삭제.
 - **Info row** (28px, under the bar): deck name 13px/800 `--text-3` left (ellipsis); right = remaining counts `15 · 1 · 5` in count colours 13px/900 with the current card's queue underlined (`eink`: prefixed 새/학/복).
-- **Card**: `.amgi-card` filling the remaining space with 12px side margins (max-width 820px centred), radius 22, bottom edge 5px; the card iframe fills it. Flag = 6px coloured stripe along the top inside the outline; mark = yellow star top-right; 타이머는 오른쪽 위에서 시계 또는 멈춤 아이콘과 함께 초를 표시한다. 오디오 버튼은 아래쪽에 둔다.
+- **카드**는 남은 공간을 채운다. 좌우 여백은 12px, 최대 너비는 820px, 모서리 반경은 22px, 아래쪽 테두리는 5px이다. 가운데에 정렬하고 내부는 카드 프레임으로 채운다. 깃발은 위쪽에 6px 색 띠로, 별표는 오른쪽 위에 노란 별로 표시한다. 오디오 버튼은 아래쪽에 둔다.
+- **카드 타이머**는 오른쪽 위에서 정수 초를 보여 준다. 3.99999초까지는 3초로 표시하고 4초부터는 주황색 테두리로 강조한다. 전자잉크 테마는 흑백을 반전한다. 정답을 열면 시계 아이콘이 멈춤 아이콘으로 바뀌고 숫자는 채점할 때까지 그대로 유지된다. 4초가 되어도 자동으로 채점하지 않는다.
   Card frame defaults (`card-frame.html`): page background = `--surface`, text = `--text`, content **vertically centred when shorter than the frame** (flex column with `margin: auto` on the content so long cards still scroll from the top), base font 22px scaled by `study.fontScale`, the answer divider `hr#answer` = 2px dashed `--line`. Deck template CSS still wins.
 - **Answer bar** (bottom, safe-area aware, 12px side padding, 8px gaps):
   - Before the answer: one `.amgi-btn-primary.amgi-btn-lg.amgi-btn-block` "정답 보기" (58px).
