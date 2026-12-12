@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { useFigureMotion } from './FriendArt';
@@ -20,7 +20,13 @@ function StrokeControls({ player, deckId }: { player: StrokePlayer; deckId: numb
   const key = 'study.strokeSpeed.' + deckId;
   const speed = strokeRate(prefs[key]);
 
+  const shown = useRef<StrokePlayer | null>(null);
   useLayoutEffect(() => {
+    // Leave the card's own first 1× playback running. Restarting here can
+    // delay the first stroke by a frame, especially after a slow reveal.
+    const first = shown.current !== player;
+    shown.current = player;
+    if (first && speed === 1 && motion) return;
     if (player.svg.isConnected) player.play(speed, !motion);
   }, [player, speed, motion]);
 
