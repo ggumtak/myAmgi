@@ -297,6 +297,10 @@
 .amgi-hatch-glints i:nth-child(4) { top: 41%; left: 89%; width: 1.9%; }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Keep the painted backdrop separate from the rocking shell while the sheet is open. */
+  :root:not([data-theme="eink"]) :is(.amgi-hatch-stage, .amgi-hatch-egg:enabled) {
+    will-change: transform;
+  }
   :root:not([data-theme="eink"]) .amgi-hatch-egg:enabled {
     animation: amgi-egg-rock .66s .1s ease-in-out 2;
     transform-origin: center 91%;

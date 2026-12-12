@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, preload } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { resolveHaptics, resolveSoundEffects } from '../../studyPrefs';
 import {
@@ -68,7 +68,7 @@ function Shell({ open }: { open: boolean }) {
   const [done, setDone] = useState(false);
   if (done) return null;
   return (
-    <span className="amgi-hatch-split" aria-hidden="true">
+    <span className="amgi-hatch-split" aria-hidden="true" style={open ? undefined : { display: 'none' }}>
       <img className={`amgi-toy-strip ${open ? 'is-playing' : ''}`} alt="" draggable={false}
         src={artUrl('split-wave')} onLoad={e => { void e.currentTarget.decode().catch(() => {}); }}
         onAnimationEnd={() => setDone(true)} onError={() => setDone(true)} />
@@ -100,6 +100,9 @@ function HatchSheet({ streak, fromHome, close }: { streak: HomeStreak; fromHome:
   const pinned = !!pick && pick.friend === friend && pick.crowned === crowned;
   const allDone = hatched === FRIENDS.length;
   const count = collected(album);
+
+  // Only an open, playable egg needs the next still. The atlas waits for a tap.
+  if (ready && !book && !friend && !cracked) preload(artUrl('cracked'), { as: 'image' });
 
   function feedback(hatch: boolean) {
     if (resolvedTheme === 'eink') return;
