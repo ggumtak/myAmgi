@@ -53,7 +53,7 @@ class TransferArchiveTest {
     @Test fun roundTripPreservesExactPackageAndPortableSettings() {
         val pkg = fixture("0", "1")
         val prefs = jsonOf(
-            "study.strokeSpeed.42" to 3,
+            "study.strokeSpeed.42" to 2.7,
             "friends.album" to mapOf("여우" to listOf("2026-12-12"))
         )
         val before = System.currentTimeMillis()
