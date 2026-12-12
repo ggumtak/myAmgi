@@ -62,15 +62,13 @@ export function HatchFriends({ streak, placement = 'result' }: {
   );
 }
 
-// Keep one atlas across the two taps. Its timeline starts with the reveal, so even
-// a slow image cannot replay the whole shell over a friend who has already landed.
-function Shell({ open }: { open: boolean }) {
+// Start on reveal so a slow image cannot replay the shell over a friend who has landed.
+function Shell() {
   const [done, setDone] = useState(false);
   if (done) return null;
   return (
-    <span className="amgi-hatch-split" aria-hidden="true" style={open ? undefined : { display: 'none' }}>
-      <img className={`amgi-toy-strip ${open ? 'is-playing' : ''}`} alt="" draggable={false}
-        src={artUrl('split-wave')} onLoad={e => { void e.currentTarget.decode().catch(() => {}); }}
+    <span className="amgi-hatch-split" aria-hidden="true">
+      <img className="amgi-toy-strip is-playing" alt="" draggable={false} src={artUrl('split-wave')}
         onAnimationEnd={() => setDone(true)} onError={() => setDone(true)} />
     </span>
   );
@@ -127,6 +125,8 @@ function HatchSheet({ streak, fromHome, close }: { streak: HomeStreak; fromHome:
   async function tapEgg() {
     if (!ready || writing.current) return;
     if (!cracked) {
+      // Fetch the compressed atlas on demand. Only decode it on an actual reveal.
+      if (motion) preload(artUrl('split-wave'), { as: 'image' });
       setCracked(true);
       feedback(false);
       return;
@@ -201,7 +201,7 @@ function HatchSheet({ streak, fromHome, close }: { streak: HomeStreak; fromHome:
               src={artUrl(resolvedTheme === 'dark' || crowned ? 'night' : 'garden')} />}
             <span className="amgi-hatch-glints" aria-hidden="true"><i/><i/><i/><i/></span>
             <span className="amgi-toy-shadow" />
-            {motion && (surprise || (cracked && !book && !friend)) && <Shell open={!!surprise} />}
+            {motion && surprise && <Shell />}
             {friend ? (
               <>
                 {surprise && motion && <span className="amgi-hatch-burst" aria-hidden="true">
