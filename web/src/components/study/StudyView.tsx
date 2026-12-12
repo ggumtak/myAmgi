@@ -2547,8 +2547,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   }> = queued
     ? [
         { queue: 0, label: '새', name: '새 카드', value: queued.newCount ?? 0, tone: 'new' },
-        { queue: 1, label: '학', name: '학습 중', value: queued.learningCount ?? 0, tone: 'learn' },
-        { queue: 2, label: '복', name: '복습', value: queued.reviewCount ?? 0, tone: 'review' },
+        { queue: 1, label: '학습', name: '학습 중', value: queued.learningCount ?? 0, tone: 'learn' },
+        { queue: 2, label: '복습', name: '복습', value: queued.reviewCount ?? 0, tone: 'review' },
       ]
     : [];
   // QueuedCards.Queue: 0 new, 1 learning, 2 review.
@@ -2725,19 +2725,18 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                         activeCountQueue === c.queue ? 'is-current' : ''
                       } ${c.value === 0 ? 'is-zero' : ''}`}
                     >
-                      {isEink && <span className="amgi-study-count-label">{c.label}</span>}
+                      <span className="amgi-study-count-label">{c.label}</span>
                       {c.value}
                     </span>
                   </React.Fragment>
                 ))}
               </span>
             )}
+            {!onBreak && homeStreak && (
+              <HatchFriends key={homeStreak.dayKey} streak={homeStreak} placement="review" />
+            )}
           </div>
         </div>
-      )}
-
-      {activeCard && !onBreak && !loading && !error && homeStreak && (
-        <HatchFriends key={homeStreak.dayKey} streak={homeStreak} />
       )}
 
       {/* Main Content Area: Loading / Error / Pomodoro Break / Congrats / Card Stage */}
@@ -2819,47 +2818,48 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       ) : !activeCard || !prepared ? (
         <div className="amgi-study-congrats-wrap">
           <div className={`amgi-study-congrats ${celebrateCongrats ? 'is-celebrating' : ''}`}>
-            <span
-              className={`amgi-study-congrats-check ${isEmptyDeck ? 'is-empty' : ''}`}
-              aria-hidden="true"
-            >
-              {isEmptyDeck ? (
-                <IconDeck size={48} strokeWidth={2.4} />
-              ) : completedToday && !isEink ? (
-                <StudyBuddy celebrate={waitSecsLeft <= 0} />
-              ) : (
-                <IconCheck size={52} strokeWidth={3.2} />
-              )}
-              {celebrateCongrats && !isEink && (
-                <span className="amgi-study-burst" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                </span>
-              )}
-            </span>
+            <div className="amgi-study-congrats-heading">
+              <span
+                className={`amgi-study-congrats-check ${isEmptyDeck ? 'is-empty' : ''}`}
+                aria-hidden="true"
+              >
+                {isEmptyDeck ? (
+                  <IconDeck size={48} strokeWidth={2.4} />
+                ) : completedToday && !isEink ? (
+                  <StudyBuddy celebrate={waitSecsLeft <= 0} />
+                ) : (
+                  <IconCheck size={52} strokeWidth={3.2} />
+                )}
+                {celebrateCongrats && !isEink && (
+                  <span className="amgi-study-burst" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                )}
+              </span>
 
-            <h2 className="amgi-study-congrats-title">
-              {congratsData?.isFilteredDeck && !waitSecsLeft ? '맞춤 학습 완료!'
-                : completionTitle(isEmptyDeck, completedToday, waitSecsLeft > 0, Boolean(nextDueDeck))}
-            </h2>
+              <h2 className="amgi-study-congrats-title">
+                {congratsData?.isFilteredDeck && !waitSecsLeft ? '맞춤 학습 완료!'
+                  : completionTitle(isEmptyDeck, completedToday, waitSecsLeft > 0, Boolean(nextDueDeck))}
+              </h2>
 
-            <p className="amgi-study-congrats-text">
-              {isEmptyDeck
-                ? `${deckName} 덱에 첫 노트를 추가해서 학습을 시작해 보세요.`
-                : waitSecsLeft > 0
-                  ? '잠시 후 이 덱에 학습할 카드가 있어요.'
-                  : congratsData?.isFilteredDeck
-                    ? '지금 이 조건으로 풀 수 있는 카드를 모두 마쳤어요.'
-                    : completedToday
-                      ? nextDueDeck ? `${deckName} 덱을 마쳤어요. 다음 덱도 이어서 해볼까요?` : '오늘 예정된 카드를 모두 마쳤어요.'
-                      : `${deckName} 덱에 지금 복습할 카드가 없어요.`}
-            </p>
+              <p className="amgi-study-congrats-text">
+                {isEmptyDeck
+                  ? `${deckName} 덱에 첫 노트를 추가해서 학습을 시작해 보세요.`
+                  : waitSecsLeft > 0
+                    ? '잠시 후 이 덱에 학습할 카드가 있어요.'
+                    : congratsData?.isFilteredDeck
+                      ? '지금 이 조건으로 풀 수 있는 카드를 모두 마쳤어요.'
+                      : completedToday
+                        ? nextDueDeck ? `${deckName} 덱을 마쳤어요. 다음 덱도 이어서 해볼까요?` : '오늘 예정된 카드를 모두 마쳤어요.'
+                        : `${deckName} 덱에 지금 복습할 카드가 없어요.`}
+              </p>
+            </div>
 
-            {congratsStreak && <HatchFriends key={congratsStreak.dayKey} streak={congratsStreak} />}
             {/* Session Summary Card */}
             {sessionStats.answered > 0 && (
               <div className="amgi-card amgi-study-summary-card" aria-label="이번 세션 요약">
@@ -2906,14 +2906,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             )}
 
             {todayStats.answerCount > 0 && (
-              <div className="amgi-study-congrats-chips tabular">
-                <span className="amgi-chip amgi-chip-review">
-                  이 덱에서 오늘 {todayStats.answerCount.toLocaleString()}장
-                </span>
-                <span className="amgi-chip amgi-chip-new">
-                  {formatDurationKo(todayStats.answerMillis)}
-                </span>
-              </div>
+              <p className="amgi-study-day-total tabular">
+                이 덱에서 오늘 {todayStats.answerCount.toLocaleString()}장 · {formatDurationKo(todayStats.answerMillis)}
+              </p>
             )}
 
             {waitSecsLeft > 0 && (
@@ -2921,6 +2916,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 다음 학습 카드가 <strong>{formatCountdownKo(waitSecsLeft)}</strong> 뒤에 자동으로 열립니다.
               </p>
             )}
+
+            {congratsStreak && <HatchFriends key={congratsStreak.dayKey} streak={congratsStreak} />}
 
             {(congratsData?.haveSchedBuried || congratsData?.haveUserBuried) && (
               <button
@@ -3048,7 +3045,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               )}
 
               <div className="amgi-study-card-badges">
-                {/* Top-left subtle redemption / micro-feedback indicators */}
+                {!isCurrentCardRedemption && !microFeedback && (
+                  <span className="amgi-study-side">{showAnswer ? '정답' : '문제'}</span>
+                )}
                 {(isCurrentCardRedemption || microFeedback) && (
                   <div className="amgi-study-card-top-left">
                     {isCurrentCardRedemption && !microFeedback && (
@@ -3075,6 +3074,18 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                       </span>
                     )}
                   </div>
+                )}
+
+                {canScrollDown && !whiteboardOpen && (
+                  <button
+                    type="button"
+                    className="amgi-study-scroll-hint compact"
+                    data-compact="true"
+                    aria-label="아래 내용 보기"
+                    onClick={() => cardFrameRef.current?.scrollCard('down', false)}
+                  >
+                    ↓<span>아래 보기</span>
+                  </button>
                 )}
 
                 {/* Top-right 1-tap clickable mark & flag badges + timer */}
@@ -3171,10 +3182,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 />
               </div>
 
-              {/* Bottom floating pills: Audio replay/stop, Speed Focus nudge, Touch scroll cue */}
-              {(currentSideAvTags.length > 0 ||
-                (speedFocusTriggered && !showAnswer) ||
-                (canScrollDown && !whiteboardOpen)) && (
+              {/* Bottom floating pills: Audio replay/stop and Speed Focus nudge */}
+              {(currentSideAvTags.length > 0 || (speedFocusTriggered && !showAnswer)) && (
                 <div className="amgi-study-card-pills">
                   {currentSideAvTags.length > 0 && (
                     <button
@@ -3203,18 +3212,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                     >
                       <IconZap size={16} strokeWidth={2.2} />
                       <span>정답을 확인해 볼까요?</span>
-                    </button>
-                  )}
-
-                  {canScrollDown && !whiteboardOpen && (
-                    <button
-                      type="button"
-                      className="amgi-study-scroll-hint compact"
-                      data-compact="true"
-                      aria-label="아래 내용 보기"
-                      onClick={() => cardFrameRef.current?.scrollCard('down', false)}
-                    >
-                      ↓ 아래에 더 있어요
                     </button>
                   )}
                 </div>

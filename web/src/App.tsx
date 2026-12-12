@@ -942,7 +942,7 @@ function AppShell() {
           </div>
 
           <div className="amgi-topbar-right">
-            {isDecksRoot && homeStreak && <HatchFriends key={homeStreak.dayKey} compact streak={homeStreak} />}
+            {isDecksRoot && homeStreak && <HatchFriends key={homeStreak.dayKey} placement="home" streak={homeStreak} />}
             {isDecksRoot && homeStreak && (
               <button
                 type="button"

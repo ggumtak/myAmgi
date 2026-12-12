@@ -93,10 +93,9 @@
 
 .amgi-home-goal .amgi-buddy {
   position: absolute;
-  right: 0;
-  bottom: 2%;
-  width: 42%;
-  height: 94%;
+  right: 4%;
+  bottom: 9%;
+  width: min(27%, 106px);
   z-index: -1;
 }
 
@@ -104,9 +103,10 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  width: 60%;
+  width: 70%;
   gap: 4px;
   min-width: 0;
+  word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
@@ -126,8 +126,14 @@
   letter-spacing: -.035em;
 }
 
+.amgi-goal-copy strong b {
+  font-size: clamp(30px, 8.6vw, 36px);
+  line-height: 1.12;
+  font-weight: 900;
+}
+
 .amgi-goal-detail {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
 }
 
@@ -216,7 +222,7 @@
   .amgi-goal-copy { gap: 6px; width: 56%; }
   .amgi-goal-copy strong { font-size: 32px; }
   .amgi-goal-detail, .amgi-goal-edit { font-size: 15px; }
-  .amgi-home-goal .amgi-buddy { right: 2%; }
+  .amgi-home-goal .amgi-buddy { width: 30%; max-width: 146px; }
   .amgi-week-link {
     width: 41%;
     gap: 20px;
@@ -240,7 +246,32 @@
 :root[data-theme="eink"] .amgi-goal-copy { width: 100%; }
 :root[data-theme="eink"] .amgi-week-link { border-top: var(--outline) solid var(--line); }
 
-/* Direct study action */
+/* Keep the deck action next to the workload and before the weekly history. */
+.amgi-goal-action {
+  padding: 0 12px 14px;
+  background: var(--sky);
+}
+
+.amgi-daily:has(.amgi-goal-action) .amgi-goal-scenery {
+  mask-image: linear-gradient(black 62%, transparent);
+}
+
+.amgi-home-start.amgi-btn-primary {
+  --btn-fill: var(--green-text);
+  --btn-line: var(--green-text);
+  gap: 7px;
+}
+
+:root[data-theme="dark"] .amgi-home-start-deck {
+  border-color: rgb(19 31 36 / .4);
+}
+
+@media (max-width: 359px) {
+  .amgi-home-goal { padding: 14px; }
+  .amgi-goal-detail { font-size: 13px; }
+  .amgi-home-start.amgi-btn-primary { gap: 5px; padding-inline: 9px; }
+}
+
 .amgi-home-start {
   min-width: 0;
   max-width: 100%;
@@ -297,7 +328,7 @@
 }
 
 .amgi-deck-control-chip.amgi-chip {
-  min-height: 38px;
+  min-height: 44px;
   padding-inline: 10px;
   background: var(--surface);
 }

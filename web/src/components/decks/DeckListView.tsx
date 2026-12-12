@@ -648,7 +648,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     }
     return (
       <DailyGoal goal={dailyGoal} streak={streak} due={totalDue} pace={avgMsPerCard}
-        onEdit={openGoalSheet} onStreak={onShowStreak} />
+        onEdit={openGoalSheet} onStreak={onShowStreak}
+        startAction={!isWide && heroTarget ? renderStart() : null} />
     );
   };
 
@@ -1083,7 +1084,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         </div>
       ) : (
         <>
-          {renderStart()}
+          {!heroTarget && renderStart()}
           {renderDeckSection()}
         </>
       )}
