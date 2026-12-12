@@ -33,12 +33,11 @@ interface Answer {
   previous?: boolean;
 }
 
-const MAX_STORED_ANSWER_MS = 120_000;
 const ROLLING_WINDOW = 12;
 
 function clampAnswerMs(msTaken: number | undefined): number {
   if (typeof msTaken !== 'number' || !Number.isFinite(msTaken) || msTaken < 0) return 0;
-  return Math.min(MAX_STORED_ANSWER_MS, Math.round(msTaken));
+  return Math.round(msTaken);
 }
 
 /** Session-only feedback. Anki's scheduler and daily queue counts stay authoritative. */

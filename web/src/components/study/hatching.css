@@ -1,0 +1,131 @@
+.amgi-friends {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: calc(100% - 24px);
+  max-width: 820px;
+  min-height: 44px;
+  padding: 2px 12px 2px 7px;
+  margin: 0 auto 7px;
+  border-radius: 16px;
+  background: var(--blue-soft);
+  color: var(--blue-text);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 800;
+  border: 0;
+}
+.amgi-friends strong { font-weight: 900; }
+.amgi-friends.is-ready { color: var(--orange-text); background: var(--orange-soft); }
+.amgi-friends.is-compact {
+  background: transparent;
+  width: 44px;
+  height: 44px;
+  padding: 4px;
+  margin: 0 4px 0 0;
+}
+.amgi-friend-icon { width: 36px; display: flex; }
+.amgi-friend-icon svg, .amgi-hatch-game svg { width: 100%; display: block; }
+.amgi-egg-count {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  border-radius: 20px;
+  background: var(--blue-text);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 17px;
+  width: 17px;
+}
+.amgi-friend-meter,
+.amgi-friends-book { display: inline-flex; align-items: center; }
+.amgi-friend-meter { gap: 2px; }
+.amgi-friend-meter svg[fill="none"] { opacity: .38; }
+.amgi-friends-book { margin-left: auto; font-size: 12px; }
+.amgi-hatch-game { display: grid; gap: 12px; color: var(--text); }
+.amgi-hatch-scene {
+  position: relative;
+  text-align: center;
+  overflow: hidden;
+  padding: 12px 8px 18px;
+  background: var(--green-soft);
+  color: var(--green-text);
+  border-radius: 22px;
+}
+.amgi-hatch-scene::before, .amgi-hatch-scene::after {
+  content: '✦';
+  position: absolute;
+  top: 20%;
+  left: 15%;
+  color: var(--orange);
+  font-size: 32px;
+  transform: rotate(-12deg);
+  pointer-events: none;
+}
+.amgi-hatch-scene::after { left: auto; right: 13%; top: 34%; font-size: 23px; }
+.amgi-hatch-egg, .amgi-hatch-friend {
+  display: block;
+  margin: 0 auto 5px;
+  background: transparent;
+  width: clamp(100px, 19vh, 160px);
+  padding: 0;
+  border: none;
+}
+.amgi-hatch-egg:enabled { cursor: pointer; }
+.amgi-hatch-scene strong { font-size: 22px; letter-spacing: -.035em; font-weight: 900; }
+.amgi-hatch-game p { margin: 0; line-height: 1.55; font-size: 13px; color: var(--text-2); font-weight: 600; }
+.amgi-hatch-scene p { color: inherit; margin-top: 3px; }
+.amgi-hatch-head { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
+.amgi-hatch-head strong { font-size: 15px; font-weight: 900; }
+.amgi-friend-album {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, 1fr);
+}
+.amgi-friend-album button {
+  background: var(--surface);
+  border: 2px solid var(--line);
+  border-bottom-width: 4px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 800;
+  border-radius: 16px;
+  padding: 3px 0 6px;
+  cursor: pointer;
+}
+.amgi-friend-album button[aria-pressed="true"] { background: var(--blue-soft); border-color: var(--blue); }
+.amgi-friend-album button:disabled { color: var(--text-2); cursor: default; background: var(--surface-2); }
+.amgi-friend-album button:disabled svg { filter: grayscale(1); opacity: .48; }
+.amgi-friend-album svg { margin: auto; width: clamp(40px, 7vh, 56px); }
+@keyframes amgi-egg-rock {
+  25% { transform: rotate(14deg); }
+  55% { transform: rotate(-13deg) translateY(-4px); }
+  80% { transform: rotate(7deg); }
+}
+@keyframes amgi-hatch-pop {
+  0% { transform: translateY(24px) scale(.3); }
+  60% { transform: translateY(-5px) scale(1.1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-theme="eink"]) .amgi-hatch-egg:enabled { animation: amgi-egg-rock .55s ease-in-out 2; }
+  :root:not([data-theme="eink"]) .amgi-hatch-friend { animation: amgi-hatch-pop .44s ease-out; }
+  :root:not([data-theme="eink"]) .amgi-friends.is-ready .amgi-friend-icon { animation: amgi-egg-rock .5s ease-in-out; }
+  :root:not([data-theme="eink"]) .amgi-hatch-egg:active { scale: .92; }
+}
+@media (max-width: 380px) {
+  .amgi-topbar .amgi-wordmark svg { display: none; }
+}
+@media (max-width: 345px) {
+  .amgi-topbar .amgi-wordmark { font-size: 18px; }
+  .amgi-friends { font-size: 12px; gap: 4px; }
+  .amgi-friend-meter { gap: 0; }
+}
+@media (max-height: 540px) {
+  .amgi-study-screen > .amgi-friends:not(.is-ready) { display: none; }
+}
+:root[data-theme="eink"] .amgi-friends { border: 1px solid currentColor; }
+:root[data-theme="eink"] .amgi-friends.is-compact { border: none; }
+:root[data-theme="eink"] :is(.amgi-hatch-game, .amgi-friend-icon) svg { filter: grayscale(1) contrast(1.25); }

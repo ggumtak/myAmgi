@@ -230,6 +230,18 @@ class HostServerTest {
     }
 
     @Test
+    fun reminderValidatesLocalTimeAndIsOptionalOnOldOrDesktopShells() {
+        login()
+        assertEquals("false", api("info").second.s("studyReminders"))
+        assertEquals(501, api("reminder.status").first)
+        assertEquals(400, api("reminder.set", """{"minuteOfDay":480}""").first)
+        for (minute in listOf(-1, 0, 1439, 1440, 4294967296L)) {
+            val code = api("reminder.set", """{"minuteOfDay":$minute,"enabled":true}""").first
+            assertEquals(if (minute in 0L..1439L) 501 else 400, code)
+        }
+    }
+
+    @Test
     fun infoAndErrorsAreJson() {
         login()
         val (s, info) = api("info")

@@ -50,6 +50,14 @@ export async function getSchedulingStates(cid: number | Long): Promise<Schedulin
   return rpc('getSchedulingStates', anki.cards.CardId, anki.scheduler.SchedulingStates, { cid });
 }
 
+export function recordedAnswerMs(msTaken: number, capSecs?: number | null) {
+  let taken = Math.max(0, Math.round(Number.isFinite(msTaken) ? msTaken : 0));
+  if (typeof capSecs === 'number' && Number.isFinite(capSecs) && capSecs > 0) {
+    taken = Math.min(taken, Math.round(capSecs * 1000));
+  }
+  return taken;
+}
+
 /**
  * Answers a card. The Rust backend stores `millisecondsTaken` in the revlog as given
  * (Anki's clients cap it themselves), so pass the deck's "maximum answer seconds"
@@ -62,10 +70,7 @@ export async function answerCard(
   msTaken: number,
   capSecs?: number | null
 ): Promise<AnkiTypes.collection.OpChanges> {
-  let taken = Math.max(0, Math.round(Number.isFinite(msTaken) ? msTaken : 0));
-  if (typeof capSecs === 'number' && Number.isFinite(capSecs) && capSecs > 0) {
-    taken = Math.min(taken, Math.round(capSecs * 1000));
-  }
+  const taken = recordedAnswerMs(msTaken, capSecs);
   let newState: AnkiTypes.scheduler.SchedulingState.$Properties | null | undefined;
   switch (rating) {
     case Rating.AGAIN:

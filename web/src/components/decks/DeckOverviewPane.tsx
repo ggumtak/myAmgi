@@ -1,3 +1,4 @@
+import { CustomStudySheet } from './CustomStudySheet';
 import React, { useEffect, useMemo, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
@@ -53,21 +54,6 @@ interface FlatDeckInfo {
   collapsed: boolean;
   directChildren: FlatDeckInfo[];
 }
-
-type CustomStudyPreset =
-  | 'newLimitDelta'
-  | 'reviewLimitDelta'
-  | 'forgotDays'
-  | 'reviewAheadDays'
-  | 'previewDays'
-  | 'cram';
-
-const CRAM_KINDS = [
-  { id: 0, label: '오늘 복습할 카드' },
-  { id: 1, label: '새 카드' },
-  { id: 2, label: '복습 카드' },
-  { id: 3, label: '전체 카드' },
-] as const;
 
 const FILTERED_ORDER_OPTIONS = [
   { value: anki.FilteredSearchOrder.OLDEST_REVIEWED_FIRST, label: '오래전에 본 카드부터' },
@@ -200,25 +186,6 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
 
   // Custom Study modal state
   const [customOpen, setCustomOpen] = useState(false);
-  const [customLoading, setCustomLoading] = useState(false);
-  const [customDefaultsData, setCustomDefaultsData] = useState<{
-    extendNew: number;
-    extendReview: number;
-    availableNew: number;
-    availableReview: number;
-    tags: Array<{ name: string; include: boolean; exclude: boolean }>;
-  } | null>(null);
-  const [preset, setPreset] = useState<CustomStudyPreset>('newLimitDelta');
-  const [newDelta, setNewDelta] = useState('10');
-  const [reviewDelta, setReviewDelta] = useState('20');
-  const [forgotDays, setForgotDays] = useState('1');
-  const [aheadDays, setAheadDays] = useState('1');
-  const [previewDays, setPreviewDays] = useState('1');
-  const [cramKind, setCramKind] = useState<number>(0);
-  const [cramLimit, setCramLimit] = useState('100');
-  const [includeTags, setIncludeTags] = useState<string[]>([]);
-  const [excludeTags, setExcludeTags] = useState<string[]>([]);
-
   // Filtered Deck edit modal state
   const [filterEditOpen, setFilterEditOpen] = useState(false);
   const [filterName, setFilterName] = useState('');
@@ -251,18 +218,6 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   useEffect(() => {
     setDetailsOpen(false);
     setCustomOpen(false);
-    setCustomLoading(false);
-    setCustomDefaultsData(null);
-    setPreset('newLimitDelta');
-    setNewDelta('10');
-    setReviewDelta('20');
-    setForgotDays('1');
-    setAheadDays('1');
-    setPreviewDays('1');
-    setCramKind(0);
-    setCramLimit('100');
-    setIncludeTags([]);
-    setExcludeTags([]);
     setFilterEditOpen(false);
     setDescEditOpen(false);
   }, [deckId]);
@@ -275,7 +230,6 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   // The same deck menu as a long-press on the home card, plus 설명 편집.
   const deckActions = useDeckActions({
     context: 'overview',
-    onCustomStudy: () => void openCustomStudy(),
     extraItems: (deck) =>
       deck.filtered
         ? []
@@ -466,131 +420,14 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   const handleRebuildFiltered = async () => {
     setBusyAction('rebuild');
     try {
-      await anki.rebuildFilteredDeck(deckId);
-      showToast('맞춤 학습 덱을 다시 만들었습니다.', 'success');
+      const rebuilt = await anki.rebuildFilteredDeck(deckId);
+      if (rebuilt.count) showToast(`맞춤 학습 카드 ${rebuilt.count}장을 준비했어요.`, 'success');
+      else showToast('조건에 맞는 카드가 없어요. 맞춤 학습 조건을 바꿔 보세요.', 'info');
       bumpCollection();
       setRefreshTick((v) => v + 1);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '맞춤 학습 덱을 다시 만들지 못했습니다.',
-        'error'
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const openCustomStudy = async () => {
-    const requestedDeckId = deckId;
-    setCustomOpen(true);
-    setCustomLoading(true);
-    try {
-      const defaults = await anki.customStudyDefaults(requestedDeckId);
-      if (shownDeckIdRef.current !== requestedDeckId) return;
-      setCustomDefaultsData({
-        extendNew: defaults.extendNew ?? 10,
-        extendReview: defaults.extendReview ?? 20,
-        availableNew: defaults.availableNew ?? 0,
-        availableReview: defaults.availableReview ?? 0,
-        tags: (defaults.tags ?? []).map((t) => ({
-          name: t.name ?? '',
-          include: Boolean(t.include),
-          exclude: Boolean(t.exclude),
-        })),
-      });
-      setNewDelta(String(Math.max(1, defaults.extendNew || 10)));
-      setReviewDelta(String(Math.max(1, defaults.extendReview || 20)));
-      setIncludeTags(
-        (defaults.tags ?? []).filter((t) => t.include && t.name).map((t) => t.name!)
-      );
-      setExcludeTags(
-        (defaults.tags ?? []).filter((t) => t.exclude && t.name).map((t) => t.name!)
-      );
-    } catch (err) {
-      if (shownDeckIdRef.current !== requestedDeckId) return;
-      showToast(
-        err instanceof Error ? err.message : '맞춤 학습 기본값을 불러오지 못했습니다.',
-        'error'
-      );
-    } finally {
-      if (shownDeckIdRef.current === requestedDeckId) {
-        setCustomLoading(false);
-      }
-    }
-  };
-
-  const submitCustomStudy = async () => {
-    const rawValue =
-      preset === 'newLimitDelta'
-        ? newDelta
-        : preset === 'reviewLimitDelta'
-          ? reviewDelta
-          : preset === 'forgotDays'
-            ? forgotDays
-            : preset === 'reviewAheadDays'
-              ? aheadDays
-              : preset === 'previewDays'
-                ? previewDays
-                : cramLimit;
-    const val = parsePositiveInt(rawValue);
-    if (val === null) {
-      showToast('1 이상의 숫자를 입력해 주세요.', 'error');
-      return;
-    }
-    setBusyAction('custom');
-    try {
-      let req: Parameters<typeof anki.customStudy>[0];
-      switch (preset) {
-        case 'newLimitDelta':
-          req = { deckId, newLimitDelta: val };
-          break;
-        case 'reviewLimitDelta':
-          req = { deckId, reviewLimitDelta: val };
-          break;
-        case 'forgotDays':
-          req = { deckId, forgotDays: val };
-          break;
-        case 'reviewAheadDays':
-          req = { deckId, reviewAheadDays: val };
-          break;
-        case 'previewDays':
-          req = { deckId, previewDays: val };
-          break;
-        case 'cram':
-          req = {
-            deckId,
-            cram: {
-              kind: cramKind,
-              cardLimit: val,
-              tagsToInclude: includeTags,
-              tagsToExclude: excludeTags,
-            },
-          };
-          break;
-      }
-
-      await anki.customStudy(req);
-      setCustomOpen(false);
-      bumpCollection();
-
-      if (preset === 'newLimitDelta' || preset === 'reviewLimitDelta') {
-        await anki.setCurrentDeck(deckId);
-        showToast('오늘 학습 한도를 늘렸습니다.', 'success');
-        navigate(`#/study/${deckId}`);
-      } else {
-        // The backend selects the session deck it just built as the current deck.
-        const filteredId = await anki.customStudySessionDeckId();
-        showToast('맞춤 학습 세션을 준비했습니다.', 'success');
-        if (filteredId && filteredId !== deckId) {
-          await anki.setCurrentDeck(filteredId);
-          navigate(`#/study/${filteredId}`);
-        } else {
-          setRefreshTick((v) => v + 1);
-        }
-      }
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '맞춤 학습을 시작하지 못했습니다.',
         'error'
       );
     } finally {
@@ -732,9 +569,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   const hasRemainingNew = newRemainingCount > 0 || Boolean(congrats?.newRemaining);
   const hasRemainingReview = reviewRemainingCount > 0 || Boolean(congrats?.reviewRemaining);
   const dailyLimitReached = !isFiltered && !isEmptyDeck && (hasRemainingNew || hasRemainingReview);
-  const learnRemaining =
-    congrats?.learnRemaining ??
-    ((deckInfo?.intradayLearning ?? 0) + (deckInfo?.interdayLearningUncapped ?? 0));
+  const waitSeconds = anki.nextLearnSeconds(congrats);
 
   const dailyLimitParts: string[] = [];
   if (newRemainingCount > 0) {
@@ -810,7 +645,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
         id: 'custom',
         label: '맞춤 학습',
         icon: <IconSpark size={16} />,
-        onClick: () => void openCustomStudy(),
+        onClick: () => setCustomOpen(true),
       });
     }
     secondaryActions.push({
@@ -969,7 +804,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
               <IconCheck size={20} strokeWidth={3} />
             </span>
             <div className="amgi-congrats-title">
-              {isFiltered
+              {waitSeconds > 0 ? '다음 학습 카드를 기다리고 있어요' : isFiltered
                 ? '맞춤 학습 덱이 비어 있습니다'
                 : dailyLimitReached
                   ? '오늘 할당량 완료!'
@@ -979,11 +814,10 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
           {dailyLimitReached && dailyLimitParts.length > 0 && (
             <p className="amgi-congrats-sub tabular">({dailyLimitParts.join(' · ')})</p>
           )}
-          {congrats && congrats.secsUntilNextLearn > 0 && (
+          {congrats && waitSeconds > 0 && (
             <p className="amgi-congrats-sub">
-              다음 학습 카드
-              {learnRemaining > 0 ? `(${learnRemaining.toLocaleString()}장)` : ''}가{' '}
-              {formatWaitKo(congrats.secsUntilNextLearn)} 뒤에 열립니다.
+              학습 카드 {congrats.learnRemaining.toLocaleString()}장 중 다음 카드가{' '}
+              {formatWaitKo(waitSeconds)} 뒤에 열립니다.
             </p>
           )}
           {(congrats?.haveSchedBuried ||
@@ -1005,7 +839,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
             type="button"
             className="amgi-btn amgi-btn-primary amgi-btn-block"
             disabled={isFiltered && busyAction === 'rebuild'}
-            onClick={() => (isFiltered ? void handleRebuildFiltered() : void openCustomStudy())}
+            onClick={() => (isFiltered ? void handleRebuildFiltered() : setCustomOpen(true))}
           >
             {isFiltered ? <IconRefresh size={20} /> : <IconSpark size={20} />}
             <span>
@@ -1192,301 +1026,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
         </form>
       </SheetOrDialog>
 
-      {/* Custom Study Sheet */}
-      <SheetOrDialog
-        open={customOpen}
-        dismissible={busyAction !== 'custom'}
-        onClose={() => {
-          if (busyAction !== 'custom') setCustomOpen(false);
-        }}
-        title="맞춤 학습"
-        subtitle={displayName}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              disabled={busyAction === 'custom'}
-              onClick={() => setCustomOpen(false)}
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary"
-              disabled={busyAction === 'custom' || customLoading}
-              onClick={() => void submitCustomStudy()}
-            >
-              {busyAction === 'custom' ? '준비 중...' : '맞춤 학습 시작'}
-            </button>
-          </>
-        }
-      >
-        {customLoading ? (
-          <p className="amgi-congrats-sub">선택지를 불러오는 중입니다...</p>
-        ) : (
-          <div className="amgi-modal-form">
-            <button
-              type="button"
-              className={`amgi-radio-card ${preset === 'newLimitDelta' ? 'active' : ''}`}
-              onClick={() => setPreset('newLimitDelta')}
-            >
-              <span className="amgi-radio-card-title">오늘 새 카드 더 공부하기</span>
-              <span className="amgi-radio-card-desc">
-                더 공부 가능: {customDefaultsData?.availableNew ?? 0}장
-              </span>
-            </button>
-            {preset === 'newLimitDelta' && (
-              <div className="amgi-field-group">
-                <label className="amgi-field-label" htmlFor="cs-new-delta">
-                  추가할 새 카드 수
-                </label>
-                <input
-                  id="cs-new-delta"
-                  type="number"
-                  min={1}
-                  max={9999}
-                  className="amgi-input tabular"
-                  value={newDelta}
-                  onChange={(e) => setNewDelta(e.target.value)}
-                />
-              </div>
-            )}
-
-            <button
-              type="button"
-              className={`amgi-radio-card ${preset === 'reviewLimitDelta' ? 'active' : ''}`}
-              onClick={() => setPreset('reviewLimitDelta')}
-            >
-              <span className="amgi-radio-card-title">오늘 복습 카드 더 공부하기</span>
-              <span className="amgi-radio-card-desc">
-                더 공부 가능: {customDefaultsData?.availableReview ?? 0}장
-              </span>
-            </button>
-            {preset === 'reviewLimitDelta' && (
-              <div className="amgi-field-group">
-                <label className="amgi-field-label" htmlFor="cs-rev-delta">
-                  추가할 복습 카드 수
-                </label>
-                <input
-                  id="cs-rev-delta"
-                  type="number"
-                  min={1}
-                  max={9999}
-                  className="amgi-input tabular"
-                  value={reviewDelta}
-                  onChange={(e) => setReviewDelta(e.target.value)}
-                />
-              </div>
-            )}
-
-            <button
-              type="button"
-              className={`amgi-radio-card ${preset === 'forgotDays' ? 'active' : ''}`}
-              onClick={() => setPreset('forgotDays')}
-            >
-              <span className="amgi-radio-card-title">최근 틀린 카드 다시 보기</span>
-              <span className="amgi-radio-card-desc">
-                최근 틀린 카드만 따로 모아 복습합니다
-              </span>
-            </button>
-            {preset === 'forgotDays' && (
-              <div className="amgi-field-group">
-                <label className="amgi-field-label" htmlFor="cs-forgot-days">
-                  며칠 이내 틀린 카드
-                </label>
-                <input
-                  id="cs-forgot-days"
-                  type="number"
-                  min={1}
-                  max={365}
-                  className="amgi-input tabular"
-                  value={forgotDays}
-                  onChange={(e) => setForgotDays(e.target.value)}
-                />
-              </div>
-            )}
-
-            <button
-              type="button"
-              className={`amgi-radio-card ${preset === 'reviewAheadDays' ? 'active' : ''}`}
-              onClick={() => setPreset('reviewAheadDays')}
-            >
-              <span className="amgi-radio-card-title">미리 복습하기</span>
-              <span className="amgi-radio-card-desc">
-                며칠 뒤 복습할 카드를 앞당겨 봅니다
-              </span>
-            </button>
-            {preset === 'reviewAheadDays' && (
-              <div className="amgi-field-group">
-                <label className="amgi-field-label" htmlFor="cs-ahead-days">
-                  앞당길 일수
-                </label>
-                <input
-                  id="cs-ahead-days"
-                  type="number"
-                  min={1}
-                  max={365}
-                  className="amgi-input tabular"
-                  value={aheadDays}
-                  onChange={(e) => setAheadDays(e.target.value)}
-                />
-              </div>
-            )}
-
-            <button
-              type="button"
-              className={`amgi-radio-card ${preset === 'previewDays' ? 'active' : ''}`}
-              onClick={() => setPreset('previewDays')}
-            >
-              <span className="amgi-radio-card-title">최근 새 카드 미리 보기</span>
-              <span className="amgi-radio-card-desc">
-                복습 일정을 바꾸지 않고 새 카드를 훑어봅니다
-              </span>
-            </button>
-            {preset === 'previewDays' && (
-              <div className="amgi-field-group">
-                <label className="amgi-field-label" htmlFor="cs-preview-days">
-                  최근 추가 일수
-                </label>
-                <input
-                  id="cs-preview-days"
-                  type="number"
-                  min={1}
-                  max={365}
-                  className="amgi-input tabular"
-                  value={previewDays}
-                  onChange={(e) => setPreviewDays(e.target.value)}
-                />
-              </div>
-            )}
-
-            <button
-              type="button"
-              className={`amgi-radio-card ${preset === 'cram' ? 'active' : ''}`}
-              onClick={() => setPreset('cram')}
-            >
-              <span className="amgi-radio-card-title">태그별로 집중 학습하기</span>
-              <span className="amgi-radio-card-desc">
-                원하는 태그나 카드 상태만 골라 학습합니다
-              </span>
-            </button>
-            {preset === 'cram' && (
-              <div className="amgi-modal-form">
-                <div className="amgi-field-group">
-                  <span className="amgi-field-label">카드 범위</span>
-                  <div className="amgi-tag-chips">
-                    {CRAM_KINDS.map((k) => (
-                      <button
-                        key={k.id}
-                        type="button"
-                        className="amgi-chip"
-                        aria-pressed={cramKind === k.id}
-                        onClick={() => setCramKind(k.id)}
-                      >
-                        {k.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="amgi-field-group">
-                  <label className="amgi-field-label" htmlFor="cs-cram-limit">
-                    최대 카드 수
-                  </label>
-                  <input
-                    id="cs-cram-limit"
-                    type="number"
-                    min={1}
-                    max={9999}
-                    className="amgi-input tabular"
-                    value={cramLimit}
-                    onChange={(e) => setCramLimit(e.target.value)}
-                  />
-                </div>
-                {customDefaultsData && customDefaultsData.tags.length > 0 && (
-                  <>
-                    <div className="amgi-field-group">
-                      <div className="amgi-tag-header-row">
-                        <span className="amgi-field-label">포함할 태그 선택</span>
-                        {includeTags.length > 0 && (
-                          <button
-                            type="button"
-                            className="amgi-chip"
-                            onClick={() => setIncludeTags([])}
-                          >
-                            초기화 ({includeTags.length})
-                          </button>
-                        )}
-                      </div>
-                      <div className="amgi-tag-chips">
-                        {customDefaultsData.tags.map((t) => {
-                          const included = includeTags.includes(t.name);
-                          return (
-                            <button
-                              key={`inc-${t.name}`}
-                              type="button"
-                              className="amgi-chip"
-                              aria-pressed={included}
-                              onClick={() => {
-                                setIncludeTags((prev) =>
-                                  prev.includes(t.name)
-                                    ? prev.filter((x) => x !== t.name)
-                                    : [...prev, t.name]
-                                );
-                                setExcludeTags((prev) => prev.filter((x) => x !== t.name));
-                              }}
-                            >
-                              {t.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="amgi-field-group">
-                      <div className="amgi-tag-header-row">
-                        <span className="amgi-field-label">제외할 태그 선택</span>
-                        {excludeTags.length > 0 && (
-                          <button
-                            type="button"
-                            className="amgi-chip"
-                            onClick={() => setExcludeTags([])}
-                          >
-                            초기화 ({excludeTags.length})
-                          </button>
-                        )}
-                      </div>
-                      <div className="amgi-tag-chips">
-                        {customDefaultsData.tags.map((t) => {
-                          const excluded = excludeTags.includes(t.name);
-                          return (
-                            <button
-                              key={`exc-${t.name}`}
-                              type="button"
-                              className="amgi-chip"
-                              aria-pressed={excluded}
-                              onClick={() => {
-                                setExcludeTags((prev) =>
-                                  prev.includes(t.name)
-                                    ? prev.filter((x) => x !== t.name)
-                                    : [...prev, t.name]
-                                );
-                                setIncludeTags((prev) => prev.filter((x) => x !== t.name));
-                              }}
-                            >
-                              {excluded ? `− ${t.name}` : t.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </SheetOrDialog>
+      {customOpen && <CustomStudySheet key={deckId} deckId={deckId} onClose={() => setCustomOpen(false)} />}
 
       {/* Filtered Deck Condition Edit Modal */}
       <SheetOrDialog

@@ -1,20 +1,9 @@
 import type * as anki from '../../anki';
-import type { AnkiTypes } from '../../anki/generated';
+import { computeYearStreak, reviewDays, sumReviewsEntry, type ReviewsEntry } from '../stats/statsLogic';
 import type { DailyGoalPref } from '../../studyPrefs';
-import type { StreakDayPoint } from '../../ui';
+import type { HomeStreak, StreakDayPoint } from '../../ui';
 import { ankiToday } from '../stats/statsDates';
 import type { FlatDeckRow } from './deckTree';
-
-export type ReviewsEntry =
-  AnkiTypes.stats.GraphsResponse.ReviewCountsAndTimes.Reviews.$Properties;
-
-/** Display streak window; streaks exceeding this show as "60+". */
-export const STREAK_WINDOW_DAYS = 60;
-/**
- * Fetch 1 extra day (61 total: offsets 0..-60) so when today has 0 reviews yet,
- * walking -1..-60 still spans the full 60-day window without a false "59+" cap.
- */
-export const STREAK_FETCH_DAYS = STREAK_WINDOW_DAYS + 1;
 
 const KO_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
 
@@ -24,15 +13,6 @@ export interface DeckGroup {
 }
 
 export type DeckSortMode = 'name' | 'due';
-
-export interface HomeStreakMetrics {
-  days: number;
-  capped: boolean;
-  studiedToday: boolean;
-  bestDays: number;
-  todayCount: number;
-  weekDays: StreakDayPoint[];
-}
 
 export interface HeroDeckTarget {
   deck: FlatDeckRow;
@@ -46,17 +26,6 @@ export interface DailyGoalProgress {
   restDay: boolean;
   remainingForGoal: number;
   target: number;
-}
-
-export function sumReviewsEntry(entry: ReviewsEntry | undefined | null): number {
-  if (!entry) return 0;
-  return (
-    (entry.learn ?? 0) +
-    (entry.relearn ?? 0) +
-    (entry.young ?? 0) +
-    (entry.mature ?? 0) +
-    (entry.filtered ?? 0)
-  );
 }
 
 export function studyDayKey(now: Date, rolloverHour: number): string {
@@ -73,78 +42,34 @@ function addDays(base: Date, offset: number): Date {
   return d;
 }
 
-/**
- * Computes streak, best streak in window, today's status, and 7-day attendance strip
- * from Anki's `reviews.count` map (fetched with `STREAK_FETCH_DAYS = 61` days).
- */
 export function computeHomeStreakMetrics(
   countMap: Record<string, ReviewsEntry> | null | undefined,
   rolloverHour: number,
   todayAnswerCount: number,
-  now: Date = new Date(),
-  windowDays = STREAK_WINDOW_DAYS
-): HomeStreakMetrics {
-  const map = countMap ?? {};
-  const dayTotal = (offset: number) => sumReviewsEntry(map[String(offset)]);
-  const revlogToday = dayTotal(0);
-  const safeAnswerCount =
-    Number.isFinite(todayAnswerCount) && todayAnswerCount > 0 ? Math.floor(todayAnswerCount) : 0;
-  const todayCount = Math.max(revlogToday, safeAnswerCount);
-  const studiedToday = todayCount > 0;
-  const isDayActive = (offset: number) => (offset === 0 ? studiedToday : dayTotal(offset) > 0);
-
-  // Offsets 0..-windowDays span (windowDays + 1) days, e.g. 0..-60 for a 60-day window.
-  const oldestOffset = -windowDays;
-
-  let rawStreak = 0;
-  let cursor = studiedToday ? 0 : -1;
-  while (cursor >= oldestOffset && isDayActive(cursor)) {
-    rawStreak += 1;
-    cursor -= 1;
-  }
-
-  let days: number;
-  let capped: boolean;
-  if (studiedToday) {
-    // 0..-59 active and -60 inactive => exact 60 days (not capped).
-    // 0..-60 all active (61 days) => capped at 60+.
-    capped = rawStreak > windowDays;
-    days = capped ? windowDays : rawStreak;
-  } else {
-    // -1..-59 active and -60 inactive => exact 59 days (not capped).
-    // -1..-60 all active (60 days) => reached history edge, capped at 60+.
-    capped = rawStreak >= windowDays;
-    days = Math.min(rawStreak, windowDays);
-  }
-
-  let bestRun = 0;
-  let run = 0;
-  for (let offset = oldestOffset; offset <= 0; offset += 1) {
-    if (isDayActive(offset)) {
-      run += 1;
-      if (run > bestRun) bestRun = run;
-    } else {
-      run = 0;
-    }
-  }
-  const bestDays = Math.max(days, Math.min(bestRun, windowDays));
-
+  now = new Date()
+): HomeStreak {
+  const counts = reviewDays(countMap, todayAnswerCount);
+  const streak = computeYearStreak(counts);
+  const todayCount = counts.get(0) ?? 0;
   const todayDate = ankiToday(now, rolloverHour);
   const weekDays: StreakDayPoint[] = [];
   for (let offset = -6; offset <= 0; offset += 1) {
     const d = addDays(todayDate, offset);
     weekDays.push({
       label: KO_WEEKDAYS[d.getDay()],
-      count: offset === 0 ? todayCount : dayTotal(offset),
+      count: counts.get(offset) ?? 0,
       isToday: offset === 0,
     });
   }
 
   return {
-    days,
-    capped,
-    studiedToday,
-    bestDays,
+    days: streak.currentStreak,
+    capped: streak.currentCapped,
+    bestDays: streak.longestStreak,
+    bestCapped: streak.longestCapped,
+    studiedToday: todayCount > 0,
+    dayKey: studyDayKey(now, rolloverHour),
+    rolloverHour,
     todayCount,
     weekDays,
   };

@@ -1,3 +1,4 @@
+import { StudyReminderSettings } from './StudyReminderSettings';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
@@ -396,11 +397,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
   const handleApplyAnkiDefaults = async () => {
     try {
-      await setPrefs({
+      const saved = await setPrefs({
         'study.twoButton': false,
         'study.autoPlayAudio': true,
       });
-      showToast('4버튼 학습과 소리 자동 재생을 켰습니다.', 'success');
+      if (saved) showToast('4버튼 학습과 소리 자동 재생을 켰습니다.', 'success');
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '설정을 적용하지 못했습니다.',
@@ -1038,6 +1039,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
       {page === 'study' && (
         <>
+          <StudyReminderSettings />
           <SectionCard title="학습 화면">
             {switchRow(
               'pref-study-twobutton',

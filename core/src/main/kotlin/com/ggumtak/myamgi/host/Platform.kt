@@ -10,7 +10,8 @@ data class PlatformInfo(
     val build: Int,
     val flavor: String,
     val eink: Boolean,
-    val device: String
+    val device: String,
+    val studyReminders: Boolean = false
 )
 
 /**
@@ -31,6 +32,10 @@ interface Platform {
     fun exit(): Unit = throw HostError.unsupported("앱 종료")
     fun hanjaLookup(text: String, sentence: String?): Unit = throw HostError.unsupported("한자 사전")
     fun hanjaTapScript(): String = ""
+
+    fun reminderStatus(): JsonObject = throw HostError.unsupported("학습 알림")
+    fun setReminder(enabled: Boolean, minuteOfDay: Int): JsonObject = throw HostError.unsupported("학습 알림")
+    fun openReminderSettings(): Unit = throw HostError.unsupported("학습 알림")
 
     fun updateStatus(): JsonObject = throw HostError.unsupported("업데이트")
     fun updateCheck(): JsonObject = throw HostError.unsupported("업데이트")

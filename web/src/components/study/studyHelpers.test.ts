@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as anki from '../../anki';
 import ankiProto from '../../anki/generated';
 import {
-  computeCongratsStreak,
+  completionTitle,
   findDeckTotalCards,
   findNextDueDeck,
   formatAvgSecsKo,
@@ -165,37 +165,25 @@ describe('Korean study time formatting', () => {
   });
 });
 
-describe('computeCongratsStreak (congrats streak off-by-1 & 60+ cap)', () => {
-  it('increments yesterday streak by 1 when studied today is not yet reflected in homeStreak', () => {
-    expect(
-      computeCongratsStreak({ days: 0, capped: false, studiedToday: false }, true)
-    ).toEqual({ days: 1, capped: false });
-    expect(
-      computeCongratsStreak({ days: 5, capped: false, studiedToday: false }, true)
-    ).toEqual({ days: 6, capped: false });
-    expect(
-      computeCongratsStreak({ days: 59, capped: false, studiedToday: false }, true)
-    ).toEqual({ days: 60, capped: false });
+describe('completionTitle', () => {
+  it('distinguishes a temporary wait or one finished deck from finishing the whole day', () => {
+    expect(completionTitle(false, true, false, true)).toBe('이 덱 학습 완료!');
+    expect(completionTitle(false, true, false, false)).toBe('오늘 학습 완료!');
+    expect(completionTitle(false, true, true, true)).toBe('잠깐 쉬어 가요');
+    expect(completionTitle(false, false, false, false)).toBe('지금 복습할 카드가 없어요');
+    expect(completionTitle(true, false, false, false)).toBe('아직 카드가 없어요');
+  });
+});
+
+describe('next learning step', () => {
+  it('ignores Anki’s one-day placeholder and never waits with an empty learning queue', () => {
+    expect(anki.nextLearnSeconds(null)).toBe(0);
+    expect(anki.nextLearnSeconds({ learnRemaining: 0, secsUntilNextLearn: 86400 })).toBe(0);
+    expect(anki.nextLearnSeconds({ learnRemaining: 0, secsUntilNextLearn: 50 })).toBe(0);
+    expect(anki.nextLearnSeconds({ learnRemaining: 1, secsUntilNextLearn: 86400 })).toBe(0);
   });
 
-  it('clamps to 60 and preserves/sets + cap when crossing 60 days', () => {
-    expect(
-      computeCongratsStreak({ days: 60, capped: false, studiedToday: false }, true)
-    ).toEqual({ days: 60, capped: true });
-    expect(
-      computeCongratsStreak({ days: 60, capped: true, studiedToday: false }, true)
-    ).toEqual({ days: 60, capped: true });
-  });
-
-  it('does not double-count when homeStreak already includes today', () => {
-    expect(
-      computeCongratsStreak({ days: 5, capped: false, studiedToday: true }, true)
-    ).toEqual({ days: 5, capped: false });
-    expect(
-      computeCongratsStreak({ days: 60, capped: true, studiedToday: true }, true)
-    ).toEqual({ days: 60, capped: true });
-    expect(
-      computeCongratsStreak({ days: 0, capped: false, studiedToday: false }, false)
-    ).toEqual({ days: 0, capped: false });
+  it('preserves the countdown for a pending learning card', () => {
+    expect(anki.nextLearnSeconds({ learnRemaining: 1, secsUntilNextLearn: 570 })).toBe(570);
   });
 });

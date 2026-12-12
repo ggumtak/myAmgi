@@ -1,3 +1,4 @@
+import { CustomStudySheet } from './CustomStudySheet';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import * as host from '../../host';
@@ -35,8 +36,6 @@ export interface UseDeckActionsOptions {
   context: 'list' | 'overview';
   /** 덱 정보 보기 (list only): select the deck in the split view instead of navigating. */
   onShowOverview?: (deckId: number) => void;
-  /** Replaces the built-in quick custom-study sheet (the overview has a fuller one). */
-  onCustomStudy?: (deck: DeckMenuTarget) => void;
   /** Extra items, inserted after 이름 바꾸기 / 덱 위치 옮기기 (e.g. 설명 편집). */
   extraItems?: (deck: DeckMenuTarget) => ActionMenuItem[];
   /** Called after the deck was deleted. */
@@ -52,20 +51,13 @@ export interface DeckActions {
   element: React.ReactElement;
 }
 
-type QuickPreset =
-  | 'newLimitDelta'
-  | 'reviewLimitDelta'
-  | 'forgotDays'
-  | 'reviewAheadDays'
-  | 'previewDays';
-
 /**
  * The deck action menu (rename, options, custom study, subdeck, move, browse, export,
  * delete, …) and its sheets. One definition for the home list (long-press / right-click
  * on a deck) and the deck overview header (⋮).
  */
 export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
-  const { context, onShowOverview, onCustomStudy, extraItems, onDeleted } = options;
+  const { context, onShowOverview, extraItems, onDeleted } = options;
   const { info, bumpCollection, navigate, registerBackHandler } = useApp();
   const { showToast } = useToast();
 
@@ -80,16 +72,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
   const [subdeckName, setSubdeckName] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<DeckMenuTarget | null>(null);
 
-  // Quick custom study (list); the overview passes its own sheet via onCustomStudy.
   const [customDeck, setCustomDeck] = useState<DeckMenuTarget | null>(null);
-  const [customLoading, setCustomLoading] = useState(false);
-  const [customAvail, setCustomAvail] = useState<{ newAvail: number; revAvail: number }>({
-    newAvail: 0,
-    revAvail: 0,
-  });
-  const [customPreset, setCustomPreset] = useState<QuickPreset>('newLimitDelta');
-  const [customValue, setCustomValue] = useState('10');
-
   // Export
   const [exportDeck, setExportDeck] = useState<DeckMenuTarget | null>(null);
   const [exportScheduling, setExportScheduling] = useState(true);
@@ -272,69 +255,6 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
     }
   };
 
-  const openQuickCustomStudy = async (deck: DeckMenuTarget) => {
-    setCustomDeck(deck);
-    setCustomPreset('newLimitDelta');
-    setCustomValue('10');
-    setCustomLoading(true);
-    try {
-      const defaults = await anki.customStudyDefaults(deck.deckId);
-      setCustomAvail({
-        newAvail: defaults.availableNew ?? 0,
-        revAvail: defaults.availableReview ?? 0,
-      });
-      setCustomValue(String(Math.max(1, defaults.extendNew || 10)));
-    } catch {
-      setCustomAvail({ newAvail: 0, revAvail: 0 });
-    } finally {
-      setCustomLoading(false);
-    }
-  };
-
-  const handleSubmitQuickCustom = async () => {
-    if (!customDeck) return;
-    const parsed = Math.floor(Number(customValue.trim()));
-    if (!customValue.trim() || !Number.isFinite(parsed) || parsed < 1) {
-      showToast('1 이상의 숫자를 입력해 주세요.', 'error');
-      return;
-    }
-    setBusy(true);
-    try {
-      const val = Math.min(9999, parsed);
-      const deckId = customDeck.deckId;
-      const req: Parameters<typeof anki.customStudy>[0] =
-        customPreset === 'newLimitDelta'
-          ? { deckId, newLimitDelta: val }
-          : customPreset === 'reviewLimitDelta'
-            ? { deckId, reviewLimitDelta: val }
-            : customPreset === 'forgotDays'
-              ? { deckId, forgotDays: val }
-              : customPreset === 'reviewAheadDays'
-                ? { deckId, reviewAheadDays: val }
-                : { deckId, previewDays: val };
-
-      await anki.customStudy(req);
-      setCustomDeck(null);
-      bumpCollection();
-      if (customPreset === 'newLimitDelta' || customPreset === 'reviewLimitDelta') {
-        await anki.setCurrentDeck(deckId);
-        showToast('오늘 학습 한도를 늘렸습니다.', 'success');
-        navigate(`#/study/${deckId}`);
-      } else {
-        const filteredId = await anki.customStudySessionDeckId();
-        showToast('맞춤 학습 세션을 준비했습니다.', 'success');
-        if (filteredId && filteredId !== deckId) {
-          await anki.setCurrentDeck(filteredId);
-          navigate(`#/study/${filteredId}`);
-        }
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : '맞춤 학습을 시작하지 못했습니다.', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleRunExport = async () => {
     if (!exportDeck) return;
     setBusy(true);
@@ -393,9 +313,10 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
           onSelect: () => {
             void anki
               .rebuildFilteredDeck(deck.deckId)
-              .then(() => {
+              .then(rebuilt => {
                 bumpCollection();
-                showToast('맞춤 학습 덱을 다시 만들었습니다.', 'success');
+                if (rebuilt.count) showToast(`맞춤 학습 카드 ${rebuilt.count}장을 준비했어요.`, 'success');
+                else showToast('조건에 맞는 카드가 없어요. 맞춤 학습 조건을 바꿔 보세요.', 'info');
               })
               .catch((err) =>
                 showToast(err instanceof Error ? err.message : '다시 만들지 못했습니다.', 'error')
@@ -433,15 +354,12 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
           icon: <IconSettings size={18} />,
           onSelect: () => navigate(`#/deck-options/${deck.deckId}`),
         },
-        {
+        ...(deck.totalIncludingChildren > 0 ? [{
           id: 'custom',
           label: '맞춤 학습',
           icon: <IconSpark size={18} />,
-          onSelect: () => {
-            if (onCustomStudy) onCustomStudy(deck);
-            else void openQuickCustomStudy(deck);
-          },
-        },
+          onSelect: () => setCustomDeck(deck),
+        }] : []),
         {
           id: 'subdeck',
           label: '하위 덱 만들기',
@@ -731,115 +649,8 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
         )}
       </SheetOrDialog>
 
-      {/* Quick custom study */}
-      <SheetOrDialog
-        open={customDeck !== null}
-        dismissible={!busy}
-        onClose={() => {
-          if (!busy) setCustomDeck(null);
-        }}
-        title="맞춤 학습"
-        subtitle={customDeck?.fullName}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              disabled={busy}
-              onClick={() => setCustomDeck(null)}
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary"
-              disabled={busy || customLoading}
-              onClick={() => void handleSubmitQuickCustom()}
-            >
-              {busy ? '준비 중...' : '맞춤 학습 시작'}
-            </button>
-          </>
-        }
-      >
-        {customLoading ? (
-          <p className="amgi-field-hint">선택지를 불러오는 중입니다...</p>
-        ) : (
-          <div className="amgi-modal-form">
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'newLimitDelta' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('newLimitDelta');
-                setCustomValue('10');
-              }}
-            >
-              <span className="amgi-radio-card-title">오늘 새 카드 더 공부하기</span>
-              <span className="amgi-radio-card-desc">더 공부 가능: {customAvail.newAvail}장</span>
-            </button>
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'reviewLimitDelta' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('reviewLimitDelta');
-                setCustomValue('20');
-              }}
-            >
-              <span className="amgi-radio-card-title">오늘 복습 카드 더 공부하기</span>
-              <span className="amgi-radio-card-desc">더 공부 가능: {customAvail.revAvail}장</span>
-            </button>
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'forgotDays' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('forgotDays');
-                setCustomValue('1');
-              }}
-            >
-              <span className="amgi-radio-card-title">최근 틀린 카드 다시 보기</span>
-              <span className="amgi-radio-card-desc">최근 N일 내 틀린 카드 모아 복습</span>
-            </button>
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'reviewAheadDays' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('reviewAheadDays');
-                setCustomValue('1');
-              }}
-            >
-              <span className="amgi-radio-card-title">미리 복습하기</span>
-              <span className="amgi-radio-card-desc">N일 이내 복습할 카드 당겨서 보기</span>
-            </button>
-            <button
-              type="button"
-              className={`amgi-radio-card ${customPreset === 'previewDays' ? 'active' : ''}`}
-              onClick={() => {
-                setCustomPreset('previewDays');
-                setCustomValue('1');
-              }}
-            >
-              <span className="amgi-radio-card-title">최근 새 카드 미리 보기</span>
-              <span className="amgi-radio-card-desc">일정 변경 없이 새 카드 훑어보기</span>
-            </button>
-
-            <div className="amgi-field-group">
-              <label className="amgi-field-label" htmlFor="quick-cs-val">
-                {customPreset === 'newLimitDelta' || customPreset === 'reviewLimitDelta'
-                  ? '추가할 카드 수'
-                  : '일수 (일)'}
-              </label>
-              <input
-                id="quick-cs-val"
-                type="number"
-                min={1}
-                max={9999}
-                className="amgi-input tabular"
-                value={customValue}
-                onChange={(e) => setCustomValue(e.target.value)}
-              />
-            </div>
-          </div>
-        )}
-      </SheetOrDialog>
+      {customDeck && <CustomStudySheet key={customDeck.deckId}
+        deckId={customDeck.deckId} onClose={() => setCustomDeck(null)} />}
 
       {/* Export .apkg */}
       <SheetOrDialog

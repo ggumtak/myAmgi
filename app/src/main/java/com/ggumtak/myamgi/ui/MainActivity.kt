@@ -1,11 +1,13 @@
 package com.ggumtak.myamgi.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -51,6 +53,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.ggumtak.myamgi.BuildConfig
 import com.ggumtak.myamgi.MyAmgiApp
+import com.ggumtak.myamgi.reminder.StudyReminder
 import com.ggumtak.myamgi.R
 import com.ggumtak.myamgi.device.DeviceProfile
 import com.ggumtak.myamgi.hanja.HanjaIntegration
@@ -135,6 +138,22 @@ class MainActivity : AppCompatActivity() {
         val cb = pendingFileCallback
         pendingFileCallback = null
         cb?.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+    }
+
+    private val reminderPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        refreshReminderStatus()
+    }
+
+    fun requestReminderPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            reminderPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun refreshReminderStatus() {
+        webView?.evaluateJavascript("window.dispatchEvent(new Event('amgi-reminder-change'))", null)
     }
 
     private val focusPrefs by lazy { getSharedPreferences("app-focus", MODE_PRIVATE) }
@@ -268,6 +287,10 @@ class MainActivity : AppCompatActivity() {
         HanjaIntegration.reviewerResumed(this)
         app.hostPlatform.attachActivity(this)
         webView?.onResume()
+        uiScope.launch(Dispatchers.IO) {
+            runCatching { StudyReminder(app).onAppOpened() }
+        }
+        refreshReminderStatus()
         applyStatusBarPreference()
         val onStudy = isInStudyScreen || (webView?.url?.contains("#/study/") == true)
         applyKeepScreenOn(isKeepScreenOnRequested && onStudy)

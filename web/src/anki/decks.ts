@@ -215,6 +215,15 @@ export async function congratsInfo(): Promise<CongratsInfoResponse> {
   );
 }
 
+/** Anki can return 86400 (one day) even when there is no pending learning card. */
+export function nextLearnSeconds(
+  info: Pick<CongratsInfoResponse, 'learnRemaining' | 'secsUntilNextLearn'> | null
+): number {
+  if (!info || info.learnRemaining <= 0) return 0;
+  const seconds = info.secsUntilNextLearn;
+  return seconds > 0 && seconds < 86400 ? seconds : 0;
+}
+
 export async function studiedToday(): Promise<string> {
   const res = await rpc('studiedToday', anki.generic.Empty, anki.generic.String, {});
   return res.val ?? '';

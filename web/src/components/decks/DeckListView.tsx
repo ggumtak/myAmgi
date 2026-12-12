@@ -1,3 +1,4 @@
+import { useStudyRollover } from '../stats/useStudyRollover';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import * as host from '../../host';
@@ -7,6 +8,9 @@ import {
   resolveDailyGoal,
   type DailyGoalMode,
 } from '../../studyPrefs';
+import { DailyGoal } from './DailyGoal';
+import { StudyBuddy } from '../../ui/StudyBuddy';
+import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 import { useKeptScroll } from './useKeptScroll';
 import {
   EmptyState,
@@ -16,17 +20,16 @@ import {
   IconClose,
   IconDeck,
   IconEdit,
-  IconFlame,
+  IconPlay,
   IconFolder,
   IconMore,
   IconRefresh,
   IconSearch,
   IconSort,
   IconStats,
-  IconTarget,
   IconUpload,
   LoadingState,
-  Ring,
+  useHomeStreak,
   SheetOrDialog,
   deckToneClass,
   setHomeStreak,
@@ -35,19 +38,14 @@ import {
 import { DeckTile } from './DeckBadge';
 import { useDeckActions } from './DeckActions';
 import {
-  STREAK_FETCH_DAYS,
-  STREAK_WINDOW_DAYS,
   computeAverageMsPerCard,
-  computeDailyGoalProgress,
   computeHomeStreakMetrics,
   filterAndSortDeckGroups,
-  formatEstimatedMinutesKo,
   pickHeroDeck,
   rowDueCount,
   studyDayKey,
   type DeckGroup,
   type DeckSortMode,
-  type HomeStreakMetrics,
 } from './deckListLogic';
 import { type FlatDeckRow, flattenDeckTree } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
@@ -56,6 +54,7 @@ import './decks.css';
 
 export interface DeckListViewProps {
   initialSelectedDeckId?: number;
+  onShowStreak: () => void;
 }
 
 function groupFlatDeckRows(rows: FlatDeckRow[]): DeckGroup[] {
@@ -103,12 +102,8 @@ type PullState = 'idle' | 'pulling' | 'armed';
 
 interface DeckListCache {
   collectionVersion: number;
-  studyDayKey: string;
-  rolloverHour: number;
   treeRoot: anki.DeckTreeNode;
   currentDeckId: number | null;
-  answeredToday: number;
-  streakMetrics: HomeStreakMetrics | null;
   avgMsPerCard: number | null;
 }
 
@@ -152,7 +147,7 @@ function childIndentPx(depth: number): number {
   return 16 + Math.min(Math.max(depth - 1, 0), 3) * 16;
 }
 
-export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckId }) => {
+export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckId, onShowStreak }) => {
   const {
     prefs,
     setPref,
@@ -161,7 +156,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     collectionVersion,
     bumpCollection,
     navigate,
-    openAddSheet,
     registerBackHandler,
   } = useApp();
   const { showToast } = useToast();
@@ -170,11 +164,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const dueOnly = prefs['decks.dueOnly'] === true;
   const sortBy: DeckSortMode = prefs['decks.sort'] === 'due' ? 'due' : 'name';
 
-  const initialCacheHit =
-    deckListCache !== null &&
-    deckListCache.collectionVersion === collectionVersion &&
-    studyDayKey(new Date(), deckListCache.rolloverHour) === deckListCache.studyDayKey;
-
+  const streak = useHomeStreak();
   const [loading, setLoading] = useState(() => deckListCache === null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -186,11 +176,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   );
   const [currentDeckId, setCurrentDeckId] = useState<number | null>(
     () => deckListCache?.currentDeckId ?? null
-  );
-  /** Cards answered today (all decks). */
-  const [answeredToday, setAnsweredToday] = useState(() => deckListCache?.answeredToday ?? 0);
-  const [streakMetrics, setStreakMetrics] = useState<HomeStreakMetrics | null>(
-    () => deckListCache?.streakMetrics ?? null
   );
   const [avgMsPerCard, setAvgMsPerCard] = useState<number | null>(
     () => deckListCache?.avgMsPerCard ?? null
@@ -288,20 +273,12 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   // Always null at mount: reviews do not change collectionVersion, so today's count and the
   // streak must be fetched again whenever the list is shown.
   const statsVersionRef = useRef<number | null>(null);
-  const lastRolloverHourRef = useRef<number>(
-    initialCacheHit && deckListCache ? deckListCache.rolloverHour : 0
-  );
-  const lastStudyDayKeyRef = useRef<string | null>(
-    initialCacheHit && deckListCache ? deckListCache.studyDayKey : null
-  );
+  const lastRolloverHourRef = useRef(0);
+  const lastStudyDayKeyRef = useRef<string | null>(null);
   const treeRootRef = useRef<anki.DeckTreeNode | null>(treeRoot);
   treeRootRef.current = treeRoot;
   const currentDeckIdRef = useRef<number | null>(currentDeckId);
   currentDeckIdRef.current = currentDeckId;
-  const answeredTodayRef = useRef(answeredToday);
-  answeredTodayRef.current = answeredToday;
-  const streakMetricsRef = useRef<HomeStreakMetrics | null>(streakMetrics);
-  streakMetricsRef.current = streakMetrics;
   const avgMsPerCardRef = useRef<number | null>(avgMsPerCard);
   avgMsPerCardRef.current = avgMsPerCard;
   const toastedErrorRef = useRef<string | null>(null);
@@ -342,52 +319,28 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         setError(null);
         toastedErrorRef.current = null;
 
-        let nextAnsweredToday = answeredTodayRef.current;
-        let nextStreakMetrics = streakMetricsRef.current;
         let nextAvgMsPerCard = avgMsPerCardRef.current;
         if (wantStats && g) {
-          statsVersionRef.current = collectionVersion;
-          const rolloverHour = g.rolloverHour ?? 0;
-          lastRolloverHourRef.current = rolloverHour;
-          lastStudyDayKeyRef.current = studyDayKey(new Date(), rolloverHour);
           const metrics = computeHomeStreakMetrics(
-            g.reviews?.count,
-            rolloverHour,
-            g.today?.answerCount ?? 0,
-            new Date(),
-            STREAK_WINDOW_DAYS
+            g.reviews?.count, g.rolloverHour ?? 0, g.today?.answerCount ?? 0
           );
-          setHomeStreak(metrics.days, {
-            capped: metrics.capped,
-            studiedToday: metrics.studiedToday,
-            bestDays: metrics.bestDays,
-            todayCount: metrics.todayCount,
-            weekDays: metrics.weekDays,
-          });
-          nextStreakMetrics = metrics;
-          nextAnsweredToday = metrics.todayCount;
+          statsVersionRef.current = collectionVersion;
+          lastRolloverHourRef.current = metrics.rolloverHour;
+          lastStudyDayKeyRef.current = metrics.dayKey;
+          setHomeStreak(metrics);
           nextAvgMsPerCard = computeAverageMsPerCard(g);
-          setStreakMetrics(nextStreakMetrics);
-          setAnsweredToday(nextAnsweredToday);
           setAvgMsPerCard(nextAvgMsPerCard);
-        } else if (wantStats && !g) {
-          setHomeStreak(0);
-          nextStreakMetrics = null;
+        } else if (wantStats) {
+          statsVersionRef.current = null;
+          setHomeStreak(null);
           nextAvgMsPerCard = null;
-          setStreakMetrics(null);
           setAvgMsPerCard(null);
         }
 
-        const cachedDayKey =
-          lastStudyDayKeyRef.current ?? studyDayKey(new Date(), lastRolloverHourRef.current);
         deckListCache = {
           collectionVersion,
-          studyDayKey: cachedDayKey,
-          rolloverHour: lastRolloverHourRef.current,
           treeRoot: tree,
           currentDeckId: resolvedCurId,
-          answeredToday: nextAnsweredToday,
-          streakMetrics: nextStreakMetrics,
           avgMsPerCard: nextAvgMsPerCard,
         };
       } catch (err) {
@@ -411,7 +364,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   useEffect(() => {
     void loadDecks('initial');
-  }, [collectionVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { loadGenRef.current++; };
+  }, [loadDecks]);
+
+  useStudyRollover(streak?.rolloverHour, () => void loadDecks('quiet'));
 
   // Refresh counts when tab/window regains focus (also catches study-day rollover)
   useEffect(() => {
@@ -503,22 +459,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     [topLevelNodes]
   );
 
-  const handleRowTap = async (row: FlatDeckRow) => {
-    if (isWide) {
-      setSelectedDeckId(row.deckId);
-      return;
-    }
-    const rowDue = rowDueCount(row);
-    if (rowDue > 0) {
-      try {
-        await anki.getStudyDeck(row.deckId);
-      } catch {
-        // Proceed to study route even if deck selection fails silently
-      }
-      navigate(`#/study/${row.deckId}`);
-    } else {
-      navigate(`#/deck/${row.deckId}`);
-    }
+  const handleRowTap = (row: FlatDeckRow) => {
+    if (isWide) setSelectedDeckId(row.deckId);
+    else navigate(rowDueCount(row) > 0 ? `#/study/${row.deckId}` : `#/deck/${row.deckId}`);
   };
 
   const handleToggleCollapse = async (e: React.MouseEvent, row: FlatDeckRow) => {
@@ -598,10 +541,11 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     }
     setSavingGoal(true);
     try {
-      await setPrefs({
+      const saved = await setPrefs({
         'goal.mode': goalDraftMode,
         'goal.targetCards': targetCards,
       });
+      if (!saved) return;
       setGoalSheetOpen(false);
       showToast('오늘 목표를 저장했습니다.', 'success');
     } finally {
@@ -680,175 +624,57 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     );
   }, [allRows, deckFilterQuery]);
 
-  const startStudy = (deckIdToStudy: number) => {
-    void anki.getStudyDeck(deckIdToStudy).catch(() => undefined).finally(() => {
-      navigate(`#/study/${deckIdToStudy}`);
-    });
+  const onlyEmptyDefault = rows.length === 1 && rows[0].deckId === 1 && totalCardsAll === 0;
+  const renderGoal = () => {
+    if (!rows.length) return null;
+    if (onlyEmptyDefault) {
+      return (
+        <section className="amgi-welcome">
+          <StudyBuddy />
+          <div>
+            <h2>첫 카드를 만들어 볼까요?</h2>
+            <p>새 노트를 추가하거나 가지고 있는 Anki 덱을 가져오세요.</p>
+          </div>
+          <div className="amgi-welcome-actions">
+            <button type="button" className="amgi-btn amgi-btn-primary" onClick={() => navigate('#/note/new?deck=1')}>
+              <IconEdit size={18} />노트 추가
+            </button>
+            <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => fileInputRef.current?.click()}>
+              <IconUpload size={18} />가져오기
+            </button>
+          </div>
+        </section>
+      );
+    }
+    return (
+      <DailyGoal goal={dailyGoal} streak={streak} due={totalDue} pace={avgMsPerCard}
+        onEdit={openGoalSheet} onStreak={onShowStreak} />
+    );
   };
 
-  // Home blocks 1–2: interactive goal card (+ 7-day strip + streak nudge) and smart hero CTA.
-  const renderGoal = () => {
-    const done = answeredToday;
-    const progress = computeDailyGoalProgress(done, totalDue, dailyGoal);
-    const estCards =
-      dailyGoal.mode === 'cards'
-        ? totalDue > 0
-          ? Math.min(progress.remainingForGoal, totalDue)
-          : progress.remainingForGoal
-        : totalDue;
-    const estTimeText =
-      !progress.done && !progress.restDay ? formatEstimatedMinutesKo(estCards, avgMsPerCard) : null;
-
-    let headline: string;
-    let subline: string | null = null;
-    if (dailyGoal.mode === 'cards') {
-      if (progress.done) {
-        headline = `오늘 목표 ${progress.target.toLocaleString()}장 달성!`;
-        subline =
-          totalDue > 0
-            ? `오늘 ${done.toLocaleString()}장 완료 · 남은 예정 ${totalDue.toLocaleString()}장`
-            : `오늘 ${done.toLocaleString()}장 완료`;
-      } else if (progress.restDay) {
-        headline = '오늘은 쉬는 날';
-        subline = `하루 목표 ${progress.target.toLocaleString()}장`;
-      } else {
-        headline = `목표까지 ${progress.remainingForGoal.toLocaleString()}장 남음`;
-        subline = `오늘 ${done.toLocaleString()} / ${progress.target.toLocaleString()}장${
-          estTimeText ? ` · ${estTimeText}` : ''
-        }`;
-      }
-    } else {
-      if (progress.done) {
-        headline = `오늘 ${done.toLocaleString()}장 학습 완료!`;
-        subline = '오늘 예정된 카드를 모두 마쳤어요';
-      } else if (progress.restDay) {
-        headline = '오늘은 쉬는 날';
-        subline = '눌러서 하루 목표 장수를 정할 수 있어요';
-      } else {
-        headline = `오늘 ${totalDue.toLocaleString()}장 남음`;
-        subline = `오늘 ${done.toLocaleString()}장 완료${estTimeText ? ` · ${estTimeText}` : ''}`;
-      }
-    }
-
-    const ringAria = progress.restDay
-      ? '오늘 학습할 카드 없음'
-      : `오늘 목표 ${Math.round(progress.value * 100)}%`;
-
-    const showAtRiskNudge = Boolean(
-      streakMetrics && streakMetrics.days > 0 && !streakMetrics.studiedToday
-    );
-    const weekDays = streakMetrics?.weekDays ?? [];
-
-    return (
-      <>
-        <section
-          role="button"
-          tabIndex={0}
-          className="amgi-card amgi-card-pressable amgi-home-goal"
-          onClick={openGoalSheet}
-          onKeyDown={(e) => {
-            if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-              e.preventDefault();
-              openGoalSheet();
-            }
-          }}
-          aria-label={`오늘의 목표: ${headline}. 눌러서 목표 설정`}
-        >
-          <div className="amgi-home-goal-top">
-            <Ring
-              value={progress.value}
-              done={progress.done}
-              hideLabel={progress.restDay}
-              aria-label={ringAria}
-            />
-            <div className="amgi-home-goal-body">
-              <div className="amgi-home-goal-head">
-                <h2 className="amgi-home-goal-title tabular">{headline}</h2>
-                <span className="amgi-home-goal-edit" aria-hidden="true">
-                  <IconTarget size={14} />
-                  <span>목표 설정</span>
-                </span>
-              </div>
-              {subline && <p className="amgi-home-goal-sub tabular">{subline}</p>}
-            </div>
-          </div>
-
-          {showAtRiskNudge && streakMetrics && (
-            <div className="amgi-home-streak-nudge">
-              <IconFlame size={16} />
-              <span>
-                오늘 1장만 풀면 {streakMetrics.days}
-                {streakMetrics.capped ? '+' : ''}일 연속 유지!
-              </span>
-            </div>
-          )}
-
-          {weekDays.length === 7 && (
-            <div className="amgi-streak-week amgi-home-goal-week" aria-label="최근 7일 학습 기록">
-              {weekDays.map((day, idx) => (
-                <span
-                  key={`${day.label}-${idx}`}
-                  className={`amgi-streak-day ${day.count > 0 ? 'is-done' : ''} ${
-                    day.isToday ? 'is-today' : ''
-                  }`.trim()}
-                  title={`${day.label}: ${day.count.toLocaleString()}장`}
-                >
-                  <span className="amgi-streak-dot" aria-hidden="true">
-                    {day.count > 0 ? (
-                      <IconCheck size={14} strokeWidth={3} />
-                    ) : day.isToday ? (
-                      '·'
-                    ) : (
-                      ''
-                    )}
-                  </span>
-                  <span className="amgi-streak-day-label">{day.label}</span>
-                </span>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {!isWide &&
-          (heroTarget ? (
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-home-start"
-              onClick={() => startStudy(heroTarget.deck.deckId)}
-            >
-              <span className="amgi-home-start-label">
-                <span className="amgi-home-start-verb">
-                  {heroTarget.isResume ? '이어서 학습' : '학습 시작'}
-                </span>
-                <span className="amgi-home-start-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span className="amgi-home-start-deck">{heroTarget.deck.shortName}</span>
-                <span className="amgi-home-start-count tabular">
-                  ({heroTarget.due.toLocaleString()}장)
-                </span>
-              </span>
-            </button>
-          ) : done > 0 ? (
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-btn-lg amgi-btn-block amgi-home-start"
-              onClick={() => navigate('#/stats')}
-            >
-              <IconStats size={20} />
-              <span>오늘 통계 보기</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary amgi-btn-lg amgi-btn-block amgi-home-start"
-              onClick={() => navigate('#/note/new')}
-            >
-              <IconEdit size={20} />
-              <span>새 노트 추가</span>
-            </button>
-          ))}
-      </>
+  const renderStart = () => {
+    if (!rows.length || onlyEmptyDefault) return null;
+    return heroTarget ? (
+      <button
+        type="button"
+        className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-home-start"
+        onClick={() => navigate(`#/study/${heroTarget.deck.deckId}`)}
+      >
+        <IconPlay size={20} fill="currentColor" />
+        <span className="amgi-home-start-verb">{heroTarget.isResume ? '이어서 학습' : '학습 시작'}</span>
+        <span className="amgi-home-start-deck">{heroTarget.deck.shortName}</span>
+        <span className="amgi-home-start-count tabular">{heroTarget.due.toLocaleString()}장</span>
+      </button>
+    ) : (
+      <button
+        type="button"
+        className="amgi-btn amgi-btn-secondary amgi-btn-lg amgi-btn-block amgi-home-start"
+        onClick={() => navigate(streak?.studiedToday ? '#/stats' : '#/note/new')}
+      >
+        {streak?.studiedToday
+          ? <><IconStats size={20} />오늘 통계 보기</>
+          : <><IconEdit size={20} />새 노트 추가</>}
+      </button>
     );
   };
 
@@ -960,10 +786,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
                   <span className="amgi-deck-breakdown-item is-new">새 {row.newCount}</span>
                 )}
                 {row.learnCount > 0 && (
-                  <span className="amgi-deck-breakdown-item is-learn">학 {row.learnCount}</span>
+                  <span className="amgi-deck-breakdown-item is-learn">학습 {row.learnCount}</span>
                 )}
                 {row.reviewCount > 0 && (
-                  <span className="amgi-deck-breakdown-item is-review">복 {row.reviewCount}</span>
+                  <span className="amgi-deck-breakdown-item is-review">복습 {row.reviewCount}</span>
                 )}
               </span>
             )}
@@ -1083,18 +909,36 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       );
     }
 
-    const onlyEmptyDefault =
-      rows.length === 1 && rows[0].deckId === 1 && totalCardsAll === 0;
     const deckCountDisplay = isFiltering ? filteredRows.length : allRows.length;
 
     return (
       <>
-        <h2 className="amgi-section-label amgi-home-section-label">
-          <span>{isFiltering ? '검색 결과' : '내 덱'}</span>
-          <span className="tabular">덱 {deckCountDisplay.toLocaleString()}개</span>
-        </h2>
+        <div className="amgi-deck-heading">
+          <h2>{isFiltering ? '검색 결과' : '내 덱'} <span>{deckCountDisplay.toLocaleString()}</span></h2>
+          {showControls && !isFiltering && (
+            <div className="amgi-deck-controls" role="group" aria-label="덱 보기 옵션">
+              <button
+                type="button"
+                className="amgi-chip amgi-deck-control-chip"
+                aria-pressed={dueOnly}
+                onClick={() => void setPref('decks.dueOnly', !dueOnly)}
+              >
+                오늘 할 덱만
+              </button>
+              <button
+                type="button"
+                className="amgi-chip amgi-deck-control-chip"
+                aria-pressed={sortBy === 'due'}
+                onClick={() => void setPref('decks.sort', sortBy === 'due' ? 'name' : 'due')}
+              >
+                <IconSort size={15} />
+                <span>{sortBy === 'due' ? '남은 카드순' : '이름순'}</span>
+              </button>
+            </div>
+          )}
+        </div>
 
-        {allRows.length >= 6 && (
+        {(allRows.length >= 6 || isFiltering) && (
           <label className="amgi-search amgi-deck-search">
             <IconSearch size={20} />
             <input
@@ -1116,28 +960,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
               </button>
             )}
           </label>
-        )}
-
-        {showControls && !isFiltering && (
-          <div className="amgi-deck-controls" role="group" aria-label="덱 보기 옵션">
-            <button
-              type="button"
-              className="amgi-chip amgi-deck-control-chip"
-              aria-pressed={dueOnly}
-              onClick={() => void setPref('decks.dueOnly', !dueOnly)}
-            >
-              오늘 할 덱만
-            </button>
-            <button
-              type="button"
-              className="amgi-chip amgi-deck-control-chip"
-              aria-pressed={sortBy === 'due'}
-              onClick={() => void setPref('decks.sort', sortBy === 'due' ? 'name' : 'due')}
-            >
-              <IconSort size={15} />
-              <span>{sortBy === 'due' ? '남은 카드순' : '이름순'}</span>
-            </button>
-          </div>
         )}
 
         <div className="amgi-deck-list" role="list" aria-label="덱 목록">
@@ -1165,42 +987,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           )}
         </div>
 
-        {onlyEmptyDefault && (
-          <div className="amgi-card amgi-onboarding-card">
-            <h3 className="amgi-onboarding-title">처음 시작하시나요?</h3>
-            <p className="amgi-onboarding-body">
-              기존 Anki 덱 파일(.apkg · .colpkg)을 가져오거나 새 노트를 직접 추가해 학습을 시작해 보세요.
-            </p>
-            <div className="amgi-onboarding-actions">
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <IconUpload size={16} />
-                <span>파일 가져오기</span>
-              </button>
-              <button
-                type="button"
-                className="amgi-btn amgi-btn-blue amgi-btn-sm"
-                onClick={() => openAddSheet()}
-              >
-                <IconEdit size={16} />
-                <span>추가 메뉴 열기</span>
-              </button>
-            </div>
-          </div>
-        )}
       </>
     );
   };
-
-  const renderHomeColumn = () => (
-    <>
-      {rows.length > 0 && renderGoal()}
-      {renderDeckSection()}
-    </>
-  );
 
   return (
     <div
@@ -1272,9 +1061,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         </div>
       )}
 
+      {renderGoal()}
       {isWide ? (
         <div className="amgi-deck-split">
-          <div className="amgi-deck-split-left">{renderHomeColumn()}</div>
+          <div className="amgi-deck-split-left">{renderDeckSection()}</div>
           <div className="amgi-deck-split-right">
             {selectedDeckId ? (
               <DeckOverviewPane
@@ -1292,7 +1082,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           </div>
         </div>
       ) : (
-        renderHomeColumn()
+        <>
+          {renderStart()}
+          {renderDeckSection()}
+        </>
       )}
       <ImportProgressSheet state={fileImport.progress} />
 
@@ -1306,7 +1099,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           if (!savingGoal) setGoalSheetOpen(false);
         }}
         title="오늘 목표 설정"
-        subtitle="홈 화면의 진행 링과 달성 기준을 정합니다"
+        subtitle="하루에 학습할 카드 수를 정해 보세요."
         footer={
           <>
             <button

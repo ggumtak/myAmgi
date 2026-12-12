@@ -19,6 +19,8 @@ import androidx.core.content.FileProvider
 import com.ggumtak.myamgi.BuildConfig
 import com.ggumtak.myamgi.device.DeviceProfile
 import com.ggumtak.myamgi.hanja.HanjaIntegration
+import com.ggumtak.myamgi.reminder.StudyReminder
+import com.ggumtak.myamgi.ui.MainActivity
 import com.ggumtak.myamgi.update.AppUpdater
 import com.ggumtak.myamgi.update.OtaAssetUpdater
 import com.ggumtak.myamgi.update.OtaUiUpdater
@@ -91,6 +93,7 @@ class AndroidPlatform(context: Context) : Platform {
         val profile = DeviceProfile.current(app)
         return PlatformInfo(
             platform = "android",
+            studyReminders = true,
             appVersion = BuildConfig.VERSION_NAME,
             build = BuildConfig.VERSION_CODE,
             flavor = BuildConfig.FLAVOR_NAME,
@@ -343,6 +346,27 @@ class AndroidPlatform(context: Context) : Platform {
     }
 
     override fun hanjaTapScript(): String = HanjaIntegration.loadTapScript(app).second
+
+    private val reminder by lazy { StudyReminder(app) }
+
+    override fun reminderStatus(): JsonObject = jsonOf(
+        "enabled" to reminder.enabled,
+        "minuteOfDay" to reminder.minuteOfDay,
+        "allowed" to reminder.allowed
+    )
+
+    override fun setReminder(enabled: Boolean, minuteOfDay: Int): JsonObject {
+        val turningOn = enabled && !reminder.enabled
+        reminder.configure(enabled, minuteOfDay)
+        if (turningOn && !reminder.allowed) {
+            mainHandler.post { (activeActivity() as? MainActivity)?.requestReminderPermission() }
+        }
+        return reminderStatus()
+    }
+
+    override fun openReminderSettings() {
+        launchIntent(reminder.settingsIntent(), "기기 알림 설정을 열 수 없습니다.")
+    }
 
     override fun updateStatus(): JsonObject = buildUpdatePayload()
 

@@ -21,6 +21,13 @@ export interface HostInfo {
   device: string;
   uiVersion: string | null;
   backendVersion: string;
+  studyReminders?: boolean;
+}
+
+export interface ReminderStatus {
+  enabled: boolean;
+  minuteOfDay: number;
+  allowed: boolean;
 }
 
 export type HostPrefs = Record<string, unknown>;
@@ -349,6 +356,17 @@ export function subscribeHostEvents(handlers: HostEventHandlers): () => void {
 
 export const host = {
   info: (signal?: AbortSignal) => postHost<Record<string, never>, HostInfo>('info', {}, signal),
+
+  reminderStatus: () =>
+    postHost<Record<string, never>, ReminderStatus>('reminder.status', {}),
+
+  setReminder: (enabled: boolean, minuteOfDay: number) =>
+    postHost<{enabled: boolean; minuteOfDay: number}, ReminderStatus>(
+      'reminder.set', { enabled, minuteOfDay }
+    ),
+
+  openReminderSettings: () =>
+    postHost<Record<string, never>, {ok: boolean}>('reminder.settings', {}),
 
   prefsGet: (signal?: AbortSignal) =>
     postHost<Record<string, never>, HostPrefs>('prefs.get', {}, signal),

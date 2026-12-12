@@ -214,29 +214,9 @@ export function formatCountdownKo(secs: number): string {
   return remM > 0 ? `${h}시간 ${remM}분` : `${h}시간`;
 }
 
-export interface CongratsStreakDisplay {
-  days: number;
-  capped: boolean;
-}
-
-/**
- * Computes the streak shown on the StudyView congrats screen.
- * `homeStreak` is computed on the deck list before the session; if the user completed
- * cards today and `homeStreak` has not yet counted today, add 1 (clamped to 60 with `+`).
- */
-export function computeCongratsStreak(
-  homeStreak: { days: number; capped: boolean; studiedToday: boolean },
-  completedToday: boolean
-): CongratsStreakDisplay {
-  const baseDays = Math.max(0, Math.floor(homeStreak.days || 0));
-  if (completedToday && !homeStreak.studiedToday) {
-    return {
-      days: Math.min(60, baseDays + 1),
-      capped: Boolean(homeStreak.capped || baseDays >= 60),
-    };
-  }
-  return {
-    days: baseDays > 0 ? baseDays : completedToday ? 1 : 0,
-    capped: Boolean(homeStreak.capped),
-  };
+export function completionTitle(empty: boolean, studied: boolean, waiting: boolean, moreDecks: boolean) {
+  if (empty) return '아직 카드가 없어요';
+  if (waiting) return '잠깐 쉬어 가요';
+  if (!studied) return '지금 복습할 카드가 없어요';
+  return moreDecks ? '이 덱 학습 완료!' : '오늘 학습 완료!';
 }

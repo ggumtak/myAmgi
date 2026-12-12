@@ -387,8 +387,12 @@
   font-weight: 800;
   line-height: 1;
   color: var(--text-2);
-  opacity: 0.78;
-  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  border-radius: 20px;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
@@ -789,6 +793,12 @@
   background: var(--green-soft);
   color: var(--green);
   margin-bottom: 4px;
+}
+
+.amgi-study-congrats-check .amgi-buddy {
+  width: 128px;
+  max-width: none;
+  flex-shrink: 0;
 }
 
 .amgi-study-congrats-check.is-empty {

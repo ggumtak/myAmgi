@@ -51,7 +51,9 @@ and a `Host` header of `127.0.0.1:<port>` or `localhost:<port>`; otherwise `403`
 
 UI state must not rely on `localStorage`: the port (and therefore the origin) changes between launches.
 
-- `info` → `{appVersion, build, flavor, platform: "android"|"desktop", eink, device, uiVersion, backendVersion}`
+- `info` → `{appVersion, build, flavor, platform: "android"|"desktop", eink, device, uiVersion, backendVersion, studyReminders?}`
+- Android에서 `info.studyReminders`가 참인 경우에만 `reminder.status`, `reminder.set {enabled, minuteOfDay}`, `reminder.settings`를 호출한다. 앞의 두 요청은 `{enabled, minuteOfDay, allowed}`를 반환한다. `enabled`는 사용자의 선택이며 `allowed`는 현재 시스템 권한과 알림 채널의 허용 여부다.
+- 알림은 기기별 SharedPreferences와 AlarmManager를 쓴다. 수신 시 다음 알림부터 예약하고 Anki의 `graphs("", 1)`과 최상위 덱별 잔여 수를 확인한다. 두 시간 이상 지연됐거나 Anki 날짜가 바뀐 알림은 생략한다. 재부팅과 시각·시간대 변경, 앱 교체 시 다시 예약한다.
 - `prefs.get` `{}` → all UI preferences as one JSON object; `prefs.set` `{key: value, ...}` (merged, persisted by the host; a `null` value deletes the key)
 - `collection.status` → open/closed, path, size, last error
 - `sync.status` → `{loggedIn, user, endpoint, running, phase, needsFullSync, lastSync, lastError}`, `sync.login {user, password, endpoint?}`, `sync.logout`, `sync.run {mode: "normal"|"upload"|"download"}` → `{ok, needsFullSync, serverMessage, lastSync}`, `sync.abort`
@@ -94,7 +96,9 @@ Anything not listed that needs the engine goes through `/_anki/<method>` directl
 - Keyboard: Anki desktop shortcuts in the reviewer (Space/Enter, 1–4, U/Ctrl+Z undo, E edit, R replay, `*` mark, `-` bury, `@` suspend, Ctrl+1–7 flags); volume keys and Bluetooth remotes are mapped by the shell to the same actions.
 - Updates are found without the owner asking (`useUpdateNotice`): a check at every launch and on return to a running app (at most every 30 min). A screens-only bundle found at launch on a root tab is applied and reloaded at once, with a toast naming the version; anything else (an APK, or a bundle found while studying) waits in a banner above the root tabs with "업데이트" and a close button. A closed banner stays closed for that version (pref `update.dismissed`).
 - Pomodoro (`study/pomodoro.ts`, prefs `pomodoro.enabled`, `pomodoro.focusMin`, `pomodoro.breakMin`): focus time counts only while a card is on screen and the app is visible; the break starts at the next question, runs on the wall clock, and ends with a button. The round is module state, so it continues across decks. Shown as one faint "N분" beside the deck name; toggled with the `pomodoro` key action (default P) or the study menu.
-- The card timer (deck option `showTimer`) sits faint in the card's top right and always stops when the answer is shown; the time saved with the review is unaffected.
+- 카드 타이머는 `performance.now()`로 카드가 실제 표시된 구간만 누적한다. `showTimer`는 표시 여부, `stopTimerOnAnswer`는 정답을 펼칠 때 멈출지 여부를 정한다. 앱이 숨겨지거나 시트가 열리거나 뽀모도로 휴식에 들어가면 중단한다. Anki 기록과 세션 평균에는 `capAnswerTimeToSecs`를 적용한다. 필터 덱에서는 카드의 원래 덱 설정을 읽는다.
+- 전체 덱 학습량과 연속 기록은 Anki 통계를 기준으로 한다. 채점 성공 시 화면 값을 갱신하고 동기화·되돌리기·학습 종료·하루 전환 때 다시 조회한다. 알 개수는 오늘 채점 수에서 계산하고 열린 알만 `friends.day`, `friends.opened`에 저장한다.
+- 맞춤 학습은 `CustomStudySheet`를 공유한다. 한도 추가 가능 수는 하위 덱을 포함한 가용 수에서 이미 대기 중인 수를 뺀다. 연습은 Anki의 `CRAM_KIND_ALL` 미리 보기를 이용하며, 시작 전에 실제로 풀 수 있는 카드가 반환되는지 확인한다.
 - Card rendering uses the official `reviewer.js`/`reviewer.css` from the backend so templates, MathJax, cloze, type-in-answer and audio behave as in Anki.
 - The reviewer never replaces the card on screen because of a background refresh (a sync finished, an official page was saved). It re-reads that one card (`getCard`) and its scheduling states (`getSchedulingStates`) and leaves the study queue alone; only a card that was itself rescheduled, buried, suspended, moved or deleted elsewhere is given up for the queue's top card (`StudyView.refreshShownCard`, `study/shownCard.ts`). Reason (2026-11-29): the Hanja lookup card pauses the WebView, the page turns hidden, the hide-time auto-sync runs, and the backend rebuilds its queue after a sync; following the rebuilt queue showed another card every time a lookup was closed, and a card that is not the rebuilt queue's top cannot be answered ("not at top of queue").
 

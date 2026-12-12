@@ -1485,7 +1485,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                   />
                   <SettingRow
                     label="정답 확인 시 멈춤"
-                    description="myAmgi는 항상 멈춰요. 다른 Anki 앱에 적용돼요"
+                    description="켜면 정답을 펼칠 때, 끄면 채점할 때까지 시간을 재요"
                     htmlFor="opt-stop-timer-answer"
                     control={
                       <Switch
@@ -1558,7 +1558,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       </div>
                     </div>
                     <span className="amgi-options-subrow-desc">
-                      통계에 기록되는 카드당 최대 시간 (10~600초)
+                      타이머는 계속 흐르고 통계에는 설정한 시간까지만 기록돼요 (10~600초)
                     </span>
                   </div>
                 </SectionCard>

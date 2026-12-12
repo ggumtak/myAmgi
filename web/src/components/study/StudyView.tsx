@@ -1,6 +1,16 @@
+import { CustomStudySheet } from '../decks/CustomStudySheet';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import * as host from '../../host';
+import { StudyBuddy } from '../../ui/StudyBuddy';
+import { computeHomeStreakMetrics } from '../decks/deckListLogic';
+import { useStudyRollover } from '../stats/useStudyRollover';
+import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
+import { addDailyReview, reloadDailyReviews } from './dailyReviews';
+import { HatchFriends } from './HatchFriends';
+import { CardTimer } from './cardTimer';
+import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
+import { firstReviewMessage } from './streak';
 import { useApp } from '../../context/AppContext';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { WhiteboardOverlay, type WhiteboardOverlayHandle } from './WhiteboardOverlay';
@@ -39,6 +49,7 @@ import {
   playStudySound,
   triggerHaptic,
   useHomeStreak,
+  setHomeStreak,
   useToast,
 } from '../../ui';
 import {
@@ -82,7 +93,7 @@ import {
   usePomodoro,
 } from './pomodoro';
 import {
-  computeCongratsStreak,
+  completionTitle,
   findDeckTotalCards,
   findNextDueDeck,
   formatAvgSecsKo,
@@ -201,6 +212,7 @@ function replaceFrontTypeInput(html: string): string {
 }
 
 function formatDurationKo(millis: number): string {
+  if (millis > 0 && millis < 1000) return '1초 미만';
   const totalSecs = Math.max(0, Math.round(millis / 1000));
   if (totalSecs < 60) return `${totalSecs}초`;
   const mins = Math.floor(totalSecs / 60);
@@ -312,6 +324,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   } = useApp();
   const { showToast } = useToast();
   const homeStreak = useHomeStreak();
+  useStudyRollover(homeStreak?.rolloverHour, reloadDailyReviews);
 
   // Deck-keyed SessionProgress survives Note Edit / Deck Options trips.
   const session = useMemo(() => getSessionProgress(deckId), [deckId]);
@@ -351,8 +364,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const ttsLastStartedAtRef = useRef(0);
 
   // Visibility-aware active card timer (paused while hidden or on Pomodoro break)
-  const cardActiveMsRef = useRef<number>(0);
-  const cardResumeAtRef = useRef<number | null>(Date.now());
+  const [timer] = useState(() => new CardTimer());
   const speedFocusFiredRef = useRef<boolean>(false);
 
   // Tracks whether we had an active card in this session before reaching Congrats
@@ -405,8 +417,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     answerCount: number;
     answerMillis: number;
   }>({ answerCount: 0, answerMillis: 0 });
-  // The backend's "studied N cards in M minutes today" sentence for the end-of-queue screen.
-  const [studiedTodayText, setStudiedTodayText] = useState<string>('');
   const [deckTotalCards, setDeckTotalCards] = useState<number | null>(null);
   const [nextDueDeck, setNextDueDeck] = useState<NextDueDeck | null>(null);
   const [nextLearnTargetMs, setNextLearnTargetMs] = useState<number | null>(null);
@@ -425,10 +435,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const [deleteCardCount, setDeleteCardCount] = useState(1);
   const [cardInfoId, setCardInfoId] = useState<number | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
-  const [customPreset, setCustomPreset] = useState<
-    'newLimitDelta' | 'reviewLimitDelta' | 'forgotDays' | 'reviewAheadDays' | 'previewDays'
-  >('newLimitDelta');
-  const [customVal, setCustomVal] = useState('10');
   const [busyModal, setBusyModal] = useState(false);
 
   const isEink = resolvedTheme === 'eink';
@@ -508,22 +514,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     applySwipeDx(0);
   }, [applySwipeDx]);
 
-  const getCardElapsedMs = useCallback(() => {
-    const running =
-      cardResumeAtRef.current !== null
-        ? Math.max(0, Date.now() - cardResumeAtRef.current)
-        : 0;
-    return cardActiveMsRef.current + running;
-  }, []);
-
   const resetCardTimer = useCallback(() => {
-    cardActiveMsRef.current = 0;
-    const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
-    cardResumeAtRef.current = visible ? Date.now() : null;
+    timer.reset();
     speedFocusFiredRef.current = false;
     updateTimerDisplay(0, true);
     setSpeedFocusTriggered(false);
-  }, [updateTimerDisplay]);
+  }, [timer, updateTimerDisplay]);
 
   // Unified preference resolvers from studyPrefs.ts
   const twoButtonMode = useMemo(() => resolveTwoButtonMode(prefs, info), [prefs, info]);
@@ -738,7 +734,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
       const prepare = async (): Promise<PreparedCardData> => {
         const noteId = anki.toNumber(qCard.card?.noteId);
-        const cardDeckId = anki.toNumber(qCard.card?.deckId) || deckId;
+        // A filtered deck has no config. Keep the card's original timer and audio settings.
+        const cardDeckId = anki.toNumber(qCard.card?.originalDeckId) || anki.toNumber(qCard.card?.deckId) || deckId;
 
         const [rendered, note, deckConfig, intervalsRaw] = await Promise.all([
           anki.renderExistingCard(cid, false, false),
@@ -1007,12 +1004,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         syncSessionState();
 
         if (cards.length === 0) {
-          const [cg, g, studied, tree] = await Promise.all([
+          const [cg, g, allDecks, tree] = await Promise.all([
             anki.congratsInfo().catch(() => null),
             anki
               .graphs(deckObj.name ? anki.buildSearchTerm('deck', deckObj.name) : '', 1)
               .catch(() => null),
-            anki.studiedToday().catch(() => ''),
+            anki.graphs('', STREAK_FETCH_DAYS).catch(() => null),
             anki.deckTree().catch(() => null),
           ]);
           if (isStale()) return;
@@ -1030,14 +1027,18 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           setActiveFlag(0);
           setIsMarked(false);
           setCongratsData(cg);
-          setStudiedTodayText(studied);
+          // The end screen may be reached without ever visiting Home, or after a sync/undo.
+          setHomeStreak(allDecks
+            ? computeHomeStreakMetrics(allDecks.reviews?.count, allDecks.rolloverHour, allDecks.today?.answerCount ?? 0)
+            : null
+          );
           setDeckTotalCards(findDeckTotalCards(tree, deckId));
           setNextDueDeck(findNextDueDeck(tree, deckId));
           setTodayStats({
             answerCount: g?.today?.answerCount ?? 0,
             answerMillis: g?.today?.answerMillis ?? 0,
           });
-          const secsWait = cg?.secsUntilNextLearn ?? 0;
+          const secsWait = anki.nextLearnSeconds(cg);
           if (secsWait > 0) {
             setNextLearnTargetMs(Date.now() + secsWait * 1000);
             setWaitSecsLeft(secsWait);
@@ -1045,8 +1046,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             setNextLearnTargetMs(null);
             setWaitSecsLeft(0);
           }
-          setCelebrateCongrats(completedNow && !isEinkRef.current);
-          if (completedNow) {
+          setCelebrateCongrats(completedNow && !secsWait && !isEinkRef.current);
+          if (completedNow && !secsWait) {
             playStudySound('complete', { enabled: soundEnabledRef.current });
             triggerHaptic('complete', hapticsEnabledRef.current);
           }
@@ -1148,6 +1149,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       ankiPrefsCacheRef.current = null;
       loadedVersionRef.current = collectionVersion;
       loadedDeckIdRef.current = deckId;
+      if (!homeStreak) void reloadDailyReviews();
       hadActiveCardRef.current = false;
       const snap = session.snapshot();
       if (snap.goal > 0 && snap.passed >= snap.goal) {
@@ -1160,6 +1162,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       setLoading(true);
       void loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true });
     } else if (loadedVersionRef.current !== collectionVersion && !answeringRef.current) {
+      void reloadDailyReviews();
       // A sync during undo must refresh the restored card after the reset has finished.
       loadedVersionRef.current = collectionVersion;
       deckConfigCacheRef.current.clear();
@@ -1214,44 +1217,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     );
   }, [pomodoroPrefs, setPref, session, showToast]);
 
-  // Stop audio immediately when entering a break; restart card timer when leaving a break.
-  const wasOnBreakRef = useRef(false);
   useEffect(() => {
-    if (onBreak && !wasOnBreakRef.current) {
+    if (onBreak) {
       frameReadyRef.current = false;
       stopAudio();
-      if (cardResumeAtRef.current !== null) {
-        cardActiveMsRef.current += Math.max(0, Date.now() - cardResumeAtRef.current);
-        cardResumeAtRef.current = null;
-      }
-    } else if (wasOnBreakRef.current && !onBreak) {
-      resetCardTimer();
     }
-    wasOnBreakRef.current = onBreak;
-  }, [onBreak, stopAudio, resetCardTimer]);
-
-  const onBreakRef = useRef(onBreak);
-  onBreakRef.current = onBreak;
-  const hasActiveCardRef = useRef(activeCard !== null);
-  hasActiveCardRef.current = activeCard !== null;
-
-  // Pause card elapsed timer whenever app is hidden (e.g. Hanja lookup overlay or app switch)
-  useEffect(() => {
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        if (cardResumeAtRef.current !== null) {
-          cardActiveMsRef.current += Math.max(0, Date.now() - cardResumeAtRef.current);
-          cardResumeAtRef.current = null;
-        }
-      } else if (!onBreakRef.current && hasActiveCardRef.current) {
-        if (cardResumeAtRef.current === null) {
-          cardResumeAtRef.current = Date.now();
-        }
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, []);
+  }, [onBreak, stopAudio]);
 
   // Keep screen awake while actively reviewing cards (releases on break, congrats, hidden, or unmount).
   // Uses AndroidShell native FLAG_KEEP_SCREEN_ON when available, plus Web Wake Lock fallback.
@@ -1342,7 +1313,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   }, [activeCard, loading, error, nextLearnTargetMs, loadQueueAndActiveCard]);
 
   const showTimer = Boolean(prepared?.deckConfig?.showTimer);
-  const capSecs = prepared?.deckConfig?.capAnswerTimeToSecs ?? 60;
+  const stopOnReveal = Boolean(prepared?.deckConfig?.stopTimerOnAnswer);
 
   const resolveTypeAnswerHtml = useCallback(
     async (data: PreparedCardData, typedAnswer: string): Promise<string> => {
@@ -1398,6 +1369,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     (data: PreparedCardData, answerHtml: string) => {
       // The card may have changed while we were waiting.
       if (currentCardIdRef.current !== data.cardId || showAnswerRef.current) return;
+      if (data.deckConfig?.stopTimerOnAnswer) timer.setRunning(false);
       setShowAnswerSync(true);
       setSpeedFocusTriggered(false);
       resetSwipeVisual();
@@ -1431,6 +1403,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     },
     [
       setShowAnswerSync,
+      timer,
       resetSwipeVisual,
       hapticsEnabled,
       sendAnswerToFrame,
@@ -1484,52 +1457,51 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     ]
   );
 
-  // Sync timer DOM text when timer visibility turns on mid-card
-  useEffect(() => {
-    if (!showTimer) return;
-    updateTimerDisplay(Math.min(capSecs, Math.floor(getCardElapsedMs() / 1000)), true);
-  }, [showTimer, capSecs, prepared?.cardId, getCardElapsedMs, updateTimerDisplay]);
+  // One clock drives the visible seconds, Speed Focus and the Anki review log. The
+  // deck's recording limit caps the logged duration, not the live stopwatch.
+  const syncTimer = useCallback(() => {
+    timer.setRunning(
+      frameVisible && frameReadyRef.current && !onBreak && !answeringRef.current &&
+      !(stopOnReveal && showAnswerRef.current) && !hasOpenModal() &&
+      document.visibilityState !== 'hidden'
+    );
+  }, [timer, frameVisible, onBreak, stopOnReveal]);
 
-  // Card timer + Speed Focus reminder loop (question side only, pauses while hidden or dialog open)
   useEffect(() => {
-    if (!activeCard || onBreak || showAnswer) return;
-    if (!showTimer && speedFocusSecs <= 0) return;
-
-    const tickTimer = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const elapsedMs = getCardElapsedMs();
-      if (showTimer) {
-        updateTimerDisplay(Math.min(capSecs, Math.floor(elapsedMs / 1000)));
-      }
-      if (
-        speedFocusSecs > 0 &&
-        !speedFocusFiredRef.current &&
-        !hasOpenModal() &&
-        elapsedMs >= speedFocusSecs * 1000
-      ) {
+    let id: number | undefined;
+    const tick = () => {
+      const elapsed = timer.elapsed();
+      if (showTimer) updateTimerDisplay(Math.floor(elapsed / 1000));
+      if (!showAnswer && speedFocusSecs > 0 && !speedFocusFiredRef.current &&
+          elapsed >= speedFocusSecs * 1000 && !hasOpenModal() && document.visibilityState !== 'hidden') {
         speedFocusFiredRef.current = true;
         setSpeedFocusTriggered(true);
         playStudySound('nudge', { enabled: soundEnabledRef.current });
         triggerHaptic('flip', hapticsEnabledRef.current);
-        if (speedFocusAutoReveal) {
-          handleShowAnswer();
-        }
+        if (speedFocusAutoReveal) handleShowAnswer();
+      }
+      if (showTimer || (!showAnswer && speedFocusSecs && !speedFocusFiredRef.current)) {
+        id = window.setTimeout(tick, Math.ceil(1000 - elapsed % 1000));
       }
     };
-
-    const id = window.setInterval(tickTimer, 500);
-    return () => window.clearInterval(id);
+    const refresh = () => {
+      window.clearTimeout(id);
+      syncTimer();
+      if (showTimer) updateTimerDisplay(Math.floor(timer.elapsed() / 1000), true);
+      if (frameVisible && !onBreak && !answering && !(showAnswer && stopOnReveal) &&
+          !hasOpenModal() && document.visibilityState !== 'hidden') tick();
+    };
+    const unsubscribe = subscribeToModalChanges(refresh);
+    document.addEventListener('visibilitychange', refresh);
+    refresh();
+    return () => {
+      window.clearTimeout(id);
+      unsubscribe();
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [
-    activeCard,
-    onBreak,
-    showAnswer,
-    showTimer,
-    capSecs,
-    speedFocusSecs,
-    speedFocusAutoReveal,
-    getCardElapsedMs,
-    updateTimerDisplay,
-    handleShowAnswer,
+    timer, syncTimer, prepared, frameVisible, onBreak, answering, showAnswer, showTimer,
+    stopOnReveal, speedFocusSecs, speedFocusAutoReveal, updateTimerDisplay, handleShowAnswer,
   ]);
 
   // Reset swipe drag whenever answer hides or whiteboard opens
@@ -1553,7 +1525,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       loadGenRef.current++;
       stopAudio();
 
-      // Compute micro-feedback & play sound/haptics synchronously inside user gesture
+      // Compute against the pre-answer state. Only celebrate once Anki accepts the rating.
       const ratingKey = ratingToKey(rating);
       const passed = rating !== anki.Rating.AGAIN;
       const wasPendingRedemption = session.isPendingRedemption(cidNum);
@@ -1567,32 +1539,37 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         prepared?.intervals?.[ratingToIntervalIndex(rating)]
       );
 
-      if (hitMilestone) {
-        playStudySound('milestone', { enabled: soundEnabled });
-        triggerHaptic('milestone', hapticsEnabled);
-        showMicroFeedback(`${projectedCombo}연속 정답!`, 'milestone');
-      } else if (wasPendingRedemption && passed) {
-        playStudySound('easy', { enabled: soundEnabled, combo: Math.max(2, projectedCombo) });
-        triggerHaptic('good', hapticsEnabled);
-        showMicroFeedback('방금 틀린 카드 해결!', 'good');
-      } else if (graduatedMature) {
-        playStudySound('milestone', { enabled: soundEnabled });
-        triggerHaptic('milestone', hapticsEnabled);
-        showMicroFeedback('장기 기억 달성!', 'mature');
-      } else {
-        playStudySound(ratingKey, { enabled: soundEnabled, combo: projectedCombo });
-        triggerHaptic(passed ? 'good' : 'again', hapticsEnabled);
-      }
-
       try {
-        const msTaken = getCardElapsedMs();
+        timer.setRunning(false);
+        const msTaken = anki.recordedAnswerMs(timer.elapsed(), prepared?.deckConfig?.capAnswerTimeToSecs);
         await anki.answerCard(
           cid,
           activeCard.states,
           rating,
-          msTaken,
-          prepared?.deckConfig?.capAnswerTimeToSecs
+          msTaken
         );
+        addDailyReview();
+        const message = firstReviewMessage(homeStreak, session.stats().answered);
+        if (message) {
+          showMicroFeedback(message, 'milestone');
+          playStudySound('milestone', { enabled: soundEnabled });
+          triggerHaptic('milestone', hapticsEnabled);
+        } else if (hitMilestone) {
+          playStudySound('milestone', { enabled: soundEnabled });
+          triggerHaptic('milestone', hapticsEnabled);
+          showMicroFeedback(`${projectedCombo}연속 정답!`, 'milestone');
+        } else if (wasPendingRedemption && passed) {
+          playStudySound('easy', { enabled: soundEnabled, combo: Math.max(2, projectedCombo) });
+          triggerHaptic('good', hapticsEnabled);
+          showMicroFeedback('방금 틀린 카드 해결!', 'good');
+        } else if (graduatedMature) {
+          playStudySound('milestone', { enabled: soundEnabled });
+          triggerHaptic('milestone', hapticsEnabled);
+          showMicroFeedback('장기 기억 달성!', 'mature');
+        } else {
+          playStudySound(ratingKey, { enabled: soundEnabled, combo: projectedCombo });
+          triggerHaptic(passed ? 'good' : 'again', hapticsEnabled);
+        }
         // A review to upload: the automatic sync on hide uses its short interval again.
         markLocalActivity();
         // The answered card may come straight back (learning step); keep static rendered fields
@@ -1646,7 +1623,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       soundEnabled,
       hapticsEnabled,
       showMicroFeedback,
-      getCardElapsedMs,
+      homeStreak,
+      timer,
       resetSwipeVisual,
       stopAudio,
       syncSessionState,
@@ -1671,6 +1649,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         return;
       }
       const result = await anki.undo();
+      void reloadDailyReviews();
+      setMicroFeedback(null);
       const undoneCardId = session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();
       markLocalActivity();
@@ -1703,6 +1683,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     setAnswering(true);
     try {
       const result = await anki.redo();
+      void reloadDailyReviews();
       session.redo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();
       markLocalActivity();
@@ -1986,6 +1967,24 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         err instanceof Error ? err.message : '노트를 삭제하지 못했습니다.',
         'error'
       );
+    } finally {
+      setBusyModal(false);
+    }
+  };
+
+  const rebuildPractice = async () => {
+    if (busyModal) return;
+    setBusyModal(true);
+    try {
+      const result = await anki.rebuildFilteredDeck(deckId);
+      markLocalActivity();
+      session.reset();
+      syncSessionState();
+      await loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true });
+      bumpCollection();
+      if (!result.count) showToast('이 덱의 조건에 맞는 카드가 없어요. 원래 덱에서 다른 조건을 골라 보세요.', 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '맞춤 학습을 다시 시작하지 못했어요.', 'error');
     } finally {
       setBusyModal(false);
     }
@@ -2446,6 +2445,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const handleFrameReady = useCallback(() => {
     frameReadyRef.current = true;
     if (!prepared) return;
+    syncTimer();
     if (
       showAnswerRef.current &&
       lastAnswerPayloadRef.current &&
@@ -2455,7 +2455,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     } else if (!showAnswerRef.current) {
       sendFrontToFrame(prepared);
     }
-  }, [prepared, sendAnswerToFrame, sendFrontToFrame]);
+  }, [prepared, sendAnswerToFrame, sendFrontToFrame, syncTimer]);
 
   const handleCardTap = useCallback(() => {
     if (!showAnswerRef.current && tapToFlip) {
@@ -2577,7 +2577,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     : deckId;
 
   const completedToday = todayStats.answerCount > 0 || sessionStats.answered > 0;
-  const congratsStreak = computeCongratsStreak(homeStreak, completedToday);
+  const congratsStreak = homeStreak?.studiedToday ? homeStreak : null;
 
   return (
     <div className="amgi-study-screen">
@@ -2720,6 +2720,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         </div>
       )}
 
+      {activeCard && !onBreak && !loading && !error && homeStreak && (
+        <HatchFriends key={homeStreak.dayKey} streak={homeStreak} />
+      )}
+
       {/* Main Content Area: Loading / Error / Pomodoro Break / Congrats / Card Stage */}
       {loading ? (
         <LoadingState fill label="카드를 불러오는 중…" />
@@ -2805,6 +2809,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             >
               {isEmptyDeck ? (
                 <IconDeck size={48} strokeWidth={2.4} />
+              ) : completedToday && !isEink ? (
+                <StudyBuddy celebrate={waitSecsLeft <= 0} />
               ) : (
                 <IconCheck size={52} strokeWidth={3.2} />
               )}
@@ -2821,21 +2827,23 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             </span>
 
             <h2 className="amgi-study-congrats-title">
-              {isEmptyDeck
-                ? '아직 카드가 없어요'
-                : completedToday
-                  ? '오늘 학습 완료!'
-                  : '오늘 복습할 카드가 없어요'}
+              {congratsData?.isFilteredDeck && !waitSecsLeft ? '맞춤 학습 완료!'
+                : completionTitle(isEmptyDeck, completedToday, waitSecsLeft > 0, Boolean(nextDueDeck))}
             </h2>
 
             <p className="amgi-study-congrats-text">
               {isEmptyDeck
                 ? `${deckName} 덱에 첫 노트를 추가해서 학습을 시작해 보세요.`
-                : completedToday
-                  ? studiedTodayText || `${deckName} 덱의 오늘 카드를 모두 마쳤습니다.`
-                  : `${deckName} 덱은 지금 복습할 카드가 없습니다. 다른 덱을 이어서 보거나 맞춤 학습을 해보세요.`}
+                : waitSecsLeft > 0
+                  ? '잠시 후 이 덱에 학습할 카드가 있어요.'
+                  : congratsData?.isFilteredDeck
+                    ? '지금 이 조건으로 풀 수 있는 카드를 모두 마쳤어요.'
+                    : completedToday
+                      ? nextDueDeck ? `${deckName} 덱을 마쳤어요. 다음 덱도 이어서 해볼까요?` : '오늘 예정된 카드를 모두 마쳤어요.'
+                      : `${deckName} 덱에 지금 복습할 카드가 없어요.`}
             </p>
 
+            {congratsStreak && <HatchFriends key={congratsStreak.dayKey} streak={congratsStreak} />}
             {/* Session Summary Card */}
             {sessionStats.answered > 0 && (
               <div className="amgi-card amgi-study-summary-card" aria-label="이번 세션 요약">
@@ -2865,7 +2873,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                     <span className="amgi-study-summary-lbl">최고 연속</span>
                   </div>
                 </div>
-                {congratsStreak.days > 0 && (
+                {congratsStreak && (
                   <div className="amgi-study-summary-streak">
                     <IconFlameFilled size={16} />
                     <span className="tabular">
@@ -2884,7 +2892,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             {todayStats.answerCount > 0 && (
               <div className="amgi-study-congrats-chips tabular">
                 <span className="amgi-chip amgi-chip-review">
-                  오늘 {todayStats.answerCount.toLocaleString()}장
+                  이 덱에서 오늘 {todayStats.answerCount.toLocaleString()}장
                 </span>
                 <span className="amgi-chip amgi-chip-new">
                   {formatDurationKo(todayStats.answerMillis)}
@@ -2947,7 +2955,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 </>
               ) : (
                 <>
-                  {sessionStats.missedCardIds.size > 0 && (
+                  {!congratsData?.isFilteredDeck && sessionStats.missedCardIds.size > 0 && (
                     <button
                       type="button"
                       className="amgi-btn amgi-btn-blue amgi-btn-lg amgi-btn-block"
@@ -2956,7 +2964,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                     >
                       <IconRefresh size={20} />
                       <span className="tabular">
-                        방금 틀린 {sessionStats.missedCardIds.size}장만 복습
+                        오늘 틀린 카드 다시 보기
                       </span>
                     </button>
                   )}
@@ -2992,10 +3000,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                   <button
                     type="button"
                     className="amgi-btn amgi-btn-secondary amgi-btn-lg amgi-btn-block"
-                    onClick={() => setCustomOpen(true)}
+                    disabled={busyModal}
+                    onClick={() => congratsData?.isFilteredDeck ? void rebuildPractice() : setCustomOpen(true)}
                   >
                     <IconSpark size={20} />
-                    <span>맞춤 학습</span>
+                    <span>{congratsData?.isFilteredDeck ? '같은 조건으로 다시 풀기' : '맞춤 학습'}</span>
                   </button>
                 </>
               )}
@@ -3055,12 +3064,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               {(activeFlag > 0 || isMarked || showTimer) && (
                 <div className="amgi-study-card-top-right">
                   {showTimer && (
-                    <span
-                      ref={timerSpanRef}
-                      className="amgi-study-timer tabular"
-                      aria-label="이 카드를 본 시간 0초"
-                    >
-                      0초
+                    <span className="amgi-study-timer tabular" role="timer">
+                      {showAnswer && stopOnReveal ? (
+                        <svg width="13" height="13" viewBox="0 0 16 16" role="img" aria-label="멈춤">
+                          <path d="M5 3v10M11 3v10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+                        </svg>
+                      ) : <IconClock size={14} aria-hidden="true" />}
+                      <span ref={timerSpanRef} aria-label="이 카드를 본 시간 0초">0초</span>
                     </span>
                   )}
 
@@ -3970,164 +3980,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       </SheetOrDialog>
       )}
 
-      {/* Custom Study Modal from Congrats Screen */}
       {customOpen && (
-      <SheetOrDialog
-        open
-        onClose={() => {
-          if (!busyModal) setCustomOpen(false);
-        }}
-        title="맞춤 학습"
-        subtitle={deckName}
-        footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              disabled={busyModal}
-              onClick={() => setCustomOpen(false)}
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary"
-              disabled={busyModal}
-              onClick={() => {
-                const parsed = Math.floor(Number(customVal.trim()));
-                if (!customVal.trim() || !Number.isFinite(parsed) || parsed < 1) {
-                  showToast('1 이상의 숫자를 입력해 주세요.', 'error');
-                  return;
-                }
-                const val = Math.min(9999, parsed);
-                setBusyModal(true);
-                const req: Parameters<typeof anki.customStudy>[0] =
-                  customPreset === 'newLimitDelta'
-                    ? { deckId, newLimitDelta: val }
-                    : customPreset === 'reviewLimitDelta'
-                      ? { deckId, reviewLimitDelta: val }
-                      : customPreset === 'forgotDays'
-                        ? { deckId, forgotDays: val }
-                        : customPreset === 'reviewAheadDays'
-                          ? { deckId, reviewAheadDays: val }
-                          : { deckId, previewDays: val };
-
-                void anki
-                  .customStudy(req)
-                  .then(async () => {
-                    setCustomOpen(false);
-                    markLocalActivity();
-                    deckObjCacheRef.current = null;
-                    if (
-                      customPreset === 'newLimitDelta' ||
-                      customPreset === 'reviewLimitDelta'
-                    ) {
-                      // Bump afterwards: its quiet reload would supersede this one and
-                      // leave the session goal unexpanded.
-                      await loadQueueAndActiveCard(false, 'reset', undefined, {
-                        forceMetaRefresh: true,
-                        expandGoal: true,
-                      });
-                      bumpCollection();
-                    } else {
-                      bumpCollection();
-                      const filteredId = await anki.customStudySessionDeckId();
-                      if (filteredId && filteredId !== deckId) {
-                        resetSessionProgress(filteredId);
-                        navigate(`#/study/${filteredId}`);
-                      } else {
-                        session.reset();
-                        syncSessionState();
-                        await loadQueueAndActiveCard(false, 'reset', undefined, {
-                          forceMetaRefresh: true,
-                        });
-                      }
-                    }
-                  })
-                  .catch((err) =>
-                    showToast(
-                      err instanceof Error ? err.message : '맞춤 학습을 시작하지 못했습니다.',
-                      'error'
-                    )
-                  )
-                  .finally(() => setBusyModal(false));
-              }}
-            >
-              {busyModal ? '준비 중...' : '맞춤 학습 시작'}
-            </button>
-          </>
-        }
-      >
-        <div className="amgi-modal-form">
-          <button
-            type="button"
-            className={`amgi-radio-card ${customPreset === 'newLimitDelta' ? 'active' : ''}`}
-            onClick={() => {
-              setCustomPreset('newLimitDelta');
-              setCustomVal('10');
-            }}
-          >
-            <span className="amgi-radio-card-title">오늘 새 카드 더 공부하기</span>
-          </button>
-          <button
-            type="button"
-            className={`amgi-radio-card ${customPreset === 'reviewLimitDelta' ? 'active' : ''}`}
-            onClick={() => {
-              setCustomPreset('reviewLimitDelta');
-              setCustomVal('20');
-            }}
-          >
-            <span className="amgi-radio-card-title">오늘 복습 카드 더 공부하기</span>
-          </button>
-          <button
-            type="button"
-            className={`amgi-radio-card ${customPreset === 'forgotDays' ? 'active' : ''}`}
-            onClick={() => {
-              setCustomPreset('forgotDays');
-              setCustomVal('1');
-            }}
-          >
-            <span className="amgi-radio-card-title">최근 틀린 카드 다시 보기</span>
-          </button>
-          <button
-            type="button"
-            className={`amgi-radio-card ${customPreset === 'reviewAheadDays' ? 'active' : ''}`}
-            onClick={() => {
-              setCustomPreset('reviewAheadDays');
-              setCustomVal('1');
-            }}
-          >
-            <span className="amgi-radio-card-title">미리 복습하기</span>
-          </button>
-          <button
-            type="button"
-            className={`amgi-radio-card ${customPreset === 'previewDays' ? 'active' : ''}`}
-            onClick={() => {
-              setCustomPreset('previewDays');
-              setCustomVal('1');
-            }}
-          >
-            <span className="amgi-radio-card-title">최근 새 카드 미리 보기</span>
-          </button>
-
-          <div className="amgi-field-group">
-            <label className="amgi-field-label" htmlFor="study-cs-val">
-              {customPreset === 'newLimitDelta' || customPreset === 'reviewLimitDelta'
-                ? '추가할 카드 수'
-                : '일수 (일)'}
-            </label>
-            <input
-              id="study-cs-val"
-              type="number"
-              min={1}
-              max={9999}
-              className="amgi-input tabular"
-              value={customVal}
-              onChange={(e) => setCustomVal(e.target.value)}
-            />
-          </div>
-        </div>
-      </SheetOrDialog>
+        <CustomStudySheet key={deckId} deckId={deckId} onClose={() => setCustomOpen(false)}
+          onExpanded={async () => {
+            deckObjCacheRef.current = null;
+            await loadQueueAndActiveCard(false, 'reset', undefined, {
+              forceMetaRefresh: true, expandGoal: true,
+            });
+          }}
+        />
       )}
     </div>
   );

@@ -16,6 +16,7 @@ import {
 } from '../../ui';
 import { AnkiIframeView } from '../shared/AnkiIframeView';
 import { Disclosure } from '../options/Disclosure';
+import { useStudyRollover } from './useStudyRollover';
 import { ankiToday } from './statsDates';
 import {
   buildFutureDueBuckets,
@@ -24,10 +25,11 @@ import {
   computeCardDistribution,
   computeWeeklyDelta,
   computeYearStreak,
+  reviewDays,
+  STREAK_FETCH_DAYS,
   joinDeckSearchQuery,
   parseStatsDeckParam,
   pickBestFocusHour,
-  sumReviewsEntry,
   type StatsPeriodKey,
   type StatsRangeDays,
 } from './statsLogic';
@@ -53,9 +55,6 @@ const PERIOD_OPTIONS: ReadonlyArray<{ value: StatsPeriodKey; label: string }> = 
 ];
 
 const MIN_FOCUS_HOUR_SAMPLES = 15;
-/** Fetch 366 days (-365..0) so a 365-day streak is accurate even when today has 0 reviews yet. */
-const STATS_FETCH_DAYS = 366;
-
 function scopeFromHash(rawHash: string): DeckScope {
   const parsed = parseStatsDeckParam(rawHash);
   if (parsed?.deckId !== undefined) return { kind: 'id', id: parsed.deckId };
@@ -130,9 +129,11 @@ type HoursData = anki.GraphsResponse['hours'];
 
 const StatsHeatmapCard = memo(function StatsHeatmapCard({
   reviewCountMap,
+  todayAnswerCount,
   studyTodayDate,
 }: {
   reviewCountMap: ReviewCountMap | undefined;
+  todayAnswerCount: number;
   studyTodayDate: Date;
 }) {
   const [selectedHeatCell, setSelectedHeatCell] = useState<HeatCell | null>(null);
@@ -145,27 +146,23 @@ const StatsHeatmapCard = memo(function StatsHeatmapCard({
       const el = heatScrollRef.current;
       el.scrollLeft = el.scrollWidth;
     }
-  }, [reviewCountMap, studyTodayDate]);
+  }, [reviewCountMap, todayAnswerCount, studyTodayDate]);
 
   const heatmapInfo = useMemo(() => {
-    const countMap = reviewCountMap ?? {};
-    const dayCounts = new Map<number, number>();
+    const dayCounts = reviewDays(reviewCountMap, todayAnswerCount);
     let totalYearReviews = 0;
     let activeDays = 0;
     let maxCount = 0;
 
-    // Fetch includes offset -365 for exact 365+ streak boundary detection.
-    dayCounts.set(-365, sumReviewsEntry(countMap['-365']));
     for (let offset = -364; offset <= 0; offset++) {
-      const c = sumReviewsEntry(countMap[String(offset)]);
-      dayCounts.set(offset, c);
+      const c = dayCounts.get(offset) ?? 0;
       totalYearReviews += c;
       if (c > 0) activeDays++;
       if (c > maxCount) maxCount = c;
     }
 
     const todayTotal = dayCounts.get(0) ?? 0;
-    const streakInfo = computeYearStreak(dayCounts, 365, -365);
+    const streakInfo = computeYearStreak(dayCounts);
 
     // Group 365 days (-364..0) into Sunday..Saturday columns
     const startDate = addDaysToDate(studyTodayDate, -364);
@@ -226,7 +223,7 @@ const StatsHeatmapCard = memo(function StatsHeatmapCard({
       longestStreak: streakInfo.longestStreak,
       longestCapped: streakInfo.longestCapped,
     };
-  }, [reviewCountMap, studyTodayDate]);
+  }, [reviewCountMap, todayAnswerCount, studyTodayDate]);
 
   const activeHeatOffset = selectedHeatCell?.offset ?? 0;
 
@@ -1104,7 +1101,7 @@ export const StatsView: React.FC = () => {
 
       setSelectedDeck(resolvedName);
       const effectiveSearch = resolvedName ? anki.buildSearchTerm('deck', resolvedName) : '';
-      const statsRes = await anki.graphs(effectiveSearch, STATS_FETCH_DAYS);
+      const statsRes = await anki.graphs(effectiveSearch, STREAK_FETCH_DAYS);
       if (gen !== loadGenRef.current) return;
 
       setGraphsData(statsRes);
@@ -1124,6 +1121,8 @@ export const StatsView: React.FC = () => {
   useEffect(() => {
     void loadStats();
   }, [loadStats, collectionVersion]);
+
+  useStudyRollover(graphsData?.rolloverHour, loadStats);
 
   useEffect(() => {
     if (!showOfficialIframe) return;
@@ -1392,6 +1391,7 @@ export const StatsView: React.FC = () => {
 
             {/* Card 2: 1년 학습 잔디 */}
             <StatsHeatmapCard
+              todayAnswerCount={graphsData?.today?.answerCount ?? 0}
               reviewCountMap={graphsData?.reviews?.count}
               studyTodayDate={studyTodayDate}
             />

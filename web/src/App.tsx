@@ -6,7 +6,6 @@ import {
   ActionMenu,
   type ActionMenuItem,
   IconArrowLeft,
-  IconCheck,
   IconClose,
   IconDownload,
   IconDeck,
@@ -28,11 +27,12 @@ import {
   SheetOrDialog,
   ToastProvider,
   useToast,
-  BP_RAIL,
   BP_SPLIT,
   useHomeStreak,
   useMinWidth,
 } from './ui';
+import { HatchFriends } from './components/study/HatchFriends';
+import { StreakDetails } from './components/study/StreakDetails';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
 import { AddActionSheet } from './components/decks/AddActionSheet';
@@ -471,7 +471,6 @@ function AppShell() {
     typeof window !== 'undefined' ? window.location.hash || '#/decks' : '#/decks'
   );
   const isWideSplit = useMinWidth(BP_SPLIT);
-  const isRail = useMinWidth(BP_RAIL);
   const homeStreak = useHomeStreak();
   const mainRef = useRef<HTMLElement>(null);
 
@@ -646,16 +645,8 @@ function AppShell() {
   const showNavChrome = activeTab !== null;
   const isDecksRoot =
     route.kind === 'decks' || (route.kind === 'deck' && isWideSplit);
-  const showFab = isDecksRoot && !isRail;
 
-  // Keep toast vertical offset in sync without global body:has(...) CSS selectors.
-  const toastLayout = isStudy
-    ? 'study'
-    : showFab
-      ? 'fab'
-      : showNavChrome
-        ? 'nav'
-        : 'plain';
+  const toastLayout = isStudy ? 'study' : showNavChrome ? 'nav' : 'plain';
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.toastLayout = toastLayout;
@@ -850,10 +841,10 @@ function AppShell() {
   const renderRouteSwitch = () => {
     switch (route.kind) {
       case 'decks':
-        return <DeckListView />;
+        return <DeckListView onShowStreak={() => setStreakHubOpen(true)} />;
       case 'deck':
         if (isWideSplit) {
-          return <DeckListView initialSelectedDeckId={route.deckId} />;
+          return <DeckListView onShowStreak={() => setStreakHubOpen(true)} initialSelectedDeckId={route.deckId} />;
         }
         return <DeckOverviewPane deckId={route.deckId} standalone />;
       case 'study':
@@ -908,11 +899,9 @@ function AppShell() {
 
   const emptyCardsPlan = anki.planEmptyCardsRemoval(emptyCardsReport);
   const emptyCardTotal = emptyCardsPlan.cardIds.length;
-  const streakAtRisk = homeStreak.days > 0 && !homeStreak.studiedToday;
-  const streakDaysSuffix = homeStreak.capped ? '+' : '';
-  const streakAriaLabel = streakAtRisk
-    ? `연속 학습 ${homeStreak.days}${homeStreak.capped ? '일 이상' : '일'}, 오늘 아직 학습하지 않음. 기록 보기`
-    : `연속 학습 ${homeStreak.days}${homeStreak.capped ? '일 이상' : '일'}, 오늘 학습 완료. 기록 보기`;
+  const streakAtRisk = homeStreak && !homeStreak.studiedToday;
+  const streakLabel = homeStreak ? homeStreak.days + (homeStreak.capped ? '+' : '') + '일' : '';
+  const streakAriaLabel = '연속 학습 ' + streakLabel + (streakAtRisk ? ', 오늘 학습 전' : ', 오늘 학습 완료') + '. 기록 보기';
 
   return (
     <div
@@ -939,24 +928,28 @@ function AppShell() {
               </button>
             )}
             {isDecksRoot ? (
-              <h1 className="amgi-wordmark">myAmgi</h1>
+              <h1 className="amgi-wordmark">
+                <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+                  <rect x="2" y="6" width="21" height="25" rx="6" transform="rotate(-10 2 6)" fill="var(--blue)" />
+                  <rect x="9" y="2" width="21" height="25" rx="6" transform="rotate(8 9 2)" fill="var(--green)" stroke="var(--surface)" strokeWidth="2" />
+                  <path fill="var(--on-primary)" d="m18 9 1.7 4.6 4.7 2-4.7 1.5-2.5 4.5-1.4-4.8-4.8-2 4.8-1.6z"/>
+                </svg>
+                myAmgi
+              </h1>
             ) : (
               <h1 className="amgi-topbar-title">{topbarMeta.title}</h1>
             )}
           </div>
 
           <div className="amgi-topbar-right">
-            {isDecksRoot && homeStreak.days > 0 && (
+            {isDecksRoot && homeStreak && <HatchFriends key={homeStreak.dayKey} compact streak={homeStreak} />}
+            {isDecksRoot && homeStreak && (
               <button
                 type="button"
                 className={`amgi-streak ${streakAtRisk ? 'is-at-risk' : ''}`.trim()}
                 data-compact="true"
                 aria-label={streakAriaLabel}
-                title={
-                  streakAtRisk
-                    ? '오늘 1장 이상 풀면 연속 학습 기록이 유지됩니다'
-                    : '연속 학습 기록 보기'
-                }
+                title="연속 학습 기록 보기"
                 onClick={() => setStreakHubOpen(true)}
               >
                 {homeStreak.studiedToday ? (
@@ -965,8 +958,7 @@ function AppShell() {
                   <IconFlame size={22} />
                 )}
                 <span aria-hidden="true">
-                  {homeStreak.days}
-                  {streakDaysSuffix}
+                  {streakLabel}
                 </span>
               </button>
             )}
@@ -1032,7 +1024,6 @@ function AppShell() {
               fullWidthContainer ? 'amgi-main-inner--full' : '',
               !fullWidthContainer && isDecksRoot && isWideSplit ? 'amgi-main-inner--wide' : '',
               !fullWidthContainer && route.kind === 'stats' ? 'amgi-main-inner--stats' : '',
-              showFab ? 'amgi-main-inner--with-fab' : '',
             ]
               .filter(Boolean)
               .join(' ')}
@@ -1062,19 +1053,16 @@ function AppShell() {
               </button>
             );
           })}
+          <button
+            type="button"
+            className={`amgi-btn amgi-btn-blue amgi-nav-add ${prefs['study.leftHanded'] === true ? 'is-left' : ''}`}
+            onClick={openAddSheet}
+            aria-label="추가"
+            title="추가"
+          >
+            <IconPlus size={26} strokeWidth={3} />
+          </button>
         </nav>
-      )}
-
-      {showFab && (
-        <button
-          type="button"
-          className={`amgi-fab ${prefs['study.leftHanded'] === true ? 'amgi-fab--left' : ''}`.trim()}
-          onClick={openAddSheet}
-          aria-label="추가"
-          title="추가"
-        >
-          <IconPlus size={30} strokeWidth={3} />
-        </button>
       )}
 
       <ActionMenu
@@ -1090,80 +1078,20 @@ function AppShell() {
         title="연속 학습 기록"
         maxWidth={440}
         footer={
-          <>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-secondary"
-              onClick={() => setStreakHubOpen(false)}
-            >
-              닫기
-            </button>
-            <button
-              type="button"
-              className="amgi-btn amgi-btn-primary"
-              onClick={() => {
-                setStreakHubOpen(false);
-                navigate('#/stats');
-              }}
-            >
-              <IconStats size={18} />
-              <span>통계 자세히 보기</span>
-            </button>
-          </>
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-primary"
+            onClick={() => {
+              setStreakHubOpen(false);
+              navigate('#/stats');
+            }}
+          >
+            <IconStats size={18} />
+            <span>통계 자세히 보기</span>
+          </button>
         }
       >
-        <div className="amgi-stack">
-          <div className="amgi-streak-hub-hero">
-            <div
-              className={`amgi-streak-hub-icon ${streakAtRisk ? 'is-at-risk' : ''}`.trim()}
-              aria-hidden="true"
-            >
-              {homeStreak.studiedToday ? (
-                <IconFlameFilled size={28} />
-              ) : (
-                <IconFlame size={28} />
-              )}
-            </div>
-            <div className="amgi-streak-hub-nums">
-              <div className="amgi-streak-hub-days tabular">
-                {streakAtRisk
-                  ? `오늘 1장만 풀면 ${homeStreak.days}${streakDaysSuffix}일 연속 유지!`
-                  : homeStreak.days > 0
-                    ? `${homeStreak.days}${streakDaysSuffix}일 연속 학습 중`
-                    : '오늘 첫 학습을 시작해 보세요'}
-              </div>
-              <div className="amgi-streak-hub-sub tabular">
-                최장 {homeStreak.bestDays}
-                {homeStreak.capped && homeStreak.bestDays <= homeStreak.days ? '+' : ''}일 · 오늘{' '}
-                {homeStreak.todayCount.toLocaleString()}장 완료
-              </div>
-            </div>
-          </div>
-
-          {homeStreak.weekDays.length > 0 && (
-            <div className="amgi-card amgi-card-flat">
-              <div className="amgi-streak-week" aria-label="최근 7일 학습 출석">
-                {homeStreak.weekDays.map((day, idx) => {
-                  const isDone = day.count > 0;
-                  return (
-                    <div
-                      key={`${day.label}-${idx}`}
-                      className={`amgi-streak-day ${isDone ? 'is-done' : ''} ${
-                        day.isToday ? 'is-today' : ''
-                      }`.trim()}
-                      title={`${day.label}${day.isToday ? ' (오늘)' : ''}: ${day.count.toLocaleString()}장`}
-                    >
-                      <span className="amgi-streak-dot" aria-hidden="true">
-                        {isDone ? <IconCheck size={15} /> : day.isToday ? '·' : ''}
-                      </span>
-                      <span className="amgi-streak-day-label">{day.label}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
+        {homeStreak && <StreakDetails streak={homeStreak} />}
       </SheetOrDialog>
 
       <SheetOrDialog

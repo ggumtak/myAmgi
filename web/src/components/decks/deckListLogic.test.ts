@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type * as anki from '../../anki';
 import type { FlatDeckRow } from './deckTree';
+import { STREAK_FETCH_DAYS, type ReviewsEntry } from '../stats/statsLogic';
 import {
-  STREAK_FETCH_DAYS,
-  STREAK_WINDOW_DAYS,
   computeAverageMsPerCard,
   computeDailyGoalProgress,
   computeHomeStreakMetrics,
@@ -13,7 +12,6 @@ import {
   pickHeroDeck,
   studyDayKey,
   type DeckGroup,
-  type ReviewsEntry,
 } from './deckListLogic';
 
 function makeRow(
@@ -49,50 +47,22 @@ function activeEntry(young = 5): ReviewsEntry {
 describe('computeHomeStreakMetrics', () => {
   const wednesdayNoon = new Date(2026, 3, 15, 12, 0, 0); // 2026-04-15 (수)
 
-  it('fetches 61 days so an unstudied-today 59-day streak is NOT misreported as 59+', () => {
-    expect(STREAK_WINDOW_DAYS).toBe(60);
-    expect(STREAK_FETCH_DAYS).toBe(61);
-
-    const map: Record<string, ReviewsEntry> = {};
-    // Active on -1..-59, inactive on 0 and -60 -> exact 59 days, uncapped
-    for (let off = -59; off <= -1; off += 1) {
-      map[String(off)] = activeEntry(3);
-    }
-    const res = computeHomeStreakMetrics(map, 4, 0, wednesdayNoon);
-    expect(res.days).toBe(59);
-    expect(res.capped).toBe(false);
-    expect(res.studiedToday).toBe(false);
-    expect(res.bestDays).toBe(59);
-    expect(res.todayCount).toBe(0);
+  it('agrees with the year heatmap beyond the old 60-day limit', () => {
+    expect(STREAK_FETCH_DAYS).toBe(366);
+    const counts = Object.fromEntries(Array.from({length: 90}, (_, i) => [-i - 1, activeEntry()]));
+    const before = computeHomeStreakMetrics(counts, 4, 0, wednesdayNoon);
+    expect(before).toMatchObject({ days: 90, bestDays: 90, studiedToday: false, capped: false });
+    const after = computeHomeStreakMetrics({ ...counts, 0: activeEntry(1) }, 4, 1, wednesdayNoon);
+    expect(after).toMatchObject({ days: 91, bestDays: 91, todayCount: 1, capped: false });
   });
 
-  it('caps at 60+ when today is 0 and offsets -1..-60 are all active', () => {
-    const map: Record<string, ReviewsEntry> = {};
-    for (let off = -60; off <= -1; off += 1) {
-      map[String(off)] = activeEntry(2);
-    }
-    const res = computeHomeStreakMetrics(map, 4, 0, wednesdayNoon);
-    expect(res.days).toBe(60);
-    expect(res.capped).toBe(true);
-    expect(res.studiedToday).toBe(false);
-    expect(res.bestDays).toBe(60);
-  });
-
-  it('distinguishes exact 60 days vs 60+ when studied today', () => {
-    const exact60: Record<string, ReviewsEntry> = {};
-    for (let off = -59; off <= 0; off += 1) {
-      exact60[String(off)] = activeEntry(4);
-    }
-    const resExact = computeHomeStreakMetrics(exact60, 4, 4, wednesdayNoon);
-    expect(resExact.days).toBe(60);
-    expect(resExact.capped).toBe(false);
-    expect(resExact.studiedToday).toBe(true);
-
-    const over60 = { ...exact60, '-60': activeEntry(1) };
-    const resOver = computeHomeStreakMetrics(over60, 4, 4, wednesdayNoon);
-    expect(resOver.days).toBe(60);
-    expect(resOver.capped).toBe(true);
-    expect(resOver.studiedToday).toBe(true);
+  it('caps only at the edge of a year and resets after missing a day', () => {
+    const counts = Object.fromEntries(Array.from({length: 365}, (_, i) => [-i - 1, activeEntry()]));
+    const before = computeHomeStreakMetrics(counts, 4, 0, wednesdayNoon);
+    expect(before).toMatchObject({days: 365, capped: true, bestCapped: true});
+    delete counts['-1'];
+    const after = computeHomeStreakMetrics(counts, 4, 1, wednesdayNoon);
+    expect(after).toMatchObject({days: 1, bestDays: 364, capped: false});
   });
 
   it('builds a 7-day Korean weekday strip respecting rollover hour and todayAnswerCount', () => {

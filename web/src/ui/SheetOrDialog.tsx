@@ -32,6 +32,12 @@ interface ModalEntry {
 }
 
 const modalStack: ModalEntry[] = [];
+const modalListeners = new Set<() => void>();
+
+export function subscribeToModalChanges(listener: () => void) {
+  modalListeners.add(listener);
+  return () => { modalListeners.delete(listener); };
+}
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -88,6 +94,7 @@ function onStackKeyDown(e: KeyboardEvent) {
 function pushModal(entry: ModalEntry) {
   modalStack.push(entry);
   if (modalStack.length === 1) {
+    modalListeners.forEach((listener) => listener());
     // Capture phase so screen-level Escape handlers do not also fire.
     window.addEventListener('keydown', onStackKeyDown, true);
   }
@@ -97,6 +104,7 @@ function removeModal(entry: ModalEntry) {
   const idx = modalStack.lastIndexOf(entry);
   if (idx >= 0) modalStack.splice(idx, 1);
   if (modalStack.length === 0) {
+    modalListeners.forEach((listener) => listener());
     window.removeEventListener('keydown', onStackKeyDown, true);
   }
 }

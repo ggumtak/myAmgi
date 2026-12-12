@@ -68,6 +68,16 @@ class HostApi(
         "platform.ttsStop" to { _ -> platform.ttsStop(); ok() },
         "platform.clipboardWrite" to { a -> platform.clipboardWrite(a.str("text").orEmpty()); ok() },
         "hanja.lookup" to { a -> platform.hanjaLookup(a.requireStr("text"), a.str("sentence")); ok() },
+        "reminder.status" to { _ -> platform.reminderStatus() },
+        "reminder.set" to { a ->
+            val enabled = a.str("enabled")?.toBooleanStrictOrNull()
+            val minute = a.long("minuteOfDay")
+            if (enabled == null || minute == null || minute !in 0L..1439L) {
+                throw HostError.badRequest("학습 알림 시간과 사용 여부를 확인해 주세요.")
+            }
+            platform.setReminder(enabled, minute.toInt())
+        },
+        "reminder.settings" to { _ -> platform.openReminderSettings(); ok() },
         "update.status" to { _ -> platform.updateStatus() },
         "update.check" to { _ -> platform.updateCheck() },
         "update.apply" to { _ -> platform.updateApply() }
@@ -92,6 +102,7 @@ class HostApi(
             "platform" to p.platform,
             "eink" to p.eink,
             "device" to p.device,
+            "studyReminders" to p.studyReminders,
             "uiVersion" to ui.version(),
             "backendVersion" to BACKEND_VERSION
         )

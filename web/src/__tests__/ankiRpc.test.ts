@@ -11,6 +11,7 @@ import {
   toNumber,
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
+import { startCustomStudy, studyChoices } from '../components/decks/customStudy';
 import * as scheduler from '../anki/scheduler';
 import * as notes from '../anki/notes';
 import * as notetypes from '../anki/notetypes';
@@ -426,6 +427,7 @@ describe('Live desktop host RPC integration', () => {
     if (!proc) return;
     const info = await host.info();
     expect(info.platform).toBe('desktop');
+    expect(info.studyReminders).toBe(false);
     expect(info.backendVersion).toContain('26.09');
     expect(typeof info.eink).toBe('boolean');
 
@@ -604,6 +606,52 @@ describe('Live desktop host RPC integration', () => {
     expect(g.cardCounts).toBeDefined();
     expect(g.today).toBeDefined();
     expect(g.buttons).toBeDefined();
+  });
+
+  it('unlocks the remaining new cards when a real daily limit is reached', async () => {
+    if (!proc) return;
+    const id = await decks.createSimpleDeck('한도 실험');
+    const ntid = (await notetypes.getNotetypeNames())[0].id!;
+    for (let i = 0; i < 22; i++) {
+      const note = await notes.newNote(ntid);
+      note.fields = ['한도 실험 ' + i, '답'];
+      await notes.addNote(note, id);
+    }
+    await decks.getStudyDeck(id);
+    const before = (await studyChoices(id)).choices!;
+    expect(before.initial).toBe('newLimitDelta');
+    expect(before.extra.newLimitDelta).toBe(22 - before.deck.newCount);
+    expect(await startCustomStudy(id, 'newLimitDelta', 1)).toBe(id);
+    expect((await studyChoices(id)).choices!.deck.newCount).toBe(before.deck.newCount + 1);
+  });
+
+  it('replays a completed deck without changing its due date or interval', async () => {
+    if (!proc) return;
+    const id = await decks.createSimpleDeck('맞춤 학습 실험');
+    const ntid = (await notetypes.getNotetypeNames())[0].id!;
+    const note = await notes.newNote(ntid);
+    note.fields = ['첫 카드', '답'];
+    await notes.addNote(note, id);
+    await decks.getStudyDeck(id);
+    const first = (await scheduler.getQueuedCards(1)).cards[0];
+    await scheduler.answerCard(first.card!.id!, first.states!, scheduler.Rating.EASY, 1234);
+    expect((await scheduler.getQueuedCards(1)).cards).toHaveLength(0);
+    expect(decks.nextLearnSeconds(await decks.congratsInfo())).toBe(0);
+    expect((await studyChoices(id)).choices!.initial).toBe('practice');
+    await expect(startCustomStudy(id, 'newLimitDelta', 10)).rejects.toThrow('추가할 카드가 없어요');
+    const before = await search.getCard(first.card!.id!);
+    const filtered = await startCustomStudy(id, 'practice', 1);
+    expect(filtered).not.toBe(id);
+    const pending = await studyChoices(id);
+    expect(pending.choices).toBeNull();
+    expect(pending.resume?.deckId).toBe(filtered);
+    const repeat = (await scheduler.getQueuedCards(1)).cards[0];
+    expect(toNumber(repeat.card?.originalDeckId)).toBe(id);
+    await scheduler.answerCard(repeat.card!.id!, repeat.states!, scheduler.Rating.EASY, 4321);
+    const after = await search.getCard(first.card!.id!);
+    expect(after.due).toBe(before.due);
+    expect(after.interval).toBe(before.interval);
+    expect(toNumber(after.deckId)).toBe(id);
   });
 
   it('surfaces typed AnkiError and HostApiError on invalid requests', async () => {

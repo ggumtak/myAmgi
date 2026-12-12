@@ -1,9 +1,9 @@
-# myAmgi UI specification — "Playful" design system (2026-11-28)
+# myAmgi UI specification — "Playful" design system (2026-12-12)
 
 One React app (`web/`) for phone, tablet, Comet e-ink and PC. Read `ARCHITECTURE.md` first.
 The information architecture stays Anki's (decks → overview → reviewer, browser, editor, stats, settings).
 The look follows the game-style study apps the owner picked as the reference: vivid flat colours, thick 2px outlines,
-"3D" buttons and cards with a heavier bottom edge, heavy rounded type, a daily-goal ring and streak on the home screen.
+"3D" buttons and cards with a heavier bottom edge, heavy rounded type, a daily goal, collectible friends and a seven-day history on the home screen.
 
 Three rules decide every screen:
 
@@ -20,16 +20,16 @@ Three rules decide every screen:
 | --- | --- | --- | --- |
 | `--bg` (page) | `#FFFFFF` | `#131F24` | `#FFFFFF` |
 | `--surface` (cards, sheets) | `#FFFFFF` | `#131F24` | `#FFFFFF` |
-| `--surface-2` (inputs, pressed, selected row, tracks) | `#F7F7F7` | `#202F36` | `#FFFFFF` |
-| `--line` (all outlines and dividers) | `#E5E5E5` | `#37464F` | `#000000` |
-| `--line-strong` (bottom edge of neutral cards/buttons) | `#D4D4D4` | `#2B3940` | `#000000` |
-| `--text` | `#3C3C3C` | `#F1F7FB` | `#000000` |
-| `--text-2` | `#777777` | `#A9B8C0` | `#000000` |
-| `--text-3` (placeholders, zero counts, inactive tabs) | `#AFAFAF` | `#6B7F8A` | `#000000` |
-| `--green` / `--green-edge` / `--green-soft` / `--green-text` | `#58CC02` / `#46A302` / `#D7FFB8` / `#3F9400` | `#93D333` / `#79B933` / `rgba(147,211,51,.16)` / `#93D333` | `#000` / `#000` / `#FFF` / `#000` |
-| `--blue` / `--blue-edge` / `--blue-soft` / `--blue-text` | `#1CB0F6` / `#1899D6` / `#DDF4FF` / `#1899D6` | `#49C0F8` / `#3A9BC9` / `rgba(73,192,248,.16)` / `#49C0F8` | same as green row |
-| `--red` / `--red-edge` / `--red-soft` / `--red-text` | `#FF4B4B` / `#D33131` / `#FFDFE0` / `#E53838` | `#EE5555` / `#C33F3F` / `rgba(238,85,85,.16)` / `#FF7070` | same |
-| `--orange` / `--orange-edge` / `--orange-soft` / `--orange-text` | `#FF9600` / `#CD7900` / `#FFF0D5` / `#D97F00` | `#FFAB33` / `#D98A1B` / `rgba(255,171,51,.16)` / `#FFAB33` | same |
+| `--surface-2` (inputs, pressed, selected row, tracks) | `#F3F6FA` | `#202F36` | `#FFFFFF` |
+| `--line` (all outlines and dividers) | `#E0E7EE` | `#37464F` | `#000000` |
+| `--line-strong` (bottom edge of neutral cards/buttons) | `#CED9E5` | `#2B3940` | `#000000` |
+| `--text` | `#223247` | `#F1F7FB` | `#000000` |
+| `--text-2` | `#55667A` | `#B3C2CA` | `#000000` |
+| `--text-3` (placeholders, zero counts, inactive tabs) | `#64758B` | `#8EA3AE` | `#000000` |
+| `--green` / `--green-edge` / `--green-soft` / `--green-text` | `#008969` / `#00664F` / `#DDF8EE` / `#007258` | `#55DFA6` / `#2AB789` / `rgba(85,223,166,.16)` / `#68E4B1` | `#000` / `#000` / `#FFF` / `#000` |
+| `--blue` / `--blue-edge` / `--blue-soft` / `--blue-text` | `#386FDF` / `#2657B8` / `#E8F1FF` / `#295FC5` | `#49C0F8` / `#3A9BC9` / `rgba(73,192,248,.16)` / `#49C0F8` | same as green row |
+| `--red` / `--red-edge` / `--red-soft` / `--red-text` | `#FF4B4B` / `#D33131` / `#FFDFE0` / `#C92A2A` | `#EE5555` / `#C33F3F` / `rgba(238,85,85,.16)` / `#FF7070` | same |
+| `--orange` / `--orange-edge` / `--orange-soft` / `--orange-text` | `#FF9600` / `#CD7900` / `#FFF0D5` / `#B25900` | `#FFAB33` / `#D98A1B` / `rgba(255,171,51,.16)` / `#FFAB33` | same |
 | `--purple` / `--pink` / `--yellow` (deck tiles, mark star) | `#CE82FF` / `#FF86D0` / `#FFC800` | same | `#000` |
 | `--on-color` (text on a filled colour button) | `#FFFFFF` | `#131F24` | `#FFFFFF` |
 | `--backdrop` | `rgba(0,0,0,.45)` | `rgba(0,0,0,.6)` | `rgba(0,0,0,.35)` |
@@ -66,12 +66,12 @@ Buttons and section labels have `letter-spacing: .01em`; titles `-.02em`. `font-
 - **Segmented control** `.amgi-seg` (2px `--line` outline pill container, items 36px; active item = `--blue-soft` + `--blue-text`, 800).
 - **Switch** `.amgi-switch` (52×32, track `--line`; on = `--green`; knob white with 2px outline). `eink`: on = black track + "켬" visible via knob position and a check mark.
 - **Progress bar** `.amgi-progress` (height 16px, radius pill, track `--line`/`--surface-2`; fill `--green` with a lighter 4px inner highlight strip at the top (`rgba(255,255,255,.25)`); size `.amgi-progress-sm` 10px without highlight). `eink`: 2px black outline, black fill.
-- **Ring** (daily goal): SVG, 72px, 10px stroke, track `--line`, value `--green`, round caps, % in the centre 15px/900.
+- 홈에서는 가로 진행 막대로 오늘 목표 대비 채점 수를 표시한다.
 - **Deck tile** `.amgi-tile` (40px square, radius 12, filled with one of blue/red/green/orange/purple/pink chosen by a stable hash of the root deck name; shows the first grapheme of the deck name, white 900). 56px variant on the overview. `eink`: white with black outline, black letter. This replaces the keyword-guessing emblems.
 - **Top bar** `.amgi-topbar` (56px + safe-area top, `--bg`, 2px `--line` bottom border; title 20px/900; back button = ghost icon button).
 - **Bottom tab bar** `.amgi-bottomnav` (64px + safe-area bottom, 2px `--line` top border, 4 tabs: 학습 / 찾아보기 / 통계 / 설정; inactive `--text-3`, active = `--blue-text` label and the icon sitting in a 44×36 rounded rect with `--blue-soft` fill and 2px `--blue` outline; labels 12px/800). `eink`: active = black fill rect with white icon.
 - **Rail** (≥840px) `.amgi-rail` (88px wide, same four items vertically with the same active style, "추가" as a `.amgi-btn-blue` square 56px at the top).
-- **Floating add button** `.amgi-fab` (phone home only): 56×56, radius 18, blue fill with blue edge, white plus; bottom-right above the tab bar (left when `study.leftHanded`).
+- 휴대폰에서는 추가 버튼을 하단 탭과 나란히 둔다. 왼손 모드는 가장 왼쪽에 배치한다.
 - **Sheet / dialog** (`SheetOrDialog`): phone = bottom sheet, radius 24 top corners, 2px `--line` top outline, grabber 40×5; ≥840px = centred dialog max 480px, radius 20, 2px outline + 4px bottom edge. Title 20px/900. Footer buttons full-width stacked on phone (primary on top), right-aligned row on wide. Destructive actions confirm and name the object.
 - **Action menu** rows: 56px, icon 22px in `--text-2`, label 15px/800, optional description 13px/600 `--text-2`; destructive rows `--red-text`.
 - **Toast**: bottom-centre above the tab bar, `#3C3C3C` fill (dark: `#F1F7FB` with dark text), white 15px/800, radius 16, leading icon coloured by kind. `eink`: white with black outline.
@@ -82,7 +82,7 @@ Breakpoints (one source of truth: CSS custom media in comments + `web/src/ui/bre
 ## 3. App shell
 
 - Bottom tabs are labelled 학습 / 찾아보기 / 통계 / 설정 ("학습" is the deck list).
-- Phone: top bar + content + bottom tab bar. Home top bar: wordmark "myAmgi" (22px/900, `--green-text`) left; right = streak chip (flame icon + days, `--orange-text`, 15px/900; hidden at 0), sync icon button, overflow. Other tabs: page title + sync icon button.
+- 휴대폰 홈 상단에는 앱 이름, 오늘의 친구, 연속 학습, 동기화, 더보기 버튼이 있다. 0일에도 불꽃을 눌러 기록과 알림 설정을 볼 수 있다.
 - ≥840px: rail + content (max-width 720px single column, centred); ≥1024px list screens become two panes (list 400–440px + detail).
 - The reviewer, editor, note types, deck options and embedded Anki pages hide the tab bar / rail and have their own top bar with a back button.
 - Sync button states: idle, syncing (spinning icon; static "동기화 중" chip in `eink`), needs attention (orange dot), error (red `!` badge). The background-sync strip under the top bar is a `--blue-soft` bar with 13px/800 text and a "중단" ghost button.
@@ -91,15 +91,11 @@ Routes are unchanged (see `App.tsx`).
 
 ## 4. Home / deck list (`#/decks`)
 
-Only the essentials up front; everything else is one tap away.
-
-1. **Goal card** (`.amgi-card`): daily ring + "오늘 47장 남음" (17/900) + "오늘 6장 완료" (13/700). All done: ring with a check, "오늘 N장 학습 완료!". Nothing due and nothing studied: "오늘은 쉬는 날".
-2. **"학습 시작"**: `.amgi-btn-primary.amgi-btn-lg.amgi-btn-block`; disabled when nothing is due.
-3. **"내 덱"** label + "덱 N개"; deck search from 6 decks.
-4. **Root deck card** (one line, ≥64px): tile (stable colour + first letter) · name · due pill (total due; check when 0) · chevron when it has children. No `⋮`: long-press (or right-click) opens the deck menu. Expanded children: rows of name + one due number (check when 0) + chevron. The new/learn/review breakdown lives in the overview.
-5. Empty collection: "아직 덱이 없어요" + 가져오기 / 덱 만들기.
-
-≥1024px: list left, overview right; both panes fill the space under the top bar and scroll independently.
+1. **오늘의 목표**에서 예정 카드 전체 또는 고정 장수를 선택한다. 완료 수와 예상 소요 시간을 확인하며, 목표 달성 시 캐릭터가 별을 든다. 전자잉크는 글자와 진행 막대를 쓴다.
+2. 최근 7일의 체크 표시와 오늘의 불꽃을 누르면 연속 일수, 일별 채점 수, 최근 1년 최장 기록과 배지를 볼 수 있다. 오늘 첫 채점 전에는 어제까지 이어진 기록을 유지한다.
+3. 휴대폰은 학습 시작 버튼에서 대상 덱과 수량을 확인한다. 1024px 이상에서는 왼쪽 목록에서 덱을 고르고 오른쪽 상세 화면에서 시작한다.
+4. 덱의 새 카드, 학습 중, 복습 수를 표시한다. 펼치기와 메뉴 버튼을 구분한다. 덱이 여섯 개 이상일 때 검색할 수 있다.
+5. 기본 덱이 비어 있는 첫 화면에서 노트를 추가하거나 파일을 가져올 수 있다.
 
 ## 5. Deck overview (`#/deck/:id`)
 
@@ -117,15 +113,18 @@ Full window, no tab bar.
 - **Top bar** (56px): close `✕` (ghost icon button) · session progress bar (`.amgi-progress`, done ÷ (done + remaining), fills the row) · undo · overflow `⋮`.
   Overflow: 노트 편집, 깃발, 표시(mark), 필기장, 오디오 다시 재생, 카드 숨기기, 일시 중지, 잊기, 복습 날짜 지정, 카드 정보, 덱 옵션, 2버튼/4버튼 전환, 키보드 단축키, 노트 삭제.
 - **Info row** (28px, under the bar): deck name 13px/800 `--text-3` left (ellipsis); right = remaining counts `15 · 1 · 5` in count colours 13px/900 with the current card's queue underlined (`eink`: prefixed 새/학/복).
-- **Card**: `.amgi-card` filling the remaining space with 12px side margins (max-width 820px centred), radius 22, bottom edge 5px; the card iframe fills it. Flag = 6px coloured stripe along the top inside the outline; mark = yellow star top-right; timer and audio pills float bottom-left inside the card.
+- **Card**: `.amgi-card` filling the remaining space with 12px side margins (max-width 820px centred), radius 22, bottom edge 5px; the card iframe fills it. Flag = 6px coloured stripe along the top inside the outline; mark = yellow star top-right; 타이머는 오른쪽 위에서 시계 또는 멈춤 아이콘과 함께 초를 표시한다. 오디오 버튼은 아래쪽에 둔다.
   Card frame defaults (`card-frame.html`): page background = `--surface`, text = `--text`, content **vertically centred when shorter than the frame** (flex column with `margin: auto` on the content so long cards still scroll from the top), base font 22px scaled by `study.fontScale`, the answer divider `hr#answer` = 2px dashed `--line`. Deck template CSS still wins.
 - **Answer bar** (bottom, safe-area aware, 12px side padding, 8px gaps):
   - Before the answer: one `.amgi-btn-primary.amgi-btn-lg.amgi-btn-block` "정답 보기" (58px).
   - After, 4-button mode: four equal buttons 62px, radius 14, filled red / orange / green / blue with their edges, label 15px/900 on top and the next interval 12px/800 under it (`<1분`, `10분`, `3일`), text `--on-color`.
   - After, 2-button mode (preference `study.twoButton`; default on for the Comet/e-ink build, off elsewhere): `모름` (red) and `암기 완료` (green), each 64px, label 17px/900 + interval; order flips with `study.leftHanded`.
   - `eink`: buttons white with black outline + edge and black text; the "good" action (알맞음 / 암기 완료 / 정답 보기) is black-filled.
-- **End of queue**: centred column — big green check in a `--green-soft` circle (96px), "오늘 학습 완료!" 24px/900, the backend congrats text, chips with today's count / time, then "덱 목록으로" (primary) and "맞춤 학습" (secondary).
+- 학습이 끝나면 빈 덱, 대기 중, 이 덱 완료, 전체 완료, 맞춤 학습 완료를 구분한다. 실제로 대기 중인 학습 카드가 있는 경우에만 초를 센다. 다른 덱이 남았다면 바로 이어서 풀 수 있다.
 - Keyboard, volume keys, remote, tap zones, hanja taps: unchanged behaviour.
+
+- **오늘의 친구**는 채점 수에 따라 알을 지급한다. 학습 중 표시줄 또는 홈의 알을 누르면 도감이 열린다. 알을 두 번 눌러 친구를 만난다. 학습 흐름을 유지하기 위해 도감은 직접 열며, 전자잉크와 동작 줄이기 설정에서는 애니메이션을 생략한다.
+- **맞춤 학습**은 덱 메뉴, 상세 화면, 완료 화면이 같은 선택지를 쓴다. 한도를 늘려 추가할 카드가 없다면 ‘일정 그대로 다시 풀기’를 우선 표시한다. 조건에 맞는 카드가 없으면 입력을 유지한다.
 
 ## 7. Card browser (`#/browse`)
 
@@ -151,6 +150,8 @@ Full window, no tab bar.
 - Charts: token colours, rounded bar tops, 2px axis, 12/700 `--text-3` labels; detail text appears when a bar or cell is tapped.
 
 ## 10. Settings (`#/settings`)
+
+Android의 학습 설정과 불꽃 기록 창에 학습 알림을 표시한다. 사용자가 켰을 때만 시간과 기기 권한 안내가 나타난다. 지원 여부는 호스트의 `studyReminders`로 판별한다.
 
 Two levels, like system settings. `#/settings` = one `.amgi-card` with 7 rows (동기화 · 학습 · 키보드·리모컨 · 화면 · 백업 · 도구 · 정보): icon tile, title, ONE live status line (e.g. "AnkiWeb 연결됨 · 3분 전", "밝음 · 글자 100%"), chevron; attention states get a red dot and `--red-text`.
 Each category is its own page `#/settings/<sync|study|keys|display|backup|tools|about>` with a back button; `#/settings/update` = 정보 with the update sheet open. Rows have a title and at most one short description line.

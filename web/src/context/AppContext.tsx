@@ -41,7 +41,7 @@ export interface AppContextValue {
   prefTheme: PrefTheme;
   resolvedTheme: ResolvedTheme;
   setPref: (key: string, value: unknown) => Promise<void>;
-  setPrefs: (patch: Record<string, unknown>) => Promise<void>;
+  setPrefs: (patch: Record<string, unknown>) => Promise<boolean>;
   /** Fetches `sync.status`, stores it and returns it. Rejects on failure. */
   refreshSyncStatus: () => Promise<SyncStatus>;
   startBackgroundSync: (
@@ -371,6 +371,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         prefsWriteTail.current = write.then(() => undefined, () => undefined);
         const updated = await write;
         if (seq === prefsSeqRef.current) setPrefsState(updated ?? {});
+        return true;
       } catch (err) {
         // Never reject: callers use `void setPref(...)`. Roll back to the host's state.
         showToast(
@@ -385,6 +386,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         } catch {
           // Host unreachable: keep the optimistic state until the next successful write
         }
+        return false;
       }
     },
     [showToast]

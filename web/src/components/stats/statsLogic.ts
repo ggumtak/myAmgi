@@ -1,5 +1,9 @@
 import type { AnkiTypes } from '../../anki/generated';
 
+// Include yesterday's full year even before the first review today.
+export const STREAK_WINDOW_DAYS = 365;
+export const STREAK_FETCH_DAYS = STREAK_WINDOW_DAYS + 1;
+
 export type ReviewsEntry =
   AnkiTypes.stats.GraphsResponse.ReviewCountsAndTimes.Reviews.$Properties;
 export type TrueRetention =
@@ -93,6 +97,15 @@ export function sumReviewsEntry(r: ReviewsEntry | undefined | null): number {
   );
 }
 
+export function reviewDays(counts: Record<string, ReviewsEntry> | null | undefined, today = 0) {
+  const days = new Map<number, number>();
+  for (let offset = -STREAK_WINDOW_DAYS; offset <= 0; offset++) {
+    days.set(offset, sumReviewsEntry(counts?.[String(offset)]));
+  }
+  if (Number.isFinite(today) && today > days.get(0)!) days.set(0, Math.floor(today));
+  return days;
+}
+
 function addDays(base: Date, offsetDays: number): Date {
   const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
   d.setDate(d.getDate() + offsetDays);
@@ -181,7 +194,7 @@ export function computeCardDistribution(
  */
 export function computeYearStreak(
   dayCounts: ReadonlyMap<number, number>,
-  windowDays = 365,
+  windowDays = STREAK_WINDOW_DAYS,
   oldestAvailable = -windowDays
 ): YearStreakResult {
   const todayTotal = dayCounts.get(0) ?? 0;
