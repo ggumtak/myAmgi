@@ -188,6 +188,13 @@ object AnkiEngine {
         }
     }
 
+    /** On rollback failure only startup recovery may reinstall the collection directory. */
+    internal fun suspendForRecovery() = synchronized(lock) {
+        closeAll()
+        collectionDir = null
+        canonicalMediaDir = null
+    }
+
     /** Import into a private, empty directory. The host owns its cleanup and any subsequent swap. */
     internal fun stageTransfer(pkg: File, target: File): TransferSummary {
         ensureNativeLoaded()

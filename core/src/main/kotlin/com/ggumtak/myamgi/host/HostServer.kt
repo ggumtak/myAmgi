@@ -176,7 +176,7 @@ class HostServer(
         val uri: String = s.uri ?: "/"
         val method: NanoHTTPD.Method? = s.method
         val headers: Map<String, String> = s.headers
-        private val contentLength: Long = headers["content-length"]?.trim()?.toLongOrNull() ?: 0L
+        val contentLength: Long = headers["content-length"]?.trim()?.toLongOrNull() ?: 0L
         private var consumed = contentLength <= 0L
 
         fun param(name: String): String? = s.parameters[name]?.firstOrNull()
@@ -555,10 +555,15 @@ class HostServer(
         // ASCII on-disk name (see HostApi.newExportFile); the original name is returned and passed back by the UI.
         val ext = name.substringAfterLast('.', "").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.take(10)
         val target = File(api.uploadDir, "upload-${UUID.randomUUID().toString().take(12)}" + if (ext.isEmpty()) "" else ".$ext")
+        val transfer = if (ext == "myamgi") TransferSpace() else null
+        transfer?.file(req.contentLength)
+        transfer?.requireFree(api.uploadDir, req.contentLength)
         try {
             req.copyBodyTo(target)
+            transfer?.requireFree(api.uploadDir)
         } catch (e: Exception) {
             target.delete()
+            if (e is HostError) throw e
             throw HostError(400, "파일을 받지 못했습니다.", e.message, e)
         }
         log.info("upload received: ${target.name} ${target.length()} bytes")

@@ -22,10 +22,13 @@ class TransferArchiveTest {
     private val transfer get() = File(tmp.root, "transfer.myamgi")
     private val staged get() = File(tmp.root, "staged.colpkg")
 
-    /** Only the ZIP structure matters here. The engine tests use real .colpkg exports. */
+    /** Only ZIP structure and Zstandard framing matter here. Engine tests use real .colpkg exports. */
     private fun fixture(vararg media: String, stored: Boolean = true): File {
         val pkg = tmp.newFile()
         val zstd = byteArrayOf(0x28, 0xb5.toByte(), 0x2f, 0xfd.toByte(), 0x20, 0, 1, 0, 0)
+        // Normal 132,000-byte zero-filled sample, compressed as a streaming Zstandard frame.
+        val sample = "28b52ffd00405400001000000100fbff39c002031d0000"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         ZipOutputStream(pkg.outputStream()).use { zip ->
             fun add(name: String, bytes: ByteArray) {
                 zip.putNextEntry(ZipEntry(name).apply {
@@ -41,7 +44,7 @@ class TransferArchiveTest {
             add("meta", byteArrayOf(8, 3))
             add("collection.anki21b", zstd)
             add("collection.anki2", "SQLite format 3\u0000".toByteArray())
-            for (name in media) add(name, zstd + ByteArray(132_000))
+            for (name in media) add(name, sample)
             add("media", zstd)
         }
         return pkg

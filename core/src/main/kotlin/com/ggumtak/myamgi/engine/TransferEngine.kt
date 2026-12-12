@@ -12,7 +12,6 @@ internal data class TransferSummary(
     val decks: Int,
     val cards: Int,
     val notes: Int,
-    val media: Int,
     val fsrs: Boolean
 )
 
@@ -33,13 +32,6 @@ internal fun Backend.stageCollection(pkg: File, target: File): TransferSummary {
     require(Files.isRegularFile(db.toPath(), NOFOLLOW_LINKS) && db.length() > 0L) {
         "이전 파일에 컬렉션 데이터가 없습니다."
     }
-    var mediaCount = 0
-    Files.newDirectoryStream(media.toPath()).use { entries ->
-        for (file in entries) {
-            require(Files.isRegularFile(file, NOFOLLOW_LINKS)) { "지원하지 않는 미디어 경로입니다." }
-            mediaCount++
-        }
-    }
     openCollection(db.absolutePath, media.absolutePath, mediaDb.absolutePath)
     try {
         // checkDatabase() can repair data. Preview only needs a read-only physical integrity check.
@@ -52,7 +44,6 @@ internal fun Backend.stageCollection(pkg: File, target: File): TransferSummary {
             decks = counts[0].jsonPrimitive.int,
             cards = counts[1].jsonPrimitive.int,
             notes = counts[2].jsonPrimitive.int,
-            media = mediaCount,
             fsrs = getDeckConfigsForUpdate(1L).fsrs
         )
     } finally {

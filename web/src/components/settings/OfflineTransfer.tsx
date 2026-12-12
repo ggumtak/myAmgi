@@ -72,10 +72,11 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
 
   function preview(file: File | BackupEntry) {
     void run('이전 파일 확인 중…', async () => {
-      // Pass the File directly to fetch; never load the package into a JS buffer.
+      // Mark this upload for the host's transfer quota even if the picker omits the extension.
+      // The original display name stays local. Stream the File directly to fetch.
       const source = 'time' in file
         ? { backup: file.name }
-        : { path: (await host.upload(file, file.name)).path };
+        : { path: (await host.upload(file, 'transfer.myamgi')).path };
       const item = await host.transferPreview(source);
       pending.current = item.id;
       return { kind: 'preview', title: '이전 파일 미리보기', name: file.name, item };

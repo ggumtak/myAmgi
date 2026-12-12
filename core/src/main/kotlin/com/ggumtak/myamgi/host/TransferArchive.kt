@@ -29,18 +29,23 @@ internal object TransferArchive {
     private const val BUFFER = 64 * 1024
     private val flavors = setOf("pro", "comet", "desktop")
 
-    data class Header(val created: Long, val flavor: String, val settings: JsonObject, val media: Int)
+    data class Header(val created: Long, val flavor: String, val settings: JsonObject, val media: Int = 0, val expanded: Long = 0)
 
     /** Returns the number of media entries the engine actually exported. */
-    fun write(target: File, pkg: File, flavor: String, settings: JsonObject): Int {
+    fun write(
+        target: File, pkg: File, flavor: String, settings: JsonObject, space: TransferSpace = TransferSpace()
+    ): Int {
         if (flavor !in flavors) invalid()
         val header = jsonOf(
             "version" to VERSION, "created" to System.currentTimeMillis(),
             "flavor" to flavor, "settings" to TransferPreferences.validate(settings)
         ).toString().toByteArray()
         if (header.size > MAX_HEADER) throw HostError.badRequest("이전할 앱 설정이 1MB를 초과합니다.")
-        val count = inspectPackage(pkg)
         val size = pkg.length()
+        val total = size + magic.size + 4 + header.size + 8 + DIGEST_SIZE
+        space.file(total)
+        space.requireFree(target.absoluteFile.parentFile, total)
+        val (count, _) = inspectPackage(pkg, space)
         newFile(target) { temp ->
             temp.outputStream().use { file ->
                 val sha = MessageDigest.getInstance("SHA-256")
@@ -53,12 +58,14 @@ internal object TransferArchive {
                 file.write(sha.digest())
                 file.fd.sync()
             }
+            space.requireFree(temp.parentFile)
         }
         return count
     }
 
     /** Only publishes [pkg] in the private staging directory after every check passes. */
-    fun read(source: File, pkg: File): Header = try {
+    fun read(source: File, pkg: File, space: TransferSpace = TransferSpace()): Header = try {
+        space.file(source.length())
         val sha = MessageDigest.getInstance("SHA-256")
         val digest = DigestInputStream(source.inputStream().buffered(BUFFER), sha)
         DataInputStream(digest).use { input ->
@@ -68,6 +75,7 @@ internal object TransferArchive {
             val header = parseHeader(ByteArray(length).also(input::readFully))
             val size = input.readLong()
             if (size <= 0 || size != source.length() - magic.size - 4 - length - 8 - DIGEST_SIZE) invalid()
+            space.requireFree(pkg.absoluteFile.parentFile, size)
             newFile(pkg) { temp ->
                 temp.outputStream().use { out ->
                     val buffer = ByteArray(BUFFER)
@@ -83,7 +91,8 @@ internal object TransferArchive {
                     if (input.read() != -1 || !MessageDigest.isEqual(expected, sha.digest())) invalid()
                     out.fd.sync()
                 }
-                header.copy(media = inspectPackage(temp))
+                val (count, expanded) = inspectPackage(temp, space)
+                header.copy(media = count, expanded = expanded)
             }
         }
     } catch (_: EOFException) {
@@ -119,14 +128,16 @@ internal object TransferArchive {
         val flavor = obj.str("flavor") ?: invalid()
         if (created !in 1..253402300799999L || flavor !in flavors) invalid()
         val settings = obj["settings"] as? JsonObject ?: invalid()
-        return Header(created, flavor, TransferPreferences.validate(settings), 0)
+        return Header(created, flavor, TransferPreferences.validate(settings))
     }
 
     /** Accept only the fixed entry sequence emitted by exportColpkg(legacy = false). */
-    private fun inspectPackage(pkg: File): Int = try {
+    private fun inspectPackage(pkg: File, space: TransferSpace): Pair<Int, Long> = try {
         ZipFile(pkg).use { zip ->
             val media = zip.size() - 4
             if (media < 0) invalid()
+            space.count(media)
+            var expanded = 0L
             val entries = zip.entries()
             val zstd = byteArrayOf(0x28, 0xb5.toByte(), 0x2f, 0xfd.toByte())
             val meta = byteArrayOf(8, 3)
@@ -143,16 +154,52 @@ internal object TransferArchive {
                 if (entry.name != name || entry.method != ZipEntry.STORED || entry.size != entry.compressedSize) invalid()
                 if (i == 0 && entry.size != meta.size.toLong()) invalid()
                 val prefix = when (i) { 0 -> meta; 2 -> sqlite; else -> zstd }
-                DataInputStream(zip.getInputStream(entry)).use { input ->
+                DataInputStream(zip.getInputStream(entry).buffered()).use { input ->
                     if (!ByteArray(prefix.size).also(input::readFully).contentEquals(prefix)) invalid()
+                    val bound = if (i == 0 || i == 2) entry.size else zstdBound(input, space)
+                    expanded += bound
+                    space.expanded(expanded)
                 }
             }
-            media
+            media to expanded
         }
     } catch (_: ZipException) {
         invalid()
     } catch (_: EOFException) {
         invalid()
+    }
+
+    /**
+     * Anki streams one Zstandard frame per entry, usually without a declared content size.
+     * Walk block headers (RFC 8878 §3.1.1) before passing the path to Rust. Never trust an
+     * advertised length to lower the bound. Raw and RLE give exact lengths; a compressed
+     * block can emit at most 128 KiB. Require the entire ZIP entry to be accounted for.
+     */
+    private fun zstdBound(input: DataInputStream, space: TransferSpace): Long {
+        val descriptor = input.readUnsignedByte()
+        if (descriptor and 0x1b != 0) invalid() // No reserved bits or external dictionary.
+        val single = descriptor and 0x20 != 0
+        val sizeBytes = when (descriptor ushr 6) {
+            0 -> if (single) 1 else 0
+            else -> 1 shl (descriptor ushr 6)
+        }
+        val header = sizeBytes + if (single) 0 else 1 // Optional window descriptor.
+        if (input.skipBytes(header) != header) invalid()
+        var bound = 0L
+        do {
+            val block = input.readUnsignedByte() or (input.readUnsignedByte() shl 8) or
+                (input.readUnsignedByte() shl 16)
+            val type = (block ushr 1) and 3
+            val size = block ushr 3
+            if (type == 3 || size > 128 * 1024) invalid()
+            bound += if (type == 2) 128 * 1024 else size
+            space.expanded(bound)
+            val payload = if (type == 1) 1 else size
+            if (input.skipBytes(payload) != payload) invalid()
+        } while (block and 1 == 0)
+        if (descriptor and 4 != 0 && input.skipBytes(4) != 4) invalid()
+        if (input.read() != -1) invalid()
+        return bound
     }
 
     private inline fun <T> newFile(target: File, write: (File) -> T): T {

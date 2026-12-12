@@ -2,6 +2,8 @@
 
 ## 2026-12-12 · 빌드 58 이후 오프라인 이전 검토
 
+- #30 안전 검토에서 백엔드 0.1.77-anki26.09.4의 가져오기 인수는 경로 네 개뿐이었다. 합성 101MiB WAV가 그대로 복원돼 SDK의 100MiB 미디어 상수에 의존할 수 없다. `7cf0379`와 후보에서 정상 합성 자료 21개, 이전 파일 134,969,770바이트로 재시작과 안전 사본 복원까지 비교했다. 프레임 23개 모두 길이가 생략됐다. Zstandard 해제 상한 140,127,849바이트, 실제 해제 137,035,150바이트, 복원 폴더 137,058,825바이트였다.
+- `./gradlew :core:test --tests '*TransferSpaceTest' --tests '*TransferRecoveryTest'`로 실제 엔진의 합성 내보내기, 모의 저공간 거절·정리, 일회용 승인과 교체 중 실패 복구를 확인한다. ARM 설치와 실제 저장 장치의 공간 부족은 별도 확인이 필요하다.
 - 기준은 main `b99dd0bc7de5e649436dcbd0171b41b6b3b81433`이다. 새 네이티브 호스트가 `info.offlineTransfer`를 제공할 때만 메뉴가 나온다. 이전 API에는 새 APK가 필요하다. 이 PR에서 병합·게시하지 않는다.
 - 기존 합성 컬렉션의 미디어 5개 중 일반 백업은 0개, 일정·미디어 포함 `export.package`는 4개, 전체 `export.collection`은 5개를 복원했다. 세 방식 모두 앱 설정과 도감은 복원하지 못했다. 전체 컬렉션이 원래 덱 ID와 FSRS 활성·목표 기억률을 유지했기 때문에 이 경로를 사용했다.
 - `./gradlew :core:test :desktop:installDist :app:testProDebugUnitTest :app:testCometDebugUnitTest :app:assembleProDebug :app:assembleCometDebug`와 `cd web && npm test && npm run build`로 검증한다. 별도 한자 앱 원본·APK가 없으면 각 flavor에서 해당 대조 2건이 생략된다.

@@ -10,14 +10,14 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.UUID
 
 /** One validated preview per host. Nothing in this class runs until an explicit transfer request. */
-internal class OfflineTransfer(private val host: HostApi) {
+internal class OfflineTransfer(private val host: HostApi, private val space: TransferSpace = TransferSpace()) {
     private val work = File(host.dataDir, ".transfer-work")
     private val stage = File(work, "incoming")
     private val prefs = host.prefs
     private val backups = host.backups
     private data class Preview(val id: String, val settings: JsonObject, val stamp: Stamp)
     private data class Stamp(
-        val stageBytes: Long, val stageTime: Long, val mediaTime: Long,
+        val staged: TransferSpace.Footprint, val stageTime: Long, val mediaTime: Long,
         val collection: String, val media: MediaFingerprint?, val settings: JsonObject
     )
     private var pending: Preview? = null
@@ -31,7 +31,7 @@ internal class OfflineTransfer(private val host: HostApi) {
             throw HostError(409, "임시 파일이 사라졌습니다. 다시 선택해 주세요.", "stage-missing")
         }
         Stamp(
-            db.length(), db.lastModified(), media.lastModified(),
+            space.measure(stage), db.lastModified(), media.lastModified(),
             backend.fullQuery("SELECT mod, scm, usn FROM col").toString(),
             AnkiEngine.mediaFingerprint(),
             TransferPreferences.portable(prefs.all())
@@ -68,17 +68,20 @@ internal class OfflineTransfer(private val host: HostApi) {
         try {
             check(work.mkdir())
             val pkg = File(work, "incoming.colpkg")
-            val header = TransferArchive.read(source, pkg)
+            val header = TransferArchive.read(source, pkg, space)
             if (uploaded != null) host.discardUpload(uploaded)
+            // Leave headroom for per-file allocation, the media index and SQLite sidecars.
+            space.requireFree(work, header.expanded + header.media * 8192L)
             val result = AnkiEngine.stageTransfer(pkg, stage)
-            check(result.media == header.media)
             check(pkg.delete())
             val entry = Preview(UUID.randomUUID().toString(), header.settings, stamp())
+            check(entry.stamp.staged.media == header.media)
+            space.requireFree(work)
             pending = entry
             return jsonOf(
                 "id" to entry.id, "format" to "myAmgi", "version" to TransferArchive.VERSION,
                 "created" to header.created, "flavor" to header.flavor, "decks" to result.decks,
-                "cards" to result.cards, "notes" to result.notes, "media" to result.media,
+                "cards" to result.cards, "notes" to result.notes, "media" to entry.stamp.staged.media,
                 "fsrs" to result.fsrs, "settings" to entry.settings.size,
                 "hasAlbum" to ("friends.album" in entry.settings || entry.settings.long("friends.opened")?.let { it > 0 } == true)
             )
@@ -95,17 +98,14 @@ internal class OfflineTransfer(private val host: HostApi) {
     private fun writePackage(target: File) {
         val pkg = File(work, "snapshot.colpkg")
         try {
-            val media = Files.newDirectoryStream(AnkiEngine.getMediaDir().toPath()).use { entries ->
-                entries.count {
-                    if (!Files.isRegularFile(it, NOFOLLOW_LINKS)) {
-                        throw HostError.badRequest("미디어 폴더에 하위 폴더나 링크가 있어 안전하게 이전할 수 없습니다.")
-                    }
-                    true
-                }
-            }
+            val original = space.measure(AnkiEngine.getCollectionDir())
+            // Budget native export first, then the exact size of the second (wrapped) copy.
+            space.requireFree(work, original.bytes + original.bytes / 100 + original.media * 1024L)
             host.writeCollection(pkg, withMedia = true, legacy = false)
-            val count = TransferArchive.write(target, pkg, host.platform.info().flavor, TransferPreferences.portable(prefs.all()))
-            if (count != media) {
+            val count = TransferArchive.write(
+                target, pkg, host.platform.info().flavor, TransferPreferences.portable(prefs.all()), space
+            )
+            if (count != original.media) {
                 target.delete()
                 throw HostError.badRequest("미디어 수가 달라 이전을 중단했습니다. 미디어를 확인해 주세요.")
             }
@@ -155,6 +155,7 @@ internal class OfflineTransfer(private val host: HostApi) {
         if (entry == null || args.str("id") != entry.id || args["replace"] != JsonPrimitive(true)) {
             throw HostError(409, "이전 파일을 다시 확인하고 교체에 동의해 주세요.", "confirmation-required")
         }
+        pending = null // A confirmed attempt consumes this snapshot, even if the backup fails.
         try {
             return exclusive {
                 if (stamp() != entry.stamp) {
@@ -162,8 +163,10 @@ internal class OfflineTransfer(private val host: HostApi) {
                 }
                 checkDestination()
                 val changes = TransferPreferences.changes(prefs.all(), entry.settings)
-                val safety = backups.beforeTransfer(work, ::writePackage)
                 val swap = TransferSwap(host.dataDir, AnkiEngine.getCollectionDir())
+                swap.checkReady()
+                val safety = backups.beforeTransfer(work, ::writePackage)
+                space.requireFree(work)
                 AnkiEngine.closeForTransfer()
                 try {
                     swap.install(stage, File(work, "retired")) {
@@ -172,10 +175,18 @@ internal class OfflineTransfer(private val host: HostApi) {
                         host.sync.invalidateMediaCache()
                     }
                 } catch (t: Throwable) {
-                    AnkiEngine.closeForTransfer()
-                    swap.recover()
-                    prefs.invalidate()
-                    AnkiEngine.ensureOpen()
+                    try {
+                        AnkiEngine.closeForTransfer()
+                        swap.rollback()
+                        prefs.invalidate()
+                        AnkiEngine.ensureOpen()
+                    } catch (recovery: Throwable) {
+                        // Never let a later RPC create a blank database in place of a pending original.
+                        AnkiEngine.suspendForRecovery()
+                        recovery.addSuppressed(t)
+                        throw HostError(500, "복구를 마치지 못했습니다. 공간을 확보한 뒤 앱을 다시 열어 주세요.",
+                            "transfer-recovery-required", recovery)
+                    }
                     throw HostError(500, "교체할 수 없어 기존 데이터로 되돌렸습니다.", "transfer-rollback", t)
                 }
                 jsonOf("ok" to true, "safetyBackup" to safety.name)
