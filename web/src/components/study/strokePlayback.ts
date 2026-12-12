@@ -5,7 +5,19 @@ export function mayHaveStrokes(html: string) {
 }
 
 export function strokeRate(value: unknown) {
-  return value === 2 || value === 3 ? value : 1;
+  return isStrokeRate(value) ? value : 1;
+}
+
+function isStrokeRate(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0.25 && value <= 10;
+}
+
+export function parseStrokeRate(text: string): number | null {
+  const input = text.trim();
+  // Accept comma keyboards too, but never coerce exponent notation or blanks.
+  if (!/^(?:[0-9]{1,2}(?:[.,][0-9]{1,2})?|[.,][0-9]{1,2})$/.test(input)) return null;
+  const value = Number(input.replace(',', '.'));
+  return isStrokeRate(value) ? value : null;
 }
 
 function seconds(clock: string | null) {

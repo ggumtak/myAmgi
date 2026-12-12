@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mayHaveStrokes, strokePlayer, strokeRate, strokeTiming } from './strokePlayback';
+import { cssStrokePlayer, mayHaveStrokes, parseStrokeRate, strokePlayer, strokeRate, strokeTiming } from './strokePlayback';
 
 describe('획순 재생', () => {
   it('인라인 SVG만 검사하며 스크립트와 이벤트 처리기는 제외한다', () => {
@@ -11,7 +11,32 @@ describe('획순 재생', () => {
   });
 
   it('지원하는 배속만 복원한다', () => {
-    expect([undefined, 0, 1, 2, 3, 4, '3', NaN].map(strokeRate)).toEqual([1, 1, 1, 2, 3, 1, 1, 1]);
+    expect([undefined, 0, 0.25, 1, 1.25, 2, 2.7, 3, 10, 11, '3', NaN, Infinity].map(strokeRate))
+      .toEqual([1, 1, 0.25, 1, 1.25, 2, 2.7, 3, 10, 1, 1, 1, 1]);
+  });
+
+  it('직접 입력한 소수점 값을 반올림하지 않고, 잘못된 입력은 거절한다', () => {
+    expect(['0.25', ' .5 ', '1.25', '2,7', '3', '10.00'].map(parseStrokeRate))
+      .toEqual([0.25, 0.5, 1.25, 2.7, 3, 10]);
+    for (const input of ['', ' ', '0', '-1.5', 'NaN', '1e0', '2.', '1.234', '1.2.3', '10.01', '∞']) {
+      expect(parseStrokeRate(input)).toBeNull();
+    }
+  });
+
+  it('CSS 획순에도 소수점 배속을 적용하고 첫 획부터 다시 재생한다', () => {
+    const animation = {
+      animationName: 'zk', currentTime: 800, playbackRate: 1, play: vi.fn(),
+      effect: {
+        target: { localName: 'path' },
+        getTiming: () => ({ duration: 600, delay: 300 }),
+        getKeyframes: () => [{ strokeDashoffset: '100px' }, { strokeDashoffset: '0px' }],
+      },
+    };
+    const player = cssStrokePlayer({} as SVGSVGElement, [animation as unknown as Animation], null)!;
+    player.play(2.7, false);
+    expect(animation.playbackRate).toBe(2.7);
+    expect(animation.currentTime).toBe(0);
+    expect(animation.play).toHaveBeenCalledOnce();
   });
 
   it('고정 지연과 동일한 버튼 지연만 허용한다', () => {
@@ -50,7 +75,7 @@ describe('획순 재생', () => {
       querySelector: () => null,
     } as unknown as HTMLElement;
     const player = strokePlayer(qa)!;
-    for (const rate of [2, 3, 1, 3]) {
+    for (const rate of [2, 1.25, 2.7, 0.25, 1, 3]) {
       player.play(rate, false);
       const [start, click] = attrs.begin.split(';again.click+');
       expect(parseFloat(start)).toBeCloseTo(5 + 0.3 / rate);

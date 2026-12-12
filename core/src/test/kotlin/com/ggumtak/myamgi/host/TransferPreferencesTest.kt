@@ -15,7 +15,8 @@ class TransferPreferencesTest {
     private val settings = jsonOf(
         "theme" to "eink", "study.fontScale" to 1.15, "study.lineHeight" to 1.85,
         "study.audioRate" to 0.75, "study.speedFocusSecs" to 0, "study.twoButton" to false,
-        "study.strokeSpeed.1234567890123" to 3, "study.strokeSpeed.2" to 2,
+        "study.strokeSpeed.1234567890123" to 3, "study.strokeSpeed.2" to 1.25,
+        "study.strokeSpeed.3" to 0.25, "study.strokeSpeed.4" to 10,
         "study.keyBindings" to mapOf(
             "showOrGood" to listOf("Space", "Enter", "DpadRight", "VolumeDown", "MediaPlayPause"),
             "redo" to listOf("Ctrl+Shift+z"), "hanjaPrev" to listOf("Shift+w"), "undo" to emptyList()
@@ -84,7 +85,9 @@ class TransferPreferencesTest {
             jsonOf("study.twoButton" to "true"),
             jsonOf("goal.targetCards" to 1001),
             jsonOf("study.fontScale" to "1.1"),
-            jsonOf("study.strokeSpeed.4" to 4),
+            jsonOf("study.strokeSpeed.4" to 0.24),
+            jsonOf("study.strokeSpeed.4" to 10.01),
+            jsonOf("study.strokeSpeed.4" to "2.7"),
             jsonOf("study.strokeSpeed.03" to 2),
             jsonOf("study.strokeSpeed.9999999999999999999" to 2),
             jsonOf("study.strokeSpeed.4.secret" to 2),

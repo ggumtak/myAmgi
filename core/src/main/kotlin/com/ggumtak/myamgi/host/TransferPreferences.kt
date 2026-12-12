@@ -70,7 +70,7 @@ internal object TransferPreferences {
                 v.all { it.text() in columns } && v.distinct().size == v.size
         }
         else -> when {
-            stroke.hasId(key) -> integer(1..3)
+            stroke.hasId(key) -> decimal(0.25..10.0)
             sticky.hasId(key) -> ::boolean
             else -> null
         }
