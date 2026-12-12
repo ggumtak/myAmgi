@@ -8,7 +8,7 @@ export function strokeObjectId(raw: string | null, url: string, origin: string) 
   if (!url.startsWith(prefix)) return null;
   const file = url.slice(prefix.length);
   if (raw !== file && raw !== '/media/' + file && raw !== url) return null;
-  const id = /^kanji_([1-9]\d{3,5})\.svg(?:\?cache=\d+)?$/.exec(file)?.[1];
+  const id = /^kanji_([1-9]\d{3,5})\.svg(?:\?cache=\d+)*$/.exec(file)?.[1];
   return id && /^\p{Script=Han}$/u.test(String.fromCodePoint(Number(id))) ? 'z' + id : null;
 }
 
@@ -26,7 +26,16 @@ function loadedSvg(object: HTMLObjectElement) {
   return root;
 }
 
-// The existing replay script navigates the object to ?cache=<timestamp>.
+// Match the exact sibling chain from this diagram, not an unrelated button
+// elsewhere in the same card. Element siblings skip formatting whitespace.
+export function followsDiagram(anchor: Element, replay: Element) {
+  const next = anchor.nextElementSibling;
+  if (next === replay) return true;
+  const meaning = next?.localName === 'hr' ? next.nextElementSibling : null;
+  return !!meaning?.matches('div.meaning') && meaning.nextElementSibling === replay;
+}
+
+// Some replay scripts append another ?cache=<timestamp> on every click.
 // Load doesn't bubble. Capture it on the card to also handle a replaced object.
 export function watchStrokeObject(qa: HTMLElement, show: (player: StrokePlayer | null) => void) {
   const objects = qa.querySelectorAll<HTMLObjectElement>(selector);
@@ -35,14 +44,16 @@ export function watchStrokeObject(qa: HTMLElement, show: (player: StrokePlayer |
   if (objects.length !== 1 || buttons.length !== 1 || replay.disabled ||
       !replay.getClientRects().length || replay.textContent.trim() !== '획순 리플레이') return;
   const box = objects[0].parentElement!;
-  if (replay.parentElement !== box && box.nextElementSibling !== replay) return;
+  const matchesReplay = (object: HTMLObjectElement) =>
+    followsDiagram(replay.parentElement === box ? object : box, replay);
+  if (!matchesReplay(objects[0])) return;
 
   let active = true;
   let current: SVGSVGElement | null = null;
   const refresh = () => {
     if (!active || !qa.isConnected) return;
     const items = qa.querySelectorAll<HTMLObjectElement>(selector);
-    const svg = items.length === 1 && items[0].parentElement === box && qa.contains(replay)
+    const svg = items.length === 1 && items[0].parentElement === box && matchesReplay(items[0])
       ? loadedSvg(items[0]) : null;
     // The SVG root is the load generation. Stale loads never supply a document.
     if (current === svg) return;
