@@ -507,20 +507,6 @@ function AppShell() {
     signalUiReady();
   }, []);
 
-  // Prefetch StudyView on idle so opening a deck feels instant.
-  useEffect(() => {
-    const w = window as unknown as {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(() => void loadStudyView(), { timeout: 2500 });
-      return () => w.cancelIdleCallback?.(id);
-    }
-    const timer = window.setTimeout(() => void loadStudyView(), 1500);
-    return () => window.clearTimeout(timer);
-  }, []);
-
   useEffect(() => {
     const onHashChange = () => {
       setHash(window.location.hash || '#/decks');
@@ -558,6 +544,22 @@ function AppShell() {
 
   const route = useMemo(() => parseHashRoute(hash), [hash]);
   const isStudy = route.kind === 'study';
+
+  // Don't compete with the initial deck tree and graph requests for the home screen.
+  const canPrefetchStudy = route.kind === 'deck' || (route.kind === 'decks' && homeStreak !== null);
+  useEffect(() => {
+    if (!canPrefetchStudy || prefetchedStudy) return;
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(() => void loadStudyView(), { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => void loadStudyView(), 1500);
+    return () => window.clearTimeout(timer);
+  }, [canPrefetchStudy]);
 
   const handleGlobalUndo = useCallback(async () => {
     try {

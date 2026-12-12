@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal, preload } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { resolveHaptics, resolveSoundEffects } from '../../studyPrefs';
 import {
   IconBook, IconCheck, IconChevronRight, IconSpark, IconStar, playStudySound,
-  SheetOrDialog, triggerHaptic, type HomeStreak,
+  BP_SPLIT, SheetOrDialog, triggerHaptic, useMinWidth, type HomeStreak,
 } from '../../ui';
 import { artUrl, Egg, FriendArt, useFigureMotion } from './FriendArt';
 import {
@@ -77,6 +77,8 @@ function Shell() {
 function HatchSheet({ streak, fromHome, close }: { streak: HomeStreak; fromHome: boolean; close: () => void }) {
   const { prefs, setPrefs, resolvedTheme, info } = useApp();
   const motion = useFigureMotion(resolvedTheme) && !!info;
+  const wide = useMinWidth(BP_SPLIT);
+  const animateShell = motion && !wide;
   const { ready, earned, hatched, remaining } = progressFor(streak, prefs);
   const lineup = friendsToday(streak.dayKey);
   const album = readAlbum(prefs);
@@ -99,8 +101,21 @@ function HatchSheet({ streak, fromHome, close }: { streak: HomeStreak; fromHome:
   const allDone = hatched === FRIENDS.length;
   const count = collected(album);
 
-  // Only an open, playable egg needs the next still. The atlas waits for a tap.
-  if (ready && !book && !friend && !cracked) preload(artUrl('cracked'), { as: 'image' });
+  const showEgg = !!ready && !book && !friend;
+  useEffect(() => {
+    if (!showEgg) return;
+    if (!cracked) {
+      // Decode the small still while the sheet opens, before the first tap.
+      const still = new Image();
+      still.src = artUrl('cracked');
+      void still.decode().catch(() => {}); // The visible image can retry on tap.
+      return;
+    }
+    if (!animateShell) return;
+    // Give the crack a frame before fetching the optional shell animation.
+    const timer = window.setTimeout(() => preload(artUrl('split-wave'), { as: 'image' }), 32);
+    return () => window.clearTimeout(timer);
+  }, [showEgg, cracked, animateShell]);
 
   function feedback(hatch: boolean) {
     if (resolvedTheme === 'eink') return;
@@ -125,8 +140,6 @@ function HatchSheet({ streak, fromHome, close }: { streak: HomeStreak; fromHome:
   async function tapEgg() {
     if (!ready || writing.current) return;
     if (!cracked) {
-      // Fetch the compressed atlas on demand. Only decode it on an actual reveal.
-      if (motion) preload(artUrl('split-wave'), { as: 'image' });
       setCracked(true);
       feedback(false);
       return;
@@ -201,7 +214,7 @@ function HatchSheet({ streak, fromHome, close }: { streak: HomeStreak; fromHome:
               src={artUrl(resolvedTheme === 'dark' || crowned ? 'night' : 'garden')} />}
             <span className="amgi-hatch-glints" aria-hidden="true"><i/><i/><i/><i/></span>
             <span className="amgi-toy-shadow" />
-            {motion && surprise && <Shell />}
+            {animateShell && surprise && <Shell />}
             {friend ? (
               <>
                 {surprise && motion && <span className="amgi-hatch-burst" aria-hidden="true">

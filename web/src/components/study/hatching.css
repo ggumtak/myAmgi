@@ -443,6 +443,16 @@
   .amgi-hatch-game.is-book .amgi-friend-album button { padding: 2px 0 3px; }
   .amgi-hatch-game.is-book .amgi-friend-album .amgi-toy { width: clamp(40px, 7dvh, 50px); }
 }
+/* Split view: keep the lit stage and the dialog entrance, skip full-window blending. */
+@media (min-width: 1024px) {
+  .amgi-overlay:has(.amgi-hatch-game) { animation: none; }
+  .amgi-hatch-game :is(.amgi-hatch-tabs button, .amgi-hatch-pin, .amgi-hatch-look) { box-shadow: none; }
+  .amgi-friend-icon { filter: none; }
+  :root:not([data-theme="eink"]) .amgi-hatch-burst::before { content: none; }
+  :root:not([data-theme="eink"]) .amgi-friend-album.is-collection button:enabled .amgi-toy {
+    background: none;
+  }
+}
 @media (max-height: 695px) {
   .amgi-hatch-game .amgi-hatch-sky { max-height: 135px; }
   .amgi-hatch-game.is-book .amgi-hatch-sky { max-height: 123px; }
