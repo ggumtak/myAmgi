@@ -234,6 +234,40 @@
         border-radius: 5px;
       }
 
+      .amgi-stroke-controls, .amgi-stroke-controls > span {
+        display: inline-flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        vertical-align: middle;
+        gap: 4px;
+      }
+
+      .amgi-stroke-controls {
+        margin: 6px 0;
+      }
+
+      @media (max-width: 320px) {
+        .amgi-stroke-controls > span { gap: 2px; }
+      }
+
+      .amgi-stroke-controls button {
+        margin: 0;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 4px 8px;
+        border: 1px solid var(--amgi-line);
+        border-radius: 12px;
+        background: var(--amgi-surface-2);
+        color: var(--amgi-text);
+        font: 700 16px var(--amgi-font);
+        cursor: pointer;
+      }
+
+      .amgi-stroke-controls button[aria-pressed="true"] {
+        background: var(--amgi-text);
+        color: var(--amgi-surface);
+      }
+
       :where(.replay-button) {
         display: inline-flex;
         align-items: center;
@@ -1341,6 +1375,14 @@
             scheduleScrollState(true);
             setTimeout(function () { scheduleScrollState(true); }, 80);
             postToParent({ type: 'rendered', side: state.side });
+
+            // The reviewer replaces #qa asynchronously. Inspect only the requested
+            // render after that update, without holding up the timer above.
+            if (typeof msg.contentId === 'number') {
+              var notify = function () { postToParent({ type: 'contentReady', id: msg.contentId }); };
+              if (typeof window._queueAction === 'function') window._queueAction(notify);
+              else notify();
+            }
           };
 
           // reviewer.js queues the update and its _updateQA starts by clearing onShownHook,

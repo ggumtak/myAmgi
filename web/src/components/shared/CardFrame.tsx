@@ -151,7 +151,7 @@ export interface CardFrameKeyEvent {
 }
 
 export interface CardFrameHandle {
-  render: (payload: CardRenderPayload) => void;
+  render: (payload: CardRenderPayload, onContent?: (qa: HTMLElement) => void) => void;
   setTheme: (theme: ResolvedTheme) => void;
   setFontScale: (fontScale: number) => void;
   setLineHeight: (lineHeight: number) => void;
@@ -161,7 +161,7 @@ export interface CardFrameHandle {
 }
 
 type FrameOutboundMessage =
-  | ({ type: 'render'; colors: FrameThemeColors } & CardRenderPayload)
+  | ({ type: 'render'; colors: FrameThemeColors; contentId?: number } & CardRenderPayload)
   | { type: 'setFontFaces'; css: string }
   | { type: 'setTheme'; theme: ResolvedTheme; colors: FrameThemeColors }
   | { type: 'setFontScale'; fontScale: number }
@@ -202,6 +202,8 @@ export const CardFrame = memo(
     },
     ref
   ) {
+    const renderId = useRef(0);
+    const contentReady = useRef<((qa: HTMLElement) => void) | undefined>(undefined);
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
     const loadedRef = useRef(false);
     const readyRef = useRef(false);
@@ -310,6 +312,14 @@ export const CardFrame = memo(
             callbacksRef.current.onFrameReady?.();
             break;
           }
+          case 'contentReady': {
+            if (data.id !== renderId.current || !contentReady.current) break;
+            const inspect = contentReady.current;
+            contentReady.current = undefined;
+            const qa = iframeRef.current?.contentDocument?.getElementById('qa');
+            if (qa) inspect(qa);
+            break;
+          }
           case 'rendered':
             callbacksRef.current.onRendered?.(
               data.side === 'answer' ? 'answer' : 'question'
@@ -398,6 +408,7 @@ export const CardFrame = memo(
       frame?.addEventListener('amgi-card-key', onFrameKey);
       window.addEventListener('message', onMessage);
       return () => {
+        contentReady.current = undefined;
         frame?.removeEventListener('amgi-card-key', onFrameKey);
         window.removeEventListener('message', onMessage);
         // The frame is going away with whatever had focus inside it.
@@ -471,7 +482,9 @@ export const CardFrame = memo(
     useImperativeHandle(
       ref,
       () => ({
-        render(payload: CardRenderPayload) {
+        render(payload: CardRenderPayload, onContent?: (qa: HTMLElement) => void) {
+          contentReady.current = onContent;
+          const contentId = onContent ? ++renderId.current : undefined;
           const defs = defaultsRef.current;
           const nextTheme = payload.theme ?? defs.theme;
           const nextFontScale = payload.fontScale ?? defs.fontScale;
@@ -491,6 +504,7 @@ export const CardFrame = memo(
           };
           postToFrame({
             type: 'render',
+            contentId,
             colors: getFrameColors(nextTheme),
             ...payload,
             theme: nextTheme,
