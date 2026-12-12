@@ -79,7 +79,10 @@ class HostServer(
 
     init {
         dataDir.mkdirs()
-        if (collectionDir != null) AnkiEngine.setCollectionDir(collectionDir)
+        if (collectionDir != null) {
+            recoverOfflineTransfer(dataDir, collectionDir)
+            AnkiEngine.setCollectionDir(collectionDir)
+        }
         api = HostApi(dataDir, platform, ui, events, log, syncTransport)
     }
 
@@ -464,12 +467,14 @@ class HostServer(
         }
         val importedUpload = importUploadPath(method, body)
         return try {
-            val out = AnkiEngine.rawCall(method, body)
+            val out = api.ankiCall(method, body)
             if (method == "updateDeckConfigs") {
                 // Like Anki desktop: the deck options page closes once the save went through.
                 events.publish("anki-page", jsonOf("method" to method, "close" to true))
             }
             NanoHTTPD.newFixedLengthResponse(status(200), PROTO_MIME, ByteArrayInputStream(out), out.size.toLong())
+        } catch (e: HostError) {
+            text(e.status, e.message)
         } catch (e: NoSuchMethodException) {
             text(404, "Unknown method: $method")
         } catch (t: Throwable) {

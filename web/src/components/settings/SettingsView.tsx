@@ -1,6 +1,6 @@
 import { StudyReminderSettings } from './StudyReminderSettings';
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp, useAppSync, type PrefTheme } from '../../context/AppContext';
 import {
@@ -86,6 +86,8 @@ import {
   syncSummary,
 } from './settingsSummary';
 import './settings.css';
+
+const OfflineTransfer = lazy(() => import('./OfflineTransfer'));
 
 const THEME_OPTIONS: Array<{ value: PrefTheme; label: string; desc: string }> = [
   { value: 'auto', label: '자동', desc: '기기 설정' },
@@ -890,7 +892,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     display: {
       text: `${THEME_OPTIONS.find((o) => o.value === prefTheme)?.label ?? '자동'} · 글자 ${fontScalePct}%`,
     },
-    backup: lastBackup,
+    backup: info?.offlineTransfer ? { text: `오프라인 이전 · ${lastBackup.text}` } : lastBackup,
     tools: { text: '노트 편집 · 태그 · 점검 · 정리' },
     about: aboutSummary(appVersionLabel, updateAvailable, updateStatus?.version),
   };
@@ -1398,7 +1400,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
       {page === 'backup' && (
         <>
-          <SectionCard>
+          {info?.offlineTransfer && (
+            <Suspense fallback={<p role="status">오프라인 이전 준비 중…</p>}>
+              <OfflineTransfer formatDate={formatBackupDate} formatSize={formatSize} />
+            </Suspense>
+          )}
+          <SectionCard title="이 기기의 Anki 백업">
             <input
               ref={colpkgInputRef}
               type="file"
@@ -1441,7 +1448,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             />
             <SettingRow
               label=".colpkg 통째로 가져오기"
-              description="PC Anki의 카드·덱 옵션·설정·사진·음성 전체"
+              description="덱과 기록, Anki 설정, 파일에 담긴 미디어"
               onClick={() => colpkgInputRef.current?.click()}
               disabled={colpkgBusy}
               control={
@@ -1454,8 +1461,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             />
           </SectionCard>
           <p className="amgi-settings-footnote">
-            자동·수동 백업은 카드와 학습 기록만 저장하며 사진·음성 파일은 포함되지 않아요.
-            사진·음성까지 함께 보관하려면 홈 화면 더보기 메뉴의 ‘전체 컬렉션 내보내기’를 사용해 주세요.
+            이 기기의 일반 백업에는 미디어와 myAmgi 설정·도감이 포함되지 않아요.
+            홈의 ‘전체 컬렉션 내보내기’는 미디어까지 담은 Anki 파일(.colpkg)을 만들어요.
           </p>
         </>
       )}

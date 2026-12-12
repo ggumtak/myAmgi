@@ -40,6 +40,12 @@ class Prefs(private val file: File) {
         return obj
     }
 
+    /** A failed offline transfer may have atomically restored the file outside this instance. */
+    @Synchronized
+    internal fun invalidate() {
+        cache = null
+    }
+
     fun int(key: String, default: Int): Int =
         runCatching { all()[key]?.jsonPrimitive?.intOrNull }.getOrNull() ?: default
 

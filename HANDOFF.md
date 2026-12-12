@@ -1,5 +1,13 @@
 # myAmgi 인수인계
 
+## 2026-12-12 · 빌드 58 이후 오프라인 이전 검토
+
+- 기준은 main `b99dd0bc7de5e649436dcbd0171b41b6b3b81433`이다. 새 네이티브 호스트가 `info.offlineTransfer`를 제공할 때만 메뉴가 나온다. 이전 API에는 새 APK가 필요하다. 이 PR에서 병합·게시하지 않는다.
+- 기존 합성 컬렉션의 미디어 5개 중 일반 백업은 0개, 일정·미디어 포함 `export.package`는 4개, 전체 `export.collection`은 5개를 복원했다. 세 방식 모두 앱 설정과 도감은 복원하지 못했다. 전체 컬렉션이 원래 덱 ID와 FSRS 활성·목표 기억률을 유지했기 때문에 이 경로를 사용했다.
+- `./gradlew :core:test :desktop:installDist :app:testProDebugUnitTest :app:testCometDebugUnitTest :app:assembleProDebug :app:assembleCometDebug`와 `cd web && npm test && npm run build`로 검증한다. 별도 한자 앱 원본·APK가 없으면 각 flavor에서 해당 대조 2건이 생략된다.
+- 합성 프로필 두 세트로 외부 요청을 차단한 모바일 Chromium과 데스크톱 Anki 엔진에서 Pro 모사 → 빈 Comet 모사 → 호스트와 브라우저 재시작 → 학습·도감 → 재가져오기 → 안전 백업 복원을 확인했다. 반대 방향은 실제 엔진과 가상 플랫폼 인수로 테스트했다. 데스크톱 호스트를 디렉터리 교체 중 강제 종료해도 다음 시작에 기존 카드 62장과 기록·미디어·설정이 돌아왔다.
+- 실기기 검토는 두 에디션에서 비행기 모드로 합성 파일을 시스템 선택기와 허용된 USB에서 저장·열기, 저장 취소·공간 부족·강제 종료 후 재진입, 교체 직후 재시작과 일반 백업을 확인한다. 실제 사용자 덱·계정은 사용하지 않는다.
+
 ## 2026-12-12 · 한자 획순 재생 확인
 
 - 학습 화면에서 인라인 SVG 또는 획순 객체 후보가 있을 때만 reviewer의 DOM 교체가 끝난 뒤 해당 렌더 번호를 확인한다. 기존 타이머 시작·정지 신호와 평가 경로는 그대로다. 속도는 원본 덱별 로컬 설정 `study.strokeSpeed.<deckId>`로 저장하고 1×를 고르면 지운다.

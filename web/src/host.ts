@@ -22,6 +22,7 @@ export interface HostInfo {
   uiVersion: string | null;
   backendVersion: string;
   studyReminders?: boolean;
+  offlineTransfer?: boolean;
 }
 
 export interface ReminderStatus {
@@ -81,6 +82,21 @@ export interface BackupListResponse {
 export interface BackupRestoreResponse {
   ok: boolean;
   safetyBackup: string;
+}
+
+export interface TransferPreview {
+  id: string;
+  format: 'myAmgi';
+  version: 1;
+  created: number;
+  flavor: string;
+  decks: number;
+  cards: number;
+  notes: number;
+  media: number;
+  fsrs: boolean;
+  settings: number;
+  hasAlbum: boolean;
 }
 
 export interface UploadResult {
@@ -416,6 +432,19 @@ export const host = {
 
   backupRestore: (name: string, signal?: AbortSignal) =>
     postHost<{ name: string }, BackupRestoreResponse>('backup.restore', { name }, signal),
+
+  transferExport: () => postHost<Record<string, never>, ExportResult>('transfer.export'),
+
+  transferList: () => postHost<Record<string, never>, { backups: BackupEntry[] }>('transfer.list'),
+
+  transferPreview: (source: { path: string } | { backup: string }) =>
+    postHost<typeof source, TransferPreview>('transfer.preview', source),
+
+  transferCancel: (id: string) =>
+    postHost<{ id: string }, { ok: boolean }>('transfer.cancel', { id }),
+
+  transferApply: (args: { id: string; replace: true }) =>
+    postHost<typeof args, BackupRestoreResponse>('transfer.apply', args),
 
   importFile: (
     args: { path: string; name?: string; replace?: boolean },
