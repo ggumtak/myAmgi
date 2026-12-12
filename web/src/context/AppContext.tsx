@@ -21,6 +21,7 @@ import {
   type SyncStatus,
 } from '../host';
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
+import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs } from './autoSyncRetry';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
@@ -240,7 +241,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const backHandlersRef = useRef<Set<() => boolean>>(new Set());
   const keyHandlersRef = useRef<Set<(ev: HostKeyEvent) => boolean>>(new Set());
-  const autoSyncAttemptedRef = useRef(false);
+  const autoSyncAttemptedRef = useRef(transferReload);
+  useEffect(() => {
+    if (transferReload && window.history.state?.myAmgiTransfer) {
+      window.history.replaceState(null, '');
+      showToast('데이터 이전을 마쳤어요. 백업에서 이전 상태로 돌아갈 수 있어요.', 'success');
+    }
+  }, [showToast]);
   const ankiPageSubscribersRef = useRef<Set<(ev: AnkiPageEvent) => void>>(new Set());
   const prefsRef = useRef<HostPrefs>({});
   prefsRef.current = prefs;

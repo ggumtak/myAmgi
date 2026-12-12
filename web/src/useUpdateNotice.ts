@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, useAppSync } from './context/AppContext';
 import { host, type UpdateStatusResponse } from './host';
 import { hasOpenModal, useToast } from './ui';
+import { consumeTransferPicker, transferReload } from './transferSession';
 import { isCheckDue, noticeFromCheck, noticeKey, type UpdateNotice } from './updateNotice';
 
 /** Pref key holding the time (ms) of the last automatic update check. */
@@ -141,7 +142,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
       showToast(`화면을 ${appliedUi} 버전으로 업데이트했습니다.`, 'success');
     }
     // Desktop has no updater (`update.check` is unsupported there).
-    if (info.platform !== 'android') return;
+    if (info.platform !== 'android' || transferReload) return;
     void check('launch');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info]);
@@ -149,8 +150,13 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
   // Return to an app that was left running.
   useEffect(() => {
     if (!android) return;
+    let returningFromPicker = false;
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void check('resume');
+      if (document.visibilityState === 'hidden') {
+        returningFromPicker = consumeTransferPicker();
+      } else if (!returningFromPicker) {
+        void check('resume');
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);

@@ -1,0 +1,22 @@
+// The system picker hides the WebView. Returning from it is part of the same
+// offline operation, not a request to check the internet for updates.
+let pickerUntil = 0;
+export function markTransferPicker() {
+  pickerUntil = Date.now() + 5000;
+}
+
+export function consumeTransferPicker() {
+  const opening = Date.now() < pickerUntil;
+  pickerUntil = 0;
+  return opening;
+}
+
+// Capture once per document, before React mounts. Clear the history marker on
+// startup so subsequent app launches and ordinary reloads behave as before.
+export const transferReload =
+  typeof window !== 'undefined' && window.history.state?.myAmgiTransfer === true;
+
+export function restartAfterTransfer() {
+  window.history.replaceState({ myAmgiTransfer: true }, '', '#/decks');
+  window.location.reload();
+}

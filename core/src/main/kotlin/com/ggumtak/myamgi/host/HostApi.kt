@@ -9,6 +9,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.locks.ReentrantReadWriteLock
 
 /**
  * Host functions behind `POST /api/host/<name>`. Engine-only functions are implemented here;
@@ -38,6 +39,9 @@ class HostApi(
         onRunningChanged = { running, text -> platform.onSyncRunningChanged(running, text) }
     )
 
+    private val transfer by lazy { OfflineTransfer(this) }
+    private val collectionAccess = ReentrantReadWriteLock()
+
     private val handlers: Map<String, (JsonObject) -> JsonElement> = mapOf(
         "info" to { _ -> info() },
         "prefs.get" to { _ -> prefs.all() },
@@ -61,6 +65,16 @@ class HostApi(
         "import.file" to { a -> importFile(a) },
         "export.package" to { a -> exportPackage(a) },
         "export.collection" to { a -> exportCollection(a) },
+        "transfer.export" to {
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
+            val out = newExportFile("myAmgi-$stamp", "myamgi")
+            transfer.export(out.file)
+            jsonOf("path" to out.file.absolutePath, "name" to out.name, "size" to out.file.length())
+        },
+        "transfer.preview" to { a -> transfer.preview(a) },
+        "transfer.cancel" to { a -> transfer.cancel(a.requireStr("id")) },
+        "transfer.apply" to { a -> transfer.apply(a) },
+        "transfer.list" to { jsonOf("backups" to backups.transferBackups().map(::entryJson)) },
         "log.get" to { _ -> logGet() },
         "platform.share" to { a -> platform.share(hostTempFile(a.requireStr("path")), a.str("name") ?: File(a.requireStr("path")).name); ok() },
         "platform.openExternal" to { a -> platform.openExternal(checkUrl(a.requireStr("url"))); ok() },
@@ -88,7 +102,34 @@ class HostApi(
 
     fun call(name: String, args: JsonObject): JsonElement {
         val h = handlers[name] ?: throw HostError(404, "알 수 없는 기능입니다: $name", "unknown-function")
-        return h(args)
+        // Never queue a stale sync/import to run against a different collection after a swap.
+        val lock = when (name) {
+            "transfer.export", "transfer.preview", "transfer.cancel", "transfer.apply" -> collectionAccess.writeLock()
+            "sync.login", "sync.run", "sync.mediaRun", "sync.logout", "prefs.set",
+            "import.file", "export.package", "export.collection", "backup.restore", "backup.create" ->
+                collectionAccess.readLock()
+            else -> return h(args)
+        }
+        if (!lock.tryLock()) throw HostError(409, "다른 작업이 끝난 뒤 다시 시도해 주세요.", "busy")
+        try {
+            return h(args)
+        } catch (e: Exception) {
+            if (e is HostError || !name.startsWith("transfer.")) throw e
+            throw HostError(500, "파일 이전 중 오류가 발생했습니다. 저장 공간과 안전 백업을 확인해 주세요.", "transfer-failed", e)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    // The editor, reviewer and official Anki pages call the protobuf API directly.
+    internal fun ankiCall(method: String, body: ByteArray): ByteArray {
+        val lock = collectionAccess.readLock()
+        if (!lock.tryLock()) throw HostError(409, "파일 이전이 진행 중입니다.", "busy")
+        return try {
+            AnkiEngine.rawCall(method, body)
+        } finally {
+            lock.unlock()
+        }
     }
 
     private fun ok() = jsonOf("ok" to true)
@@ -103,6 +144,7 @@ class HostApi(
             "eink" to p.eink,
             "device" to p.device,
             "studyReminders" to p.studyReminders,
+            "offlineTransfer" to true,
             "uiVersion" to ui.version(),
             "backendVersion" to BACKEND_VERSION
         )
@@ -217,11 +259,14 @@ class HostApi(
         return jsonOf("path" to out.file.absolutePath, "name" to out.name, "notes" to count, "size" to out.file.length())
     }
 
+    internal fun writeCollection(file: File, withMedia: Boolean, legacy: Boolean) =
+        AnkiEngine.exportColpkg(file.absolutePath, includeMedia = withMedia, legacy = legacy)
+
     fun exportCollection(a: JsonObject): JsonObject {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(Date())
         val out = newExportFile("myAmgi-$stamp", "colpkg")
         progress.run("export") {
-            AnkiEngine.exportColpkg(out.file.absolutePath, includeMedia = a.bool("withMedia", true), legacy = a.bool("legacy", false))
+            writeCollection(out.file, withMedia = a.bool("withMedia", true), legacy = a.bool("legacy", false))
         }
         log.info("exported ${out.name}")
         return jsonOf("path" to out.file.absolutePath, "name" to out.name, "size" to out.file.length())

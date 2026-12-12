@@ -23,6 +23,16 @@ class BackupService(
 
     private val lock = Any()
 
+    // Full, manually restorable backups must not be pruned with automatic media-free backups.
+    internal val transfers = File(dir, "transfers")
+
+    internal fun transferBackups(): List<Entry> =
+        transfers.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".myamgi") && !it.name.startsWith(".") }
+            .map { Entry(it.name, it.length(), it.lastModified()) }.sortedByDescending { it.time }
+
+    internal fun beforeTransfer(work: File, write: (File) -> Unit): Entry =
+        save(transfers, "myamgi-${java.util.UUID.randomUUID()}.myamgi", write, work)
+
     /** Creates a backup now. [reason] is only logged ("manual", "before-restore", ...). */
     fun create(reason: String, prune: Boolean = true): Entry = synchronized(lock) {
         dir.mkdirs()
@@ -30,16 +40,23 @@ class BackupService(
         var target = File(dir, "backup-$stamp.colpkg")
         var n = 1
         while (target.exists()) target = File(dir, "backup-$stamp-${n++}.colpkg")
-        val partial = File(dir, ".${target.name}.part")
+        val entry = save(dir, target.name, writer)
+        log.info("backup created (${reason}): ${entry.name} ${entry.size} bytes")
+        if (prune) prune()
+        entry
+    }
+
+    private fun save(folder: File, name: String, write: (File) -> Unit, tempDir: File = folder): Entry {
+        folder.mkdirs()
+        val target = File(folder, name)
+        val partial = File(tempDir, ".$name.part")
         try {
-            writer(partial)
-            if (!partial.renameTo(target)) throw IllegalStateException("백업 파일 이름을 바꾸지 못했습니다")
+            write(partial)
+            if (target.exists() || !partial.renameTo(target)) throw IllegalStateException("백업 파일 이름을 바꾸지 못했습니다")
         } finally {
             partial.delete()
         }
-        log.info("backup created (${reason}): ${target.name} ${target.length()} bytes")
-        if (prune) prune()
-        Entry(target.name, target.length(), target.lastModified())
+        return Entry(name, target.length(), target.lastModified())
     }
 
     fun list(): List<Entry> {

@@ -1,0 +1,50 @@
+.amgi-transfer {
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  line-height: 1.55;
+}
+
+.amgi-transfer p,
+.amgi-transfer dl,
+.amgi-transfer dd {
+  margin: 0;
+}
+
+.amgi-transfer dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  background: var(--surface-2);
+  border: var(--outline) solid var(--line);
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  font-size: 15px;
+}
+
+.amgi-transfer dt {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.amgi-transfer dd {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+}
+
+.amgi-transfer-consent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.amgi-transfer-consent input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--red-text);
+}

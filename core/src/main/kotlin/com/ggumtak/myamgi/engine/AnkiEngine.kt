@@ -177,6 +177,30 @@ object AnkiEngine {
         closeCollectionOnlyLocked()
     }
 
+    /** Hold the same lock as all collection operations from the final backup through reopen/rollback. */
+    internal fun <T> transferExclusive(block: () -> T): T = synchronized(lock, block)
+
+    /** A failed close must stop the transfer before it moves any files. */
+    internal fun closeForTransfer() = synchronized(lock) {
+        if (collectionOpened) {
+            checkNotNull(backend).closeCollection(false)
+            collectionOpened = false
+        }
+    }
+
+    /** On rollback failure only startup recovery may reinstall the collection directory. */
+    internal fun suspendForRecovery() = synchronized(lock) {
+        closeAll()
+        collectionDir = null
+        canonicalMediaDir = null
+    }
+
+    /** Import into a private, empty directory. The host owns its cleanup and any subsequent swap. */
+    internal fun stageTransfer(pkg: File, target: File): TransferSummary {
+        ensureNativeLoaded()
+        return BackendFactory.getBackend(listOf("ko", "en")).use { it.stageCollection(pkg, target) }
+    }
+
     fun closeAll() = synchronized(lock) {
         closeCollectionOnlyLocked()
         runCatching { backend?.close() }
