@@ -291,23 +291,7 @@
   overflow: hidden;
   pointer-events: none;
 }
-.amgi-beans, .amgi-income-change {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px 10px;
-  flex-wrap: wrap;
-  font-size: 13px;
-  font-weight: 700;
-  padding: 8px 10px;
-  color: var(--green-text);
-  background: var(--green-soft);
-  border-radius: var(--r-sm);
-}
-.amgi-beans strong, .amgi-income-change strong { font-size: 16px; font-weight: 900; }
-.amgi-beans > span { color: var(--text); }
-.amgi-income-change { margin: 8px 5px 0; }
-.amgi-income-change strong { font-size: 18px; }
+.amgi-hatch-friend > .is-loading { visibility: hidden; }
 .amgi-hatch-game [data-grade="흔함"] { --grade: var(--green-text); --tint: var(--green-soft); }
 .amgi-hatch-game [data-grade="드묾"] { --grade: var(--blue-text); --tint: var(--blue-soft); }
 .amgi-hatch-game [data-grade="특별"] { --grade: var(--red-text); --tint: var(--red-soft); }
@@ -339,10 +323,17 @@
 .amgi-hatch-sky.is-rare .amgi-hatch-friend { height: 93%; bottom: 5%; }
 .amgi-hatch-sky.is-rare .amgi-toy-shadow { bottom: 7%; }
 .amgi-hatch-game .is-rare + .amgi-hatch-caption > strong { color: var(--grade); font-size: 23px; }
-.amgi-hatch-scene .is-rare + .amgi-hatch-caption .amgi-income-change {
+.amgi-hatch-caption .amgi-friend-hello {
+  width: fit-content;
+  margin: 8px auto 2px;
+  padding: 6px 12px;
+  border-radius: var(--r-sm);
   background: var(--tint);
   color: var(--grade);
+  font-size: 14px;
+  font-weight: 700;
 }
+.amgi-meeting-reward .amgi-new-look { color: var(--blue-text); font-weight: 900; }
 .amgi-meeting-reward {
   display: flex;
   justify-content: center;
@@ -566,7 +557,7 @@
   56% { transform: translateY(-2px) scale(1.18); }
 }
 @keyframes amgi-hatch-pop {
-  0% { opacity: 0; transform: translateY(-14%) scale(.26); }
+  0% { opacity: .65; transform: translateY(-14%) scale(.36); }
   26% { opacity: 1; transform: translateY(-17%) scale(.65); }
   55% { transform: translateY(-5%) scale(1.015); }
   74% { transform: scale(1.05,.94); }
@@ -606,7 +597,7 @@
 :root[data-theme="eink"] :is(.amgi-book-marks li, .amgi-book-done) { border: 1px solid; }
 :root[data-theme="eink"] .amgi-hatch-sky { background: white; }
 :root[data-theme="eink"] :is(.amgi-hatch-glints, .amgi-hatch-stage) { display: none; }
-:root[data-theme="eink"] .amgi-hatch-game :is(button:not([data-grade]), .amgi-beans, .amgi-income-change) { border: 2px solid; }
+:root[data-theme="eink"] .amgi-hatch-game button:not([data-grade]) { border: 2px solid; }
 :root[data-theme="eink"] .amgi-hatch-game button.is-missing { border-style: dashed; }
 :root[data-theme="eink"] .amgi-hatch-game button[aria-pressed="true"] { outline: 3px solid; outline-offset: -3px; }
 :root[data-theme="eink"] .amgi-hatch-game :is(.amgi-hatch-friend, .amgi-hatch-egg) { border: none; }
@@ -638,8 +629,7 @@
   .amgi-hatch-game .amgi-hatch-caption > strong { font-size: 18px; }
 }
 @media (max-height: 600px) {
-  .amgi-hatch-game.is-reveal .amgi-hatch-sky { max-height: 108px; }
-  .amgi-hatch-game.is-reveal .amgi-income-change { padding-block: 5px; margin-top: 4px; }
+  .amgi-hatch-game.is-reveal .amgi-hatch-sky { max-height: 125px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-theme="eink"]) .amgi-hatch-game.is-reveal :is(.amgi-hatch-caption, .amgi-look-actions) {

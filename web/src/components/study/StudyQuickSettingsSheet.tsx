@@ -1,5 +1,6 @@
 import React from 'react';
 import { useApp, type PrefTheme } from '../../context/AppContext';
+import { useStudyGame } from '../../gameGate';
 import { SheetOrDialog, Switch } from '../../ui';
 import {
   AUDIO_RATE_CHOICES,
@@ -10,10 +11,8 @@ import {
   SPEED_FOCUS_CHOICES,
   resolveAudioRate,
   resolveFontScale,
-  resolveHaptics,
   resolveKeepScreenOn,
   resolveLineHeight,
-  resolveSoundEffects,
   resolveSpeedFocusAutoReveal,
   resolveSpeedFocusSecs,
   resolveSwipeGrading,
@@ -56,6 +55,7 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
   onClose,
 }) => {
   const { info, prefs, prefTheme, resolvedTheme, setPref } = useApp();
+  const game = useStudyGame();
 
   if (!open) return null;
 
@@ -67,8 +67,6 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
   const leftHanded = prefs['study.leftHanded'] === true;
   const tapToFlip = resolveTapToFlip(prefs);
   const swipeToGrade = resolveSwipeGrading(prefs, info);
-  const soundEffects = resolveSoundEffects(prefs, info);
-  const haptics = resolveHaptics(prefs, info);
   const keepScreenOn = resolveKeepScreenOn(prefs, info);
   const autoPlayAudio = prefs['study.autoPlayAudio'] !== false;
   const audioRate = resolveAudioRate(prefs);
@@ -292,39 +290,20 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
             </div>
           )}
 
-          <div className="amgi-qs-switch-row">
-            <div className="amgi-qs-row-text">
-              <span className="amgi-qs-label">효과음</span>
-              <span className="amgi-qs-desc">
-                {isEink
-                  ? '흑백(전자책) 테마에서는 자동으로 꺼져 있어요'
-                  : '정답 · 연속 기록 · 완료 시 부드러운 소리'}
-              </span>
+          {game && game.feedbackSettings(prefs, isEink).map(row => (
+            <div className="amgi-qs-switch-row" key={row.id}>
+              <div className="amgi-qs-row-text">
+                <span className="amgi-qs-label">{row.label}</span>
+                <span className="amgi-qs-desc">{row.quickDescription}</span>
+              </div>
+              <Switch
+                checked={row.checked}
+                disabled={isEink}
+                onChange={checked => void setPref(row.key, checked)}
+                aria-label={row.label}
+              />
             </div>
-            <Switch
-              checked={!isEink && soundEffects}
-              disabled={isEink}
-              onChange={(checked) => void setPref('study.soundEffects', checked)}
-              aria-label="효과음"
-            />
-          </div>
-
-          <div className="amgi-qs-switch-row">
-            <div className="amgi-qs-row-text">
-              <span className="amgi-qs-label">진동 피드백</span>
-              <span className="amgi-qs-desc">
-                {isEink
-                  ? '흑백(전자책) 테마에서는 자동으로 꺼져 있어요'
-                  : '정답 확인과 채점 시 짧은 진동'}
-              </span>
-            </div>
-            <Switch
-              checked={!isEink && haptics}
-              disabled={isEink}
-              onChange={(checked) => void setPref('study.haptics', checked)}
-              aria-label="진동 피드백"
-            />
-          </div>
+          ))}
 
           <div className="amgi-qs-switch-row">
             <div className="amgi-qs-row-text">

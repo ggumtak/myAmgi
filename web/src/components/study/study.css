@@ -108,10 +108,6 @@
   flex-wrap: wrap;
 }
 
-.amgi-study-info .amgi-friends.is-compact { margin: 0; }
-.amgi-study-info .amgi-friend-icon { width: 30px; }
-.amgi-study-info .amgi-egg-count { right: 2px; top: 3px; }
-
 @media (max-width: 440px) {
   .amgi-study-info, .amgi-study-info-left, .amgi-study-info-right { gap: 4px; }
   .amgi-study-info { flex-wrap: wrap; }
@@ -153,21 +149,6 @@
     background: var(--surface-2);
     opacity: 1;
   }
-}
-
-.amgi-study-combo {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  background: var(--orange-soft);
-  color: var(--orange-text);
-  font-size: 12px;
-  font-weight: 900;
-  white-space: nowrap;
 }
 
 .amgi-study-eta {
@@ -297,58 +278,9 @@
   color: var(--text-2);
 }
 
-.amgi-study-card-top-left {
-  display: flex;
-  min-width: 0;
-}
-
-.amgi-study-redemption-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--orange-soft);
-  color: var(--orange-text);
-  font-size: 12px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
-.amgi-study-feedback-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 12px;
-  border-radius: var(--radius-pill);
-  font-size: 13px;
-  font-weight: 900;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-  animation: amgi-chip-pop 180ms ease-out;
-}
-
 @keyframes amgi-chip-pop {
   from { opacity: 0; transform: translateY(-4px) scale(0.95); }
   to { opacity: 1; transform: none; }
-}
-
-.amgi-study-feedback-good {
-  background: var(--green-soft);
-  color: var(--green-text);
-  border: var(--outline) solid var(--green);
-}
-
-.amgi-study-feedback-milestone {
-  background: var(--orange-soft);
-  color: var(--orange-text);
-  border: var(--outline) solid var(--orange);
-}
-
-.amgi-study-feedback-mature {
-  background: var(--blue-soft);
-  color: var(--blue-text);
-  border: var(--outline) solid var(--blue);
 }
 
 /* Top-right clickable mark/flag controls + timer */
@@ -835,76 +767,10 @@
 }
 
 .amgi-study-congrats-check > svg { width: 32px; }
-.amgi-study-congrats-check:has(.amgi-buddy) {
-  background: transparent;
-  width: clamp(66px, 21vw, 88px);
-  height: auto;
-  aspect-ratio: 1;
-}
-
-.amgi-study-congrats-check .amgi-buddy { width: 100%; }
-.amgi-study-congrats-heading .amgi-study-burst { transform: scale(.48); }
-
 .amgi-study-congrats-check.is-empty {
   background: var(--surface-2);
   color: var(--text-2);
   border: var(--outline) solid var(--line);
-}
-
-.amgi-study-congrats.is-celebrating .amgi-study-congrats-check {
-  animation: amgi-congrats-pop 380ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
-}
-
-@keyframes amgi-congrats-pop {
-  0% { transform: scale(0.75); opacity: 0.4; }
-  70% { transform: scale(1.06); opacity: 1; }
-  100% { transform: scale(1); opacity: 1; }
-}
-
-.amgi-study-burst {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.amgi-study-burst > span {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 8px;
-  height: 8px;
-  margin: -4px 0 0 -4px;
-  border-radius: 50%;
-  animation: amgi-burst-dot 820ms .08s cubic-bezier(.17,.72,.34,1) both;
-}
-
-.amgi-study-burst > span:nth-child(1) { --bx: 0px; --by: -62px; background: var(--green); }
-.amgi-study-burst > span:nth-child(2) { --bx: 54px; --by: -32px; background: var(--orange); }
-.amgi-study-burst > span:nth-child(3) { --bx: 54px; --by: 32px; background: var(--blue); }
-.amgi-study-burst > span:nth-child(4) { --bx: 0px; --by: 62px; background: var(--yellow); }
-.amgi-study-burst > span:nth-child(5) { --bx: -54px; --by: 32px; background: var(--purple); }
-.amgi-study-burst > span:nth-child(6) { --bx: -54px; --by: -32px; background: var(--green); }
-
-.amgi-study-burst > span:nth-child(2n) {
-  clip-path: polygon(50% 0%, 65% 32%, 100% 50%, 65% 68%, 50% 100%, 35% 68%, 0 50%, 35% 32%);
-  width: 14px;
-  height: 17px;
-}
-@keyframes amgi-burst-dot {
-  0% { transform: translate(calc(var(--bx)*.7), calc(var(--by)*.6)) scale(.3); opacity: 0; }
-  25%,70% { opacity: 1; }
-  100% { transform: translate(calc(var(--bx)*1.85), calc(var(--by)*1.13)) rotate(118deg); opacity: 0; }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-theme="eink"]) .amgi-study-combo.is-milestone svg {
-    transform-origin: 50% 100%;
-    animation: amgi-combo-flare .52s ease-out;
-  }
-}
-@keyframes amgi-combo-flare {
-  26% { transform: scale(1.28,1.42) rotate(-13deg); }
-  62% { transform: scale(1.16) rotate(10deg); }
 }
 
 .amgi-study-congrats-title {
@@ -967,15 +833,6 @@
   color: var(--text-2);
 }
 
-.amgi-study-beans {
-  margin-top: 10px;
-  text-align: center;
-  color: var(--green-text);
-  font-size: 14px;
-  font-weight: 800;
-}
-.amgi-study-beans strong { font-weight: 900; }
-
 .amgi-study-summary-streak {
   display: flex;
   align-items: center;
@@ -1006,12 +863,6 @@
   color: var(--text-2);
   font-size: 14px;
   font-weight: 700;
-}
-
-.amgi-study-congrats .amgi-friends {
-  width: 100%;
-  margin: 0;
-  min-height: 52px;
 }
 
 @media (max-height: 680px) {
@@ -1560,12 +1411,6 @@
   border: 2px solid var(--line);
 }
 
-:root[data-theme="eink"] .amgi-study-combo {
-  background: var(--surface);
-  color: var(--text);
-  border: 2px solid var(--line);
-}
-
 :root[data-theme="eink"] .amgi-study-eta {
   color: var(--text);
 }
@@ -1607,18 +1452,6 @@
   color: var(--surface);
 }
 
-:root[data-theme="eink"] .amgi-study-redemption-chip {
-  background: var(--surface);
-  color: var(--text);
-  border: 2px solid var(--line);
-}
-
-:root[data-theme="eink"] .amgi-study-feedback-chip {
-  background: var(--text);
-  color: var(--surface);
-  border: 2px solid var(--line);
-}
-
 :root[data-theme="eink"] .amgi-study-pill {
   height: 48px;
   color: var(--text);
@@ -1658,10 +1491,6 @@
   background: var(--surface);
   color: var(--text);
   border: var(--outline) solid var(--line);
-}
-
-:root[data-theme="eink"] .amgi-study-burst {
-  display: none;
 }
 
 :root[data-theme="eink"] .amgi-study-summary-streak,
@@ -1728,15 +1557,8 @@
 @media (prefers-reduced-motion: reduce) {
   .amgi-rate-btn,
   .amgi-study-card,
-  .amgi-study-feedback-chip,
-  .amgi-study-pill-nudge,
-  .amgi-study-congrats.is-celebrating .amgi-study-congrats-check,
-  .amgi-study-burst > span {
+  .amgi-study-pill-nudge {
     transition: none;
     animation: none;
-  }
-
-  .amgi-study-burst {
-    display: none;
   }
 }

@@ -1,17 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { createPortal, preload } from 'react-dom';
 import { useApp } from '../../context/AppContext';
+import { GameContext } from '../../gameGate';
 import { resolveHaptics, resolveSoundEffects } from '../../studyPrefs';
 import {
-  IconArrowLeft, IconBook, IconCheck, IconChevronRight, IconSpark, IconStar, playStudySound,
-  BP_SPLIT, SheetOrDialog, triggerHaptic, useMinWidth, type HomeStreak,
+  IconArrowLeft, IconBook, IconCheck, IconChevronRight, IconSpark, IconStar,
+  BP_SPLIT, SheetOrDialog, useMinWidth, type HomeStreak,
 } from '../../ui';
-import { artUrl, Egg, FriendArt, FriendThumbnail, useFigureMotion } from './FriendArt';
+import { playStudySound, triggerHaptic } from '../../ui/soundEffects';
+import { artUrl, Egg, FriendArt, FriendThumbnail, preloadFriend, useFigureMotion } from './FriendArt';
 import { FriendAlbum, Wardrobe } from './FriendAlbum';
-import { BatchResults, BeanSummary, GradeBadge, IncomeChange, MeetingReward } from './FriendRewards';
-import { BASE, FRIEND_DATA, FRIENDS, type Friend, type Look } from './friends';
+import { BatchResults, GradeBadge, MeetingReward } from './FriendRewards';
+import { FRIEND_DATA, FRIENDS, type Friend, type Look } from './friends';
 import {
-  BOOK_EGGS, companionFor, eggProgress, guaranteedGrade, homeCompanion, lookPatch, metToday,
+  BOOK_EGGS, companionFor, eggProgress, hatchEggs, homeCompanion, lookPatch, metToday,
   readAlbum, readDraws, type HatchResult,
 } from './hatching';
 import { readGame } from './studyGame';
@@ -20,11 +22,6 @@ import './hatching.css';
 type Progress = ReturnType<typeof eggProgress>;
 const growth = ['알이 따뜻해져요', '안에서 꼼지락거려요', '곧 깨어나요!'];
 const eggNames = ['첫 알', '두 번째 알', '세 번째 알', '네 번째 알', '다섯 번째 황금알'];
-function goldenHint(k: number) {
-  const grade = guaranteedGrade(k);
-  return grade ? `${grade} 친구 확정! 가장 적게 만난 ${grade} 친구가 나와요.`
-    : '전설을 제외하고 가장 적게 만난 친구가 나와요.';
-}
 
 function eggKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key !== ' ' && event.key !== 'Enter') return;
@@ -74,35 +71,27 @@ export function HatchFriends({ streak, placement = 'result' }: {
   streak: HomeStreak; placement?: 'home' | 'review' | 'result';
 }) {
   const compact = placement !== 'result';
-  const { prefs, game, gameStatus } = useApp();
+  const { prefs } = useApp();
+  const active = useContext(GameContext);
   const [open, setOpen] = useState(false);
   const buttonClass = compact ? 'amgi-friends is-compact' : 'amgi-friends';
-  if (!game) {
-    const waiting = '설정을 불러온 뒤 알을 열 수 있어요.';
-    return <button type="button" disabled className={buttonClass} aria-label={waiting} title={waiting}>
-      <span className="amgi-friend-icon"><Egg /></span>{!compact && waiting}
-    </button>;
-  }
+  if (!active) return null;
+  const { gameStatus } = active;
   const state = readGame(prefs);
   const progress = eggProgress(state ? state.wallet.work + gameStatus.pending : 0, state?.hatched);
   const { ready, next, books, page, slot, stage, nextGolden, remaining } = progress;
   const golden = next?.golden ?? nextGolden;
-  const hint = goldenHint(next?.golden ? next.number : progress.earned + 1);
   const growing = `다음 알까지 ${remaining}장`;
   const action = !next ? growth[stage] : next.golden ? `황금알 깨기 · 총 ${ready}개` : `알 ${ready}개 깨기`;
   const book = `${books + 1}권째 · ${page}/100장 · ${eggNames[slot]}`;
   const waiting = gameStatus.unavailable ? '학습 기록을 다시 확인해 주세요.' : '학습 기록을 확인하고 있어요.';
-  const label = !state ? waiting : [action, growing, book, `황금알까지 ${100 - page}장`, golden || nextGolden ? hint : '']
-    .filter(Boolean).join(' · ');
+  const label = !state ? waiting : [action, growing, book, `황금알까지 ${100 - page}장`].join(' · ');
 
   return (
     <>
       <button type="button"
         className={`${buttonClass} ${ready ? 'is-ready' : ''} ${golden ? 'is-golden' : ''}`}
-        aria-label={`오늘의 친구 · ${label}`} title={label} onKeyDown={eggKeyDown} onClick={() => {
-          if (gameStatus.pending) void game.settle();
-          setOpen(true);
-        }}>
+        aria-label={`오늘의 친구 · ${label}`} title={label} onKeyDown={eggKeyDown} onClick={() => setOpen(true)}>
         <span className="amgi-friend-icon" data-stage={stage} key={next ? 'egg' + next.number : stage}>
           <Egg />
           {golden && <IconSpark size={14}/>}
@@ -116,7 +105,6 @@ export function HatchFriends({ streak, placement = 'result' }: {
             <span>{growing} · {ready > 0 ? growth[stage] : `황금알까지 ${100 - page}장`}</span>
             <EggMeter progress={progress} />
             <span>{book}</span>
-            {(golden || nextGolden) && <span>{hint}</span>}
           </span>
           <IconChevronRight size={18}/>
         </>}
@@ -144,11 +132,12 @@ function Shell() {
 function HatchSheet({ progress, started, day, fromHome, close }: {
   progress: Progress; started: boolean; day: string; fromHome: boolean; close: () => void;
 }) {
-  const { prefs, setPrefs, game, gameStatus, resolvedTheme, info } = useApp();
+  const { prefs, setPrefs, resolvedTheme, info } = useApp();
+  const { game, gameStatus } = useContext(GameContext)!;
   const motion = useFigureMotion(resolvedTheme) && !!info;
   const wide = useMinWidth(BP_SPLIT);
   const animateShell = motion && !wide;
-  const { ready, next, stage, nextGolden, books, hatched } = progress;
+  const { ready, next, stage, nextGolden, books } = progress;
   const album = readAlbum(prefs);
   const draws = readDraws(prefs, album);
   const pick = homeCompanion(prefs, album);
@@ -160,7 +149,7 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
   const [reveal, setReveal] = useState<HatchResult | null>(null);
   const [message, setMessage] = useState('');
   const [greeting, setGreeting] = useState(0);
-  const [landed, setLanded] = useState(false);
+  const [arrival, setArrival] = useState<'loading' | 'landing' | 'landed'>('landed');
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
   const sheet = useRef<HTMLDivElement>(null);
@@ -172,6 +161,7 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
   const left = (next?.taps ?? 0) - taps;
   const batch = reveal && reveal.total > 1 ? reveal : null;
   const single = reveal?.total === 1 ? reveal : null;
+  const waitingForArt = !!single && arrival === 'loading';
   const meeting = reveal?.meetings.find(m => m.friend === friend);
   const look = friend && companion(friend);
   const profile = friend && FRIEND_DATA[friend];
@@ -192,6 +182,15 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
       origin.current = null;
     }
   }, [friend, collection, batch]);
+
+  useEffect(() => {
+    if (!showEgg || busy) return;
+    const state = readGame(prefs);
+    if (!state) return;
+    // Preview just this egg without saving. The serialized opening still reads fresh preferences.
+    const { patch, result } = hatchEggs(prefs, state.start, day < state.day ? state.day : day, eggId, eggId);
+    preloadFriend(companionFor(prefs, result.meetings[0].friend, patch['friends.album'], patch['friends.draws']));
+  }, [showEgg, busy, prefs, day, eggId]);
 
   useEffect(() => {
     if (!showEgg) return;
@@ -232,7 +231,7 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
   }
 
   async function checkEgg(action: 'tap' | 'all' | 'retry') {
-    if (!game || writing.current) return;
+    if (writing.current) return;
     const target = action === 'retry' ? null : next;
     if (action !== 'retry' && (!target || !showEgg)) return;
     setMessage('');
@@ -251,7 +250,7 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
         setMessage('학습 기록이 바뀌어 알을 다시 확인했어요.');
         return;
       }
-      setLanded(false);
+      setArrival(result.total === 1 ? 'loading' : 'landed');
       setGreeting(0);
       setFriend(result.total === 1 ? result.meetings[0].friend : null);
       setReveal(result);
@@ -286,8 +285,7 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
 
   const eggTitle = next ? busy ? '알을 열고 있어요' : `${golden ? '황금알' : '알'}을 ${left}번${cracked ? ' 더' : ''} 톡!`
     : growth[stage];
-  const eggDetail = golden ? goldenHint(next?.number ?? progress.earned + 1)
-    : next ? cracked ? '껍질에 금이 가고 있어요.' : '어떤 친구가 나올까요?'
+  const eggDetail = next ? cracked ? '껍질에 금이 가고 있어요.' : '어떤 친구가 나올까요?'
     : !progress.page && !books ? found ? '모은 친구는 그대로예요. 지금부터 새 책을 채워요.' : '지금부터 10장을 공부하면 첫 친구를 만나요.'
     : '내일도 여기서 이어가요.';
   const eggLabel = next
@@ -315,7 +313,6 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
             <IconBook size={17}/>내 도감 <b>{found}/{FRIENDS.length}</b>
           </button>
         </div>
-        <BeanSummary prefs={prefs} />
         {gameStatus.unavailable && <div className="amgi-hatch-retry" role="status">
           기록을 확인하지 못했어요.
           <button type="button" disabled={busy} onClick={() => void checkEgg('retry')}>다시 확인</button>
@@ -323,28 +320,32 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
         {message && <p role="status">{message}</p>}
 
         {collection && !friend ? <FriendAlbum album={album} home={pick?.friend} companion={companion}
-          hatched={hatched} busy={busy} select={select} />
+          busy={busy} select={select} />
         : !started && !collection ? !gameStatus.unavailable && <p role="status">학습 기록을 확인하고 있어요.</p>
-        : batch && !friend ? <BatchResults result={batch} companion={companion} doubled={!!draws.카피바라} select={select} />
+        : batch && !friend ? <BatchResults result={batch} companion={companion} select={select} />
         : <div className="amgi-hatch-scene" data-grade={profile?.grade}>
           <div className={`amgi-hatch-sky ${look?.crowned ? 'is-royal' : ''} ${golden ? 'is-golden' : ''} ${rare ? 'is-rare' : ''}`}>
             {resolvedTheme !== 'eink' && <img className="amgi-hatch-stage" alt="" draggable={false}
               src={artUrl(resolvedTheme === 'dark' || look?.crowned || profile?.grade === '전설' ? 'night' : 'garden')} />}
             <span className="amgi-hatch-glints" aria-hidden="true"><i/><i/><i/><i/></span>
             <span className="amgi-toy-shadow" />
-            {animateShell && single && <Shell />}
+            {waitingForArt && <span className="amgi-hatch-egg" aria-hidden="true"><Egg cracked /></span>}
+            {animateShell && single && !waitingForArt && <Shell />}
             {look && profile ? (
               <>
-                {single && motion && <span className="amgi-hatch-burst" aria-hidden="true">
+                {single && !waitingForArt && motion && <span className="amgi-hatch-burst" aria-hidden="true">
                   <i/><i/><i/><i/><i/><i/>
                   {(golden || rare) && <><i/><i/><i/><i/><i/><i/></>}
                 </span>}
-                <button type="button" className="amgi-hatch-friend" autoFocus aria-label={`${profile.nickname}에게 인사하기`}
-                  onClick={() => { setGreeting(n => n + 1); feedback(); }}>
+                <button type="button" className="amgi-hatch-friend" autoFocus aria-busy={waitingForArt}
+                  aria-label={`${profile.nickname}에게 인사하기`}
+                  onClick={() => { if (!waitingForArt) { setGreeting(n => n + 1); feedback(); } }}>
                   <span key={look.outfit ? look.friend : look.friend + greeting}
-                    className={single && !greeting ? 'is-hatching' : look.outfit ? '' : 'is-greeting'}
-                    onAnimationEnd={e => { if (e.animationName === 'amgi-hatch-pop') setLanded(true); }}>
-                    <FriendArt {...look} greeting={greeting} play={motion && (!single || landed || greeting > 0)} />
+                    className={waitingForArt ? 'is-loading' : single && !greeting ? 'is-hatching' : look.outfit ? '' : 'is-greeting'}
+                    onAnimationEnd={e => { if (e.animationName === 'amgi-hatch-pop') setArrival('landed'); }}>
+                    <FriendArt {...look} greeting={greeting}
+                      onReady={waitingForArt ? () => setArrival('landing') : undefined}
+                      play={motion && (!single || arrival === 'landed' || greeting > 0)} />
                   </span>
                 </button>
               </>
@@ -363,11 +364,9 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
           <div className="amgi-hatch-caption" aria-live="polite" aria-atomic="true">
             {friend && profile ? <>
               <strong><GradeBadge grade={profile.grade} />{friend} {profile.nickname}{single && ' 등장!'}</strong>
-              <p>기본 +{BASE[profile.grade]} · {profile.ability}</p>
-              {meeting ? <MeetingReward meeting={meeting} doubled={!!draws.카피바라} />
+              {meeting ? <MeetingReward meeting={meeting} />
                 : <p>{draws[friend].toLocaleString()}번째 만남 · 별 {album[friend]?.length}개</p>}
-              {(!meeting || greeting > 0) && <p>{greeting % 2 ? profile.reply : profile.hello}</p>}
-              {single && <IncomeChange {...single} />}
+              <p className="amgi-friend-hello">{greeting % 2 ? profile.reply : profile.hello}</p>
             </> : <>
               <strong>{!next && golden && <b>황금알</b>}{eggTitle}</strong>
               <p>{eggDetail}</p>
@@ -410,8 +409,7 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
               </button>
             ))}
           </div> : <p>알을 열면 여기에 친구가 모여요.</p>}
-          <p>‘다시’도 한 장이에요. 알을 받은 다음 카드부터 안에 있는 친구가 새김콩을 모아요.
-            날이 바뀌어도 모은 알과 진행도는 그대로예요.</p>
+          <p>‘다시’도 한 장이에요. 날이 바뀌어도 모은 알과 진행도는 그대로예요.</p>
         </>}
       </div>
     </SheetOrDialog>

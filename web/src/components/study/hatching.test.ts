@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   APPEARANCES, FRIENDS, collected, earnedEggs, eggProgress, friendForEgg, friendsToday,
-  companionFor, hatchEggs, homeCompanion, lookPatch, metToday, readAlbum, readDraws, untilGuaranteed, visit,
+  companionFor, hatchEggs, homeCompanion, lookPatch, metToday, readAlbum, readDraws, visit,
 } from './hatching';
-import { BY_GRADE, CHANCE, FRIEND_DATA, GRADES, OUTFITS, PAIRS } from './friends';
+import { BY_GRADE, CHANCE, FRIEND_DATA, GRADES, OUTFITS } from './friends';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
 import { getHomeStreak, setHomeStreak } from '../../ui/homeStreak';
@@ -50,19 +50,16 @@ describe('five eggs per book', () => {
     expect(friendsToday(day)).not.toEqual(friendsToday('2026-12-17'));
   });
 
-  it('keeps 30 unique profiles, the twelve directed pairs and the original six', () => {
+  it('keeps 30 unique profiles and the original six', () => {
     expect(FRIENDS).toHaveLength(30);
     expect(new Set(FRIENDS.map(f => FRIEND_DATA[f].file)).size).toBe(30);
     expect(GRADES.map(g => BY_GRADE[g].length)).toEqual([12, 10, 6, 2]);
     expect(FRIENDS.slice(0, 6).map(f => FRIEND_DATA[f].nickname)).toEqual(['모찌', '호두', '보리', '콩이', '단풍', '포포']);
-    expect(PAIRS.map(([, b]) => b)).toEqual([
-      '거북이', '판다', '생쥐', '수달', '너구리', '물범', '고양이', '다람쥐', '부엉이', '카피바라', '알파카', '고슴도치',
-    ]);
     for (const f of FRIENDS) {
       expect(f).toMatch(/^[가-힣]{1,10}$/);
-      const { file, nickname, hello, reply, ability } = FRIEND_DATA[f];
+      const { file, nickname, hello, reply } = FRIEND_DATA[f];
       expect(file).toMatch(/^[a-z]+$/);
-      expect([nickname, hello, reply, ability].every(Boolean)).toBe(true);
+      expect([nickname, hello, reply].every(Boolean)).toBe(true);
     }
   });
 
@@ -129,10 +126,6 @@ describe('five eggs per book', () => {
         expect(friendForEgg(seed, k, { ...high, [only]: 4 })).toBe(only);
       }
     }
-    expect(untilGuaranteed(9)).toEqual({ special: 1, legendary: 21 });
-    expect(untilGuaranteed(20)).toEqual({ special: 20, legendary: 10 });
-    expect(untilGuaranteed(29)).toEqual({ special: 11, legendary: 1 });
-    expect(untilGuaranteed(30)).toEqual({ special: 10, legendary: 30 });
   });
 
   it('batches the same sequence as opening one at a time, even across reloads', () => {

@@ -49,10 +49,3 @@ export {
   type HomeStreak,
   type StreakDayPoint,
 } from './homeStreak';
-export {
-  comboPitchRatio,
-  playStudySound,
-  triggerHaptic,
-  type HapticKind,
-  type SoundKind,
-} from './soundEffects';

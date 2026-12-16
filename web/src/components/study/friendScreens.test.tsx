@@ -1,9 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { GameContext, studyGameLoader } from '../../gameGate';
+import { computeHomeStreakMetrics } from '../decks/deckListLogic';
 import { StudyBuddy } from '../../ui/StudyBuddy';
 import { FriendAlbum, Wardrobe } from './FriendAlbum';
-import { FriendArt } from './FriendArt';
-import { BatchResults, BeanSummary, IncomeChange, MeetingReward } from './FriendRewards';
+import { FriendArt, preloadFriend } from './FriendArt';
+import { BatchResults, MeetingReward } from './FriendRewards';
 import { FRIENDS, FRIEND_DATA, OUTFITS, type Friend } from './friends';
 import { hatchEggs, type Companion } from './hatching';
 
@@ -14,18 +16,16 @@ const day = '2026-12-16';
 const basic = (friend: Friend): Companion => ({ friend, crowned: false });
 
 describe('collectible screens', () => {
-  it('keeps all names and abilities public without mounting offscreen images up front', () => {
-    const list = renderToStaticMarkup(<FriendAlbum album={{}} hatched={29} busy={false}
+  it('groups all 30 names by grade without mounting images or revealing odds and guarantees', () => {
+    const list = renderToStaticMarkup(<FriendAlbum album={{}} busy={false}
       companion={basic} select={() => {}} />);
     expect(list.match(/class="is-missing"/g)).toHaveLength(30);
     expect(list).not.toContain('/friends/');
     for (const f of FRIENDS) {
-      expect(list).toContain(FRIEND_DATA[f].ability);
       expect(list).toContain(`${FRIEND_DATA[f].grade} · ${f}`);
     }
-    expect(list).toContain('알 11개');
-    expect(list).toContain('알 1개');
-    expect(list).toContain('짝꿍 조합 0/12');
+    expect(list.match(/class="amgi-album-group"/g)).toHaveLength(4);
+    expect(list).not.toMatch(/확정|확률|%|짝꿍|새김콩|생산력/);
   });
 
   it('renders a locked wardrobe without requesting locked previews', () => {
@@ -55,30 +55,50 @@ describe('collectible screens', () => {
     expect(home).not.toContain('-wave.webp');
   });
 
-  it('compares the acquired team and announces the exact balance behind the compact display', () => {
-    const summary = renderToStaticMarkup(<BeanSummary prefs={{
-      'room.start': day, 'room.day': day, 'friends.hatched': 0,
-      'room.wallet': { coins: 123456789, earned: 123456789, work: 10, at: 10 },
-    }} />);
-    expect(summary).toContain('aria-label="123,456,789"');
-    expect(summary).toContain('1.2억');
-    expect(summary).toContain('280');
-    const comparison = renderToStaticMarkup(<IncomeChange before={952} after={6512} />);
-    expect(comparison.replace(/<[^>]+>/g, '')).toContain('952 → 6,512 · 6.8배');
+  it.each([10, 30])('shows only egg progress before opening egg %i, including on the result screen', async k => {
+    const game = (await studyGameLoader({ flavor: 'pro', eink: false })!()).createGame(vi.fn(), vi.fn());
+    const streak = computeHomeStreakMetrics({}, 4, 0);
+    app.prefs = { 'room.start': day, 'room.day': day, 'friends.hatched': k - 1,
+      'room.wallet': { coins: 19, earned: 80, work: k * 20, at: k * 20 } };
+    for (const placement of ['home', 'review', 'result'] as const) {
+      const markup = renderToStaticMarkup(
+        <GameContext.Provider value={{ game, gameStatus: { pending: 0, unavailable: false } }}>
+          <game.Button placement={placement} streak={streak} />
+        </GameContext.Provider>);
+      expect(markup).toContain('다음 알까지 10장');
+      expect(markup).toContain('황금알 깨기');
+      expect(markup).not.toMatch(/확정|확률|특별|전설|새김콩|생산력|수입/);
+    }
+  });
+
+  it('preloads only the still layers of the upcoming friend', () => {
+    function Preview({ look }: { look: Companion }) {
+      preloadFriend(look);
+      return null;
+    }
+    const crowned = renderToStaticMarkup(<Preview look={{ friend: '토끼', crowned: true }} />);
+    expect(crowned).toContain('bunny-star.webp');
+    expect(crowned.match(/rel="preload"/g)).toHaveLength(1);
+    const dressed = renderToStaticMarkup(<Preview look={{ ...basic('토끼'), outfit: 'cape' }} />);
+    expect(dressed).toContain('bunny.webp');
+    expect(dressed).toContain('bunny-wear-cape.webp');
+    expect(dressed.match(/rel="preload"/g)).toHaveLength(2);
+    expect(crowned + dressed).not.toMatch(/-wave\.webp/);
   });
 
   it('sorts fresh friends first, highest grade first within each group, without changing the saved order', () => {
     const { result } = hatchEggs({ 'friends.album': { 개구리: [day] } }, day, day, 1, 30);
     const before = structuredClone(result);
-    const list = renderToStaticMarkup(<BatchResults result={result} companion={basic} doubled select={() => {}} />);
+    const list = renderToStaticMarkup(<BatchResults result={result} companion={basic} select={() => {}} />);
     expect(list).toMatch(/전설.*특별.*드묾.*흔함/);
     expect(list).toMatch(/새 친구!.*data-friend="개구리"/);
     expect(list).toContain('<b>황금알');
     expect(result).toEqual(before);
     const repeated = { friend: '토끼' as const, previous: 4, count: 1, first: false, unlocked: false, golden: 0 };
-    const reward = renderToStaticMarkup(<MeetingReward meeting={repeated} doubled />);
+    const reward = renderToStaticMarkup(<MeetingReward meeting={repeated} />);
     expect(reward).toContain('5번째 만남');
-    expect(reward).toContain('기본 생산력 +2');
-    expect(renderToStaticMarkup(<MeetingReward meeting={{ ...repeated, count: 4 }} doubled />)).toContain('망토·날개 열림');
+    expect(reward).not.toMatch(/새 친구|생산력|수입|새김콩/);
+    expect(renderToStaticMarkup(<MeetingReward meeting={{ ...repeated, unlocked: true }} />)).toContain('왕관 완성!');
+    expect(renderToStaticMarkup(<MeetingReward meeting={{ ...repeated, count: 4 }} />)).toContain('망토·날개 열림');
   });
 });

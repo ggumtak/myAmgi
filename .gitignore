@@ -21,6 +21,7 @@ old/
 # Web
 web/node_modules/
 web/dist/
+web/dist-comet/
 web/.env
 web/.env.local
 

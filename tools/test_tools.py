@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for myAmgi update tools (apk_patch.py and make_ota_manifest.py)."""
+"""Unit tests for myAmgi update tools and the release file lists."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -18,6 +19,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 import apk_patch
 import make_ota_manifest
+import ui_bundles
 
 
 def build_sample_apk(
@@ -270,6 +272,79 @@ class TestMakeOtaManifest(unittest.TestCase):
                 explicit["files"][0]["url"],
                 "https://github.com/o/r/releases/download/other/ota__hanja__anki-tap.js",
             )
+
+
+class TestUiBundles(unittest.TestCase):
+    files = ["ui-bundle.zip", "ui-bundle-comet.zip", "ui-version.json", "ui-version-comet.json"]
+
+    def test_release_and_prune_share_the_ota_list_in_zip_first_order(self) -> None:
+        workflow = (TOOLS_DIR.parent / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        self.assertEqual(workflow.split("UI_FILES: ", 1)[1].splitlines()[0].split(), self.files)
+        verify = workflow.split("- name: Package and verify both UI bundles", 1)[1].split("- name:", 1)[0]
+        self.assertNotIn("if:", verify)
+        self.assertIn("python3 tools/ui_bundles.py", verify)
+        full, ota = workflow.split("- name: Publish OTA-only UI bundles")
+        self.assertIn('read -r -a ui_files <<< "$UI_FILES"', full)
+        self.assertIn('"${ui_files[@]}"', full.split("UPDATE_KEEP=(", 1)[1].splitlines()[0])
+        self.assertIn('update-files) matches "$2" "${UPDATE_KEEP[@]}"', full)
+        self.assertIn('update_files+=("dist/$name")', full)
+        self.assertIn('upload_new update-files "${update_files[@]}"', full)
+        ota = ota.split("- name:", 1)[0]
+        self.assertIn('for name in $UI_FILES; do\n            retry 5 gh release upload update-files "dist/$name"', ota)
+        self.assertNotIn("prune update-files", ota)
+        self.assertNotIn("upload latest", ota)
+
+    def test_packages_and_checks_both_apks_and_standalone_ota(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            web, dist = Path(tmp) / "web", Path(tmp) / "dist"
+            web.mkdir()
+            dist.mkdir()
+            (web / "min-native-build.json").write_text('{"minBuild":65}')
+            for flavor, suffix in (("pro", ""), ("comet", "-comet")):
+                root = web / ("dist" + suffix)
+                root.mkdir()
+                files = dict.fromkeys(ui_bundles.REQUIRED, b"shared")
+                files["ui-version.json"] = json.dumps(
+                    {"version": "2.0.65", "minBuild": 65, "flavor": flavor}
+                ).encode()
+                if not suffix:
+                    files["friends/egg.webp"] = b"art"
+                with zipfile.ZipFile(dist / f"myAmgi-{flavor.title()}-65.apk", "w") as apk:
+                    for name, content in files.items():
+                        (root / name).parent.mkdir(exist_ok=True)
+                        (root / name).write_bytes(content)
+                        apk.writestr("assets/ui/" + name, content)
+            for apks in (False, True):
+                ui_bundles.package_ui(web, dist, "65", apks)
+                self.assertEqual({p.name for p in dist.glob("ui-*")}, set(self.files))
+                for suffix in ("", "-comet"):
+                    with zipfile.ZipFile(dist / f"ui-bundle{suffix}.zip") as bundle:
+                        self.assertEqual(bundle.read("ui-version.json"), (dist / f"ui-version{suffix}.json").read_bytes())
+                        self.assertEqual("friends/egg.webp" in bundle.namelist(), not suffix)
+            with patch.object(ui_bundles, "MAX_ZIP", 32), self.assertRaisesRegex(ValueError, "exceeds OTA limits"):
+                ui_bundles.package_ui(web, dist, "65", False)
+            with self.assertRaisesRegex(ValueError, "unexpected UI version or flavor"):
+                ui_bundles.package_ui(web, dist, "66", False)
+            with zipfile.ZipFile(dist / "myAmgi-Comet-65.apk", "a") as apk:
+                apk.writestr("assets/ui/friends/leak.webp", b"unexpected")
+            with self.assertRaisesRegex(ValueError, "file list"):
+                ui_bundles.package_ui(web, dist, "65", True)
+            (web / "min-native-build.json").write_text('{"minBuild":64}')
+            with self.assertRaisesRegex(ValueError, "share an OTA channel"):
+                ui_bundles.package_ui(web, dist, "65", False)
+
+    def test_rejects_game_assets_chunks_and_inlined_code(self) -> None:
+        # A random Vite hash alone must never classify a normal chunk as a game.
+        ui_bundles.check_comet({"assets/index-aEgg4HyQ.js": b"code"})
+        for name, data in [
+            ("friends/egg.webp", b"image"), ("assets/unknown.webp", b"image"),
+            ("assets/ProGame-abc.js", b"game"), ("assets/AnimalRoom-xyz.css", b"style"),
+            ("assets/index-a.js", b"room.wallet"), ("assets/view-a.js", "동물키우기".encode()),
+            ("assets/base.css", b".amgi-buddy{}"), ("assets/study.js", b"g.settle()"),
+            ("assets/shared.js", b"data:image/webp;base64,xyz"),
+        ]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                ui_bundles.check_comet({name: data})
 
 
 if __name__ == "__main__":

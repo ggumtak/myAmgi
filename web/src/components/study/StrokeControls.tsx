@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from '
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { SheetOrDialog } from '../../ui/SheetOrDialog';
-import { useFigureMotion } from './FriendArt';
+import { useMotion } from '../../ui/useMotion';
 import { watchStrokeObject } from './strokeObject';
 import { mayHaveStrokes, parseStrokeRate, strokePlayer, strokeRate, type StrokePlayer } from './strokePlayback';
 
@@ -26,7 +26,7 @@ export function useStrokeControls(deckId: number) {
 
 function StrokeControls({ player, deckId }: { player: StrokePlayer; deckId: number }) {
   const { info, prefs, resolvedTheme, setPref } = useApp();
-  const motion = useFigureMotion(resolvedTheme) && !info?.eink;
+  const motion = useMotion(resolvedTheme) && !info?.eink;
   const key = 'study.strokeSpeed.' + deckId;
   const speed = strokeRate(prefs[key]);
   const [customOpen, setCustomOpen] = useState(false);

@@ -1,76 +1,84 @@
 import { defineConfig, type Plugin } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
-const basePath =
-  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
-    ?.VITE_BASE_PATH || './';
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+const basePath = env?.VITE_BASE_PATH || './';
 
-/**
- * Writes `ui-version.json` = {"version": "2.0.<BUILD_NUMBER>", "minBuild": <n>} into the bundle root.
- *
- * `minBuild` comes from `web/min-native-build.json` (`{"minBuild": N}`): the smallest native build
- * number (APK versionCode = the GitHub Actions run number of the main build) this UI bundle works with.
- * Shells older than N ignore the OTA bundle and ask for an APK update instead.
- * Raise N whenever the UI starts to depend on a new native capability (a new `AndroidShell` method,
- * host function or route implemented in `app/` or `core/`): set it to the run number of the main
- * build that ships that native change (look up the newest run number of "Build myAmgi APKs" in
- * GitHub Actions and add 1 if the change is not merged yet). Leaving it too low lets old APKs load a
- * UI they cannot run; setting it too high only delays the UI until the APK is installed.
- */
-function emitUiVersionJson(): Plugin {
-  let outDir = 'dist';
+// Include the whole game directory and every friend module and stylesheet in study/.
+const gameModule = /\/src\/(?:.*\/)?(?:game\/|(?:ProGame|studyGame|HatchFriends|friend[^/]*|StudyBuddy|hatching|figures|streak|soundEffects)\.)/i;
+// Also catch copied markup, text and requests before packaging with tools/ui_bundles.py.
+const friendContent = [
+  /amgi-(album|wardrobe|meeting-reward|new-look|home-pick|look-actions|book-marks|dressed)/,
+  /-wear-(ribbon|scarf|hat|cape|wings)|\.answered\(\)/,
+  /모은 알|번째 만남|왕관 모습|드묾|아기용|레서판다/,
+];
+
+// Build 64 and earlier use the same OTA names on both editions. They need the APK split first.
+function uiBundle(comet: boolean): Plugin {
   let root = '.';
   return {
-    name: 'emit-ui-version-json',
+    name: 'myamgi-ui-bundle',
     apply: 'build',
     configResolved(config) {
-      outDir = config.build.outDir || 'dist';
-      root = config.root || '.';
+      root = config.root;
     },
-    async closeBundle() {
-      // Vitest runs build hooks with a throwaway outDir ("dummy-non-existing-folder"); skip it.
-      if ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VITEST) {
-        return;
-      }
+    async generateBundle(_, bundle) {
       const nodeImport = (specifier: string) => import(/* @vite-ignore */ specifier);
-      const { mkdirSync, readFileSync, writeFileSync } = (await nodeImport('node:fs')) as {
-        mkdirSync: (p: string, opts?: { recursive?: boolean }) => void;
-        readFileSync: (p: string, encoding: string) => string;
-        writeFileSync: (p: string, data: string, encoding: string) => void;
+      const { readFileSync } = (await nodeImport('node:fs')) as {
+        readFileSync(path: string): Uint8Array;
+        readFileSync(path: string, encoding: string): string;
       };
-      const { resolve, join } = (await nodeImport('node:path')) as {
-        resolve: (...parts: string[]) => string;
-        join: (...parts: string[]) => string;
-      };
-      const buildNumber =
-        (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
-          ?.BUILD_NUMBER || '1';
-      const minBuildFile = resolve(root, 'min-native-build.json');
-      const minBuild = (JSON.parse(readFileSync(minBuildFile, 'utf-8')) as { minBuild?: unknown })
-        .minBuild;
-      if (typeof minBuild !== 'number' || !Number.isInteger(minBuild) || minBuild < 0) {
-        throw new Error(`${minBuildFile}: "minBuild" must be a non-negative integer`);
+      const file = root + '/min-native-build.json';
+      const { minBuild } = JSON.parse(readFileSync(file, 'utf8'));
+      if (!Number.isInteger(minBuild) || minBuild < 0) {
+        throw new Error(`${file}: "minBuild" must be a non-negative integer`);
       }
-      const targetDir = resolve(root, outDir);
-      mkdirSync(targetDir, { recursive: true });
-      writeFileSync(
-        join(targetDir, 'ui-version.json'),
-        JSON.stringify({ version: `2.0.${buildNumber}`, minBuild }) + '\n',
-        'utf-8'
-      );
+      const version = `2.0.${env?.BUILD_NUMBER || '1'}`;
+      this.emitFile({
+        type: 'asset', fileName: 'ui-version.json',
+        source: JSON.stringify({ version, minBuild, flavor: comet ? 'comet' : 'pro' }) + '\n',
+      });
+      const chunks = Object.values(bundle).filter(chunk => chunk.type === 'chunk');
+      const entry = chunks.find(c => c.isDynamicEntry && c.facadeModuleId?.endsWith('/src/game/ProGame.tsx'));
+      if (!comet && !entry) this.error('Pro must load its game only after checking the device');
+
+      // Follow every route into shared code, including lazy screens. Only Pro may cross the gate.
+      const shared = new Set(chunks.filter(c => comet || c.isEntry).map(c => c.fileName));
+      for (const name of shared) {
+        const chunk = bundle[name];
+        if (chunk?.type !== 'chunk') continue;
+        const leak = chunk.moduleIds.find(id => gameModule.test(id));
+        if (leak) this.error(`${comet ? 'Comet' : 'Shared Pro UI'} includes a game module in ${name}: ${leak}`);
+        for (const id of chunk.imports) shared.add(id);
+        for (const id of chunk.dynamicImports) {
+          if (id !== entry?.fileName) shared.add(id);
+        }
+      }
+      if (!comet) return;
+      for (const output of Object.values(bundle)) {
+        const source = output.type === 'chunk' ? output.code : output.source;
+        if (typeof source !== 'string') continue;
+        for (const pattern of friendContent) {
+          const leak = source.match(pattern);
+          if (leak) this.error(`Game content in Comet ${output.fileName}: ${leak[0]}`);
+        }
+      }
+
+      // Public assets are opt-in on Comet, including any future game artwork or audio.
+      for (const fileName of ['card-frame.html', 'icon.svg', 'manifest.webmanifest']) {
+        this.emitFile({ type: 'asset', fileName, source: readFileSync(root + '/public/' + fileName) });
+      }
     },
   };
 }
 
-export default defineConfig({
-  plugins: [react(), emitUiVersionJson()],
-  base: basePath,
-  build: {
-    outDir: 'dist',
-    sourcemap: false,
-  },
-  test: {
-    globals: true,
-    environment: 'node',
-  },
+export default defineConfig(({ mode }) => {
+  const comet = mode === 'comet';
+  return {
+    plugins: [react(), uiBundle(comet)],
+    base: basePath,
+    publicDir: comet ? false : 'public',
+    build: { outDir: comet ? 'dist-comet' : 'dist', sourcemap: false },
+    test: { globals: true, environment: 'node' },
+  };
 });

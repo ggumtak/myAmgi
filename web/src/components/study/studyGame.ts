@@ -2,12 +2,7 @@ import { graphs, type GraphsResponse } from '../../anki';
 import { host, type HostPrefs } from '../../host';
 import { studyDayKey } from '../decks/deckListLogic';
 import { sumReviewsEntry } from '../stats/statsLogic';
-import { incomeForCards } from './friendIncome';
-import {
-  cardForEgg, drawEgg, earnedEggs, hatchEggs, MAX_HATCHED, readDraws, recoverLegacy, validDay, type HatchResult,
-} from './hatching';
-
-export const MAX_WALLET = 9_000_000_000_000_000;
+import { earnedEggs, hatchEggs, MAX_HATCHED, recoverLegacy, validDay, type HatchResult } from './hatching';
 
 interface Wallet {
   coins: number;
@@ -32,10 +27,10 @@ function validWallet(value: unknown): value is Wallet {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const w = value as HostPrefs;
   return Object.keys(w).length === 4 &&
-    [w.coins, w.earned, w.work, w.at].every(n => natural(n) && n <= MAX_WALLET);
+    [w.coins, w.earned, w.work, w.at].every(n => natural(n) && n <= 9_000_000_000_000_000);
 }
 
-/** A missing game is new. A partial or malformed one must never be paid from zero. */
+/** A missing game is new. Never restart progress when the saved state is incomplete or malformed. */
 export function readGame(prefs: HostPrefs) {
   if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) return null;
   const start = prefs['room.start'];
@@ -46,36 +41,6 @@ export function readGame(prefs: HostPrefs) {
   if (!validDay(start) || !validDay(day) || day < start || !validWallet(wallet) ||
       !natural(hatched) || hatched > earnedEggs(wallet.work) || earnedEggs(wallet.work) > MAX_HATCHED) return null;
   return { start, day, wallet, hatched };
-}
-
-type Game = NonNullable<ReturnType<typeof readGame>>;
-
-/** The saved draws already include the entire opened prefix, even for the six-friend version. */
-export function workingDraws(prefs: HostPrefs, { start, wallet, hatched }: Game) {
-  const draws = readDraws(prefs);
-  const seed = Number(start.replaceAll('-', ''));
-  const earned = earnedEggs(wallet.work);
-  for (let k = hatched + 1; k <= earned; k++) drawEgg(seed, k, draws);
-  return draws;
-}
-
-function newIncome(prefs: HostPrefs, state: Game, work: number, limit: number) {
-  const draws = workingDraws(prefs, state);
-  const seed = Number(state.start.replaceAll('-', ''));
-  let paid = state.wallet.work;
-  let income = 0n;
-  const cap = BigInt(limit);
-  const earned = earnedEggs(work);
-  for (let k = earnedEggs(paid) + 1; k <= earned; k++) {
-    const at = cardForEgg(k);
-    income += incomeForCards(draws, paid + 1, at);
-    if (income >= cap) return limit;
-    paid = at;
-    // The card that earned this egg still belongs to the old team.
-    if (paid < work) drawEgg(seed, k, draws);
-  }
-  income += incomeForCards(draws, paid + 1, work);
-  return income >= cap ? limit : Number(income);
 }
 
 function ratings(g: Snapshot, since: string | undefined, now: Date) {
@@ -128,7 +93,7 @@ export function settleGame(prefs: HostPrefs, g: Snapshot | null, now: Date, open
       'room.wallet': { coins: 0, earned: 0, work: 0, at: actual },
     });
     if (Object.keys(patch['friends.draws'] ?? {}).length > 200) return null;
-    return { patch, result, debt: 0, incomeThrough: () => 0 };
+    return { patch, result, debt: 0 };
   }
 
   const { wallet, hatched } = state;
@@ -137,16 +102,9 @@ export function settleGame(prefs: HostPrefs, g: Snapshot | null, now: Date, open
   const at = change < -200 ? actual : Math.max(wallet.at, actual);
   const earned = earnedEggs(work);
   if (earned > MAX_HATCHED) return null;
-  // Only phase 1 could save positive work with no earnings. Back pay isn't session income.
-  const backPay = wallet.earned === 0 ? wallet.work * 10 : 0;
-  let income = 0;
-  if (at !== wallet.at || backPay) {
-    const capacity = MAX_WALLET - Math.max(wallet.coins, wallet.earned);
-    if (work > wallet.work && capacity > backPay) {
-      income = newIncome(prefs, state, work, capacity - backPay);
-    }
-    const credit = Math.min(capacity, backPay) + income;
-    const updated = { coins: wallet.coins + credit, earned: wallet.earned + credit, work, at };
+  if (at !== wallet.at) {
+    // Only advance the card count and watermark. Preserve both saved balances verbatim.
+    const updated = { ...wallet, work, at };
     if (!validWallet(updated)) return null;
     patch['room.wallet'] = updated;
   }
@@ -159,48 +117,32 @@ export function settleGame(prefs: HostPrefs, g: Snapshot | null, now: Date, open
     Object.assign(patch, batch.patch);
     result = batch.result;
   }
-  // Local ratings precede any extra ratings found at sync. Only a mixed checkpoint
-  // needs a second calculation, at the boundary between two sessions or sources.
-  const incomeThrough = (cards: number) => {
-    if (!income || cards <= 0) return 0;
-    const end = wallet.work + cards;
-    return end >= work ? income : newIncome(prefs, state, end, income);
-  };
-  return { patch, result, debt: at - actual, incomeThrough };
+  return { patch, result, debt: at - actual };
 }
 
 /** One queue per loaded profile. Read the committed prefs again after any preceding write. */
 export function createStudyGame(save: (patch: HostPrefs) => Promise<boolean>, notify: (status: GameStatus) => void) {
   let tail = Promise.resolve();
-  const answers: ({ beans: number } | undefined)[] = [];
-  let debt = 0;
+  let answers = 0;
+  let through = 0;
   let unavailable = false;
   function publish() {
-    notify({ pending: Math.max(0, answers.length - debt), unavailable });
+    notify({ pending: Math.max(0, answers - through), unavailable });
   }
 
   async function process(open?: OpenRequest) {
     try {
-      const before = answers.length;
+      const before = answers;
       let g = await graphs('', 0);
       // If an answer raced the read, check once more. Never poll while the learner is rating cards.
-      if (answers.length !== before) g = await graphs('', 0);
-      const checked = answers.length;
+      if (answers !== before) g = await graphs('', 0);
+      const checked = answers;
       const now = new Date();
       const prefs = await host.prefsGet();
       const transaction = settleGame(prefs, g, now, open);
       if (transaction && (!Object.keys(transaction.patch).length || await save(transaction.patch))) {
-        // A retry can cover several decks. Leave answers received during the write in the queue.
-        let credited = 0;
-        for (let i = debt; i < checked; i++) {
-          const session = answers[i];
-          if (i + 1 < checked && session === answers[i + 1]) continue;
-          const total = transaction.incomeThrough(i + 1 - debt);
-          if (session) session.beans += total - credited;
-          credited = total;
-        }
-        answers.splice(0, checked);
-        debt = transaction.debt;
+        // Ratings accepted while prefs were being written belong to the next settlement.
+        through = checked + transaction.debt;
         unavailable = false;
         publish();
         return transaction.result;
@@ -214,8 +156,8 @@ export function createStudyGame(save: (patch: HostPrefs) => Promise<boolean>, no
   }
 
   return {
-    answered(current?: { beans: number }) {
-      answers.push(current);
+    answered() {
+      answers++;
       publish();
     },
     settle(open?: OpenRequest) {

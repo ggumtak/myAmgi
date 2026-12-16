@@ -266,11 +266,6 @@
   color: var(--text);
 }
 
-.amgi-heat-chip.is-streak,
-.amgi-heat-chip.is-streak .amgi-heat-chip-val {
-  color: var(--orange-text);
-}
-
 .amgi-heat-wrap {
   display: flex;
   align-items: flex-start;

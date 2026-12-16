@@ -1,5 +1,4 @@
 import { BY_GRADE, CHANCE, FRIEND_DATA, FRIENDS, OUTFITS, type Counts, type Friend, type Grade, type Look, type Outfit } from './friends';
-import { twentyIncome } from './friendIncome';
 
 export { FRIENDS, type Friend };
 
@@ -30,10 +29,6 @@ export const BOOK_EGGS = [10, 25, 45, 70, 100] as const;
 export function earnedEggs(work: unknown) {
   const w = count(work);
   return 5 * Math.floor(w / 100) + BOOK_EGGS.filter(at => w % 100 >= at).length;
-}
-
-export function cardForEgg(k: number) {
-  return Math.floor((k - 1) / 5) * 100 + BOOK_EGGS[(k - 1) % 5];
 }
 
 export function eggProgress(work: unknown, opened: unknown) {
@@ -76,16 +71,10 @@ function roll(day: number, k: number, lane: number, n: number) {
   }
 }
 
-export function guaranteedGrade(k: number) {
+function guaranteedGrade(k: number) {
   if (k % 30 === 0) return '전설';
   if (k % 10 === 0) return '특별';
   if (k === 1) return '흔함';
-}
-
-export function untilGuaranteed(hatched: number) {
-  const nextTen = 10 - hatched % 10;
-  const legendary = 30 - hatched % 30;
-  return { special: nextTen === legendary ? nextTen + 10 : nextTen, legendary };
 }
 
 function randomGrade(seed: number, k: number): Grade {
@@ -106,13 +95,6 @@ export function friendForEgg(seed: number, k: number, draws: Counts): Friend {
     candidates = candidates.filter(f => (draws[f] ?? 0) === least);
   }
   return candidates[roll(seed, k, 1, candidates.length)];
-}
-
-// Virtual and visible openings must advance the same counters, including at the transfer limit.
-export function drawEgg(seed: number, k: number, draws: Counts) {
-  const friend = friendForEgg(seed, k, draws);
-  draws[friend] = Math.min(MAX_DRAWS, (draws[friend] ?? 0) + 1);
-  return friend;
 }
 
 export const CROWN_DAYS = 3;
@@ -209,30 +191,28 @@ export function recoverLegacy(prefs: Prefs, day: string, reviews: number) {
 export function hatchEggs(prefs: Prefs, start: string, day: string, first: number, last: number) {
   const seed = Number(start.replaceAll('-', ''));
   let album = readAlbum(prefs);
-  const previous = readDraws(prefs, album);
-  const draws = { ...previous };
+  const draws = readDraws(prefs, album);
   const names = metToday(day, prefs, album);
-  const before = twentyIncome(draws);
   const meetings = new Map<Friend, Meeting>();
   for (let k = first; k <= last; k++) {
-    const friend = drawEgg(seed, k, draws);
+    const friend = friendForEgg(seed, k, draws);
     let meeting = meetings.get(friend);
     if (!meeting) {
       const updated = visit(album, friend, day);
       meeting = {
-        friend, previous: previous[friend] ?? 0, count: 0, golden: 0, first: !album[friend],
+        friend, previous: draws[friend] ?? 0, count: 0, golden: 0, first: !album[friend],
         unlocked: updated !== album && updated[friend]?.length === CROWN_DAYS,
       };
       meetings.set(friend, meeting);
       album = updated;
       if (!names.includes(friend)) names.push(friend);
     }
+    draws[friend] = Math.min(MAX_DRAWS, (draws[friend] ?? 0) + 1);
     meeting.count++;
     if (k % 5 === 0) meeting.golden++;
   }
   return {
     result: {
-      before, after: twentyIncome(draws),
       total: last - first + 1, golden: Math.floor(last / 5) - Math.floor((first - 1) / 5),
       meetings: [...meetings.values()],
     },

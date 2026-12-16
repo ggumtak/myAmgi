@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { preload } from 'react-dom';
 import { FRIEND_DATA, type Friend, type Outfit } from './friends';
 import type { Companion } from './hatching';
 import './figures.css';
@@ -11,20 +12,17 @@ export function figureName({ friend, crowned, outfit }: Companion): FigureName {
   return crowned && !outfit ? `${file}-star` : file;
 }
 
-const motion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: no-preference)');
-function listen(fn: () => void) {
-  if (!motion) return () => {};
-  motion.addEventListener('change', fn);
-  return () => motion.removeEventListener('change', fn);
-}
-
-export function useFigureMotion(theme: string) {
-  const enabled = useSyncExternalStore(listen, () => !!motion && motion.matches, () => false);
-  return enabled && theme !== 'eink';
-}
+export { useMotion as useFigureMotion } from '../../ui/useMotion';
 
 export function artUrl(name: string) {
   return `${import.meta.env.BASE_URL}friends/${name}.webp`;
+}
+
+/** Only the still layers for the next reveal. The greeting strip waits for landing. */
+export function preloadFriend(look: Companion) {
+  const name = figureName(look);
+  preload(artUrl(name), { as: 'image' });
+  if (look.outfit) preload(artUrl(`${name}-wear-${look.outfit}`), { as: 'image' });
 }
 
 /** The still stays visible until the 5 × 4 Cycles atlas loads. Unmount the atlas after one play. */
@@ -39,21 +37,27 @@ export function AnimationStrip({ name }: { name: FigureName | 'split' }) {
   );
 }
 
-export function Figure({ name, play = false, lazy }: { name: FigureName; play?: boolean; lazy?: boolean }) {
+type Display = { play?: boolean; lazy?: boolean; onReady?: () => void };
+
+export function Figure({ name, play = false, lazy, onReady }: Display & { name: FigureName }) {
   return (
     <span className="amgi-toy" aria-hidden="true">
       {play && <AnimationStrip key={name} name={name} />}
-      <img className="amgi-toy-still" src={artUrl(name)} alt="" draggable={false} loading={lazy ? 'lazy' : 'eager'} />
+      <img className="amgi-toy-still" src={artUrl(name)} alt="" draggable={false}
+        loading={lazy ? 'lazy' : 'eager'} onLoad={onReady} />
     </span>
   );
 }
 
-function DressedFigure({ name, wear, wave, lazy }: {
-  name: Species; wear: Outfit; wave?: number; lazy?: boolean;
+function DressedFigure({ name, wear, wave, lazy, onReady }: {
+  name: Species; wear: Outfit; wave?: number; lazy?: boolean; onReady?: () => void;
 }) {
   const [loaded, setLoaded] = useState(0);
   const [played, setPlayed] = useState<number>();
   const ready = () => setLoaded(n => n + 1);
+  useLayoutEffect(() => {
+    if (loaded >= 2) onReady?.();
+  }, [loaded, onReady]);
   const loading = lazy ? 'lazy' : 'eager';
   const waving = wave !== undefined && wave !== played;
   return <span className={`amgi-toy amgi-dressed ${loaded < 2 ? 'is-loading' : waving ? 'is-waving' : ''}`}
@@ -64,12 +68,12 @@ function DressedFigure({ name, wear, wave, lazy }: {
   </span>;
 }
 
-export function FriendArt({ friend, crowned = false, outfit, play = false, greeting = 0, lazy }: {
-  friend: Friend; crowned?: boolean; outfit?: Outfit; play?: boolean; greeting?: number; lazy?: boolean;
+export function FriendArt({ friend, crowned = false, outfit, play = false, greeting = 0, ...display }: Display & {
+  friend: Friend; crowned?: boolean; outfit?: Outfit; greeting?: number;
 }) {
   if (outfit) return <DressedFigure key={friend + outfit} name={FRIEND_DATA[friend].file}
-    wear={outfit} wave={play ? greeting : undefined} lazy={lazy} />;
-  return <Figure name={figureName({ friend, crowned })} play={play} lazy={lazy} />;
+    wear={outfit} wave={play ? greeting : undefined} {...display} />;
+  return <Figure name={figureName({ friend, crowned })} play={play} {...display} />;
 }
 
 /** Browser lazy-load margins can cover all 60 layers in a full collection. Use the sheet as the viewport. */

@@ -1,5 +1,6 @@
 package com.ggumtak.myamgi.update
 
+import com.ggumtak.myamgi.BuildConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -53,6 +54,27 @@ class UpdateInfoTest {
     @Test
     fun otaManifestIsReadFromUpdateFiles() {
         assertTrue(OtaAssetUpdater.manifestUrl().endsWith("/releases/download/update-files/ota-manifest.json"))
+    }
+
+    @Test
+    fun uiDownloadsAndManifestChecksFollowTheApkFlavor() {
+        val base = "https://github.com/o/r/releases/download/update-files/"
+        val comet = BuildConfig.FLAVOR_NAME == "comet"
+        assertEquals(base + if (comet) "ui-bundle-comet.zip" else "ui-bundle.zip", OtaUiUpdater.bundleUrl("o/r"))
+        assertEquals(base + if (comet) "ui-version-comet.json" else "ui-version.json", OtaUiUpdater.versionUrl("o/r"))
+
+        fun parse(flavor: String, current: String = "2.0.65") = OtaUiUpdater.parseNewerVersion(
+            """{"version":"2.0.66","minBuild":65,"flavor":"$flavor"}""".toByteArray(), current
+        )
+        val accepted = parse(BuildConfig.FLAVOR_NAME)
+        assertEquals("2.0.66", accepted?.version)
+        assertEquals(65, accepted?.minBuild)
+        assertNull(parse(if (comet) "pro" else "comet"))
+        assertNull(parse("unknown"))
+        assertNull(parse(BuildConfig.FLAVOR_NAME, "2.0.66"))
+        assertNull(parse(BuildConfig.FLAVOR_NAME, "2.0.100"))
+        val legacy = OtaUiUpdater.parseNewerVersion("""{"version":"2.0.64"}""".toByteArray(), "2.0.63")
+        assertEquals(!comet, legacy != null)
     }
 
     @Test

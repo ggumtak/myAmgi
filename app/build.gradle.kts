@@ -148,28 +148,20 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }
 
-val webDistDir = rootProject.layout.projectDirectory.dir("web/dist")
-val generatedWebUiRoot = layout.buildDirectory.dir("generated/webUi")
-
-val bundleWebUi by tasks.registering(Sync::class) {
-    from(webDistDir) {
-        into("ui")
+// Keep independent Sync destinations even when both variants build in parallel.
+for ((flavor, output) in mapOf("pro" to "dist", "comet" to "dist-comet")) {
+    val webDist = rootProject.layout.projectDirectory.dir("web/$output")
+    val bundle = tasks.register<Sync>("bundle${flavor.replaceFirstChar { it.uppercase() }}WebUi") {
+        inputs.file(webDist.file("ui-version.json"))
+        from(webDist) { into("ui") }
+        into(layout.buildDirectory.dir("generated/webUi/$flavor"))
     }
-    into(generatedWebUiRoot)
-}
-
-android {
-    sourceSets.getByName("main") {
-        assets.srcDir(bundleWebUi)
-    }
-}
-
-tasks.matching {
-    it.name != "bundleWebUi" && (
-        (it.name.startsWith("merge") && it.name.endsWith("Assets")) ||
-        it.name.contains("lint", ignoreCase = true)
-    )
-}.configureEach {
-    dependsOn(bundleWebUi)
+    android.sourceSets.getByName(flavor).assets.srcDir(bundle)
+    tasks.matching {
+        it.name.contains(flavor, ignoreCase = true) && (
+            (it.name.startsWith("merge") && it.name.endsWith("Assets")) ||
+            it.name.contains("lint", ignoreCase = true)
+        )
+    }.configureEach { dependsOn(bundle) }
 }
 

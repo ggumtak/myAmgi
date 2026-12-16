@@ -416,6 +416,46 @@ class HostServerTest {
     }
 
     @Test
+    fun splitUiIgnoresSharedCacheAndAcceptsOnlyNewerMatchingCometUpdates() {
+        val builtIn = tmp.newFolder("split-ui")
+        val ota = tmp.newFolder("shared-cache")
+        val versionFile = File(builtIn, UiBundle.VERSION_FILE)
+        versionFile.writeText("""{"version":"2.0.64","minBuild":63}""")
+        File(builtIn, "index.html").writeText("builtin")
+        File(ota, "index.html").writeText("ota")
+        fun cached(metadata: String, flavor: String? = "comet", build: Int = 65): UiBundle {
+            File(ota, UiBundle.VERSION_FILE).writeText(metadata)
+            return UiBundle(DirAssetSource(builtIn), ota, build, flavor)
+        }
+        val shared = """{"version":"2.0.66","minBuild":65,"flavor":"pro"}"""
+        // 64 ignores flavor, so minBuild must block newer shared OTAs until the APK arrives.
+        val old = cached(shared, flavor = null, build = 64)
+        assertFalse(old.otaActive())
+        assertEquals("2.0.64", old.version())
+        val compatible = """{"version":"2.0.66","minBuild":63,"flavor":"pro"}"""
+        assertTrue(cached(compatible, flavor = null, build = 64).otaActive())
+
+        versionFile.writeText("""{"version":"2.0.65","flavor":"pro"}""")
+        assertTrue(cached(shared, flavor = "pro").otaActive())
+        assertTrue(cached("""{"version":"2.0.66"}""", flavor = "pro").otaActive())
+
+        versionFile.writeText("""{"version":"2.0.65","flavor":"comet"}""")
+        for (metadata in listOf(
+            shared, """{"version":"2.0.999"}""", """{"version":"2.0.999","flavor":null}""",
+            """{"version":"2.0.64","flavor":"comet"}""", """{"version":"2.0.65","flavor":"comet"}""",
+            """{"version":"2.0.66","flavor":"comet","minBuild":66}"""
+        )) {
+            val ui = cached(metadata)
+            assertFalse(ui.otaActive())
+            assertEquals("2.0.65", ui.version())
+            assertEquals("builtin", ui.open("index.html")!!.bufferedReader().use { it.readText() })
+        }
+        val newer = cached("""{"version":"2.0.66","flavor":"comet","minBuild":65}""")
+        assertTrue(newer.otaActive())
+        assertEquals("2.0.66", newer.version())
+    }
+
+    @Test
     fun otaBundleNeedingNewerNativeBuildIsNotActivated() {
         val builtIn = tmp.newFolder("builtin-ui").apply {
             File(this, "index.html").writeText("BUILT-IN")
