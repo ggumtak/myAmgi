@@ -33,7 +33,7 @@ function apply(prefs: HostPrefs, g: anki.GraphsResponse, time: Date, open?: type
 }
 
 describe('first settlement', () => {
-  it('anchors a new game at all-time ratings without paying old work or any coins', () => {
+  it('anchors a new game at all-time ratings without counting old reviews', () => {
     const prefs = apply({}, stats(12345, 125), now);
     expect(prefs).toEqual(saved(0, 12345));
     expect(settleGame(prefs, stats(12345, 125), now)?.patch).toEqual({});
@@ -97,7 +97,7 @@ describe('settled work', () => {
     expect(apply(saved(0, 75), g, now)).toEqual(saved(3, 78));
   });
 
-  it('does not pay for undo, re-rating or repeated refreshes and retains all opened and waiting eggs', () => {
+  it('does not count undo, re-rating or repeated refreshes and retains all opened and waiting eggs', () => {
     let prefs = apply(saved(), stats(1025, 25), now, first);
     const settled = structuredClone(prefs);
     for (const n of [1024, 1019, 1025, 1025, 1024, 1025]) {
@@ -108,7 +108,7 @@ describe('settled work', () => {
     expect(apply(prefs, stats(1026, 26), now)).toMatchObject(saved(26, 1026, 1));
   });
 
-  it('caps imports at reviews since the last settled day, advances the watermark, then only pays new ratings', () => {
+  it('caps imports at reviews since the last settled day, advances the watermark, then only counts new ratings', () => {
     const next = new Date(2026, 11, 18, 6);
     const imported = stats(52000, 2, { '-3': 50000, '-2': 3, '-1': 5, 1: 999 });
     const prefs = apply(saved(), imported, next);
@@ -129,16 +129,16 @@ describe('settled work', () => {
   });
 
   it('carries work and unhatched eggs indefinitely and never rolls the settled day back', () => {
-    const old = saved(599, 2000, 0);
+    const old = saved(599, 2000);
     const later = new Date(2027, 0, 31, 3, 59);
     const moved = apply(old, stats(2000), later);
     expect(moved['room.day']).toBe('2027-01-30');
     expect(apply(moved, stats(2000, 500), now)).toEqual(moved);
     const back = apply(moved, stats(2001, 501), now);
-    expect(back).toEqual({ ...moved, 'room.wallet': { ...old['room.wallet'], at: 2001 } });
+    expect(back).toEqual({ ...moved, 'room.wallet': { ...saved(599, 2001)['room.wallet'] } });
     const end = apply(back, stats(2002, 1), new Date(2027, 0, 31, 4), all);
     expect(end).toMatchObject({ 'room.wallet': { work: 600 }, 'friends.hatched': 30, 'room.day': '2027-01-31' });
-    expect(Object.values(readAlbum(end)).flat()).toEqual(friendsToday(day).map(() => '2027-01-31'));
+    expect(Object.values(readAlbum(end)).flat()).toEqual(Array(20).fill('2027-01-31'));
   });
 
   it('agrees for daily, intermittent and one-shot settlement and opening, including across New Year', () => {
@@ -166,6 +166,100 @@ describe('settled work', () => {
       split = apply(split, g, end, { number: k, all: false });
     }
     expect(split).toEqual(batch);
+  });
+});
+
+describe('openings and saved progress', () => {
+  it.each([[0, 0], [19, 80], [9_000_000_000_000_000, 9_000_000_000_000_000]])(
+    'preserves coins %i and earned %i through upgrades, study and opening without replaying old draws', (coins, earned) => {
+      const draws = { 개구리: 1, 곰: 2, 고양이: 1, 토끼: 1 };
+      const old = {
+        ...saved(100, 1000, 5), 'room.wallet': { coins, earned, work: 100, at: 1000 },
+        'friends.draws': draws, 'friends.home': { friend: '곰', crowned: false },
+        'friends.album': { 개구리: [day], 곰: [day], 고양이: [day], 토끼: [day] },
+      };
+      expect(settleGame(old, stats(1000, 100), now)?.patch).toEqual({});
+      const open = { number: 6, all: true };
+      const g = stats(1010, 110);
+      const waiting = apply(old, g, now);
+      expect(waiting).toEqual({ ...old, 'room.wallet': { coins, earned, work: 110, at: 1010 } });
+      const opened = apply(waiting, g, now, open);
+      expect(opened).toMatchObject({ 'room.wallet': waiting['room.wallet'], 'friends.hatched': 6,
+        'friends.home': old['friends.home'], 'friends.draws': { ...draws, 수달: 1 } });
+      expect(settleGame(waiting, g, now, open)?.patch).not.toHaveProperty(['room.wallet']);
+      expect(apply(old, g, now, open)).toEqual(opened);
+      expect(apply(opened, g, now, open)).toEqual(opened);
+    }
+  );
+
+  it('keeps the same friends and work across immediate, delayed, partial and batch openings over reloads', () => {
+    const end = 1234;
+    const final = stats(1000 + end, end);
+    const whole = apply(saved(), final, now, all);
+    const deferred = apply(saved(), final, now);
+    expect(apply(deferred, final, now, all)).toEqual(whole);
+    for (const mode of ['immediate', 'partial', 'late']) {
+      let prefs: HostPrefs = saved();
+      let w = 0;
+      while (w < end) {
+        w = Math.min(end, w + (mode === 'immediate' ? 1 : 1 + w % 53));
+        const number = readGame(prefs)!.hatched + 1;
+        const open = mode === 'late' || (mode === 'partial' && w % 3) ? undefined : { number, all: false };
+        prefs = apply(prefs, stats(1000 + w, w), now, open);
+      }
+      expect(apply(prefs, final, now, { number: readGame(prefs)!.hatched + 1, all: true })).toEqual(whole);
+    }
+  });
+
+  it('uses the last settled day for an opening during a clock rollback, without an extra crown day', () => {
+    const next = '2026-12-17';
+    const prefs = { ...saved(10, 1010), 'room.day': next,
+      'friends.album': { 개구리: ['2026-12-01', next] }, 'friends.draws': { 개구리: 2 } };
+    const opened = apply(prefs, stats(1010, 10), now, first);
+    expect(opened).toEqual({ ...prefs, 'friends.hatched': 1, 'friends.draws': { 개구리: 3 },
+      'friends.today': { day: next, names: ['개구리'] } });
+  });
+
+  it('keeps older draws and respects the meeting count limit', () => {
+    const prefs = { ...saved(10, 1000), 'friends.draws': { 개구리: 999_999 },
+      'friends.album': { 개구리: [day] } };
+    const one = stats(1001, 1);
+    expect(settleGame(prefs, one, now, first)?.result?.meetings[0].previous).toBe(999_999);
+    const opened = apply(prefs, one, now, first);
+    expect(opened['friends.draws']).toEqual(prefs['friends.draws']);
+    expect(apply(apply(prefs, stats(1000), now, first), one, now)).toEqual(opened);
+  });
+
+  it('ignores rating kind, response time, accuracy, home, clothes and crowns', () => {
+    const g = stats(1200, 200);
+    const expected = apply(saved(), g, now, all);
+    expect(expected).toMatchObject(saved(200, 1200, 10));
+    for (let i = 0; i < 4; i++) {
+      g.buttons!.allTime!.learning = [0, 0, 0, 0];
+      g.buttons!.allTime!.learning[i] = 1200;
+      g.today!.answerMillis = i * 500_000;
+      expect(apply(saved(), g, now, all)).toEqual(expected);
+    }
+    const plain = { ...saved(), 'friends.draws': { 토끼: 8 }, 'friends.album': { 토끼: [day] } };
+    const dressed = { ...plain, 'friends.outfits': { 토끼: 'wings' }, 'friends.home': { friend: '토끼', crowned: false },
+      'friends.album': { 토끼: ['2026-12-02', '2026-12-04', day] } };
+    expect(apply(dressed, g, now)['room.wallet']).toEqual(apply(plain, g, now)['room.wallet']);
+  });
+
+  it('rejects patches outside the transfer limits', () => {
+    expect(settleGame(saved(), stats(300_001_000, 300_000_000), now, all)).toBeNull();
+    expect(readGame(saved(200_000_000, 1000, 10_000_000))).toBeNull();
+    const tooMany = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [String.fromCharCode(0xac00 + i), 1]));
+    expect(settleGame({ ...saved(), 'friends.draws': tooMany }, stats(1010, 10), now, first)).toBeNull();
+  });
+
+  it('handles a large batch in bounded time', () => {
+    const large = stats(101000, 100000);
+    const start = performance.now();
+    const transaction = settleGame(saved(), large, now, all);
+    expect(performance.now() - start).toBeLessThan(1500);
+    expect(transaction?.result?.total).toBe(5000);
+    expect(transaction?.result?.meetings).toHaveLength(30);
   });
 });
 
@@ -198,7 +292,8 @@ describe('defensive reads and serialized writes', () => {
       { 'room.start': '2026-02-30' }, { 'room.day': '2026-12-05' }, { 'room.day': undefined },
       { 'room.wallet': null }, { 'room.wallet': { ...wallet, at: undefined } },
       { 'room.wallet': { ...wallet, at: '1000' } }, { 'room.wallet': { ...wallet, work: 1.5 } },
-      { 'room.wallet': { ...wallet, coins: -1 } }, { 'room.wallet': { ...wallet, work: 9_000_000_000_000_001 } },
+      { 'room.wallet': { ...wallet, coins: -1 } }, { 'room.wallet': { ...wallet, earned: 9_000_000_000_000_001 } },
+      { 'room.wallet': { ...wallet, work: 9_000_000_000_000_001 } },
       { 'room.wallet': { ...wallet, token: 3 } }, { 'friends.hatched': '1' }, { 'friends.hatched': 4 },
       { 'friends.hatched': NaN }, { 'friends.hatched': -1 },
     ]) {
@@ -223,7 +318,7 @@ describe('defensive reads and serialized writes', () => {
     return { game, save, read, prefs: () => prefs, status: () => status };
   }
 
-  it('keeps successful ratings optimistic without querying per card or paying twice after undo', async () => {
+  it('keeps successful ratings optimistic without querying per card or counting twice after undo', async () => {
     const { game, read, prefs, status, save } = fixture(saved());
     for (let n = 0; n < 10; n++) game.answered();
     expect(status().pending).toBe(10);
@@ -280,8 +375,8 @@ describe('defensive reads and serialized writes', () => {
     expect(save).toHaveBeenCalledOnce();
     expect(save.mock.calls[0][0]).toMatchObject({
       'room.wallet': { work: 100, at: 1091 }, 'friends.hatched': 5,
-      'friends.album': { 개구리: [day] }, 'friends.draws': { 개구리: 1, 곰: 2 },
-      'friends.today': { day, names: ['개구리', '곰', '고양이', '토끼'] },
+      'friends.album': { 개구리: [day] }, 'friends.draws': { 개구리: 1, 사자: 1 },
+      'friends.today': { day, names: ['개구리', '부엉이', '사슴', '사자', '고슴도치'] },
     });
     expect(prefs()).toMatchObject(saved(100, 1091, 5));
   });

@@ -2,7 +2,7 @@ import { graphs, type GraphsResponse } from '../../anki';
 import { host, type HostPrefs } from '../../host';
 import { studyDayKey } from '../decks/deckListLogic';
 import { sumReviewsEntry } from '../stats/statsLogic';
-import { earnedEggs, hatchEggs, recoverLegacy, validDay, type HatchResult } from './hatching';
+import { earnedEggs, hatchEggs, MAX_HATCHED, recoverLegacy, validDay, type HatchResult } from './hatching';
 
 interface Wallet {
   coins: number;
@@ -30,7 +30,7 @@ function validWallet(value: unknown): value is Wallet {
     [w.coins, w.earned, w.work, w.at].every(n => natural(n) && n <= 9_000_000_000_000_000);
 }
 
-/** A missing game is new. A partial or malformed one must never be paid from zero. */
+/** A missing game is new. Never restart progress when the saved state is incomplete or malformed. */
 export function readGame(prefs: HostPrefs) {
   if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) return null;
   const start = prefs['room.start'];
@@ -39,7 +39,7 @@ export function readGame(prefs: HostPrefs) {
   const hatched = prefs['friends.hatched'];
   if ([start, day, wallet, hatched].every(v => v === undefined)) return undefined;
   if (!validDay(start) || !validDay(day) || day < start || !validWallet(wallet) ||
-      !natural(hatched) || hatched > earnedEggs(wallet.work)) return null;
+      !natural(hatched) || hatched > earnedEggs(wallet.work) || earnedEggs(wallet.work) > MAX_HATCHED) return null;
   return { start, day, wallet, hatched };
 }
 
@@ -92,6 +92,7 @@ export function settleGame(prefs: HostPrefs, g: Snapshot | null, now: Date, open
       'room.start': day, 'room.day': day, 'friends.hatched': 0,
       'room.wallet': { coins: 0, earned: 0, work: 0, at: actual },
     });
+    if (Object.keys(patch['friends.draws'] ?? {}).length > 200) return null;
     return { patch, result, debt: 0 };
   }
 
@@ -99,16 +100,20 @@ export function settleGame(prefs: HostPrefs, g: Snapshot | null, now: Date, open
   const change = actual - wallet.at;
   const work = wallet.work + Math.min(recent, Math.max(0, change));
   const at = change < -200 ? actual : Math.max(wallet.at, actual);
+  const earned = earnedEggs(work);
+  if (earned > MAX_HATCHED) return null;
   if (at !== wallet.at) {
+    // Only advance the card count and watermark. Preserve both saved balances verbatim.
     const updated = { ...wallet, work, at };
     if (!validWallet(updated)) return null;
     patch['room.wallet'] = updated;
   }
   if (day > state.day) patch['room.day'] = day;
 
-  const earned = earnedEggs(work);
   if (open && open.number === hatched + 1 && earned > hatched) {
-    const batch = hatchEggs(prefs, state.start, day, open.number, open.all ? earned : open.number);
+    const batch = hatchEggs(prefs, state.start, day < state.day ? state.day : day,
+      open.number, open.all ? earned : open.number);
+    if (Object.keys(batch.patch['friends.draws']).length > 200) return null;
     Object.assign(patch, batch.patch);
     result = batch.result;
   }

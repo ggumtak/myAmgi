@@ -1,10 +1,13 @@
+import { BY_GRADE, CHANCE, FRIEND_DATA, FRIENDS, OUTFITS, type Counts, type Friend, type Grade, type Look, type Outfit } from './friends';
+
+export { FRIENDS, type Friend };
+
 // Keep the old six and their order independent of additions to the collection.
 const LEGACY_FRIENDS = ['토끼', '곰', '고양이', '개구리', '여우', '펭귄'] as const;
 const LEGACY_AT = [1, 5, 10, 15, 20, 25];
-export const FRIENDS = [...LEGACY_FRIENDS] as const;
-export type Friend = typeof FRIENDS[number];
 type Prefs = Record<string, unknown>;
-type Counts = Record<string, number>;
+export const MAX_HATCHED = 9_999_999;
+export const MAX_DRAWS = 999_999;
 
 export function friendsToday(dayKey: string) {
   const friends = [...LEGACY_FRIENDS];
@@ -68,19 +71,36 @@ function roll(day: number, k: number, lane: number, n: number) {
   }
 }
 
+function guaranteedGrade(k: number) {
+  if (k % 30 === 0) return '전설';
+  if (k % 10 === 0) return '특별';
+  if (k === 1) return '흔함';
+}
+
+function randomGrade(seed: number, k: number): Grade {
+  const r = roll(seed, k, 0, 100);
+  if (r < CHANCE.흔함) return '흔함';
+  if (r < CHANCE.흔함 + CHANCE.드묾) return '드묾';
+  return r < 100 - CHANCE.전설 ? '특별' : '전설';
+}
+
+const nonLegendary = FRIENDS.filter(f => FRIEND_DATA[f].grade !== '전설');
+
 export function friendForEgg(seed: number, k: number, draws: Counts): Friend {
-  let candidates: readonly Friend[] = FRIENDS;
-  if (k <= 3 || k % 5 === 0) {
-    const least = Math.min(...FRIENDS.map(f => draws[f] ?? 0));
-    candidates = FRIENDS.filter(f => (draws[f] ?? 0) === least);
+  const grade = guaranteedGrade(k);
+  let candidates = grade ? BY_GRADE[grade] : k % 5 === 0 ? nonLegendary : BY_GRADE[randomGrade(seed, k)];
+  if (k === 2 || k === 3 || k % 5 === 0) {
+    let least = Infinity;
+    for (const f of candidates) least = Math.min(least, draws[f] ?? 0);
+    candidates = candidates.filter(f => (draws[f] ?? 0) === least);
   }
   return candidates[roll(seed, k, 1, candidates.length)];
 }
 
 export const CROWN_DAYS = 3;
 export const APPEARANCES = FRIENDS.length * 2;
-export type Companion = { friend: Friend; crowned: boolean };
-type Album = Partial<Record<string, string[]>>;
+export type Companion = { friend: Friend; crowned: boolean; outfit?: Outfit };
+export type Album = Partial<Record<string, string[]>>;
 const friendName = /^[가-힣]{1,10}$/;
 
 export function validDay(value: unknown): value is string {
@@ -113,8 +133,9 @@ export function readAlbum(prefs: Prefs): Album {
 
 export function readDraws(prefs: Prefs, album = readAlbum(prefs)) {
   const draws: Counts = {};
-  for (const [friend, n] of Object.entries(record(prefs['friends.draws']))) {
-    if (friendName.test(friend) && count(n)) draws[friend] = count(n);
+  for (const [friend, value] of Object.entries(record(prefs['friends.draws']))) {
+    const n = count(value);
+    if (friendName.test(friend) && n && n <= MAX_DRAWS) draws[friend] = n;
   }
   for (const [friend, days] of Object.entries(album)) {
     draws[friend] = Math.max(draws[friend] ?? 0, days?.length ?? 0);
@@ -141,6 +162,7 @@ export function metToday(day: string, prefs: Prefs, album = readAlbum(prefs)) {
 
 export interface Meeting {
   friend: Friend;
+  previous: number;
   count: number;
   golden: number;
   first: boolean;
@@ -157,7 +179,7 @@ export function recoverLegacy(prefs: Prefs, day: string, reviews: number) {
   for (const friend of friendsToday(day).slice(0, earned)) {
     if (names.includes(friend)) continue;
     album = visit(album, friend, day);
-    draws[friend] = (draws[friend] ?? 0) + 1;
+    draws[friend] = Math.min(MAX_DRAWS, (draws[friend] ?? 0) + 1);
     names.push(friend);
   }
   return names.length ? {
@@ -178,16 +200,16 @@ export function hatchEggs(prefs: Prefs, start: string, day: string, first: numbe
     if (!meeting) {
       const updated = visit(album, friend, day);
       meeting = {
-        friend, count: 0, golden: 0, first: !album[friend],
+        friend, previous: draws[friend] ?? 0, count: 0, golden: 0, first: !album[friend],
         unlocked: updated !== album && updated[friend]?.length === CROWN_DAYS,
       };
       meetings.set(friend, meeting);
       album = updated;
       if (!names.includes(friend)) names.push(friend);
     }
+    draws[friend] = Math.min(MAX_DRAWS, (draws[friend] ?? 0) + 1);
     meeting.count++;
     if (k % 5 === 0) meeting.golden++;
-    draws[friend] = (draws[friend] ?? 0) + 1;
   }
   return {
     result: {
@@ -210,10 +232,40 @@ export function collected(album: Album) {
   }, 0);
 }
 
-export function homeCompanion(prefs: Record<string, unknown>, album = readAlbum(prefs)): Companion | null {
-  const pick = prefs['friends.home'] as Partial<Companion> | undefined;
-  if (!pick?.friend || !FRIENDS.includes(pick.friend)) return null;
-  const n = album[pick.friend]?.length ?? 0;
-  if (!n) return null;
-  return { friend: pick.friend, crowned: n >= CROWN_DAYS && pick.crowned === true };
+export function companionFor(prefs: Prefs, friend: Friend, album: Album, draws: Counts): Companion {
+  const pick = record(prefs['friends.home']);
+  const look = record(prefs['friends.outfits'])[friend];
+  const outfit = OUTFITS.find(o => o.id === look && draws[friend] >= o.at);
+  if (outfit && album[friend]?.length) return { friend, crowned: false, outfit: outfit.id };
+  const crowned = album[friend]?.length === CROWN_DAYS && look !== 'basic'
+    && (pick.friend !== friend || pick.crowned === true);
+  return { friend, crowned };
+}
+
+export function homeCompanion(prefs: Prefs, album = readAlbum(prefs)): Companion | null {
+  const friend = record(prefs['friends.home']).friend as Friend;
+  if (!FRIENDS.includes(friend) || !album[friend]?.length) return null;
+  return companionFor(prefs, friend, album, readDraws(prefs, album));
+}
+
+export function lookPatch(prefs: Prefs, friend: Friend, look: Look): Prefs | null {
+  const album = readAlbum(prefs);
+  const days = album[friend]?.length ?? 0;
+  if (!days || !FRIENDS.includes(friend)) return null;
+  if (look === 'crown' && days < CROWN_DAYS) return null;
+  if (look !== 'basic' && look !== 'crown') {
+    const count = readDraws(prefs, album)[friend];
+    if (!OUTFITS.some(o => o.id === look && count >= o.at)) return null;
+  }
+  const outfits: Record<string, string> = {};
+  for (const [name, id] of Object.entries(record(prefs['friends.outfits']))) {
+    if (friendName.test(name) && typeof id === 'string' && /^[a-z0-9-]{1,24}$/.test(id)) outfits[name] = id;
+  }
+  // An absent preference shows the crown when unlocked. Remember explicit basic choices.
+  if (look === 'crown') delete outfits[friend];
+  else outfits[friend] = look;
+  if (Object.keys(outfits).length > 200) return null;
+  const patch: Prefs = { 'friends.outfits': outfits };
+  if (record(prefs['friends.home']).friend === friend) patch['friends.home'] = { friend, crowned: look === 'crown' };
+  return patch;
 }

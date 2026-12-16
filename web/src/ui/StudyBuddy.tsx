@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { Figure, figureName, useFigureMotion } from '../components/study/FriendArt';
+import { Figure, FriendArt, useFigureMotion } from '../components/study/FriendArt';
 import { homeCompanion } from '../components/study/hatching';
 
 /** The selected collectible also greets the learner on the goal and completion screens. */
@@ -18,10 +18,12 @@ export function StudyBuddy({ celebrate = false }: { celebrate?: boolean }) {
   }, [motion, celebrate, settled]);
 
   const companion = homeCompanion(prefs);
-  const name = companion ? figureName(companion) : celebrate ? 'cheer' : 'reader';
+  const play = motion && (celebrate || settled);
   return (
     <span className={`amgi-buddy ${celebrate ? 'is-happy' : ''}`} aria-hidden="true">
-      <Figure key={name + celebrate} name={name} play={motion && (celebrate || settled)} />
+      {companion
+        ? <FriendArt key={companion.friend + celebrate} {...companion} play={play} />
+        : <Figure name={celebrate ? 'cheer' : 'reader'} play={play} />}
     </span>
   );
 }
