@@ -312,6 +312,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const {
     info,
     prefs,
+    game,
     setPref,
     resolvedTheme,
     collectionVersion,
@@ -1026,6 +1027,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           if (isStale()) return;
           applyCommon();
           const completedNow = hadActiveCardRef.current && session.stats().answered > 0;
+          if (completedNow) void game?.settle();
           hadActiveCardRef.current = false;
           currentCardIdRef.current = null;
           shownCardRef.current = null;
@@ -1134,6 +1136,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     [
       deckId,
       info?.eink,
+      game,
       session,
       syncSessionState,
       prepareQueuedCard,
@@ -1565,6 +1568,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           msTaken
         );
         addDailyReview();
+        game?.answered();
         const message = firstReviewMessage(homeStreak, session.stats().answered);
         if (message) {
           showMicroFeedback(message, 'milestone');
@@ -1640,6 +1644,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       hapticsEnabled,
       showMicroFeedback,
       homeStreak,
+      game,
       timer,
       resetSwipeVisual,
       stopAudio,
@@ -1665,6 +1670,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         return;
       }
       const result = await anki.undo();
+      void game?.settle();
       void reloadDailyReviews();
       setMicroFeedback(null);
       const undoneCardId = session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
@@ -1689,7 +1695,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       answeringRef.current = false;
       setAnswering(false);
     }
-  }, [onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity]);
+  }, [onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity, game]);
 
   const handleRedo = useCallback(async () => {
     if (!canRedo || answeringRef.current || onBreak) return;
@@ -1699,6 +1705,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     setAnswering(true);
     try {
       const result = await anki.redo();
+      void game?.settle();
       void reloadDailyReviews();
       session.redo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();
@@ -1714,7 +1721,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       answeringRef.current = false;
       setAnswering(false);
     }
-  }, [canRedo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity]);
+  }, [canRedo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity, game]);
 
   const undoToastAction = useMemo(
     () => ({ label: '되돌리기', onClick: handleUndo }),
@@ -2922,7 +2929,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               </p>
             )}
 
-            {congratsStreak && <HatchFriends key={congratsStreak.dayKey} streak={congratsStreak} />}
+            {homeStreak && <HatchFriends key={homeStreak.dayKey} streak={homeStreak} />}
 
             {(congratsData?.haveSchedBuried || congratsData?.haveUserBuried) && (
               <button
