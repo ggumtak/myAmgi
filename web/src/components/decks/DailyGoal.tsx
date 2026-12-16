@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react';
 import type { DailyGoalPref } from '../../studyPrefs';
-import { IconAward, IconChevronRight, IconEdit, IconTarget, type HomeStreak } from '../../ui';
-import { StudyBuddy } from '../../ui/StudyBuddy';
+import { IconChevronRight, IconEdit, IconTarget, type HomeStreak } from '../../ui';
+import { useStudyGame } from '../../gameGate';
 import { StreakWeek } from '../../ui/StreakWeek';
-import { streakNudge } from '../study/streak';
 import { computeDailyGoalProgress, formatEstimatedMinutesKo } from './deckListLogic';
 
 interface DailyGoalProps {
@@ -17,6 +16,7 @@ interface DailyGoalProps {
 }
 
 export function DailyGoal({ goal, streak, due, pace, startAction, onEdit, onStreak }: DailyGoalProps) {
+  const game = useStudyGame();
   const count = streak?.todayCount ?? 0;
   const progress = computeDailyGoalProgress(count, due, goal);
   const allClear = due === 0 && count > 0;
@@ -39,14 +39,7 @@ export function DailyGoal({ goal, streak, due, pace, startAction, onEdit, onStre
         onClick={onEdit}
         aria-label={title + '. ' + detail + '. 목표 설정'}
       >
-        <span className="amgi-goal-scenery" aria-hidden="true">
-          <svg viewBox="0 0 340 145" preserveAspectRatio="none">
-            <path fill="var(--sky-cloud)" d="M136 45q0-9 12-9 7-27 29-5 15-3 16 14zM285 27q4-7 13-6 9-21 23-4 10 0 11 10z" />
-            <path fill="var(--hill-back)" d="M25 145Q98 131 144 115T228 107Q311 72 340 83V145Z" />
-            <path fill="var(--hill-front)" d="M0 145Q107 123 174 132T272 121Q325 101 340 105V145Z" />
-          </svg>
-        </span>
-        <StudyBuddy celebrate={progress.done || allClear} />
+        {game && <game.GoalArt celebrate={progress.done || allClear} />}
         <span className="amgi-goal-copy tabular">
           <span className="amgi-goal-edit"><IconTarget size={17} />오늘의 목표<IconEdit size={14} /></span>
           <strong>{due > 0 ? <><b>{due.toLocaleString()}장</b> 남았어요</> : title}</strong>
@@ -62,8 +55,7 @@ export function DailyGoal({ goal, streak, due, pace, startAction, onEdit, onStre
       {streak && (
         <button className="amgi-week-link" type="button" onClick={onStreak}>
           <span className="amgi-week-heading">
-            <IconAward size={19} />
-            <strong>{streakNudge(streak, due > 0)}</strong>
+            {game ? <game.WeekHeading streak={streak} due={due} /> : <strong>최근 7일 학습 기록</strong>}
             <span>기록 보기<IconChevronRight size={15} /></span>
           </span>
           <StreakWeek days={streak.weekDays} />

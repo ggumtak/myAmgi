@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 import type { Companion, Friend } from './hatching';
 import './figures.css';
 
@@ -12,17 +12,7 @@ export function figureName({ friend, crowned }: Companion): FigureName {
   return crowned ? `${animals[friend]}-star` : animals[friend];
 }
 
-const motion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: no-preference)');
-function listen(fn: () => void) {
-  if (!motion) return () => {};
-  motion.addEventListener('change', fn);
-  return () => motion.removeEventListener('change', fn);
-}
-
-export function useFigureMotion(theme: string) {
-  const enabled = useSyncExternalStore(listen, () => !!motion && motion.matches, () => false);
-  return enabled && theme !== 'eink';
-}
+export { useMotion as useFigureMotion } from '../../ui/useMotion';
 
 export function artUrl(name: string) {
   return `${import.meta.env.BASE_URL}friends/${name}.webp`;

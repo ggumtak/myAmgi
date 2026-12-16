@@ -2,8 +2,7 @@
 
 One React app (`web/`) for phone, tablet, Comet e-ink and PC. Read `ARCHITECTURE.md` first.
 The information architecture stays Anki's (decks → overview → reviewer, browser, editor, stats, settings).
-The look follows the game-style study apps the owner picked as the reference: vivid flat colours, thick 2px outlines,
-"3D" buttons and cards with a heavier bottom edge, heavy rounded type, a daily goal, collectible friends and a seven-day history on the home screen.
+일반 기기의 Pro는 색상과 굵은 윤곽선, 입체 버튼과 수집 요소를 사용한다. Comet과 전자잉크 기기에서는 학습에만 집중할 수 있도록 캐릭터, 보상, 배지, 효과음, 진동과 관련 설정을 모두 뺀다. 목표와 최근 7일 기록은 공통이다.
 
 Three rules decide every screen:
 
@@ -82,7 +81,7 @@ Breakpoints (one source of truth: CSS custom media in comments + `web/src/ui/bre
 ## 3. App shell
 
 - Bottom tabs are labelled 학습 / 찾아보기 / 통계 / 설정 ("학습" is the deck list).
-- 휴대폰 홈 상단에는 앱 이름, 오늘의 친구, 연속 학습, 동기화, 더보기 버튼이 있다. 0일에도 불꽃을 눌러 기록과 알림 설정을 볼 수 있다.
+- 홈 상단에는 앱 이름, 연속 학습, 동기화, 더보기 버튼이 있다. 0일에도 연속 일수를 눌러 기록과 알림 설정을 볼 수 있다. 일반 기기의 Pro에는 오늘의 친구와 불꽃도 표시한다.
 - ≥840px: rail + content (max-width 720px single column, centred); ≥1024px list screens become two panes (list 400–440px + detail).
 - The reviewer, editor, note types, deck options and embedded Anki pages hide the tab bar / rail and have their own top bar with a back button.
 - Sync button states: idle, syncing (spinning icon; static "동기화 중" chip in `eink`), needs attention (orange dot), error (red `!` badge). The background-sync strip under the top bar is a `--blue-soft` bar with 13px/800 text and a "중단" ghost button.
@@ -91,8 +90,8 @@ Routes are unchanged (see `App.tsx`).
 
 ## 4. Home / deck list (`#/decks`)
 
-1. **오늘의 목표**에서 예정 카드 전체 또는 고정 장수를 선택한다. 완료 수와 예상 소요 시간을 확인하며, 목표 달성 시 새싹 친구가 별을 들거나 홈에 둔 친구가 인사한다. 전자잉크는 글자와 진행 막대를 쓴다.
-2. 최근 7일의 체크 표시와 오늘의 불꽃을 누르면 연속 일수, 일별 채점 수, 최근 1년 최장 기록과 배지를 볼 수 있다. 오늘 첫 채점 전에는 어제까지 이어진 기록을 유지한다.
+1. **오늘의 목표**에서 예정 카드 전체 또는 고정 장수를 선택한다. 완료 수와 예상 소요 시간을 확인하며, Comet과 전자잉크 기기에서는 글자와 진행 막대가 카드 너비를 모두 쓴다. 완료 화면은 확인 표시와 학습 수치를 보여 준다.
+2. 최근 7일의 체크 표시나 연속 일수를 누르면 연속 일수, 일별 채점 수, 최근 1년 최장 기록을 볼 수 있다. 배지는 일반 기기의 Pro에서만 표시한다. 오늘 첫 채점 전에는 어제까지 이어진 기록을 유지한다.
 3. 휴대폰은 학습 시작 버튼에서 대상 덱과 수량을 확인한다. 1024px 이상에서는 왼쪽 목록에서 덱을 고르고 오른쪽 상세 화면에서 시작한다.
 4. 덱의 새 카드, 학습 중, 복습 수를 표시한다. 펼치기와 메뉴 버튼을 구분한다. 덱이 여섯 개 이상일 때 검색할 수 있다.
 5. 기본 덱이 비어 있는 첫 화면에서 노트를 추가하거나 파일을 가져올 수 있다.
@@ -124,8 +123,8 @@ Full window, no tab bar.
 - 학습이 끝나면 빈 덱, 대기 중, 이 덱 완료, 전체 완료, 맞춤 학습 완료를 구분한다. 실제로 대기 중인 학습 카드가 있는 경우에만 초를 센다. 다른 덱이 남았다면 바로 이어서 풀 수 있다.
 - Keyboard, volume keys, remote, tap zones, hanja taps: unchanged behaviour.
 
-- **오늘의 친구**는 홈·복습·완료에서 직접 연다. 하루가 지나도 책과 알이 남는다. 100장마다 한 권을 완성하며 10·25·45·70·100장에 알을 받는다. 이번 권의 다섯 지점, 다음 알까지의 진행 막대와 남은 장수, 황금알까지의 거리를 표시한다. 1/3과 2/3에서 문구와 흔들림이 바뀐다.
-- 일반 알은 세 번, 누적 다섯 번째마다 받는 **황금알**은 일곱 번 누른다. 처음 세 알과 황금알에서는 가장 적게 만난 친구가 나온다. 남은 횟수를 글로 표시한다. **모두 열기**는 여러 알을 한 번에 열고 결과를 친구별로 묶어 보여준다. 전자잉크와 동작 줄이기에서도 같은 기능을 제공하고 필터와 애니메이션은 생략한다.
+- **오늘의 친구**는 일반 기기의 Pro에서 홈·복습·완료를 통해 연다. 하루가 지나도 책과 알이 남는다. 100장마다 한 권을 완성하며 10·25·45·70·100장에 알을 받는다. 이번 권의 다섯 지점, 다음 알까지의 진행 막대와 남은 장수, 황금알까지의 거리를 표시한다. 1/3과 2/3에서 문구와 흔들림이 바뀐다.
+- 일반 알은 세 번, 누적 다섯 번째마다 받는 **황금알**은 일곱 번 누른다. 처음 세 알과 황금알에서는 가장 적게 만난 친구가 나온다. 남은 횟수를 글로 표시한다. **모두 열기**는 여러 알을 한 번에 열고 결과를 친구별로 묶어 보여준다. 일반 기기에서 흑백 테마나 동작 줄이기를 선택하면 필터와 애니메이션을 생략한다.
 - **내 도감**은 3열로 6마리의 친구와 각 친구를 만난 날 수를 표시한다. 아직 만나지 않은 친구는 실루엣으로 보인다. 서로 다른 세 날에 만나면 왕관을 쓴 모습이 추가된다. 기본과 왕관을 합쳐 12가지이며, ‘홈에 두기’로 선택한 모습은 홈과 학습 완료 화면에 나타난다. ‘홈에서 빼기’로 새싹 친구를 다시 불러온다.
 - **맞춤 학습**은 덱 메뉴, 상세 화면, 완료 화면이 같은 선택지를 쓴다. 한도를 늘려 추가할 카드가 없다면 ‘일정 그대로 다시 풀기’를 우선 표시한다. 조건에 맞는 카드가 없으면 입력을 유지한다.
 
@@ -154,7 +153,7 @@ Full window, no tab bar.
 
 ## 10. Settings (`#/settings`)
 
-Android의 학습 설정과 불꽃 기록 창에 학습 알림을 표시한다. 사용자가 켰을 때만 시간과 기기 권한 안내가 나타난다. 지원 여부는 호스트의 `studyReminders`로 판별한다.
+Android의 학습 설정과 연속 학습 기록 창에 학습 알림을 표시한다. 사용자가 켰을 때만 시간과 기기 권한 안내가 나타난다. 지원 여부는 호스트의 `studyReminders`로 판별한다.
 
 Two levels, like system settings. `#/settings` = one `.amgi-card` with 7 rows (동기화 · 학습 · 키보드·리모컨 · 화면 · 백업 · 도구 · 정보): icon tile, title, ONE live status line (e.g. "AnkiWeb 연결됨 · 3분 전", "밝음 · 글자 100%"), chevron; attention states get a red dot and `--red-text`.
 Each category is its own page `#/settings/<sync|study|keys|display|backup|tools|about>` with a back button; `#/settings/update` = 정보 with the update sheet open. Rows have a title and at most one short description line.

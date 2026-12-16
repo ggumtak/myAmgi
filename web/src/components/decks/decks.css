@@ -33,9 +33,6 @@
 .amgi-daily,
 .amgi-welcome {
   --sky: #dcf8ed;
-  --sky-cloud: #ffffffad;
-  --hill-back: #c3f3df;
-  --hill-front: #a8eacf;
   --goal-track: #b4e5d2;
   --goal-ink: #134c42;
   flex: none;
@@ -50,9 +47,6 @@
 
 :root[data-theme="dark"] :is(.amgi-daily, .amgi-welcome) {
   --sky: #163f3a;
-  --sky-cloud: #32635d;
-  --hill-back: #205049;
-  --hill-front: #286659;
   --goal-track: #397165;
   --goal-ink: #e2fff6;
 }
@@ -80,30 +74,11 @@
   overflow: hidden;
 }
 
-.amgi-goal-scenery {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-}
-
-.amgi-goal-scenery svg {
-  height: 100%;
-  width: 100%;
-}
-
-.amgi-home-goal .amgi-buddy {
-  position: absolute;
-  right: 4%;
-  bottom: 9%;
-  width: min(27%, 106px);
-  z-index: -1;
-}
-
 .amgi-goal-copy {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  width: 70%;
+  width: 100%;
   gap: 4px;
   min-width: 0;
   word-break: keep-all;
@@ -193,7 +168,6 @@
   color: var(--goal-ink);
 }
 
-.amgi-welcome .amgi-buddy { width: 136px; }
 .amgi-welcome h2 { font-size: 22px; }
 .amgi-welcome p {
   margin: 6px 0 0;
@@ -219,10 +193,9 @@
   }
   .amgi-welcome-actions { margin-left: auto; flex-shrink: 0; }
   .amgi-home-goal { padding: 26px 32px; }
-  .amgi-goal-copy { gap: 6px; width: 56%; }
+  .amgi-goal-copy { gap: 6px; }
   .amgi-goal-copy strong { font-size: 32px; }
   .amgi-goal-detail, .amgi-goal-edit { font-size: 15px; }
-  .amgi-home-goal .amgi-buddy { width: 30%; max-width: 146px; }
   .amgi-week-link {
     width: 41%;
     gap: 20px;
@@ -242,18 +215,12 @@
   --goal-ink: var(--text);
 }
 
-:root[data-theme="eink"] :is(.amgi-goal-scenery, .amgi-buddy) { display: none; }
-:root[data-theme="eink"] .amgi-goal-copy { width: 100%; }
 :root[data-theme="eink"] .amgi-week-link { border-top: var(--outline) solid var(--line); }
 
 /* Keep the deck action next to the workload and before the weekly history. */
 .amgi-goal-action {
   padding: 0 12px 14px;
   background: var(--sky);
-}
-
-.amgi-daily:has(.amgi-goal-action) .amgi-goal-scenery {
-  mask-image: linear-gradient(black 62%, transparent);
 }
 
 .amgi-home-start.amgi-btn-primary {
@@ -1360,29 +1327,3 @@
 }
 .amgi-custom-submit input { width: 92px; text-align: center; }
 .amgi-custom-submit [role="alert"] { margin: 0; font-size: 14px; color: var(--red-text); }
-
-/* A short greeting on the home screen, never during recall. */
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-theme="eink"]) .amgi-week-link .is-today.is-done .amgi-streak-dot {
-    animation: amgi-streak-stamp .5s .15s ease-out;
-  }
-  :root:not([data-theme="eink"]) .amgi-goal-copy .amgi-progress-fill {
-    overflow: hidden;
-  }
-  :root:not([data-theme="eink"]) .amgi-goal-copy .amgi-progress-fill::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(110deg, transparent 26%, #fff8, transparent 74%);
-    animation: amgi-goal-gleam .82s .42s ease both;
-  }
-}
-@keyframes amgi-streak-stamp {
-  0% { transform: scale(.75) rotate(-16deg); }
-  49% { transform: scale(1.14) rotate(6deg); }
-  78% { transform: scale(.97); }
-}
-@keyframes amgi-goal-gleam {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(100%); }
-}

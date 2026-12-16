@@ -23,7 +23,7 @@ import {
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs } from './autoSyncRetry';
-import { createStudyGame, type GameStatus } from '../components/study/studyGame';
+import { GameContext, useGameState } from '../gameGate';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -40,8 +40,6 @@ export interface AppSyncContextValue {
 export interface AppContextValue {
   info: HostInfo | null;
   prefs: HostPrefs;
-  game: ReturnType<typeof createStudyGame> | null;
-  gameStatus: GameStatus;
   prefTheme: PrefTheme;
   resolvedTheme: ResolvedTheme;
   setPref: (key: string, value: unknown) => Promise<void>;
@@ -167,7 +165,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [info, setInfo] = useState<HostInfo | null>(null);
   const [prefs, setPrefsState] = useState<HostPrefs>({});
   const [prefsReady, setPrefsReady] = useState(false);
-  const [gameStatus, setGameStatus] = useState<GameStatus>({ pending: 0, unavailable: false });
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncProgress, setSyncProgress] = useState<ProgressEvent | null>(null);
@@ -370,12 +367,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return write;
   }, []);
 
-  // Game rewards are visible only after an atomic host write. Don't overwrite other pending settings.
-  const game = useMemo(() => prefsReady ? createStudyGame(async patch => {
-    if (!await writePrefs(patch)) return false;
-    setPrefsState(prev => ({ ...prev, ...patch }));
-    return true;
-  }, setGameStatus) : null, [prefsReady, writePrefs]);
+  const gameState = useGameState(prefsReady ? info : null, writePrefs, setPrefsState);
 
   const setPrefs = useCallback(
     async (patch: Record<string, unknown>) => {
@@ -1097,8 +1089,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       info,
       prefs,
-      game,
-      gameStatus,
       prefTheme,
       resolvedTheme,
       setPref,
@@ -1130,8 +1120,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [
       info,
       prefs,
-      game,
-      gameStatus,
       prefTheme,
       resolvedTheme,
       setPref,
@@ -1175,7 +1163,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return (
     <AppContext.Provider value={value}>
       <AppSyncContext.Provider value={syncValue}>
-        {children}
+        <GameContext.Provider value={gameState}>{children}</GameContext.Provider>
         <SheetOrDialog
           open={pendingColpkg !== null}
           onClose={() => {

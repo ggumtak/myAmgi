@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from './anki';
 import { AppProvider, useApp, useAppSync } from './context/AppContext';
+import { useStudyGame } from './gameGate';
 import { host, signalUiReady } from './host';
 import {
   ActionMenu,
@@ -9,8 +10,6 @@ import {
   IconClose,
   IconDownload,
   IconDeck,
-  IconFlame,
-  IconFlameFilled,
   IconMore,
   IconPlus,
   IconRedo,
@@ -31,7 +30,6 @@ import {
   useHomeStreak,
   useMinWidth,
 } from './ui';
-import { HatchFriends } from './components/study/HatchFriends';
 import { StreakDetails } from './components/study/StreakDetails';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
@@ -466,7 +464,6 @@ function CommandPaletteSlot({
 function AppShell() {
   const {
     prefs,
-    game,
     resolvedTheme,
     closeSyncSheet,
     syncSheetOpen,
@@ -480,6 +477,7 @@ function AppShell() {
     navigate,
     goBack,
   } = useApp();
+  const game = useStudyGame();
   const { showToast } = useToast();
 
   const [hash, setHash] = useState(() =>
@@ -970,21 +968,17 @@ function AppShell() {
           </div>
 
           <div className="amgi-topbar-right">
-            {isDecksRoot && homeStreak && <HatchFriends key={homeStreak.dayKey} placement="home" streak={homeStreak} />}
+            {game && isDecksRoot && homeStreak && <game.Button key={homeStreak.dayKey} placement="home" streak={homeStreak} />}
             {isDecksRoot && homeStreak && (
               <button
                 type="button"
-                className={`amgi-streak ${streakAtRisk ? 'is-at-risk' : ''}`.trim()}
+                className={game ? `amgi-streak ${streakAtRisk ? 'is-at-risk' : ''}`.trim() : 'amgi-record-link'}
                 data-compact="true"
                 aria-label={streakAriaLabel}
                 title="연속 학습 기록 보기"
                 onClick={() => setStreakHubOpen(true)}
               >
-                {homeStreak.studiedToday ? (
-                  <IconFlameFilled size={22} />
-                ) : (
-                  <IconFlame size={22} />
-                )}
+                {game ? (homeStreak.studiedToday ? <game.FlameFilled size={22} /> : <game.Flame size={22} />) : '연속'}
                 <span aria-hidden="true">
                   {streakLabel}
                 </span>

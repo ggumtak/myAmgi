@@ -12,19 +12,21 @@ import java.io.InputStream
 /**
  * The myAmgi UI bundle: an OTA directory (used only when its `ui-version.json` is valid, newer than the
  * built-in bundle's, does not need a newer native shell, and it has `index.html`) layered over the
- * built-in bundle.
+ * built-in bundle. Android checks the flavor on every newly discovered OTA, including caches from older APKs.
  *
- * `ui-version.json` = `{"version": "<dotted numbers>" | <number>, "minBuild": <native build>}` at the
+ * `ui-version.json` = `{"version": "<dotted numbers>" | <number>, "minBuild": <native build>, "flavor": "pro" | "comet"}` at the
  * bundle root. `minBuild` is the smallest native build number (APK `versionCode`) the bundle works
  * with; missing means 0.
  *
  * @param nativeBuild the running shell's build number; an OTA bundle with a larger `minBuild` is not
  *   activated. The desktop host passes [Int.MAX_VALUE] (no check).
+ * @param flavor Android APK flavor. Null for the desktop/development host.
  */
 class UiBundle(
     private val builtIn: AssetSource,
     private val otaDir: File?,
-    private val nativeBuild: Int = Int.MAX_VALUE
+    private val nativeBuild: Int = Int.MAX_VALUE,
+    private val flavor: String? = null
 ) {
     private data class OtaState(val exists: Boolean, val stamp: Long, val active: Boolean, val version: String?)
 
@@ -49,6 +51,7 @@ class UiBundle(
         otaCache?.let { if (it.exists && it.stamp == stamp) return it }
         val parsed = runCatching {
             val obj = Json.parseToJsonElement(vf.readText(Charsets.UTF_8)).jsonObject
+            if (flavor != null && !matchesFlavor(obj, flavor)) return@runCatching null
             extractVersion(obj) to extractMinBuild(obj)
         }.getOrNull()
         val ota = parsed?.first
@@ -82,6 +85,10 @@ class UiBundle(
 
         private val INACTIVE_OTA = OtaState(exists = false, stamp = -1L, active = false, version = null)
         private val NON_DIGITS = Regex("\\D+")
+
+        /** Only Pro can reuse an unlabelled, pre-split cache. Never infer Comet from a version number. */
+        fun matchesFlavor(obj: JsonObject, flavor: String): Boolean =
+            if ("flavor" !in obj) flavor == "pro" else obj["flavor"] == JsonPrimitive(flavor)
 
         private fun extractVersion(obj: JsonObject): String? {
             val v = (obj["version"] as? JsonPrimitive)?.contentOrNull?.trim()

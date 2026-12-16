@@ -3,13 +3,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
+import { useStudyGame } from '../../gameGate';
 import {
   DAILY_GOAL_CARD_PRESETS,
   resolveDailyGoal,
   type DailyGoalMode,
 } from '../../studyPrefs';
 import { DailyGoal } from './DailyGoal';
-import { StudyBuddy } from '../../ui/StudyBuddy';
 import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 import { useKeptScroll } from './useKeptScroll';
 import {
@@ -158,6 +158,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     navigate,
     registerBackHandler,
   } = useApp();
+  const game = useStudyGame();
   const { showToast } = useToast();
 
   const dailyGoal = useMemo(() => resolveDailyGoal(prefs), [prefs]);
@@ -630,7 +631,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     if (onlyEmptyDefault) {
       return (
         <section className="amgi-welcome">
-          <StudyBuddy />
+          {game && <game.Companion />}
           <div>
             <h2>첫 카드를 만들어 볼까요?</h2>
             <p>새 노트를 추가하거나 가지고 있는 Anki 덱을 가져오세요.</p>

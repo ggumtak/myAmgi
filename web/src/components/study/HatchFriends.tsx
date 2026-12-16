@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { createPortal, preload } from 'react-dom';
 import { useApp } from '../../context/AppContext';
+import { GameContext } from '../../gameGate';
 import { resolveHaptics, resolveSoundEffects } from '../../studyPrefs';
 import {
-  IconBook, IconCheck, IconChevronRight, IconSpark, IconStar, playStudySound,
-  BP_SPLIT, SheetOrDialog, triggerHaptic, useMinWidth, type HomeStreak,
+  IconBook, IconCheck, IconChevronRight, IconSpark, IconStar,
+  BP_SPLIT, SheetOrDialog, useMinWidth, type HomeStreak,
 } from '../../ui';
+import { playStudySound, triggerHaptic } from '../../ui/soundEffects';
 import { artUrl, Egg, FriendArt, useFigureMotion } from './FriendArt';
 import {
   APPEARANCES, BOOK_EGGS, CROWN_DAYS, collected, eggProgress, FRIENDS,
@@ -76,15 +78,12 @@ export function HatchFriends({ streak, placement = 'result' }: {
   streak: HomeStreak; placement?: 'home' | 'review' | 'result';
 }) {
   const compact = placement !== 'result';
-  const { prefs, game, gameStatus } = useApp();
+  const { prefs } = useApp();
+  const active = useContext(GameContext);
   const [open, setOpen] = useState(false);
   const buttonClass = compact ? 'amgi-friends is-compact' : 'amgi-friends';
-  if (!game) {
-    const waiting = '설정을 불러온 뒤 알을 열 수 있어요.';
-    return <button type="button" disabled className={buttonClass} aria-label={waiting} title={waiting}>
-      <span className="amgi-friend-icon"><Egg /></span>{!compact && waiting}
-    </button>;
-  }
+  if (!active) return null;
+  const { gameStatus } = active;
   const state = readGame(prefs);
   const progress = eggProgress(state ? state.wallet.work + gameStatus.pending : 0, state?.hatched);
   const { ready, next, books, page, slot, stage, nextGolden, remaining } = progress;
@@ -142,7 +141,8 @@ function Shell() {
 function HatchSheet({ progress, started, day, fromHome, close }: {
   progress: Progress; started: boolean; day: string; fromHome: boolean; close: () => void;
 }) {
-  const { prefs, setPrefs, game, gameStatus, resolvedTheme, info } = useApp();
+  const { prefs, setPrefs, resolvedTheme, info } = useApp();
+  const { game, gameStatus } = useContext(GameContext)!;
   const motion = useFigureMotion(resolvedTheme) && !!info;
   const wide = useMinWidth(BP_SPLIT);
   const animateShell = motion && !wide;
@@ -212,7 +212,7 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
   }
 
   async function checkEgg(action: 'tap' | 'all' | 'retry') {
-    if (!game || writing.current) return;
+    if (writing.current) return;
     const target = action === 'retry' ? null : next;
     if (action !== 'retry' && (!target || !showEgg)) return;
     setMessage('');
