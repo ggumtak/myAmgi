@@ -967,6 +967,15 @@
   color: var(--text-2);
 }
 
+.amgi-study-beans {
+  margin-top: 10px;
+  text-align: center;
+  color: var(--green-text);
+  font-size: 14px;
+  font-weight: 800;
+}
+.amgi-study-beans strong { font-weight: 900; }
+
 .amgi-study-summary-streak {
   display: flex;
   align-items: center;

@@ -8,11 +8,14 @@
   pointer-events: none;
 }
 
-.amgi-toy-still {
+.amgi-toy-still, .amgi-toy-wear {
   display: block;
   width: 100%;
   height: 100%;
 }
+.amgi-toy-wear { position: absolute; inset: 0; }
+.amgi-dressed, .amgi-dressed img { transition-property: none; }
+.amgi-dressed.is-loading { visibility: hidden; }
 
 .amgi-toy-strip {
   position: absolute;
@@ -25,6 +28,10 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  :root:not([data-theme="eink"]) .amgi-dressed.is-waving {
+    animation: amgi-dressed-wave .85s ease-in-out;
+    transform-origin: center 90%;
+  }
   :root:not([data-theme="eink"]) .amgi-toy-strip.is-playing {
     visibility: visible;
     animation: amgi-pose 1s steps(1, end) both;
@@ -32,6 +39,12 @@
   :root:not([data-theme="eink"]) .amgi-toy-strip.is-playing + .amgi-toy-still {
     visibility: hidden;
   }
+}
+@keyframes amgi-dressed-wave {
+  18% { transform: rotate(-7deg) translateY(-4%); }
+  38% { transform: rotate(6deg) translateY(-7%); }
+  60% { transform: rotate(-4deg) translateY(-2%); }
+  80% { transform: rotate(2deg); }
 }
 @keyframes amgi-pose {
   0%   { transform: translate(0, 0); }
@@ -95,7 +108,7 @@
   :root:not([data-theme="eink"]) .amgi-buddy::after {
     animation: amgi-wish .77s .27s ease-in-out 2;
   }
-  :root:not([data-theme="eink"]) .amgi-buddy.is-happy > .amgi-toy {
+  :root:not([data-theme="eink"]) .amgi-buddy.is-happy > .amgi-toy:not(.amgi-dressed) {
     animation: amgi-hop .75s .18s ease-in-out;
     transform-origin: 50% 96%;
   }

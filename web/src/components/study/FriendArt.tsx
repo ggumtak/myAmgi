@@ -1,15 +1,14 @@
-import { useState, useSyncExternalStore } from 'react';
-import type { Companion, Friend } from './hatching';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { FRIEND_DATA, type Friend, type Outfit } from './friends';
+import type { Companion } from './hatching';
 import './figures.css';
 
-const animals = {
-  토끼: 'bunny', 곰: 'bear', 고양이: 'cat', 개구리: 'frog', 여우: 'fox', 펭귄: 'penguin',
-} as const;
-type Species = typeof animals[Friend];
+type Species = typeof FRIEND_DATA[Friend]['file'];
 type FigureName = Species | `${Species}-star` | 'reader' | 'cheer';
 
-export function figureName({ friend, crowned }: Companion): FigureName {
-  return crowned ? `${animals[friend]}-star` : animals[friend];
+export function figureName({ friend, crowned, outfit }: Companion): FigureName {
+  const file = FRIEND_DATA[friend].file;
+  return crowned && !outfit ? `${file}-star` : file;
 }
 
 const motion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: no-preference)');
@@ -40,19 +39,65 @@ export function AnimationStrip({ name }: { name: FigureName | 'split' }) {
   );
 }
 
-export function Figure({ name, play = false }: { name: FigureName; play?: boolean }) {
+export function Figure({ name, play = false, lazy }: { name: FigureName; play?: boolean; lazy?: boolean }) {
   return (
     <span className="amgi-toy" aria-hidden="true">
       {play && <AnimationStrip key={name} name={name} />}
-      <img className="amgi-toy-still" src={artUrl(name)} alt="" draggable={false} />
+      <img className="amgi-toy-still" src={artUrl(name)} alt="" draggable={false} loading={lazy ? 'lazy' : 'eager'} />
     </span>
   );
 }
 
-export function FriendArt({ friend, crowned = false, play = false }: {
-  friend: Friend; crowned?: boolean; play?: boolean;
+function DressedFigure({ name, wear, wave, lazy }: {
+  name: Species; wear: Outfit; wave?: number; lazy?: boolean;
 }) {
-  return <Figure name={figureName({ friend, crowned })} play={play} />;
+  const [loaded, setLoaded] = useState(0);
+  const [played, setPlayed] = useState<number>();
+  const ready = () => setLoaded(n => n + 1);
+  const loading = lazy ? 'lazy' : 'eager';
+  const waving = wave !== undefined && wave !== played;
+  return <span className={`amgi-toy amgi-dressed ${loaded < 2 ? 'is-loading' : waving ? 'is-waving' : ''}`}
+    aria-hidden="true" onAnimationEnd={() => setPlayed(wave)}>
+    <img className="amgi-toy-still" alt="" src={artUrl(name)} draggable={false} loading={loading} onLoad={ready} />
+    <img className="amgi-toy-wear" alt="" src={artUrl(`${name}-wear-${wear}`)} draggable={false}
+      loading={loading} onLoad={ready} onError={ready} />
+  </span>;
+}
+
+export function FriendArt({ friend, crowned = false, outfit, play = false, greeting = 0, lazy }: {
+  friend: Friend; crowned?: boolean; outfit?: Outfit; play?: boolean; greeting?: number; lazy?: boolean;
+}) {
+  if (outfit) return <DressedFigure key={friend + outfit} name={FRIEND_DATA[friend].file}
+    wear={outfit} wave={play ? greeting : undefined} lazy={lazy} />;
+  return <Figure name={figureName({ friend, crowned })} play={play} lazy={lazy} />;
+}
+
+/** Browser lazy-load margins can cover all 60 layers in a full collection. Use the sheet as the viewport. */
+export function FriendThumbnail(props: Companion) {
+  const placeholder = useRef<HTMLSpanElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const node = placeholder.current;
+    const root = node?.closest('.amgi-sheet-body');
+    if (!node || !root || !window.IntersectionObserver) {
+      setNear(true);
+      return;
+    }
+    const box = node.getBoundingClientRect();
+    const view = root.getBoundingClientRect();
+    if (box.bottom >= view.top - 100 && box.top <= view.bottom + 100) {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      setNear(true);
+      observer.disconnect();
+    }, { root, rootMargin: '100px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return near ? <FriendArt {...props} lazy /> : <span ref={placeholder} className="amgi-toy" aria-hidden="true" />;
 }
 
 export function Egg({ cracked = false }: { cracked?: boolean }) {

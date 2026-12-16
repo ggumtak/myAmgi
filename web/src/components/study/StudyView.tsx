@@ -8,6 +8,7 @@ import { useStudyRollover } from '../stats/useStudyRollover';
 import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
 import { HatchFriends } from './HatchFriends';
+import { BeanAmount } from './FriendRewards';
 import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
@@ -313,6 +314,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     info,
     prefs,
     game,
+    gameStatus,
     setPref,
     resolvedTheme,
     collectionVersion,
@@ -1568,7 +1570,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           msTaken
         );
         addDailyReview();
-        game?.answered();
+        game?.answered(session.earnings);
         const message = firstReviewMessage(homeStreak, session.stats().answered);
         if (message) {
           showMicroFeedback(message, 'milestone');
@@ -1705,9 +1707,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     setAnswering(true);
     try {
       const result = await anki.redo();
-      void game?.settle();
       void reloadDailyReviews();
+      const before = session.stats().answered;
       session.redo(result.counter, result.newStatus?.lastStep ?? undefined);
+      if (session.stats().answered > before) game?.answered(session.earnings);
+      void game?.settle();
       syncSessionState();
       markLocalActivity();
       showToast('작업을 다시 실행했습니다.', 'info');
@@ -2901,6 +2905,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                     <span className="amgi-study-summary-lbl">최고 연속</span>
                   </div>
                 </div>
+                {game && <div className="amgi-study-beans tabular" role="status">
+                  {gameStatus.unavailable ? '새김콩 정산을 다시 확인해 주세요.'
+                    : gameStatus.pending ? '새김콩을 정산하고 있어요.'
+                    : <>이번에 번 새김콩 <strong>+<BeanAmount value={session.earnings.beans} /></strong></>}
+                </div>}
                 {congratsStreak && (
                   <div className="amgi-study-summary-streak">
                     <IconFlameFilled size={16} />

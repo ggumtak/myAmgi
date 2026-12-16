@@ -42,6 +42,7 @@ function clampAnswerMs(msTaken: number | undefined): number {
 
 /** Session-only feedback. Anki's scheduler and daily queue counts stay authoritative. */
 export class SessionProgress {
+  earnings = { beans: 0 }; // Pending saves keep the original session's counter across a reset.
   private readonly latest = new Map<number, boolean>();
   private readonly answers: Answer[] = [];
   private readonly undone: Answer[] = [];
@@ -64,6 +65,7 @@ export class SessionProgress {
   }
 
   reset() {
+    this.earnings = { beans: 0 };
     this.latest.clear();
     this.answers.length = 0;
     this.undone.length = 0;
