@@ -1,176 +1,34 @@
 """myAmgi character studio. Blender 4.3, Cycles. See README.md in this folder."""
 import argparse
-from math import cos, sin, pi, sqrt, atan2, exp, copysign
+from math import cos, sin, pi, sqrt, atan2, exp
 from pathlib import Path
 import sys
 
 import bpy
-from mathutils import Vector
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from catalog import ADDITIONS, ALL, FRONT, LOOKS, WEAR, work_dir
+from studio import (
+    CREAM, INK, MATS, RED, RIG, ROSE, TAU, WHITE,
+    area, ball, bevel, body, camera, crown, curve, flower, glass_eye, joint,
+    leaf, lights, mat, obj, padded_foot, shape, star, surface,
+)
 
 parser = argparse.ArgumentParser()
-parser.add_argument('names', nargs='+')
+parser.add_argument('names', nargs='*')
+parser.add_argument('--device', choices=('cpu', 'optix'), default='cpu')
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument('--wear', action='store_true', help='Render costume layers with a holdout body')
+mode.add_argument('--shadow', action='store_true', help='Render the body with and without contact shadows')
+mode.add_argument('--motion', action='store_true')
+parser.add_argument('--denoise', action='store_true')
 parser.add_argument('--out', type=Path, required=True)
 parser.add_argument('--size', type=int, default=512)
 parser.add_argument('--samples', type=int, default=20)
-parser.add_argument('--motion', action='store_true')
 parser.add_argument('--save', action='store_true')
 args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
-args.out.mkdir(parents=True, exist_ok=True)
-
-TAU = 2*pi
-WHITE = 'fffbf1'
-CREAM = 'fff0d5'
-ROSE = 'ff8392'
-INK = '341e36'
-GOLD = 'ffac14'
-MINT = '2dccae'
-RED = 'f34459'
-MATS = {}
-RIG = {}
-
-
-def rgb(color):
-    def linear(s):
-        v = int(s, 16) / 255
-        return v / 12.92 if v < .04045 else ((v + .055) / 1.055) ** 2.4
-    return tuple(linear(color[i:i+2]) for i in (0, 2, 4)) + (1,)
-
-
-def mat(color, finish='vinyl'):
-    if not isinstance(color, str):
-        return color
-    key = (color, finish)
-    if key not in MATS:
-        m = bpy.data.materials.new(name=finish + ' #' + color)
-        m.diffuse_color = rgb(color)
-        m.use_nodes = True
-        sock = m.node_tree.nodes['Principled BSDF'].inputs
-        sock['Base Color'].default_value = rgb(color)
-        sock['Roughness'].default_value = {'glass': .19, 'satin': .34, 'metal': .26, 'ink': .66}.get(finish, .48)
-        sock['Specular IOR Level'].default_value = .09 if finish in ('ink','glass') else .31
-        if finish == 'metal':
-            sock['Metallic'].default_value = .33
-            sock['Coat Weight'].default_value = .18
-        if finish == 'light':
-            sock['Emission Color'].default_value = rgb(color)
-            sock['Emission Strength'].default_value = 1.4
-        MATS[key] = m
-    return MATS[key]
-
-
-def obj(label, data, parent, pos, rot=(0,0,0)):
-    o = bpy.data.objects.new(label, data)
-    bpy.context.collection.objects.link(o)
-    o.parent = parent
-    o.location = pos
-    o.rotation_euler = rot
-    return o
-
-
-def joint(name, parent, pos, rot=(0,0,0)):
-    b = obj(name, None, parent, pos, rot)
-    b.empty_display_size = .1
-    RIG[name] = b
-    return b
-
-
-def surface(label, parent, origin, verts, faces, color, rot=(0,0,0), smooth=True):
-    geo = bpy.data.meshes.new(label)
-    geo.from_pydata(verts, [], faces)
-    geo.update()
-    geo.materials.append(mat(color))
-    if smooth:
-        for poly in geo.polygons:
-            poly.use_smooth = True
-    return obj(label, geo, parent, origin, rot)
-
-
-def ball(name, parent, pos, size, color, rot=(0,0,0), power=1, taper=0, n=32):
-    # Rounded vinyl forms. A power below one widens the cheeks and softens the crown.
-    sx, sy, sz = size
-    m = n // 2
-    vs = [(0,0,-sz)]
-    for j in range(1,m):
-        a = pi * (j/m - .5)
-        z = copysign(abs(sin(a)) ** power, sin(a))
-        r = cos(a) ** power * (1 - z * taper)
-        vs += [(sx*r*cos(TAU*i/n), sy*r*sin(TAU*i/n), sz*z) for i in range(n)]
-    vs.append((0,0,sz))
-    fs = []
-    for i in range(n):
-        ni = (i+1) % n
-        fs.append((0,ni+1,i+1))
-        for j in range(m-2):
-            a,b = 1+j*n+i,1+j*n+ni
-            fs.append((a,b,b+n,a+n))
-        fs.append((len(vs)-1,1+(m-2)*n+i,1+(m-2)*n+ni))
-    return surface(name,parent,pos,vs,fs,color,rot)
-
-
-def curve(name, parent, coords, width, color, ends=True):
-    cu = bpy.data.curves.new(name,'CURVE')
-    cu.dimensions = '3D'
-    cu.bevel_depth = width
-    cu.bevel_resolution = 4
-    cu.resolution_u = 12
-    s = cu.splines.new('BEZIER')
-    s.bezier_points.add(len(coords)-1)
-    for p, v in zip(s.bezier_points, coords):
-        p.co = v
-        p.handle_left_type = p.handle_right_type = 'AUTO'
-    cu.materials.append(mat(color))
-    if ends:
-        for v in (coords[0],coords[-1]):
-            ball(name+'.cap',parent,v,(width,)*3,color,n=16)
-    return obj(name,cu,parent,(0,0,0))
-
-
-def bevel(o, radius):
-    b = o.modifiers.new('Soft edges','BEVEL')
-    b.width, b.segments = radius, 5
-    o.modifiers.new('Studio normals','WEIGHTED_NORMAL')
-    return o
-
-
-def shape(name, parent, pos, outline, depth, radius, color, rot=(0,0,0)):
-    # Cross section in the XZ plane, counterclockwise when seen from the front.
-    n = len(outline)
-    vs = [(x,y,z) for y in (-depth/2,depth/2) for x,z in outline]
-    fs = [tuple(range(n)), tuple(reversed(range(n,2*n)))]
-    fs.extend(((i+1)%n,i,i+n,(i+1)%n+n) for i in range(n))
-    return bevel(surface(name,parent,pos,vs,fs,color,rot,False),radius)
-
-
-def star(parent, pos, r, color=GOLD, rot=(0,0,0)):
-    points = []
-    for i in range(10):
-        a = pi/2+i*pi/5
-        k = r * (1 if i%2 == 0 else .60)
-        points.append((k*cos(a),k*sin(a)))
-    return shape('Wishing star',parent,pos,points,.50*r,.21*r,mat(color,'metal'),rot)
-
-
-def flower(parent, pos, r, petal='ffffff', center='ffb41b', rot=(0,0,0)):
-    stem = obj('Daisy',None,parent,pos,rot)
-    for i in range(5):
-        a = TAU*i/5
-        ball('Petal',stem,(r*.56*sin(a),0,r*.56*cos(a)),(r*.39,r*.24,r*.51),petal,(0,a,0))
-    ball('Pollen',stem,(0,-.19*r,0),(.38*r,.29*r,.38*r),mat(center,'satin'))
-
-
-def leaf(parent,pos,length,angle,color):
-    return ball('Leaf',parent,pos,(length*.51,length*.23,length),color,
-                (.1,angle,0),taper=.27)
-
-
-def crown(parent, pos):
-    h=joint('Tiara',parent,pos,(.05,.24,.12))
-    outline=[(-.255,0),(.255,0),(.34,.335),(.145,.20),(0,.42),(-.145,.20),(-.34,.335)]
-    shape('Crown',h,(0,0,0),outline,.205,.045,mat('ffb313','metal'))
-    for x,z in [(-.325,.32),(0,.4),(.325,.32)]:
-        ball('Crown pearl',h,(x,0,z),(.066,)*3,mat('ffce49','metal'))
-    ball('Heart gem',h,(0,-.104,.16),(.081,.045,.09),mat('ff416e','satin'))
-    ball('Gem glint',h,(-.021,-.147,.188),(.014,)*3,mat('fffce4','light'),n=16)
+args.out = work_dir(args.out)
+if not args.names:
+    args.names = ALL if args.wear or args.shadow else LOOKS
 
 
 def studio():
@@ -180,8 +38,21 @@ def studio():
     s = bpy.context.scene
     s.render.engine = 'CYCLES'
     s.cycles.device = 'CPU'
+    if args.device == 'optix':
+        prefs = bpy.context.preferences.addons['cycles'].preferences
+        prefs.compute_device_type = 'OPTIX'
+        prefs.refresh_devices()
+        devices = []
+        for device in prefs.devices:
+            device.use = device.type == 'OPTIX'
+            if device.use:
+                devices.append(device.name)
+        if not devices:
+            raise RuntimeError('No OptiX device found. Use --device cpu.')
+        print('Cycles OptiX:', ', '.join(devices), flush=True)
+        s.cycles.device = 'GPU'
     s.cycles.samples = args.samples
-    s.cycles.use_denoising = False
+    s.cycles.use_denoising = args.denoise
     s.cycles.max_bounces = 4
     s.cycles.diffuse_bounces = 2
     s.cycles.glossy_bounces = 2
@@ -203,31 +74,6 @@ def studio():
     return s
 
 
-def camera(height, scale, angle=.155):
-    cam = obj('Portrait',bpy.data.cameras.new('Ortho'),None,(0,-12,height+12*angle))
-    cam.data.type = 'ORTHO'
-    cam.data.ortho_scale = scale
-    cam.rotation_euler = (Vector((0,0,height))-cam.location).to_track_quat('-Z','Y').to_euler()
-    bpy.context.scene.camera = cam
-
-
-def area(label, pos, power, size, color, aim=(0,0,1.36)):
-    light = bpy.data.lights.new(label,'AREA')
-    light.energy = power
-    light.shape = 'DISK'
-    light.size = size
-    light.color = color
-    o = obj(label,light,None,pos)
-    o.rotation_euler = (Vector(aim)-o.location).to_track_quat('-Z','Y').to_euler()
-
-
-def lights():
-    area('Peach key',(-3.6,-4.5,6.4),510,3.6,(1,.91,.80))
-    area('Sky fill',(4,-3,3.35),121,3.45,(.72,.83,1))
-    area('Honey rim',(1.7,2.3,4.3),520,2.48,(1,.86,.66))
-    area('Floor bounce',(-1,-3,-1.3),41,3.5,(1,.74,.76))
-
-
 FUR = {
     'bunny': ('fff1e7','ffaabb'), 'bear': ('d78448','8650b8'),
     'cat': ('ae99f1','ffb447'), 'frog': ('77d85e','36dacc'),
@@ -242,9 +88,7 @@ def animal(kind, royal):
     fur = FUR[kind][int(royal)]
     contrast = '7852c5' if cat and not royal else 'de6637' if cat else '281735'
     paw = WHITE if cat or fox else fur
-    root = joint('Body',None,(0,0,.12),(0,0,-.26))
-    ball('Body',root,(0,0,.55),(.68,.575,.58),fur,taper=.10,n=64)
-    ball('Belly',root,(0,-.25,.52),(.53,.401,.454),WHITE if penguin or cat else CREAM,n=48)
+    root = body(fur, WHITE if penguin or cat else CREAM)
     hz = 1.485 if not frog else 1.435
     head = joint('Head',root,(0,-.05,hz),(.07,-.07,.046))
     rx,ry,rz = (.966,.804,.802) if not frog else (.975,.814,.682)
@@ -313,11 +157,7 @@ def animal(kind, royal):
             for k in range(2):
                 curve('Whisker',head,[(s*.716,-.57,-.16-k*.097),(s*.88,-.47,-.145-k*.139),(s*1.022,-.355,-.116-k*.215)],.019,contrast)
         if not penguin:
-            leg = joint('Foot'+str(s),root,(s*.464,-.402,.207),(-.318,s*.34,s*.14))
-            ball('Foot',leg,(0,0,0),(.246,.254,.285),paw)
-            ball('Pad',leg,(0,-.231,-.043),(.113,.042,.093),'ff98a1' if not dino else CREAM)
-            for i in [-1,0,1]:
-                ball('Bean',leg,(.082*i,-.226,.09-.026*abs(i)),(.037,.032,.041),'ffa8a3' if not dino else CREAM,n=20)
+            padded_foot(root, s, paw, dino)
         else:
             ball('Webbed foot',root,(s*.344,-.414,.061),(.287,.299,.14),'ff9f14',(-.135,0,s*.28))
         arm = joint('Paw'+str(s),root,(s*.536,-.296,.71))
@@ -334,9 +174,7 @@ def animal(kind, royal):
         if kind == 'cheer':
             curve('Smile',eye,[(-.1,-.03,-.006),(0,-.05,.062),(.1,-.03,-.006)],.035,INK)
         else:
-            ball('Chocolate eye',eye,(0,0,0),(.106,.066,.136),mat('221727','glass'),n=48)
-            ball('Catchlight',eye,(-.032,-.06,.05),(.033,.012,.033),mat('fffaff','light'),n=24)
-            ball('Twinkle',eye,(.039,-.058,-.036),(.014,.012,.014),mat('ffeee7','light'),n=20)
+            glass_eye(eye)
         blush = ROSE if not royal or not bunny else 'ff597d'
         if penguin:
             ball('Rosy cheeks',head,(s*.517,-.815,-.151),(.131,.035,.072),blush,(.14,0,s*.43))
@@ -407,10 +245,20 @@ def animal(kind, royal):
 
 
 
+# Shoulder travel and turn for the short paws. The hamster reaches farther
+# forward to keep the waving mitten visible under the two cheek pouches.
+REACH = {
+    'hamster': (.192,.203,.026,1.41),
+    'mouse': (.118,.137,0,1.41),
+    'otter': (.118,.137,0,1.41),
+}
+
+
 def performance(kind):
     """A short performance. Each rig returns to its still pose for seamless handoff."""
     scene = bpy.context.scene
     scene.frame_start, scene.frame_end = 1, 20
+    new_toy = kind in ADDITIONS
     base = {k: (b.location.copy(), b.rotation_euler.copy()) for k,b in RIG.items()}
     for frame in range(1,21):
         t = (frame-1)/19
@@ -438,7 +286,15 @@ def performance(kind):
                 r.x += .13*bounce
             if name.startswith('Paw') and kind not in ('reader','cheer'):
                 side = -1 if '-' in name else 1
-                if side<0 or kind in ('penguin','frog'):
+                if new_toy and side < 0:
+                    # Pivot at the shoulder so the whole paw and its markings wave.
+                    dx,dy,dz,turn = REACH.get(kind,(.042,.046,0,1.09))
+                    b.location.x -= dx*pulse
+                    b.location.y -= dy*pulse
+                    b.location.z += dz*pulse
+                    r.y += turn*pulse + .56*wave
+                    r.x -= .31*pulse
+                elif side<0 or kind in ('penguin','frog'):
                     b.location.x += side*.148*pulse
                     r.y -= side*(.85*pulse+.47*wave)
                     r.x -= .31*pulse
@@ -448,7 +304,10 @@ def performance(kind):
             if name.startswith('Foot'):
                 r.x -= .29*bounce
             if name=='Tail':
-                r.y -= (.15*pulse+.096*wave) if kind=='fox' else .17*wave
+                if new_toy:
+                    r.y -= .065*pulse + .086*wave
+                else:
+                    r.y -= (.15*pulse+.096*wave) if kind=='fox' else .17*wave
             for prop in ('location','rotation_euler','scale'):
                 b.keyframe_insert(data_path=prop,frame=frame)
     scene.frame_set(1)
@@ -597,14 +456,33 @@ def render(name):
 
 
 def main(name):
-    s=studio()
+    s = studio()
+    kind, _, piece = name.partition('-wear-')
+    items = FRONT if args.shadow else WEAR
+    costume = args.wear or args.shadow or piece
+    if costume and (kind not in ALL or args.motion or (piece and piece not in items)):
+        parser.error(f'Invalid costume request for {name}')
     if name in ('garden','night'):
         stage(name=='night')
     elif name in ('egg','cracked','split'):
         egg(name)
     else:
-        animal(name.removesuffix('-star'),name.endswith('-star'))
-        performance(name.removesuffix('-star'))
+        royal = kind.endswith('-star')
+        kind = kind.removesuffix('-star')
+        if kind in ADDITIONS:
+            from animals import make_animal
+            make_animal(kind, royal)
+        else:
+            animal(kind, royal)
+        performance(kind)
+        if costume:
+            from wardrobe import dress
+            if args.shadow:
+                render(kind)
+            for item in [piece] if piece else items:
+                with dress(kind, item, shadow=args.shadow):
+                    render(f'{kind}-wear-{item}')
+            return
     if args.save:
         bpy.ops.wm.save_as_mainfile(filepath=str(args.out/(name+'.blend')),compress=True)
     if args.motion:
@@ -615,5 +493,6 @@ def main(name):
         render(name)
 
 
-for name in args.names:
-    main(name)
+if __name__ == '__main__':
+    for name in args.names:
+        main(name)
