@@ -6,7 +6,7 @@ from mathutils import Vector
 
 from studio import TAU, area, ball, camera, curve, flower, mat, obj, rgb, shape, star, surface
 
-WIDTH, HEIGHT, SLOPE = 6.8, 1.72, .42
+WIDTH, HEIGHT, SLOPE = 8.8, 1.62, .42
 OAK, PECAN, MAPLE = 'b96e49', '7d4035', 'e69a5c'
 ECRU, CREAM, HONEY = 'ffdfa4', 'fff1c8', 'ffb634'
 MOSS, SAGE, CORAL = '367266', '77bc98', 'ed6958'
@@ -123,13 +123,13 @@ def pot(parent, at, size=1, color=CORAL, bloom=False):
                    'f89129', (-.2,s*.34,.23*s))
 
 
-def boards():
+def boards(honey=False):
     floor = obj('Floor', None, None, (0,0,0))
     box(floor,(0,0,-.23),(8.4,10.8,.09),grain(PECAN),.012)
     for i in range(12):
         y = 3.715-.772*i
         split = (-2.45,1.19,-.56,2.06,-1.56)[i%5]
-        color = ('de9761','ecab71','e89f62','e39b61')[i%4]
+        color = (('e28b38','ffc258','efac48','eb9933') if honey else ('de9761','ecab71','e89f62','e39b61'))[i%4]
         for x1, x2 in ((-3.9,split),(split,3.9)):
             box(floor,((x1+x2)/2,y,-.087),(x2-x1-.006,.767,.17),grain(color),.022)
     pad = obj('Mat', None, None, (0,-1.023,.005))
@@ -148,6 +148,14 @@ def boards():
         x,y = 1.89*cos(a),2.34*sin(a)
         shape('Inlay',pad,(x,y,.109),[(-.052,0),(0,-.107),(.052,0),(0,.107)],.01,.004,
               'e99564',(pi/2,0,a-pi/2))
+    floor.scale.x = 1.26
+    pad.scale.x = 1.32
+    if honey == 2:
+        for i in range(18):
+            a = TAU*i/18
+            x,y = 1.77*cos(a),2.21*sin(a)
+            star(pad,(x,y,.132),.107,'fac057',(-pi/2,0,a))
+        ellipse(pad,(0,0,.126),1.927,2.409,.028,'ffba42',18,segments=144)
     return floor,pad
 
 
@@ -164,6 +172,7 @@ def walls():
         box(shell,(3.506*side,2.2,1.995),(.37,3.35,4.03),grain('b77556'),.094,
             (0,0,side*.114))
         box(shell,(3.234*side,3.43,2.12),(.218,.345,4.45),grain('cf875b'),.064)
+    shell.scale.x = 1.302
     return shell
 
 
@@ -199,7 +208,8 @@ def linen(parent, side):
 
 
 def window(night):
-    pane = obj('Window',None,None,(-1.047,3.458,0))
+    pane = obj('Window',None,None,(-1.42,3.458,0))
+    pane.scale = (1.16, 1, .944)
     arch(pane,0,0,1.146,3.88,2.878,.284,grain(PECAN))
     arch(pane,0,-.109,1.194,3.768,2.767,.237,grain(MAPLE))
     arch(pane,0,-.239,1.288,3.52,2.592,.07,grain('ffda92'))
@@ -254,8 +264,49 @@ def window(night):
     return pane
 
 
+def round_window(night):
+    pane = obj('Oriel',None,None,(-1.362,3.49,2.33))
+    # 둥근 채광창 안에 종이로 오린 구름과 꽃밭을 겹친다.
+    for depth,r,c in [(-.07,1.67,PECAN),(-.17,1.61,MAPLE),(-.217,1.521,ECRU),
+                      (-.259,1.447,'ae6345')]:
+        lathe(pane,(0,depth,0),[(r-.024,0),(r,.022),(r,.094),(r-.028,.12)],grain(c),96).rotation_euler.x=pi/2
+    sky = paper('8c6fad','223679') if night else paper('fff4bf','83ddf2',1.22)
+    circle = [(1.396*cos(TAU*i/96),1.396*sin(TAU*i/96)) for i in range(96)]
+    shape('Air',pane,(0,-.389,0),circle,.019,.008,sky)
+    ball('Disk',pane,(-.243,-.425,.728),(.257,.03,.257),
+         paper('fff7c2' if night else 'ffb237','fff2c1',1.26),n=48)
+    for x,z,s in [(-.84,.39,.202),(.684,.453,.229),(.22,.153,.132)]:
+        if night:
+            star(pane,(x,-.454,z),s*.56,mat('ffdc7e','light'))
+        else:
+            for dx,y,r in [(0,.016,.93),(-.89,-.07,.61),(.85,-.07,.673)]:
+                ball('Cloud',pane,(x+dx*s,-.445,z+y),(r*s,.016,r*s*.704),
+                     mat('ffe9d0','light'),n=22)
+    for j, color in enumerate(['76b2a1','38877a','2b6e63']):
+        begin = .015+.21*j
+        edge = 1.386*cos(begin)
+        outline = [(edge*(1-i/28),-1.386*sin(begin)+.15*sin(i*.114)*sin(i*.15+2*j)) for i in range(57)]
+        outline.extend((1.386*cos(a),1.386*sin(a)) for a in
+                       (pi+begin+(pi-2*begin)*i/50 for i in range(1,50)))
+        shape('Meadow',pane,(0,-.47-.035*j,0),outline,.025,.01,color if not night else '335582')
+    for x in [-.61,.61]:
+        box(pane,(x,-.571,0),(.086,.097,2.57),grain(ECRU),.034)
+    box(pane,(0,-.573,.076),(2.82,.085,.092),grain(ECRU),.036)
+    box(pane,(0,-.38,-1.158),(3.263,.767,.147),grain(MAPLE),.061)
+    pot(pane,(-1.049,-.615,-1.075),.916,CORAL,True)
+    for side in (-1,1):
+        for j in range(11):
+            a = -.39+j*.174
+            x,z = side*(1.851+.077*sin(j*4))*cos(a),1.85*sin(a)
+            ball('Ivy',pane,(x,-.164,z),(.149,.083,.299),SAGE if j%2 else MOSS,(.1,side*(.79-j*.151),0),n=20)
+            if j%4 == 2:
+                flower(pane,(x,-.292,z),.152,'ffd178')
+    return pane
+
+
 def seat():
-    root = obj('Seat',None,None,(-1.137,2.098,0),(0,0,.054))
+    root = obj('Seat',None,None,(-1.468,2.098,0),(0,0,.054))
+    root.scale.x = 1.225
     for side in (-1,1):
         for y in (-.5,.5):
             lathe(root,(side*1.307,y,0),[(.084,.0),(.094,.064),(.099,.346),(.12,.46)],grain(OAK))
@@ -296,7 +347,8 @@ def volumes(parent, x,z, w,h, color, tilt, stamp):
 
 
 def shelf():
-    root = obj('Shelf',None,None,(1.9,2.395,0),(0,0,-.203))
+    root = obj('Shelf',None,None,(2.393,2.395,0),(0,0,-.203))
+    root.scale = (1.164,1,.938)
     box(root,(0,.4,1.466),(2.313,.192,2.897),grain('904c35'),.073)
     for s in (-1,1):
         box(root,(s*1.07,0,1.536),(.178,1.02,2.85),grain(OAK),.049)
@@ -327,11 +379,14 @@ def shelf():
     return root
 
 
-def set_up(night, side=1):
+def set_up(night, side=1, round_pane=False, honey=False):
     scene = bpy.context.scene
     scene.world.node_tree.nodes['Background'].inputs[1].default_value = .14 if night else .43
     camera(HEIGHT, WIDTH, SLOPE)
-    roots = [*boards(), walls(), window(night), seat(), shelf()]
+    roots = [*boards(honey), walls(), (round_window if round_pane else window)(night), seat(), shelf()]
+    leaves = obj('Fern', None, None, (-3.787, 1.6, .035))
+    pot(leaves,(0,0,0),1.244,'6d9f90',True)
+    roots.append(leaves)
     if night:
         area('Blue hush',(-3.5,-2.3,5.5),221,4.58,(.36,.55,1), (0,.7,.5))
         area('Night light',(2.49*side,-.6,2.39),124,1.89,(1,.51,.206),(1*side,1,1))

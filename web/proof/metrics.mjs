@@ -1,3 +1,5 @@
+import {fixture} from './fixture.mjs';
+import {serve} from './server.mjs';
 import assert from 'node:assert/strict';
 import { session, button, quiet, ready } from './observe.mjs';
 
@@ -12,236 +14,135 @@ export const distribution = samples => ({
 });
 
 export const profiles = {
-  desktop:{},
-  cpu4:{low:true,rate:4},
-  flat:{flat:true},
-  flat4:{flat:true,low:true,rate:4},
+  desktop:{}, cpu4:{low:true,rate:4}, flat:{flat:true}, flat4:{flat:true,low:true,rate:4},
 };
 
-export async function opening(browser,origin,options,runs) {
+function limits({low,flat}) {
+  const tier=flat?2:low?1:0;
+  return {
+    cold:[900,1500,900][tier], warm:[250,450,250][tier], gl:[1800,3000,0][tier],
+    fps:[28,24,24][tier], gap:[40,50,50][tier], dpr:[1.5,1,1.5][tier],
+    memory:[32,20,0][tier]*1024**2, calls:[45,26,0][tier], triangles:[80000,40000,0][tier],
+  };
+}
+
+export async function opening(browser,origin,options,runs=12) {
   const cold=[],warm=[];
-  let requests;
-  for (let i=0;i<runs;i++) {
-    const visit=await session(browser,origin,options);
+  for(let i=0;i<runs;i++){
+    const run=await session(browser,origin,options);
     try {
-      const initial=await visit.enter();
-      assert.equal(initial.initial,'flat');
-      assert.equal(initial.size,options.low?358:537);
-      cold.push(initial);
-      if (!i) requests=[...visit.requests];
-      await visit.leave();
-      warm.push(await visit.enter());
-      await visit.leave();
-    } finally { await visit.close(); }
+      for(const data of [cold,warm]){
+        const entry=await run.enter();
+        assert.equal(entry.initial,'flat');
+        data.push(entry);
+        await run.leave();
+      }
+    } finally { await run.close(); }
   }
-  const constrained=options.low && !options.flat;
-  const first=distribution(cold.map(x=>x.first)), again=distribution(warm.map(x=>x.first));
-  const gl=options.flat ? null : distribution(cold.map(x=>x.gl));
-  const ok=first.p95<=(constrained?1500:900) && again.p95<=(constrained?450:250)
-    && (!gl || gl.p95<=(constrained?3000:1800));
-  return {ok,cold:first,warm:again,gl,requests,samples:{cold,warm}};
+  const sample=values=>({first:distribution(values.map(v=>v.first)),
+    gl:options.flat?null:distribution(values.map(v=>v.gl))});
+  const first=sample(cold), again=sample(warm), b=limits(options);
+  const ok=first.first.p95<=b.cold && again.first.p95<=b.warm && (!first.gl || first.gl.p95<=b.gl);
+  return {ok,cold:first,warm:again};
 }
 
-async function heap(cdp) {
-  await cdp.send('HeapProfiler.collectGarbage');
-  const {usedSize,backingStorageSize}=await cdp.send('Runtime.getHeapUsage');
-  const {documents,nodes,jsEventListeners}=await cdp.send('Memory.getDOMCounters');
-  return {usedSize,backingStorageSize,documents,nodes,jsEventListeners};
-}
-
-// Count surviving wrappers, including canvases detached from the DOM. Query
-// one prototype at a time so the audit itself holds no objects across visits.
-async function graphics(cdp) {
-  await cdp.send('HeapProfiler.collectGarbage');
-  const count={};
-  const group={objectGroup:'graphics'};
-  for (const name of ['HTMLCanvasElement','ImageBitmap','WebGL2RenderingContext','WebGLTexture',
-    'WebGLBuffer','WebGLProgram','WebGLFramebuffer','WebGLVertexArrayObject']) {
-    try {
-      const {result}=await cdp.send('Runtime.evaluate',{expression:name+'.prototype',...group});
-      const {objects}=await cdp.send('Runtime.queryObjects',{prototypeObjectId:result.objectId,...group});
-      const length=await cdp.send('Runtime.callFunctionOn',{
-        objectId:objects.objectId,functionDeclaration:'function(){return this.length}',returnByValue:true,
-      });
-      count[name]=length.result.value;
-    } finally { await cdp.send('Runtime.releaseObjectGroup',group); }
-  }
-  const {result}=await cdp.send('Runtime.evaluate',{expression:'window.roomReferences()',returnByValue:true});
-  return {...count,...result.value};
-}
-
-// Use the library's own observer hook only in this leak test. Weak references
-// do not prolong the lifetime of a renderer, an animation or its character.
-function watchThree() {
-  const refs={Scene:[],WebGLRenderer:[],AnimationMixer:[],SkinnedMesh:[],Skeleton:[],BufferGeometry:[]};
-  const seen=new WeakSet();
-  function watch(key,target) {
-    if (seen.has(target)) return;
-    seen.add(target);
-    refs[key].push(new WeakRef(target));
-  }
-  window.__THREE_DEVTOOLS__=new EventTarget();
-  window.__THREE_DEVTOOLS__.addEventListener('observe',({detail:obj})=>{
-    if (obj.isScene) watch('Scene',obj);
-    if (obj.isWebGLRenderer) watch('WebGLRenderer',obj);
-    if (typeof obj.clipAction==='function') {
-      watch('AnimationMixer',obj);
-      obj.getRoot().traverse(mesh=>{
-        if (!mesh.isSkinnedMesh) return;
-        watch('SkinnedMesh',mesh);
-        watch('Skeleton',mesh.skeleton);
-        watch('BufferGeometry',mesh.geometry);
-      });
-    }
-  });
-  window.roomReferences=()=>Object.fromEntries(Object.entries(refs).map(([key,values])=>{
-    refs[key]=values.filter(ref=>ref.deref()!==undefined);
-    return [key,refs[key].length];
-  }));
-}
-
-export async function cycles(browser,origin,options,total=30) {
-  const visit = await session(browser,origin,options);
-  const {page,cdp}=visit;
-  const archive=[], objects={};
+export async function cycles(browser,origin,options={},n=30) {
+  const run=await session(browser,origin,options);
+  const {page,cdp}=run;
+  const samples=[];
   try {
-    await page.evaluate(watchThree);
-    // Load the clothing, both animation sheets and the alternate backdrop.
-    // Exit with live skinning and a scheduled frame on every visit.
-    for (let i=-2;i<total;i++) {
-      await visit.enter();
-      await button(page,'날개').click();
-      await page.waitForFunction(()=>window.roomProof.records.at(-1)?.clip==='p0',
-        null,{polling:15,timeout:3000});
-      await button(page,'어두운 테마').click();
-      await page.waitForFunction(()=>window.roomProof.records.at(-1)?.night,
-        null,{polling:15,timeout:3000});
-      await button(page,'책 보내기').click();
-      await page.waitForFunction(()=>window.roomProof.records.at(-1)?.clip==='p2',
-        null,{polling:15,timeout:3000});
-      const last=await page.evaluate(()=>window.roomProof.records.at(-1));
-      assert(last.moving && last.night);
-      assert.equal(last.renderer,options.flat?'flat':'gl');
-      if (i===-2) {
-        // Pausing the main thread for a full heap walk during a clip can
-        // itself trigger the slow-device fallback. Inspect the warmup at rest.
-        await ready(page);
-        await quiet(page,100);
-        objects.live=await graphics(cdp);
-        assert(objects.live.HTMLCanvasElement>=2 && objects.live.ImageBitmap>0);
-        assert.equal(objects.live.WebGL2RenderingContext,options.flat ? 0 : 1);
-        if (!options.flat) {
-          for (const key of ['Scene','WebGLRenderer','AnimationMixer','SkinnedMesh','Skeleton','BufferGeometry']) {
-            assert(objects.live[key]>0,'Missing live '+key);
-          }
-        }
+    await cdp.send('Performance.enable');
+    for (let i=0;i<n;i++) {
+      await run.enter();
+      if (i%3===0) await page.locator('.wr-pet').click();
+      if (i%3===1) await page.locator('.wr-shortcuts button').first().click();
+      const o=await run.leave();
+      if ((i+1)%5===0 || !i) {
+        await cdp.send('HeapProfiler.collectGarbage');
+        const info=await cdp.send('Performance.getMetrics');
+        const values=Object.fromEntries(info.metrics.map(({name,value})=>[name,value]));
+        samples.push({cycle:i+1,heap:values.JSHeapUsedSize,documents:values.Documents,nodes:values.Nodes,listeners:values.JSEventListeners,
+          canvases:o.canvases,contexts:o.contexts-o.closed,bytes:o.bytes,bitmaps:o.bitmaps,workers:o.workers,audio:o.audio});
       }
-      if (i>=0) assert(await page.evaluate(()=>window.observed().pending>0));
-      const disposed=await visit.leave();
-      if (!options.flat) assert.equal(disposed.memory.length,1);
-      const sample={cycle:i+1, last, disposed};
-      if ((i+1)%5===0 || i===total-1) {
-        // Chrome can keep the last detached control tree through a refresh.
-        // Keep both readings and require a quiet window before checking growth.
-        sample.immediate=await heap(cdp);
-        sample.quiet=await quiet(page,100);
-        sample.heap=await heap(cdp);
-      }
-      if (i===-1 || i===total-1) objects[i===-1?'before':'after']=await graphics(cdp);
-      if (i>=-1) archive.push(sample);
     }
-    const base=archive[0].heap, end=archive.at(-1).heap;
-    const growth=Object.fromEntries(Object.keys(base).map(k=>[k,end[k]-base[k]]));
-    // Per-disposal resource checks run in visit.leave(). Allow for V8's
-    // code cache, but no extra DOM nodes or listeners at any checkpoint.
-    const settled=archive.filter(item=>item.heap).every(({heap})=>
-      heap.documents<=base.documents && heap.nodes<=base.nodes
-        && heap.jsEventListeners<=base.jsEventListeners);
-    const ok=Object.values(objects.after).every(n=>n===0)
-      && settled
-      && growth.usedSize<2*1024*1024 && growth.backingStorageSize<512*1024;
-    return {ok,settled,growth,objects,archive,after:await quiet(page)};
-  } finally { await visit.close(); }
-}
-
-async function drag(page) {
-  // Pointer events keep their native delivery path, capture and React updates.
-  const {x,y,width}=await page.locator('.aw-scene').boundingBox();
-  const mouse=page.mouse;
-  await mouse.move(x+width*.5,y+width*.574);
-  await mouse.down();
-  const start=performance.now();
-  for (;;) {
-    const t=(performance.now()-start)/2450;
-    if(t>=1) break;
-    // Stay between the stops throughout the measured sweep. Once clamped,
-    // pointer movement is deliberately not a reason to submit more frames.
-    const u=.5+.16*Math.sin(4*Math.PI*t)+.05*(1-Math.cos(4*Math.PI*t));
-    await mouse.move(x+width*u,y+width*.574);
-  }
-  await mouse.move(x+width*.743,y+width*.574);
-  await mouse.up();
-  await page.waitForFunction(()=>Number(document.querySelector('.amgi-world').dataset.angle)>.85);
-}
-
-async function capture(page,action) {
-  const before=await page.evaluate(()=>window.roomProof.records.length);
-  await action();
-  return page.evaluate(index=>window.roomProof.records.slice(index).filter(f=>f.type==='paint'),before);
-}
-
-function pace(frames) {
-  const gaps=frames.slice(1).map((f,i)=>f.at-frames[i].at);
-  const fps=1000*gaps.length/(frames.at(-1).at-frames[0].at);
-  return {fps:round(fps),gap:distribution(gaps),gaps:gaps.map(round)};
+    const exit=await quiet(page);
+    const live=samples.filter(o=>o.contexts+o.canvases+o.bytes+o.bitmaps+o.workers+o.audio);
+    const first=samples[1]??samples[0],last=samples.at(-1);
+    return {ok:!live.length && last.heap-first.heap<3*1024**2 && last.documents<=first.documents
+      && last.nodes<=first.nodes+10 && last.listeners<=first.listeners+5,samples,exit};
+  } finally {await run.close();}
 }
 
 export async function interactions(browser,origin,options) {
-  const visit=await session(browser,origin,options);
-  const {page}=visit;
+  const run=await session(browser,origin,options);
+  const {page}=run;
   try {
-    await visit.enter();
-    const idle=await quiet(page);
-    const turn=pace(await capture(page,()=>drag(page)));
-    await button(page,'왼쪽으로 돌리기').click();
-    const clips={};
-    for (const [id,action] of [['p0','왕관'],['p1','쓰다듬기'],['p2','책 보내기'],['p3','재주 보기']]) {
-      const frames=await capture(page,async()=>{
-        await button(page,action).click();
-        await ready(page);
-      });
-      clips[id]=pace(frames.filter(f=>f.moving));
-    }
-    for (const action of ['목도리','날개']) {
-      await button(page,action).click();
+    await run.enter();
+    await ready(page);
+    const idle=await quiet(page,1000);
+    const segments=[];
+    for (let j=0;j<3;j++) {
+      await button(page,'책 보내기').click();
+      await page.locator('.wr-board').waitFor();
+      const start=await page.evaluate(()=>window.stats.length);
+      await button(page,'같이 보기').click();
+      await page.locator('[data-mode="end"]').waitFor();
+      await ready(page);
+      const frames=await page.evaluate(start=>window.stats.slice(start),start);
+      // Only the continuous playback, bounded by the first and last motion paint.
+      // Capture UI transition latency independently of the animated intervals.
+      const motion=frames.filter(f=>f.acting);
+      if (motion.length<2) throw new Error('재생 프레임을 확인하지 못했어요.');
+      const seconds=(motion.at(-1).at-motion[0].at)/1000;
+      const gaps=motion.slice(1).map((f,i)=>f.at-motion[i].at);
+      segments.push({fps:round((motion.length-1)/seconds),gaps:distribution(gaps)});
+      await button(page,'책방으로').click();
       await ready(page);
     }
-    await button(page,'어두운 테마').click();
-    await page.waitForFunction(()=>window.roomProof.records.at(-1)?.night);
-    const settled=await quiet(page);
-    const metrics=await page.evaluate(()=>{
-      const all=window.roomProof.records;
-      const data=all.filter(r=>r.type==='paint');
-      const maxFor=key=>Math.max(...data.map(x=>x.stats?.[key] || 0));
-      return {
-        events:data.length, triangles:maxFor('triangles'), calls:maxFor('calls'), textures:maxFor('bytes'),
-        maxBitmap:Math.max(...data.map(x=>x.pictures)),
-        fallback:all.filter(r=>r.type==='fallback'), observed:window.observed(),
-      };
-    });
-    const after=await visit.leave();
-    const end=await quiet(page);
-    const constrained=options.low || options.flat;
-    const animation=distribution(Object.values(clips).flatMap(c=>c.gaps));
-    const minFps=Math.min(turn.fps,...Object.values(clips).map(c=>c.fps));
-    const gates={
-      fps:minFps>=(constrained?24:28), animation:animation.p95<=(constrained?50:40),
-      drag:turn.gap.p95<=(constrained?50:40), fallback:!metrics.fallback.length,
-      triangles:metrics.triangles<=(options.flat?0:options.low?40000:80000),
-      calls:metrics.calls<=(options.flat?0:options.low?26:45),
-      texture:metrics.textures<=(options.flat?0:options.low?20:32)*1024*1024,
-    };
-    return {ok:Object.values(gates).every(Boolean),gates,minFps,animation,turn,clips,
-      metrics,idle,settled,after,end};
-  } finally { await visit.close(); }
+    const {frames,width,mode,peak}=await page.evaluate(()=>({
+      frames:window.stats,width:document.querySelector('.wr-screen').clientWidth,
+      mode:document.querySelector('.wr-scene').dataset.renderer,peak:window.observed().maxMemory,
+    }));
+    const max=key=>Math.max(...frames.map(f=>f[key]));
+    const fps=Math.min(...segments.map(s=>s.fps)),gap=Math.max(...segments.map(s=>s.gaps.p95));
+    const b=limits(options);
+    const ok=mode===(options.limited?'flat':options.flat?'fallback':'gl') && fps>=b.fps && gap<=b.gap &&
+      peak<=b.memory && max('calls')<=b.calls && max('triangles')<=b.triangles && max('size')<=Math.round(width*b.dpr);
+    await run.leave();
+    return {ok,mode,idle,fps,gap,segments,bytes:peak,calls:max('calls'),triangles:max('triangles'),size:max('size'),
+      dpr:round(max('size')/width),decoded:max('decoded')};
+  } finally {await run.close();}
+}
+
+export async function economy(browser,origin,options) {
+  const page=await browser.newPage();
+  const cdp=await page.context().newCDPSession(page);
+  try {
+    if(options.rate) await cdp.send('Emulation.setCPUThrottlingRate',{rate:options.rate});
+    await page.goto(origin+'/proof.html');
+    const raw=await page.evaluate(()=>window.__roomHarness.bench());
+    const timing=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,distribution(v)]));
+    const initial=await page.evaluate(()=>window.__roomHarness.profiles().large);
+    const host=fixture('pro',initial);
+    host.days(366);
+    const start=initial['room.wallet'].work;
+    const server=await serve(host);
+    try {
+      await page.goto(server.origin+'/proof.html');
+      const rows=[];
+      for (let i=1;i<=42;i++) {
+        host.reviews(start+i*300);
+        rows.push(await page.evaluate(()=>window.__roomHarness.checkpoint()));
+        assert.equal(host.prefs['room.wallet'].work,start+i*300);
+      }
+      assert.deepEqual(host.errors,[]);
+      // 실제 Pro 정산 코드를 합성 호스트에 연결한다. 기기 저장 장치의 지연은 별도 측정한다.
+      timing.loopbackWrite=distribution(rows.slice(2).map(row=>row.commit));
+      timing.loopbackCheckpoint=distribution(rows.slice(2).map(row=>row.total));
+    } finally { await server.close(); }
+    const low=options.low;
+    const ok=timing.settle.p95<=(low?12:5) && timing.save.p95<=(low?6:3) && timing.rebuild.p95<=(low?350:150) &&
+      timing.loopbackCheckpoint.p95<=(low?1000:500) && timing.loopbackWrite.p95<=(low?100:50);
+    return {ok,timing};
+  } finally { await page.close(); }
 }

@@ -1,7 +1,8 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { createPortal, preload } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { GameContext } from '../../gameGate';
+import { useProgress } from '../../game/progress';
 import { resolveHaptics, resolveSoundEffects } from '../../studyPrefs';
 import {
   IconArrowLeft, IconBook, IconCheck, IconChevronRight, IconSpark, IconStar,
@@ -13,7 +14,7 @@ import { FriendAlbum, Wardrobe } from './FriendAlbum';
 import { BatchResults, GradeBadge, MeetingReward } from './FriendRewards';
 import { FRIEND_DATA, FRIENDS, type Friend, type Look } from './friends';
 import {
-  BOOK_EGGS, companionFor, eggProgress, hatchEggs, homeCompanion, lookPatch, metToday,
+  BOOK_EGGS, companionFor, eggProgress, hatchEggs, homeCompanion, metToday,
   readAlbum, readDraws, type HatchResult,
 } from './hatching';
 import { readGame } from './studyGame';
@@ -73,11 +74,11 @@ export function HatchFriends({ streak, placement = 'result' }: {
   const compact = placement !== 'result';
   const { prefs } = useApp();
   const active = useContext(GameContext);
+  const gameStatus = useProgress(active);
+  const state = useMemo(() => active && readGame(prefs), [active, prefs]);
   const [open, setOpen] = useState(false);
   const buttonClass = compact ? 'amgi-friends is-compact' : 'amgi-friends';
   if (!active) return null;
-  const { gameStatus } = active;
-  const state = readGame(prefs);
   const progress = eggProgress(state ? state.wallet.work + gameStatus.pending : 0, state?.hatched);
   const { ready, next, books, page, slot, stage, nextGolden, remaining } = progress;
   const golden = next?.golden ?? nextGolden;
@@ -132,8 +133,9 @@ function Shell() {
 function HatchSheet({ progress, started, day, fromHome, close }: {
   progress: Progress; started: boolean; day: string; fromHome: boolean; close: () => void;
 }) {
-  const { prefs, setPrefs, resolvedTheme, info } = useApp();
-  const { game, gameStatus } = useContext(GameContext)!;
+  const { prefs, resolvedTheme, info } = useApp();
+  const game = useContext(GameContext)!;
+  const gameStatus = useProgress(game);
   const motion = useFigureMotion(resolvedTheme) && !!info;
   const wide = useMinWidth(BP_SPLIT);
   const animateShell = motion && !wide;
@@ -263,20 +265,15 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
 
   async function dressOrPin(choice?: Look) {
     if (!look || writing.current) return;
-    const { friend, crowned } = look;
-    const patch = choice ? lookPatch(prefs, friend, choice) : { 'friends.home': pinned ? null : { friend, crowned } };
-    if (!patch) {
-      setMessage('모습을 저장할 수 없어요. 만남 기록을 확인해 주세요.');
-      return;
-    }
+    const { friend } = look;
     writing.current = true;
     setBusy(true);
     try {
-      if (await setPrefs(patch)) {
+      if (await (choice ? game.dress(friend, choice) : game.pin(friend, pick?.friend))) {
         setMessage('');
         if (choice) sheet.current?.querySelector('.amgi-hatch-scene')?.scrollIntoView({ block: 'nearest' });
         feedback();
-      }
+      } else setMessage('모습을 저장할 수 없어요. 잠시 뒤에 다시 해 주세요.');
     } finally {
       writing.current = false;
       setBusy(false);
@@ -310,7 +307,7 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
             <IconSpark size={17}/>모은 알{ready > 0 && <b aria-label={`${ready}개`}>{ready > 99 ? '99+' : ready}</b>}
           </button>
           <button type="button" aria-pressed={collection} onClick={() => changePage(true)} disabled={busy}>
-            <IconBook size={17}/>내 도감 <b>{found}/{FRIENDS.length}</b>
+            <IconBook size={17}/>내 도감 <b>{found}마리</b>
           </button>
         </div>
         {gameStatus.unavailable && <div className="amgi-hatch-retry" role="status">
@@ -374,7 +371,7 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
           </div>
           {friend && <div className="amgi-look-actions">
             {!collection && <button type="button" disabled={busy} onClick={() => changePage(true, friend)}>
-              <IconBook size={16}/>옷 고르기
+              <IconBook size={16}/>모습 고르기
             </button>}
             <button type="button" className="amgi-hatch-pin" aria-pressed={pinned}
               disabled={busy} onClick={() => void dressOrPin()}>

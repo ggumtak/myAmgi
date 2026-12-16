@@ -16,23 +16,24 @@ const day = '2026-12-16';
 const basic = (friend: Friend): Companion => ({ friend, crowned: false });
 
 describe('collectible screens', () => {
-  it('groups all 30 names by grade without mounting images or revealing odds and guarantees', () => {
-    const list = renderToStaticMarkup(<FriendAlbum album={{}} busy={false}
-      companion={basic} select={() => {}} />);
-    expect(list.match(/class="is-missing"/g)).toHaveLength(30);
-    expect(list).not.toContain('/friends/');
-    for (const f of FRIENDS) {
-      expect(list).toContain(`${FRIEND_DATA[f].grade} · ${f}`);
+  it('lists only friends already met, without placeholder slots or collection targets', () => {
+    const render=(album:Parameters<typeof FriendAlbum>[0]['album'])=>renderToStaticMarkup(
+      <FriendAlbum album={album} busy={false} companion={basic} select={() => {}} />);
+    const empty=render({});
+    expect(empty).not.toMatch(/is-missing|data-friend=|amgi-album-group|\/friends\//);
+    const list=render({토끼:[day]});
+    expect(list).toContain('data-friend="토끼"');
+    expect(list.match(/class="amgi-album-group"/g)).toHaveLength(1);
+    for (const f of FRIENDS.filter(f=>f!=='토끼')) {
+      expect(list).not.toContain(`${FRIEND_DATA[f].grade} · ${f}`);
     }
-    expect(list.match(/class="amgi-album-group"/g)).toHaveLength(4);
-    expect(list).not.toMatch(/확정|확률|%|짝꿍|새김콩|생산력/);
+    expect(list).not.toMatch(/확정|확률|%|짝꿍|새김콩|생산력|is-missing|\d+\s*\/\s*\d+/);
   });
 
-  it('renders a locked wardrobe without requesting locked previews', () => {
-    const wardrobe = renderToStaticMarkup(<Wardrobe companion={basic('토끼')} count={2} days={1}
+  it('offers only wearable looks with no countdowns or preview requests for other looks', () => {
+    const wardrobe = renderToStaticMarkup(<Wardrobe companion={basic('토끼')} count={OUTFITS[0].at} days={1}
       busy={false} change={() => {}} />);
-    expect(wardrobe).toContain('앞으로 2일 더 만나면');
-    expect(wardrobe).toContain('앞으로 6번 더 만나면');
+    expect(wardrobe).not.toMatch(/앞으로|더 만나면|왕관|잠김|disabled/);
     expect(wardrobe).toContain('bunny-wear-ribbon.webp');
     expect(wardrobe).not.toMatch(/bunny-(star|wear-(hat|wings|scarf|cape))/);
   });
@@ -62,7 +63,7 @@ describe('collectible screens', () => {
       'room.wallet': { coins: 19, earned: 80, work: k * 20, at: k * 20 } };
     for (const placement of ['home', 'review', 'result'] as const) {
       const markup = renderToStaticMarkup(
-        <GameContext.Provider value={{ game, gameStatus: { pending: 0, unavailable: false } }}>
+        <GameContext.Provider value={game}>
           <game.Button placement={placement} streak={streak} />
         </GameContext.Provider>);
       expect(markup).toContain('다음 알까지 10장');

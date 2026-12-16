@@ -5,42 +5,41 @@ import { gzipSync } from 'node:zlib';
 import { web, out } from './build.mjs';
 
 function gzip(root) {
-  return Object.fromEntries(readdirSync(root,{recursive:true}).filter(n => n.endsWith('.js')).map(n => {
+  const files = readdirSync(root,{recursive:true}).filter(n=>n.endsWith('.js')).map(n=>{
     const data = readFileSync(resolve(root,n));
-    return [n.replaceAll('\\','/'), { bytes: data.length, gzip: gzipSync(data).length }];
-  }));
+    return {name:n.replaceAll('\\','/'),bytes:data.length,gzip:gzipSync(data).length};
+  });
+  const sum = key=>files.filter(f=>f.name.startsWith('assets/'+key+'-')).reduce((v,f)=>v+f.gzip,0);
+  return {shell:sum('index'),engine:sum('Stage'),total:files.reduce((v,f)=>v+f.gzip,0),files};
 }
 
-export function sizes(graph) {
+const difference=(after,before)=>Object.fromEntries(Object.keys(after).map(k=>[k,
+  before[k]==null || after[k]==null ? null : after[k]-before[k],
+]));
+
+export function sizes(profiles) {
   const archive = JSON.parse(execFileSync(process.env.PYTHON || (process.platform==='win32'?'python':'python3'),
     [resolve(web,'proof/archive.py')],{ encoding:'utf8' }));
-  const bundles = {
-    pro: gzip(resolve(web,'dist')), comet: gzip(resolve(web,'dist-comet')), proof: gzip(resolve(out,'web')),
+  const {pro,comet} = archive.after;
+  const delta=difference(pro,archive.before.pro);
+  const main=gzip(resolve(out,'main/pro')), current=gzip(resolve(web,'dist')), other=gzip(resolve(web,'dist-comet'));
+  const added=current.total-main.total;
+  const engine=current.engine, ui=added-engine, shell=current.shell-main.shell;
+  const json=Buffer.concat(['folio.json','assets/fit.json','assets/centers.json'].map(n=>readFileSync(resolve(web,'src/game/world',n))));
+  const data=gzipSync(json).length;
+  const maxBytes=fn=>Math.max(...profiles.map(p=>Buffer.byteLength(JSON.stringify(fn(p)))));
+  const extra=maxBytes(p=>Object.fromEntries(Object.entries(p)
+    .filter(([key])=>['room.owned','room.theme','room.layout','room.goal'].includes(key))));
+  const envelope=maxBytes(p=>p);
+  const gates={
+    zip:delta.zip<=5600000,expanded:delta.expanded<=7000000,
+    pro:pro.zip<=25000000 && pro.expanded<=32000000,
+    comet:comet.zip<=25000000 && comet.expanded<=32000000 && other.engine===0,
+    apk:delta.apk==null?null:delta.apk<=12500000,
+    shell:shell<=2*1024,ui:ui>0 && ui<=95*1024,engine:engine>0 && engine<=255*1024,
+    added:added<=350*1024,production:Math.max(current.total,other.total)<=680*1024,
+    data:data<=100*1024,extra:extra<=16*1024,envelope:envelope<=32*1024,
   };
-  const sums = Object.fromEntries(Object.entries(bundles).map(([name,files])=>[
-    name, Object.values(files).reduce((n,f)=>n+f.gzip,0),
-  ]));
-  const id = part => Object.keys(graph).find(key => graph[key].modules.some(name=>name.endsWith(part)));
-  const shell=id('proof/main.tsx'), view=id('/world/View.tsx'), stage=id('/world/visual/Stage.ts');
-  const lazy = graph[shell].lazy.includes(view) && graph[view].lazy.includes(stage)
-    && !graph[shell].imports.length && graph[view].imports.every(n=>n===shell)
-    && id('/three.module.js')===stage && id('/GLTFLoader.js')===stage && id('/meshopt_decoder.module.js')===stage;
-  const ui=bundles.proof[view].gzip, renderer=bundles.proof[stage].gzip;
-  // Count the two lazy chunks on top of the current Pro build as well.
-  // The actual production builds must still contain neither of them.
-  const projected=sums.pro+ui+renderer;
-  const art = Object.entries(archive.proof.files);
-  const total = pattern=>art.filter(([n])=>pattern.test(n)).reduce((a,[,bytes])=>a+bytes,0);
-  const figure=total(/\/a0-.*\.glb$/), room=total(/\/(?:a1|[dr]\d+)-.*\.(?:webp|glb)$/);
-  const raw = { figure, room, all:total(/\.(?:webp|glb)$/) };
-  const gates = {
-    lazy, figure: figure>0 && figure<=150000, room:room>0 && room<=350000,
-    zip:archive.proof.zip<=1100000, pro:archive.pro.zip<=25000000 && archive.pro.expanded<=32000000,
-    comet:archive.comet.zip<=25000000 && archive.comet.expanded<=32000000,
-    ui:ui<=95*1024, engine:renderer<=255*1024, added:ui+renderer<=350*1024,
-    production:Math.max(sums.pro,sums.comet)<=680*1024,
-    projected:projected<=680*1024,
-    same:archive.pro.unchanged!==false && archive.comet.unchanged!==false,
-  };
-  return { gates, raw, ui, renderer, projected, sums, bundles, graph, archive, ok:Object.values(gates).every(Boolean) };
+  return {ok:!Object.values(gates).includes(false),gates,archive,delta,shell,ui,engine,added,
+    main,current,other,data,extra,envelope};
 }

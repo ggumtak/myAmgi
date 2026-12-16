@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { difference } from '../../proof/fidelity.mjs';
@@ -77,13 +77,14 @@ function checkCharts({json,bytes}) {
     const index=words(p.indices), uv=words(p.attributes.TEXCOORD_0);
     for (let i=0;i<index.length;i+=3) {
       const face=[...index.subarray(i,i+3)].map(j=>[uv[2*j],uv[2*j+1]]);
-      const xs=face.map(([x])=>x>>5), ys=face.map(([,y])=>y>>5);
+      const xs=face.map(([x])=>x>>8), ys=face.map(([,y])=>y>>8);
       for (let x=Math.min(...xs);x<=Math.max(...xs);x++) {
         for (let y=Math.min(...ys);y<=Math.max(...ys);y++) {
           const key=x+2048*y;
           const bin=cells.get(key) || [];
           for (const other of bin) {
-            if (!separated(face,other) && !separated(other,face)) throw new Error('Overlapping UVs');
+            if (!separated(face,other) && !separated(other,face)) throw new Error(
+              'Overlapping UVs '+JSON.stringify([json.meshes.indexOf(mesh), face, other]));
           }
           bin.push(face);
           cells.set(key,bin);
@@ -93,59 +94,74 @@ function checkCharts({json,bytes}) {
   }
 }
 
+const fits=JSON.parse(read('fit.json'));
+const centers=JSON.parse(read('centers.json'));
+const ids=Object.keys(fits);
+const names=['crown','ribbon','scarf','hat','cape','wings'];
+
 describe('world assets',()=>{
-  it('decodes the packed skin, motion tracks and independent attachments',async()=>{
-    expect(read('a0.glb').length).toBeLessThanOrEqual(150000);
-    const packed=await model('a0.glb');
+  it.each(ids)('decodes the packed poses and fitted look for %s',async id=>{
+    const packed=await model(id+'.glb');
     checkCharts(packed);
     const {json,views,bytes}=packed;
     expect(json.images).toHaveLength(1);
-    expect(dimensions(views[json.images[0].bufferView])).toEqual([512,512]);
+    const side=id==='reader'?256:384;
+    expect(dimensions(views[json.images[0].bufferView])).toEqual([side,side]);
     expect(json.animations.map(a=>a.name).sort()).toEqual(['p0','p1','p2','p3']);
     const joints=json.skins[0].joints;
-    const names=joints.map(i=>json.nodes[i].name);
-    expect(names).toEqual(expect.arrayContaining(['Body','Head','BackL','BackR','Collar','Tiara']));
+    const bones=joints.map(i=>json.nodes[i].name);
+    expect(bones).toEqual(expect.arrayContaining(['Body','Head','PawL','PawR','FootL','FootR','EyeL','EyeR']));
     for (const clip of json.animations) {
       expect(clip.channels.some(c=>json.nodes[c.target.node].name==='Head')).toBe(true);
       expect(clip.channels.every(c=>joints.includes(c.target.node))).toBe(true);
       expect(clip.samplers.every(s=>json.accessors[s.input].min[0]===0)).toBe(true);
       if (clip.name==='p2') {
-        for (const name of ['FootL','FootR','PawL','PawR']) {
+        for (const name of id==='reader'?['FootL','FootR']:['FootL','FootR','PawL','PawR']) {
           expect(clip.channels.some(c=>json.nodes[c.target.node].name===name && c.target.path==='translation')).toBe(true);
         }
       }
     }
     const skin=json.nodes.filter(n=>n.skin===0);
-    expect(skin.map(n=>n.name).sort()).toEqual(['base','pair','top','wrap']);
+    expect(skin.map(n=>n.name)).toContain('base');
     for (const node of skin) {
       const p=json.meshes[node.mesh].primitives[0];
       const a=p.attributes;
       expect(bytes(a.JOINTS_0).every(j=>j<joints.length)).toBe(true);
       expect(bytes(a.WEIGHTS_0).every((x,i)=>x===(i%4===0?255:0))).toBe(true);
-      if (node.name==='base') {
+      if (node.name==='base' && id!=='reader') {
         const front=bytes(a.COLOR_0),alternate=bytes(a.COLOR_1);
         expect(front.some((x,i)=>x!==alternate[i])).toBe(true);
       }
     }
   });
+  it('connects each costume to the matching kit mesh', async()=>{
+    expect(ids.length).toBe(31);
+    const kit=await model('kit.glb');
+    checkCharts(kit);
+    const available=kit.json.nodes.map(n=>n.name);
+    for(const [id,{fits:kit,size}] of Object.entries(fits)){
+      expect(size.every(Number.isFinite)).toBe(true);
+      if(id==='reader') continue;
+      for(const name of names){
+        const [item,...transform]=kit[name];
+        expect(available).toContain(item);
+        expect(transform).toHaveLength(10);
+        expect(transform.every(Number.isFinite)).toBe(true);
+      }
+    }
+  });
 
-  it('keeps the movable pieces and their illustrated layers within the room allocation',async()=>{
-    const {json}=await model('a1.glb');
-    for (const key of ['set','stand','book']) expect(json.nodes.find(n=>n.name===key)).toBeDefined();
-    let size=read('a1.glb').length;
-    for (const id of ['d0','d1','d2','r0','r1','r2','r3','r4']) {
-      const image=read(id+'.webp');
-      const side=id[0]==='d'?1024:id==='r0'?384:224;
-      expect(dimensions(image)).toEqual([side,side]);
-      size+=image.length;
+  it.each(ids)('includes intermediate turns and matching performance layers for %s',id=>{
+    const markers=centers[id];
+    expect(markers).toHaveLength(40);
+    for(let i=0;i<markers.length;i+=4) {
+      const [l,r,y,foot]=markers.slice(i,i+4);
+      expect(l>64 && r>l && r<960 && y>0 && foot>y+48 && foot<1024).toBe(true);
     }
-    expect(size).toBeLessThanOrEqual(350000);
-    expect(dimensions(read('icons.webp'))).toEqual([512,128]);
-    for (let i=0;i<4;i++) {
-      expect(dimensions(read('v'+i+'.webp'))).toEqual([832,416]);
-      for (const key of ['m','c']) expect(dimensions(read(key+i+'.webp'))).toEqual([960,640]);
+    for(const style of id==='reader'?['basic']:['basic',...names]){
+      const size=['basic','crown'].includes(style)?64:40;
+      expect(dimensions(read(id+'-'+style+'.webp'))).toEqual([size*6,size*11]);
     }
-    expect(readdirSync(source)).toHaveLength(23);
   });
 
   it('checks CIEDE2000 against known perceptual differences',()=>{

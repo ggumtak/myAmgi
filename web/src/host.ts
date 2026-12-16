@@ -244,7 +244,32 @@ export function configureHostApi(options: {
   }
 }
 
-async function postHost<TReq extends object | undefined, TRes>(
+export type HistoryAction = 'replace' | 'sync' | 'snapshot' | 'transfer';
+type HistoryGuard = <T>(kind: HistoryAction, run: () => Promise<T>) => Promise<T>;
+let historyGuard: HistoryGuard | undefined;
+
+export function watchHistory(guard: HistoryGuard) {
+  historyGuard = guard;
+  return () => { if (historyGuard === guard) historyGuard = undefined; };
+}
+
+const postHost = import.meta.env.MODE === 'comet' ? sendHost : guardedHost;
+function guardedHost<TReq extends object | undefined, TRes>(
+  fn: string, args?: TReq, signal?: AbortSignal
+): Promise<TRes> {
+  if (import.meta.env.MODE !== 'comet' && historyGuard) {
+    const { mode, replace } = (args ?? {}) as { mode?: string; replace?: boolean };
+    const kind = fn === 'backup.restore' || (fn === 'import.file' && replace)
+      || (fn === 'sync.run' && mode === 'download') ? 'replace'
+      : fn === 'sync.run' && mode === 'normal' ? 'sync'
+      : fn === 'transfer.preview' || fn === 'transfer.export' ? 'snapshot'
+      : fn === 'transfer.apply' ? 'transfer' : null;
+    if (kind) return historyGuard(kind, () => sendHost<TReq, TRes>(fn, args, signal));
+  }
+  return sendHost<TReq, TRes>(fn, args, signal);
+}
+
+async function sendHost<TReq extends object | undefined, TRes>(
   fn: string,
   args?: TReq,
   signal?: AbortSignal

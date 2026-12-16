@@ -1,36 +1,8 @@
 """Free-standing pieces. Their origins are the contact points on the floor."""
-from math import cos, pi, sin
+from math import pi
 
-from nook import BRASS, CORAL, CREAM, HONEY, MOSS, box, ellipse, lathe, line
-from studio import ball, mat, obj, shape, star
-
-
-def lamp():
-    root = obj('Stand',None,None,(0,0,0))
-    brass = mat(BRASS,'metal')
-    lathe(root,(0,0,0),[(.33,.012),(.369,.048),(.365,.107),(.31,.145),(.147,.164),(.107,.212)],
-          MOSS,32)
-    ellipse(root,(0,0,.079),.366,.366,.018,HONEY,segments=24)
-    lathe(root,(0,0,0),[(.103,.163),(.158,.231),(.107,.298),(.064,.387),(.063,1.474),
-                         (.103,1.545)],brass,24)
-    ball('Socket',root,(0,0,.49),(.105,.105,.132),'589881',n=16)
-    ball('Bulb',root,(0,0,1.387),(.232,.232,.242),mat('ffdc85','light'),n=20)
-    shade = mat('ffbc49')
-    shade.node_tree.nodes['Principled BSDF'].inputs['Emission Color'].default_value = (.96,.35,.03,1)
-    shade.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = .52
-    lathe(root,(0,0,0),[(.492,1.19),(.545,1.196),(.564,1.246),(.327,1.892),(.3,1.918),
-                         (.241,1.925)],shade,96,16,.022)
-    for z,r in ((1.223,.554),(1.867,.333)):
-        ellipse(root,(0,0,z),r,r,.034,CREAM,16,segments=80)
-    for i in range(5):
-        angle = -.94+.47*i
-        star(root,(.475*sin(angle),-.475*cos(angle),1.482),.079,mat('ffe999','light'),
-             (-.345,.122,angle))
-    lathe(root,(0,0,0),[(.134,1.919),(.134,1.952),(.08,1.966)],brass,20)
-    ball('Button',root,(0,0,1.982),(.098,.098,.105),CORAL,n=20)
-    line(root,[(-.236,-.122,1.405),(-.236,-.122,.941)],.012,brass)
-    ball('Toggle',root,(-.236,-.122,.923),(.057,.057,.085),CORAL,taper=.18,n=16)
-    return root
+from nook import CORAL, CREAM, HONEY, box
+from studio import ball, obj, shape, star
 
 
 def folio():

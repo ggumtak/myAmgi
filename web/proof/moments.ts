@@ -1,78 +1,97 @@
-import { initialWorld, type World } from '../src/game/world/state';
-import { sample } from '../src/game/world/paths';
-import { createStage } from '../src/game/world/visual/Stage';
-import { drawFlat, Pictures, contact } from '../src/game/world/visual/FlatView';
-import { accents, bookLight } from '../src/game/world/visual/accents';
+import type { HostPrefs } from '../src/host';
+import { earnedEggs, hatchEggs } from '../src/components/study/hatching';
+import { packBookmark, readGame, settleGame } from '../src/components/study/settlement';
+import { studyIncome } from '../src/components/study/friendIncome';
+import { items, product, type Owned } from '../src/game/world/inventory';
+import { readWorld, roomPatch } from '../src/game/world/records';
+import { actor, initialRoom, type Room } from '../src/game/world/state';
+import { solutions } from '../src/game/world/delivery';
 
-// Deterministic samples from the actual two adapters. Independent of the
-// performance run, without pausing the browser clock to get a screenshot.
-export async function moments() {
-  const cases: [string, Partial<World>, number, boolean][] = [
-    ['왕관', { look:'top' }, 1, false],
-    ['목도리', { look:'wrap', yaw:-.5 }, 1, true],
-    ['날개 · 왼쪽', { look:'pair', yaw:-.5 }, 1, true],
-    ['날개 · 오른쪽', { look:'pair', yaw:.88, lamp:-1 }, 1, false],
-    ['쓰다듬기', { look:'wrap', motion:'p1' }, .455, false],
-    ['책 보내기', { look:'pair', motion:'p2', book:1 }, .483, false],
-    ['책 들기 · 왼쪽', { look:'wrap', motion:'p2', book:1 }, .305, false],
-    ['책 들기 · 오른쪽', { look:'top', motion:'p2', book:-1 }, .305, true],
-    ['재주 보기 · 왼쪽', { look:'base', motion:'p3', book:-1, lamp:-1 }, .518, true],
-    ['재주 보기 · 오른쪽', { look:'top', motion:'p3', book:1 }, .647, true],
-  ];
-  const side=354, margin=18, header=41;
-  const width=side*2+margin*2, height=side+header+margin;
-  const contactSheet=document.createElement('canvas');
-  contactSheet.width=width*2;
-  contactSheet.height=height*cases.length/2;
-  const sheet=contactSheet.getContext('2d')!;
-  const square=()=>{
-    const canvas=document.createElement('canvas');
-    canvas.width=canvas.height=side*2;
-    return canvas;
-  };
-  const gl=square(), flat=square(), overlay=square();
-  const fx=overlay.getContext('2d')!;
-  const context=gl.getContext('webgl2',{antialias:true})!;
-  const shade=contact(), glow=bookLight();
-  const art=new Pictures();
-  const controller=new AbortController();
-  await art.ensure(initialWorld(),false,false,controller.signal);
-  const stage=await createStage({canvas:gl,context},controller.signal,art,shade);
-  try {
-    sheet.imageSmoothingQuality='high';
-    sheet.textBaseline='middle';
-    for (const [i,[label,properties,at,night]] of cases.entries()) {
-      const model={ ...initialWorld(), ...properties };
-      const frame=sample(model,night,at);
-      await art.ensure(model,night,false,controller.signal);
-      const start=(i%2)*width, y=Math.floor(i/2)*height;
-      sheet.fillStyle=night?'#15242a':'#fff7ec';
-      sheet.fillRect(start,y,width,height);
-      sheet.fillStyle=night?'#fff7e7':'#233542';
-      sheet.font='bold 17px "Pretendard Variable", sans-serif';
-      sheet.fillText(label,start+margin,y+header/2);
-      stage.draw(frame,side*2);
-      drawFlat(flat.getContext('2d')!,frame,art,shade);
-      accents(fx,frame,glow);
-      for (const [j,image] of [gl,flat].entries()) {
-        const x=start+margin/2+(side+margin)*j;
-        sheet.save();
-        sheet.textAlign='right';
-        sheet.font='bold 14px "Pretendard Variable", sans-serif';
-        sheet.fillText(j?'그림':'입체',x+side-8,y+header/2);
-        sheet.beginPath();
-        sheet.roundRect(x,y+header,side,side,20);
-        sheet.clip();
-        sheet.drawImage(image,x,y+header,side,side);
-        sheet.drawImage(overlay,x,y+header,side,side);
-        sheet.restore();
-      }
-    }
-    return contactSheet.toDataURL();
-  } finally {
-    controller.abort();
-    stage.dispose();
-    context.getExtension('WEBGL_lose_context')?.loseContext();
-    art.dispose();
+const start='2025-11-01';
+const work=110000;
+const amount=earnedEggs(work);
+const days=['2025-11-02','2025-11-03','2025-11-04'];
+const zero:HostPrefs={
+  'room.start':start,'room.day':start,'friends.hatched':0,
+  'room.goal':packBookmark({origin:0,shownEarned:0,shownWork:0,fenced:false}),
+  'room.wallet': {earned:0,coins:0,work:0,at:0},
+};
+
+export function profiles() {
+  const earned=Number(studyIncome(zero,readGame(zero)!,work));
+  const unopened:HostPrefs={...zero,'room.wallet':{work,at:work,coins:earned,earned},
+    'room.goal':packBookmark({origin:0,shownEarned:earned,shownWork:work,fenced:false})};
+  const opened=structuredClone(unopened);
+  let first=1;
+  for (const [i,day] of days.entries()) {
+    const last=Math.floor((i+1)*amount/days.length);
+    Object.assign(opened,hatchEggs(opened,start,day,first,last).patch,{'room.day':day});
+    first=last+1;
   }
+  const owned:Owned={};
+  let spent=0;
+  for (const id of items) {
+    owned[id]=product(id).costs.length;
+    for(const price of product(id).costs) spent+=price;
+  }
+  const recorded={
+    ...opened,'friends.outfits':{아기용:'scarf',토끼:'basic',곰:'ribbon'},
+    'room.owned':owned,'room.wallet':{work,at:work,earned,coins:earned-spent},
+  } as HostPrefs;
+  const world=readWorld(recorded)!;
+  function arrange(cast:Room['cast'],pieces:Room['pieces'], prefs=recorded, full=false) {
+    const room:Room={...initialRoom(prefs),cast,pieces,wall:true,floor:true,double:true};
+    const b=world.pages[0],route=solutions(b,b.minimum)[0];
+    const favorite=full?{room,owned,route,ending:1}:null;
+    return {...prefs,...roomPatch(prefs,{room,owned,draft:null,favorite})};
+  }
+  const cast=[actor(recorded,'아기용'),actor(recorded,'토끼',3),actor(recorded,'곰',1)];
+  const layout:Room['pieces']={
+    m03:{socket:0,turn:0},m02:{socket:8,turn:0},m09:{socket:10,turn:0},m07:{socket:11,turn:0},
+    m01:{socket:6,turn:0},m00:{socket:9,turn:0},
+  };
+  const mid=arrange(cast.slice(0,2),layout);
+  const large=arrange(cast,{...layout,m04:{socket:3,turn:0},m10:{socket:4,turn:0}},recorded,true);
+  const one=arrange(cast.slice(0,1),{m03:layout.m03,m09:layout.m09});
+  const busy={...recorded,'friends.outfits':{양:'wings',아기용:'wings',고슴도치:'wings'}};
+  const dense=arrange([actor(busy,'양'),actor(busy,'아기용'),actor(busy,'고슴도치')],readWorld(large)!.room.pieces,busy);
+  const current=137;
+  const balance=Number(studyIncome(zero,readGame(zero)!,current));
+  const before=current-41;
+  const shown=Number(studyIncome(zero,readGame(zero)!,before));
+  const part:HostPrefs={
+    ...zero,...hatchEggs(zero,start,days[0],1,earnedEggs(current)).patch,
+    'room.day':days[0],
+    'room.wallet':{work:current,at:current,earned:balance,coins:balance},
+    'room.goal':packBookmark({origin:0,shownEarned:shown,shownWork:before,fenced:false}),
+  };
+  return {opened,unopened,mid,large,one,dense,part};
+}
+
+type Sample=Parameters<typeof settleGame>[1];
+function graph(value:number) {
+  return {
+    buttons:{allTime:{learning:[0,0,0,0],young:[0,0,value,0],mature:[0,0,0,0]}},
+    reviews:{count:Object.fromEntries(Array.from({length:366},(_,i)=>[-i,{young:i===0?value-365:1}]))},
+    rolloverHour:4,today:{answerCount:300},
+  } as unknown as Sample;
+}
+
+export function bench() {
+  const {large,unopened}=profiles();
+  const sample=graph(work+300);
+  function measure(f:(i:number)=>unknown,n=80) {
+    const times=[];
+    for (let i=-5;i<n;i++) {
+      const start=performance.now();
+      if (!f(i)) throw new Error('기록 확인 실패');
+      if (i>=0) times.push(performance.now()-start);
+    }
+    return times;
+  }
+  return {
+    settle:measure(()=>settleGame(large,sample,new Date())),
+    save:measure(()=>readWorld(JSON.parse(JSON.stringify(large)))),
+    rebuild:measure(i=>settleGame({...unopened,'room.start':'2025-10-'+String(i%2===0?11:12)},sample,new Date()),24),
+  };
 }

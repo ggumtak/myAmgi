@@ -92,7 +92,7 @@ const CommandPalette = lazy(() =>
   import('./components/shared/CommandPalette').then((m) => ({ default: m.CommandPalette }))
 );
 
-type RootTab = 'decks' | 'browse' | 'stats' | 'settings';
+type RootTab = 'decks' | 'browse' | 'stats' | 'extension' | 'settings';
 
 type ParsedRoute =
   | { kind: 'decks' }
@@ -104,6 +104,7 @@ type ParsedRoute =
   | { kind: 'notetypes' }
   | { kind: 'notetypeEdit'; notetypeId: number }
   | { kind: 'stats' }
+  | { kind: 'extension' }
   | { kind: 'deckOptions'; deckId: number }
   | { kind: 'settings'; sub: string }
   | { kind: 'ankiIframe'; path: string; title: string };
@@ -480,6 +481,7 @@ function AppShell() {
   const game = useStudyGame();
   const { showToast } = useToast();
 
+  const destination = import.meta.env.MODE === 'comet' ? undefined : game?.tab;
   const [hash, setHash] = useState(() =>
     typeof window !== 'undefined' ? window.location.hash || '#/decks' : '#/decks'
   );
@@ -507,8 +509,14 @@ function AppShell() {
   }, []);
 
   useEffect(() => {
-    const onHashChange = () => {
-      setHash(window.location.hash || '#/decks');
+    const onHashChange = (event: HashChangeEvent) => {
+      const next = window.location.hash || '#/decks';
+      if (destination && next !== destination.hash && !destination.canLeave(next)) {
+        history.replaceState(history.state, '', event.oldURL);
+        event.stopImmediatePropagation();
+        return;
+      }
+      setHash(next);
       closeAddSheet();
       closeSyncSheet();
       setOverflowOpen(false);
@@ -519,7 +527,7 @@ function AppShell() {
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [closeAddSheet, closeSyncSheet]);
+  }, [closeAddSheet, closeSyncSheet, destination]);
 
   useEffect(() => {
     if (!overflowOpen) return;
@@ -541,7 +549,10 @@ function AppShell() {
     };
   }, [overflowOpen, collectionVersion]);
 
-  const route = useMemo(() => parseHashRoute(hash), [hash]);
+  const route = useMemo<ParsedRoute>(() =>
+    destination && hash.split('?')[0].replace(/\/$/, '') === destination.hash
+      ? { kind: 'extension' } : parseHashRoute(hash), [hash, destination]);
+  const extra = !!destination && route.kind === 'extension';
   const isStudy = route.kind === 'study';
 
   // Don't compete with the initial deck tree and graph requests for the home screen.
@@ -599,7 +610,7 @@ function AppShell() {
   // Global keyboard shortcuts: Ctrl+K Quick Switcher, Ctrl+Z / Ctrl+Shift+Z outside Study/inputs
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || isStudy) return;
+      if (e.isComposing || isStudy || extra) return;
       const hasMod = e.ctrlKey || e.metaKey;
       if (hasMod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -629,10 +640,10 @@ function AppShell() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isStudy, handleGlobalUndo, handleGlobalRedo]);
+  }, [isStudy, extra, handleGlobalUndo, handleGlobalRedo]);
 
   // Determine whether the outer AppShell topbar should render (avoid double topbar!)
-  const hasOwnTopbar =
+  const hasOwnTopbar = extra ||
     route.kind === 'noteNew' ||
     route.kind === 'noteEdit' ||
     route.kind === 'notetypes' ||
@@ -641,6 +652,7 @@ function AppShell() {
     route.kind === 'ankiIframe';
 
   const activeTab: RootTab | null = useMemo(() => {
+    if (extra) return destination.id;
     switch (route.kind) {
       case 'decks':
       case 'deck':
@@ -654,7 +666,7 @@ function AppShell() {
       default:
         return null;
     }
-  }, [route.kind]);
+  }, [route.kind, extra, destination]);
 
   const showTopBar = !isStudy && !hasOwnTopbar;
   const showNavChrome = activeTab !== null;
@@ -865,6 +877,7 @@ function AppShell() {
   );
 
   const renderRouteSwitch = () => {
+    if (extra) return <destination.View />;
     switch (route.kind) {
       case 'decks':
         return <DeckListView onShowStreak={() => setStreakHubOpen(true)} />;
@@ -914,7 +927,9 @@ function AppShell() {
     { id: 'settings', label: '설정', hash: '#/settings', icon: IconSettings },
   ];
 
-  const fullWidthContainer =
+  if (destination) navTabs.splice(3, 0, destination);
+
+  const fullWidthContainer = extra ||
     route.kind === 'browse' ||
     route.kind === 'noteNew' ||
     route.kind === 'noteEdit' ||
@@ -933,6 +948,7 @@ function AppShell() {
     <div
       className={[
         'amgi-shell',
+        destination?.shell,
         showTopBar ? 'has-topbar' : '',
         showNavChrome ? 'has-bottomnav' : '',
       ]
@@ -1001,7 +1017,7 @@ function AppShell() {
         </header>
       )}
 
-      <UpdateNoticeBanner active={activeTab !== null} />
+      <UpdateNoticeBanner active={activeTab !== null && !extra} />
 
       <SyncProgressBanner />
 

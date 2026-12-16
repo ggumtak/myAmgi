@@ -1,56 +1,74 @@
-"""Cycles holdouts for the turn stops and short illustrated performances."""
+"""같은 카메라와 관절로 돌려 본 모습, 연기, 옷의 가림을 따로 그린다."""
 import bpy
 import numpy as np
 
-import images
-import rig
+from catalog import WEAR
 from export import render, studio_scene
+import images
+from kit import clothes
+import rig
 
-TURNS = [('p0', 0, -.5), ('p0', 0, .88)]
-KEYS = [('p0', .48, 0), ('p1', .205, 0), ('p1', .45, 0), ('p1', .45, -.44),
-        ('p3', .24, -.337), ('p3', .52, -.337)]
-CARRY = [('p2', t, angle) for angle in (.26, -.31) for t in (0, .25, .75)]
-POSES = TURNS + KEYS + CARRY
+TURNS = (-.56, -.28, .41, .82)
+PEAK = {'bunny':.53, 'frog':.25, 'puppy':.43, 'chick':.53, 'otter':.39, 'owl':.24,
+        'tiger':.24, 'sloth':.72, 'seal':.42, 'deer':.26, 'unicorn':.29}
 
 
-def sheet(files, columns, size):
-    rows = len(files)//columns
-    result = np.zeros((rows*size, columns*size, 4), dtype=np.float32)
+def poses(kind):
+    return [('p0', 0, yaw) for yaw in TURNS] + [
+        ('p0', .5, 0), ('p1', .45, 0), ('p2', .25, 0), ('p2', .75, 0),
+        ('p3', PEAK.get(kind,.53), 0),
+    ]
+
+
+def sheet(files, size):
+    result = np.zeros((size*11, size*6, 4), dtype=np.float32)
     for i, path in enumerate(files):
-        y, x = divmod(i, columns)
-        frame = images.resize(images.read(path), size)
-        frame[:, :, 3] = np.rint(frame[:, :, 3]*51)/51
-        result[y*size:(y+1)*size, x*size:(x+1)*size] = frame
+        slot = (0,1,2,3,6,4,7,8,5)[i]
+        if slot < 6:
+            side = size*3
+            x, y = (slot%2)*side, (slot//2)*side
+        else:
+            side = size*2
+            x, y = (slot-6)*side, 9*size
+        frame = images.resize(images.read(path), side)
+        frame[:, :, 3] = np.rint(frame[:, :, 3]*15)/15
+        result[y:y+side, x:x+side] = frame
     return result
 
 
-def build(args):
-    for variant in (False, True):
-        studio_scene(args)
-        arm, groups = rig.puppet(variant)
-        bpy.context.view_layer.update()
-        lens = bpy.context.scene.camera.data
-        scale = lens.ortho_scale
-        for parts in groups.values():
-            for item, name in parts:
-                original = item.matrix_world.copy()
-                item.parent = arm
-                item.parent_type = 'BONE'
-                item.parent_bone = name
-                item.matrix_world = original
-        for style in (1,) if variant else (0, 2, 3):
-            for i, parts in enumerate(groups.values()):
-                for item, _ in parts:
-                    item.hide_render = i not in (0, style)
-                    item.is_holdout = not i and style in (2, 3)
-            for frame, (clip, time, yaw) in enumerate(POSES):
-                # Allow the outer feather to pass the portrait edge in profile.
-                lens.ortho_scale = scale * (1.18 if frame < len(TURNS) else 1.08)
-                arm.rotation_euler.z = yaw
-                rig.pose(arm, clip, time)
-                render(args.work / f'v{style}-{frame}.png', 480)
-    for style in range(4):
-        files = [args.work / f'v{style}-{frame}.png' for frame in range(len(POSES))]
-        images.write(args.out / f'v{style}.webp', sheet(files[:2], 2, 416), 90)
-        images.write(args.out / f'm{style}.webp', sheet(files[2:8], 3, 320), 87)
-        images.write(args.out / f'c{style}.webp', sheet(files[8:], 3, 320), 87)
+def pictures(args, kind, folder, royal):
+    studio_scene(args)
+    arm, mapping, scale = rig.puppet(kind, royal)
+    groups = {'crown' if royal else 'basic': list(rig.groups(mapping))}
+    if not royal and kind != 'reader':
+        for look in WEAR:
+            groups[look] = list(rig.groups(mapping, clothes(kind, look)))
+    for parts in groups.values():
+        rig.bind_still(arm, parts)
+    bpy.context.scene.camera.data.ortho_scale = scale * 1.12
+    for look in groups:
+        for group, parts in groups.items():
+            for item, _ in parts:
+                item.hide_render = group not in ('basic', look)
+                item.is_holdout = group == 'basic' and look != group
+        for i, (clip, t, yaw) in enumerate(poses(kind)):
+            path = folder / f'{look}-{i}.png'
+            if args.reuse and path.is_file():
+                continue
+            arm.rotation_euler.z = yaw
+            rig.pose(arm, kind, clip, t)
+            render(path, 320 if look not in WEAR else 240)
+
+
+def build(args, kind):
+    folder = args.work / kind
+    folder.mkdir(exist_ok=True)
+    looks = ['basic'] if kind == 'reader' else ['basic', 'crown', *WEAR]
+    for royal in ([False] if kind == 'reader' else [False, True]):
+        if not args.reuse or any(not (folder / f'{look}-{i}.png').is_file()
+                                 for look in looks if (look == 'crown') == royal for i in range(9)):
+            pictures(args, kind, folder, royal)
+    for look in looks:
+        files = [folder / f'{look}-{i}.png' for i in range(9)]
+        unit = 40 if look in WEAR else 64
+        images.write(args.out / f'{kind}-{look}.webp', sheet(files, unit), 68 if look in WEAR else 73)

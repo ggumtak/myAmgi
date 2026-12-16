@@ -115,7 +115,7 @@ def scarf(kind):
     star(end,(0,-.094,.016),.108,'ffda53',(.031,.153,.15))
 
 
-def cape(kind):
+def cape(kind, n=96, m=32):
     # This pleated panel sits behind both arms and any tail. The wavy gold
     # piping and the star pins follow the same surface as the cloth.
     # Move both star pins towards the hem to clear wide tails and the shell.
@@ -133,7 +133,6 @@ def cape(kind):
         z = height*(1-v) + v*hem + .118*(1-u*u)*(1-v)
         return x,y,z
 
-    n,m = 96,32
     verts = [drape(2*i/n-1,j/m) for j in range(m+1) for i in range(n+1)]
     faces = []
     for j in range(m):
@@ -152,7 +151,7 @@ def cape(kind):
         star(None,drape(u*s,v,.046),r,'ffdf5b',(.035,-s*.135,-s*.122))
 
 
-def wings(kind):
+def wings(kind, fitted=False):
     up = {'fox':.329,'turtle':.434,'squirrel':.695,'raccoon':.12,'redpanda':.215,
           'dragon':.642,'unicorn':.12,'tiger':.115,'koala':-.071,'puppy':-.052,
           'hamster':-.158}.get(kind,0)
@@ -172,7 +171,11 @@ def wings(kind):
             x = (1.298,1.381,1.355,1.225)[i]
             z = 1.661-.347*i
             feather = obj('Feather',None,wing,(0,-i*.067,0))
-            sweep('Quill',feather,[(.407,0,.58-drop,.092),(.759,0,.679-.05*i-.613*drop,.191),
+            # 옆에서 볼 때도 몸에 닿도록 깃대만 등 쪽으로 휘어 준다.
+            base = [(.407,0,.58-drop,.092),(.759,0,.679-.05*i-.613*drop,.191)]
+            if fitted:
+                base = [(.164,-.775+i*.067,.58-drop,.103),(.685,-.236,.679-.05*i-.613*drop,.18)]
+            sweep('Quill',feather,[*base,
                                   (x-.198,0,z-.332+.094*i-.185*drop,.177),
                                   (x-.048,0,z-.116+.031*i,.089),
                                   (x,0,z,.002)],

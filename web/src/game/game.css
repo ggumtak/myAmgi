@@ -362,3 +362,24 @@
   }
   .amgi-study-burst { display: none; }
 }
+
+/* 글자 크기에 따라 하단 탐색에 필요한 자리를 먼저 확보한다. */
+.with-friends .amgi-bottomnav {
+  --tabs: minmax(48px, 16fr) minmax(48px, 17fr) minmax(48px, 16fr) minmax(72px, 20fr) minmax(48px, 16fr);
+  grid-template-columns: var(--tabs) 48px;
+}
+.with-friends .amgi-bottomnav:has(.is-left) { grid-template-columns: 48px var(--tabs); }
+.with-friends {
+  --rail-w: max(88px,4rem);
+  --bottomnav-h: max(64px,calc(3rem + 16px),calc(4.25rem - 8px));
+}
+.with-friends .amgi-nav-item {
+  padding-inline: 0;
+  font-size: max(12px,.75rem);
+  letter-spacing: -.025em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  text-wrap: balance;
+}
+.with-friends .amgi-nav-item > span:last-child { max-width: 100%; }

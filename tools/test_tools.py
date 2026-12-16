@@ -348,7 +348,17 @@ class TestUiBundles(unittest.TestCase):
 
     def test_proof_is_excluded_from_both_outputs(self) -> None:
         for name, data in [
-            ("proof.html", b"entry"), ("assets/three-12abCdEe.js", b"minified"),
+            ("proof.html", b"entry"), ("assets/proof-12abCdEe.js", b"js"),
+            ("assets/test.js", b"window.roomProof"), ("assets/shared.js", b"@playwright/test"),
+        ]:
+            for check in (ui_bundles.check_no_proof, ui_bundles.check_comet):
+                with self.subTest(name=name, check=check.__name__), self.assertRaisesRegex(ValueError, "Development"):
+                    check({name: data})
+
+    def test_renderer_is_pro_only(self) -> None:
+        for name, data in [
+            ("assets/three-12abCdEe.js", b"minified"),
+            ("assets/base.js", b"location.hash='#/animals'"), ("assets/part.css", b".wr-scene{}"),
             ("assets/x.glb", b"model"), ("assets/x.woff2", b"glTF\x02\x00\x00\x00"),
             ("assets/part.js", b"window.__THREE__"), ("assets/style.css", b".amgi-world{}"),
             ("assets/shared.js", b"data:model/gltf-binary;base64,abcd"),
@@ -356,9 +366,9 @@ class TestUiBundles(unittest.TestCase):
             ("assets/x.js", b"THREE.GLTFLoader"), ("assets/model.js", b"EXT_meshopt_compression"),
             ("assets/vendor.js", b"import('three')"), ("assets/lib.js", b'export * from "three"'),
         ]:
-            for check in (ui_bundles.check_no_proof, ui_bundles.check_comet):
-                with self.subTest(name=name, check=check.__name__), self.assertRaisesRegex(ValueError, "Development"):
-                    check({name: data})
+            ui_bundles.check_no_proof({name: data})
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                ui_bundles.check_comet({name: data})
 
     def test_rejects_proof_data_outside_the_comet_ui_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -367,6 +377,8 @@ class TestUiBundles(unittest.TestCase):
                 ("assets/mesh.bin", b"glTF\x02\x00\x00\x00"),
                 ("assets/image.glb", b"asset"), ("assets/shared.js", b"window.__THREE__"),
                 ("assets/game/world/part.js", b"script"),
+                ("res/raw/meta", b"glTF\x02"), ("lib/other.so", b"EXT_meshopt_compression"),
+                ("classes2.dex", "창가 책방".encode()), ("res/raw/unused", b"window.roomProof"),
             ]:
                 with zipfile.ZipFile(path, "w") as apk:
                     apk.writestr("assets/ui/index.html", b"ui")

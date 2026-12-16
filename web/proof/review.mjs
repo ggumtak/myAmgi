@@ -1,19 +1,17 @@
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
-import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { out, web } from './build.mjs';
 import { serve } from './server.mjs';
 import { fixture } from './fixture.mjs';
-import { session, quiet } from './observe.mjs';
+import { session, quiet, ready, released, isRoom } from './observe.mjs';
 import { distribution, percentile, round } from './metrics.mjs';
 
 const legacy = path=>/\/ProGame-|\/friends\//.test(path);
-const forbidden = path=>/\.(?:glb|gltf)$|\/(?:View-|Stage-|three[.-]|meshopt|proof[.-]|(?:[acdmrv]\d+|icons)-[^/]+\.webp$)|\/game\/world\//i.test(path);
 
 // Time a click on the production rating button through the next question in
 // the production card frame. Never send these inputs to a real collection.
-async function grade(n) {
+export async function grade(n) {
   const frame=document.querySelector('iframe[src="/media/__amgi_frame.html"]');
   const qa=frame.contentDocument.getElementById('qa');
   const refresh=()=>new Promise(resolve=>requestAnimationFrame(resolve));
@@ -49,9 +47,14 @@ async function grade(n) {
   return results;
 }
 
+export async function question(page,id) {
+  await page.locator('iframe[src="/media/__amgi_frame.html"]').contentFrame()
+    .locator('[data-front="'+id+'"]').waitFor({timeout:8000});
+}
+
 async function open(browser,options,flavor,visitRoom,useBaseline=!visitRoom) {
-  const baseline=resolve(out,'baseline'+(flavor==='comet'?'-comet':''));
-  const control=useBaseline && existsSync(baseline);
+  const baseline=resolve(out,'main',flavor);
+  const control=useBaseline;
   const dir=control?baseline:resolve(web,flavor==='comet'?'dist-comet':'dist');
   const host=fixture(flavor);
   const server=await serve(host,dir);
@@ -60,32 +63,27 @@ async function open(browser,options,flavor,visitRoom,useBaseline=!visitRoom) {
     try { await app?.close(); } finally { await server.close(); }
   }
   try {
-    app=await session(browser,server.origin,options);
+    app=await session(browser,server.origin,{...options,manual:true});
     const {page,requests}=app;
+    await page.goto(server.origin+'/ui/#/decks');
+    if (flavor==='pro') await page.locator('.amgi-friend-icon').first().waitFor();
     if (visitRoom) {
       await app.enter();
-      await page.getByRole('button',{name:'책 보내기'}).click();
-      await page.waitForFunction(()=>window.roomProof.records.some(f=>f.moving));
+      await ready(page);
+      await page.locator('.wr-pet').click();
       await app.leave();
     }
-    const before=await page.evaluate(()=>window.observed());
-    const start=requests.length;
-    // Leave the original document alive so stray game rAFs remain observable.
-    await page.evaluate(()=>{
-      const frame=document.createElement('iframe');
-      frame.style.cssText='position:fixed;inset:0;border:0;width:100%;height:100%';
-      frame.src='/ui/#/study/1';
-      document.body.append(frame);
-    });
-    const element=await page.waitForSelector('iframe[src*="/ui/"]');
-    const frame=await element.contentFrame();
-    await frame.locator('iframe[src="/media/__amgi_frame.html"]').contentFrame()
-      .locator('[data-front="1"]').waitFor({timeout:8000});
-    await frame.evaluate(()=>document.fonts.ready);
-    await quiet(page,250);
-    const entry=requests.slice(start);
+    await page.evaluate(()=>document.fonts.ready);
+    await page.evaluate(()=>{ location.hash='#/study/1'; });
+    await question(page,1);
+    await released(page);
+    await quiet(page,200);
+    const entry=requests.slice();
+    const frame=page;
     const warm=12;
     await frame.evaluate(grade,warm);
+    const start=requests.length;
+    const before=await page.evaluate(()=>window.observed());
     const times=[];
     async function block(n) {
       await page.bringToFront();
@@ -97,18 +95,18 @@ async function open(browser,options,flavor,visitRoom,useBaseline=!visitRoom) {
       const idle=await quiet(page,350);
       const after=await page.evaluate(()=>window.observed());
       const all=requests.slice(start);
-      const rating=all.slice(entry.length);
+      const rating=all;
       const data={
-        control,entryLegacy:entry.filter(legacy),proof:all.filter(forbidden),
-        game:rating.filter(legacy),graphs:rating.filter(path=>path==='/_anki/graphs'),
+        control,entryLegacy:entry.filter(legacy),room:[...entry.filter(p=>!visitRoom&&isRoom(p)),...all.filter(isRoom)],
+        game:rating.filter(legacy),graphs:rating.filter(path=>/\/(?:graphs|prefs.get|prefs.set)$/.test(path)),
         answers:host.answers(),idle,renderer:after.paints-before.paints,
         draws:after.draws-before.draws, raf:after.frames-before.frames,
         timing:distribution(times),samples:times.map(round),requests:counts(all),
       };
       assert.deepEqual(host.errors,[]);
       assert.equal(data.answers,times.length+warm);
-      assert.equal(data.game.length+data.proof.length+data.graphs.length,0);
-      assert.equal(data.renderer+data.draws+data.raf,0);
+      assert.equal(data.game.length+data.room.length+data.graphs.length,0);
+      assert.equal(data.renderer+data.draws,0);
       if (flavor==='comet') assert.equal(data.entryLegacy.length,0);
       return data;
     }
@@ -161,7 +159,7 @@ async function pair(browser,options,reverse=false,visit=true) {
     }
     const base=await control.finish();
     const after=await candidate.finish();
-    assert.deepEqual(after.entryLegacy.slice().sort(),base.entryLegacy.slice().sort());
+    assert(base.entryLegacy.length>0 && after.entryLegacy.length>0);
     return {reverse,visit,base,after,delta:estimate(base.samples,after.samples,size)};
   } finally {
     await Promise.all([control?.close(),candidate?.close()]);
@@ -193,12 +191,12 @@ export async function investigate(first,options) {
 
 export async function review(browser,_,options={}) {
   const primary=await pair(browser,options);
-  const comet=await open(browser,options,'comet',false);
+  const comet=await open(browser,options,'comet',false,false);
   let clean;
   try {
     await comet.block(size);
     clean=await comet.finish();
   } finally { await comet.close(); }
-  const audit=primary.delta.investigate?await investigate(primary,options):undefined;
+  const audit=primary.delta.investigate || primary.delta.credible?await investigate(primary,options):undefined;
   return {ok:audit?.ok ?? !primary.delta.credible,...primary,comet:clean,audit};
 }

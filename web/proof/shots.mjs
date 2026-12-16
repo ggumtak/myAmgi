@@ -2,73 +2,116 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { out } from './build.mjs';
-import { session, button, ready } from './observe.mjs';
+import { button, ready } from './observe.mjs';
+import { scripted } from './behavior.mjs';
 
 export async function validateLayout(page) {
-  const geometry=await page.evaluate(()=>{
-    const surface=document.querySelector('.aw-scene').getBoundingClientRect();
-    const buttons=[...document.querySelectorAll('.amgi-world button')];
-    const small=buttons.filter(el=>{
+  return page.evaluate(()=>{
+    const box=document.querySelector('.wr-scene').getBoundingClientRect();
+    const view=document.querySelector('.wr-view');
+    const actions=Array.from(document.querySelectorAll('.wr button,.amgi-bottomnav button,.amgi-rail button'))
+      .filter(el=>el.getClientRects().length && !el.disabled);
+    const issues=[];
+    if (document.body.innerText.includes('ResizeObserver')) issues.push('화면 크기 오류');
+    for (const el of actions) {
       const b=el.getBoundingClientRect();
-      return Math.round(b.width)<44 || Math.round(b.height)<44 || b.left<0 || b.right>innerWidth+1
-        || el.scrollWidth>el.clientWidth+1 || el.scrollHeight>el.clientHeight+1;
-    });
-    const canvas=[...document.querySelectorAll('.aw-scene canvas')].find(c=>!c.hidden);
-    return {
-      width:innerWidth,content:document.documentElement.scrollWidth,scene:surface.width,
-      height:surface.height,px:canvas.width,buttons:buttons.length,small:small.map(el=>el.ariaLabel||el.textContent),
-    };
+      if (Math.round(b.width)<48 || Math.round(b.height)<48 || el.scrollWidth>el.clientWidth+2 ||
+          el.scrollHeight>el.clientHeight+2) issues.push([el.className,Math.round(b.width),Math.round(b.height)]);
+    }
+    const sockets=actions.filter(el=>el.classList.contains('wr-socket')).map(el=>el.getBoundingClientRect());
+    if (sockets.some((b,i)=>sockets.slice(i+1).some(c=>c.left<b.right && b.left<c.right &&
+      b.top<c.bottom && c.top<b.bottom))) issues.push('겹치는 자리');
+    if (Math.max(document.documentElement.scrollWidth,view.scrollWidth)>innerWidth+1 ||
+        view.scrollWidth>view.clientWidth+1 || box.x<0 || box.right>innerWidth+1) issues.push('가로 넘침');
+    if (window.stats.some(f=>f.acting)) issues.push('동작 줄이기');
+    return {size:[innerWidth,innerHeight],scene:Math.round(box.width),buttons:actions.length,issues};
   });
-  assert.equal(geometry.content,geometry.width);
-  assert.equal(geometry.scene,geometry.height);
-  assert.equal(geometry.buttons,12);
-  assert.deepEqual(geometry.small,[],JSON.stringify(geometry));
-  return geometry;
 }
 
 export async function snap(page,name,room=false) {
   const path=resolve(out,'rooms',name+'.png');
-  await mkdir(resolve(out,'rooms'),{recursive:true});
   await page.evaluate(()=>document.fonts.ready);
   const options={animations:'disabled',scale:'css',path};
-  if (room) return page.locator('.aw-scene').screenshot({...options,scale:'device'});
-  return page.screenshot({...options,fullPage:true});
+  if (room) return page.locator('.wr-scene').screenshot({...options,scale:'device'});
+  return page.screenshot(options);
 }
 
-export async function shots(browser,origin) {
-  const rooms=[],files={};
+async function sheet(browser,shots) {
+  const gallery=await browser.newPage({viewport:{width:1218,height:1724}});
+  try {
+    const html=shots.map(data=>'<img width="390" src="data:image/png;base64,'+data.toString('base64')+'">').join('');
+    await gallery.setContent('<body style="background:#be9876;margin:12px;display:grid;gap:12px;grid-template-columns:repeat(3,390px)">'+html);
+    await gallery.screenshot({path:resolve(out,'tab.png'),fullPage:true});
+  } finally { await gallery.close(); }
+}
+
+export async function shots(browser,examples) {
+  await mkdir(resolve(out,'rooms'),{recursive:true});
+  const rooms=[],files=[];
+  async function take(profile,options,name,action) {
+    const prefs={...profile,'study.leftHanded':!!options.largeText,theme:options.dark?'dark':'light'};
+    return scripted(browser,prefs,{...options,reduce:true},async run=>{
+      const {page}=run;
+      if (options.largeText) await page.addStyleTag({content:'html { font-size: '+options.largeText+'px !important }'});
+      await run.enter();
+      await ready(page);
+      if (action) await action(page);
+      await ready(page);
+      const data=await snap(page,name);
+      if (!options.width) files.push(data);
+      if (options.width===1024) {
+        await snap(page,name+'-room',true);
+        if (!options.flat && !options.dark) await writeFile(resolve(out,'wide.png'),data);
+      }
+      const result=await validateLayout(page);
+      rooms.push({name,...result});
+      if (await page.locator('[role="dialog"]').count()) {
+        await page.keyboard.press('Escape');
+        await page.locator('[role="dialog"]').waitFor({state:'hidden'});
+      }
+      await run.leave();
+    });
+  }
+  const click=label=>p=>button(p,label).first().click();
+  const decorate=async p=>{ await click('꾸미기')(p); await click('옮기기')(p); };
+  const route=click('책 보내기');
+  await take({}, {}, 'start');
+  await take(examples.part,{},'visit');
+  await take(examples.opened,{},'browse',click('가게'));
+  await take(examples.large,{},'move',decorate);
+  await take(examples.mid,{},'send',route);
+  await take(examples.large,{dark:true},'night');
+  assert.equal(files.length,6);
+  await sheet(browser,files);
   for (const flat of [false,true]) {
     for (const [width,height] of [[320,640],[360,740],[390,844],[840,850],[1024,768]]) {
-      const run=await session(browser,origin,{flat,reduce:true,width,height});
-      const {page}=run;
-      try {
-        await run.enter();
-        for (const theme of ['light','dark']) {
-          if (theme==='dark') {
-            await button(page,'어두운 테마').click();
-            await page.waitForFunction(()=>window.roomProof.records.at(-1)?.night);
-            if (width===390 || width===840) await button(page,'왕관').click();
-            if (width===360) await button(page,'목도리').click();
-            if (width===320) await button(page,'날개').click();
-            await ready(page);
-          }
-          const name=[flat?'flat':'gl',width,theme].join('-');
-          const data=await snap(page,name);
-          if (width===390) files[name]=data;
-          if (width===1024) await snap(page,name+'-room',true);
-          rooms.push({name, ...await validateLayout(page)});
-          assert(!await page.evaluate(()=>window.roomProof.records.some(f=>f.moving)));
-        }
-        await run.leave();
-      } finally { await run.close(); }
+      for (const dark of [false,true]) {
+        const name=[flat?'flat':'gl',width,dark?'dark':'light'].join('-');
+        await take(examples.large,{flat,width,height,dark},name);
+      }
     }
   }
-  const gallery=await browser.newPage({viewport:{width:780,height:1688}});
-  try {
-    const html=['gl-390-light','flat-390-light','gl-390-dark','flat-390-dark'].map(name=>
-      '<img width="390" src="data:image/png;base64,'+files[name].toString('base64')+'">').join('');
-    await gallery.setContent('<body style="margin:0;display:grid;grid-template-columns:390px 390px">'+html);
-    await writeFile(resolve(out,'rooms.png'),await gallery.screenshot({fullPage:true}));
-  } finally { await gallery.close(); }
-  return {ok:true,rooms};
+  for (const [key,action] of Object.entries({decorate,route,shop:click('가게'),cast:click('친구들')}))
+    await take(examples.large,{width:320,height:640},'compact-'+key,action);
+  for (const [key,action] of Object.entries({visit:null,decorate,route,shop:click('가게'),cast:click('친구들')})) {
+    for (const [tag,largeText] of [['large',24],['double',32]])
+      await take(examples.large,{width:320,height:640,largeText},tag+'-'+key,action);
+  }
+  for (const [width,height] of [[320,640],[1024,768]]) {
+    const settings={width,height,largeText:32,flat:true};
+    await take(examples.large,settings,'receipt-'+width,p=>p.locator('.wr-balance').click());
+    await take(examples.large,settings,'clothes-'+width,async p=>{
+      await click('친구들')(p);
+      await p.locator('.wr-friends button').first().click();
+      await click('옷 입히기')(p);
+    });
+    await take(examples.large,settings,'arrows-'+width,async p=>{
+      await route(p);
+      await p.locator('.wr-board button').first().click();
+      await p.locator('.wr-arrows').scrollIntoViewIfNeeded();
+    });
+  }
+  await take(examples.dense,{width:390,height:720},'busy');
+  await take(examples.dense,{width:390,height:720,low:true,limited:true},'busy-low');
+  return {ok:rooms.every(r=>!r.issues.length),rooms};
 }

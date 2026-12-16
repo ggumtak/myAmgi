@@ -43,7 +43,7 @@ export async function soak(browser,origin,options={}) {
     await page.evaluate(async src=>{
       const image=document.createElement('img');
       image.id='control';
-      image.style='display:block;width:100%';
+      image.style='position:fixed;inset:0;width:100%;z-index:10000';
       image.src=src;
       await image.decode();
       document.body.append(image);
@@ -52,19 +52,24 @@ export async function soak(browser,origin,options={}) {
     const baseline=await measure(150);
     await page.evaluate(()=>document.querySelector('#control').remove());
     await run.enter();
+    await ready(page);
     await quiet(page);
     const active=await measure(300,async start=>{
       for (let i=0;i<30;i++) {
         await pause(Math.max(0,start+10000*i-performance.now()));
-        for (const label of ['쓰다듬기',i%2?'왼쪽으로 돌리기':'오른쪽으로 돌리기','책 보내기','재주 보기']) {
-          await button(page,label).click();
-          await ready(page);
-        }
-        await page.getByRole('button',{name:/조명 옮기기/}).click();
+        await page.locator('.wr-pet').click();
+        await ready(page);
+        await button(page,'책 보내기').click();
+        await button(page,'같이 보기').click();
+        await page.locator('[data-mode="end"]').waitFor();
+        await ready(page);
+        await button(page,'책방으로').click();
+        await ready(page);
       }
     });
-    const mode=await page.locator('.amgi-world').getAttribute('data-renderer');
-    assert.equal(mode,options.flat?'flat':'gl');
+    const mode=await page.locator('.wr-scene').getAttribute('data-renderer');
+    assert.equal(mode,options.flat?'fallback':'gl');
+    await quiet(page);
     const idle=await measure(150);
     const delta=round(idle.cpuPercentOfOneCore-baseline.cpuPercentOfOneCore);
     await run.leave();

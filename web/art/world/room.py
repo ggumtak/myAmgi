@@ -72,48 +72,55 @@ def merge(label, roots, static):
         mesh.color_attributes.remove(light)
         mesh.color_attributes.active_color_index = 0
         mesh.color_attributes['Paint'].data.foreach_set('color',values.clip(0,1).ravel())
-    aim, span = {'set': (nook.HEIGHT,nook.WIDTH), 'stand': (1.025,2.54), 'book': (.121,1.44)}[label]
+    aim, span = (nook.HEIGHT,nook.WIDTH) if label=='set' else (.68,2.32)
     uv = mesh.uv_layers.new(name='Lens')
     for loop in mesh.loops:
         x,y,z = mesh.vertices[loop.vertex_index].co
-        if label == 'book':
-            x,y = x*cos(-.223)-y*sin(-.223), x*sin(-.223)+y*cos(-.223)
+        if not static:
+            angle = -.18
+            x,y = x*cos(angle)-y*sin(angle), x*sin(angle)+y*cos(angle)
         h = (z-aim+nook.SLOPE*y)*cos(atan(nook.SLOPE))
-        uv.data[loop.index].uv = (.5+x/span, .5+h/span)
+        uv.data[loop.index].uv = (.5+x/span, .5+h/span*(4/3 if label == 'set' else 1))
     return node
 
 
 def piece(args, index):
     studio_scene(args)
     studio.lights()
-    item = props.folio() if index else props.lamp()
-    studio.camera(.121 if index else 1.025, 1.44 if index else 2.54, nook.SLOPE)
-    if index:
-        item.rotation_euler = (.8 if index >= 2 else 0, 0, [-.223, -.223, 0, -.55, .55][index])
+    item = props.folio()
+    studio.camera(.121, 1.44, nook.SLOPE)
+    item.rotation_euler = (.8 if index >= 2 else 0, 0, [-.223, -.223, 0, -.55, .55][index])
     path = args.work / f'r{index}.png'
     render(path, 448)
-    images.write(args.out / f'r{index}.webp',images.resize(images.read(path),224 if index else 384),91)
+    images.write(args.out / f'r{index}.webp',images.resize(images.read(path),224),91)
 
 
 def build(args):
-    for i in range(5):
-        piece(args,i)
-    for i in (1, 2, 0):
+    for i in (1, 2, 3, 4, 5, 6, 7, 0):
         scene = studio_scene(args)
         scene.render.use_persistent_data = False
-        roots = nook.set_up(bool(i), -1 if i==2 else 1)
+        roots = nook.set_up(bool(i%2), round_pane=i in (2,3), honey=max(0,i//2-1))
         path = args.work / f'd{i}.png'
-        render(path, 1024)
-        images.write(args.out / f'd{i}.webp', images.read(path), 85)
+        scene.render.resolution_x = 1280
+        scene.render.resolution_y = 960
+        scene.render.filepath = str(path)
+        scene.render.image_settings.file_format = 'PNG'
+        scene.render.image_settings.color_mode = 'RGBA'
+        if not (args.reuse and path.is_file()):
+            bpy.ops.render.render(write_still=True)
+        picture = images.read(path)
+        picture = images._area(images._area(picture,720).swapaxes(0,1),960).swapaxes(0,1)
+        if i >= 4:
+            picture = picture[420:]
+        images.write(args.out / f'd{i}.webp', picture, 86)
     fixed = merge('set',roots,True)
     fixed.hide_render = True
     for item in list(bpy.context.scene.objects):
         if item.type == 'LIGHT' or not item.visible_camera:
             item.hide_render = True
     studio.lights()
-    stand = merge('stand',[props.lamp()],False)
-    stand.hide_render = True
     book = merge('book',[props.folio()],False)
-    fixed.hide_render = stand.hide_render = False
-    export(args,'a1',[fixed,stand,book],
-           flags=('-kv','-vtf','-vt','14','-si','0.65','-se','0.004'))
+    fixed.hide_render = False
+    export(args,'a1',[fixed, book], flags=('-kv','-vtf','-vt','14','-si','0.65','-se','0.004'))
+    for i in range(1,5):
+        piece(args,i)

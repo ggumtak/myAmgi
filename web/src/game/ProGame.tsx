@@ -1,16 +1,45 @@
+import { lazy, memo } from 'react';
+import type { IconProps } from '../ui/Icons';
 import { IconAward, IconFlame, IconFlameFilled, type HomeStreak } from '../ui';
 import { StudyBuddy } from '../ui/StudyBuddy';
 import { HatchFriends } from '../components/study/HatchFriends';
-import { createStudyGame } from '../components/study/studyGame';
+import { createStudyGame, type Writer } from '../components/study/studyGame';
+import type { HostPrefs } from '../host';
+import { createProgress } from './progress';
 import { STREAK_BADGES, streakNudge } from '../components/study/streak';
 import { Combo, retryLabel, createFeedback, feedbackSettings } from './feedback';
 import './game.css';
 
-// Register new game UI (including any future tab) here, never in the shared import graph.
-export function createGame(...args: Parameters<typeof createStudyGame>) {
+const Button = memo(HatchFriends);
+const tab = {
+  id: 'extension' as const, label: '동물키우기', hash: '#/animals', shell: 'with-friends',
+  icon: BookFriend, View: lazy(() => import('./world/View')),
+};
+
+function BookFriend({ size = 24, strokeWidth = 2, ...rest }: IconProps) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...rest}>
+    <path d="M5 12V9C1 5 7 1 9 5q3-1 6 0c2-4 8 0 4 4v3M12 14c-3-2-6.6-2.5-10-2v8c3.4-.5 7 0 10 2 3-2 6.6-2.5 10-2v-8c-3.4-.5-7 0-10 2v8M9 9v.5m6-.5v.5"/>
+  </svg>;
+}
+
+function navigation() {
+  let guard: ((url: string) => boolean) | undefined;
   return {
-    ...createStudyGame(...args),
-    Button: HatchFriends, Companion: StudyBuddy, GoalArt, WeekHeading, Badges,
+    ...tab,
+    canLeave: (url: string) => guard?.(url) ?? true,
+    onLeave(next: typeof guard) {
+      guard = next;
+      return () => { if (guard === next) guard = undefined; };
+    },
+  };
+}
+
+export function createGame(save: Writer, publishPrefs: (prefs: HostPrefs) => void, reload?: () => void) {
+  const { notify, progress } = createProgress();
+  return {
+    ...createStudyGame(save, notify, publishPrefs, reload), progress,
+    tab: navigation(), Button, Companion: StudyBuddy, GoalArt, WeekHeading, Badges,
     Flame: IconFlame, FlameFilled: IconFlameFilled, Combo, retryLabel, createFeedback, feedbackSettings,
     soundTitle: '소리 · 피드백', soundKeywords: '효과음 진동',
     settingsLabel: '설정과 도감', backupLabel: '설정·도감', albumLabel: '수집 도감',

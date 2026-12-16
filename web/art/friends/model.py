@@ -13,22 +13,23 @@ from studio import (
     leaf, lights, mat, obj, padded_foot, shape, star, surface,
 )
 
-parser = argparse.ArgumentParser()
-parser.add_argument('names', nargs='*')
-parser.add_argument('--device', choices=('cpu', 'optix'), default='cpu')
-mode = parser.add_mutually_exclusive_group()
-mode.add_argument('--wear', action='store_true', help='Render costume layers with a holdout body')
-mode.add_argument('--shadow', action='store_true', help='Render the body with and without contact shadows')
-mode.add_argument('--motion', action='store_true')
-parser.add_argument('--denoise', action='store_true')
-parser.add_argument('--out', type=Path, required=True)
-parser.add_argument('--size', type=int, default=512)
-parser.add_argument('--samples', type=int, default=20)
-parser.add_argument('--save', action='store_true')
-args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
-args.out = work_dir(args.out)
-if not args.names:
-    args.names = ALL if args.wear or args.shadow else LOOKS
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('names', nargs='*')
+    parser.add_argument('--device', choices=('cpu', 'optix'), default='cpu')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--wear', action='store_true', help='Render costume layers with a holdout body')
+    mode.add_argument('--shadow', action='store_true', help='Render the body with and without contact shadows')
+    mode.add_argument('--motion', action='store_true')
+    parser.add_argument('--denoise', action='store_true')
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--size', type=int, default=512)
+    parser.add_argument('--samples', type=int, default=20)
+    parser.add_argument('--save', action='store_true')
+    args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
+    args.out = work_dir(args.out)
+    if not args.names:
+        args.names = ALL if args.wear or args.shadow else LOOKS
 
 
 def studio():

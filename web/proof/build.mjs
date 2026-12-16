@@ -8,24 +8,12 @@ export const out = resolve(web,'../.proof');
 
 // A separate build, outside the directories the APK and OTA packagers consume.
 export async function buildProof() {
-  const graph = {};
   await build({
     root: web, base: './', configFile: false, publicDir: false, logLevel: 'error',
-    plugins: [react(), {
-      name: 'record-proof',
-      generateBundle(_, bundle) {
-        for (const chunk of Object.values(bundle)) {
-          if (chunk.type === 'chunk') graph[chunk.fileName] = {
-            modules: chunk.moduleIds.map(id => id.replaceAll('\\','/').split('/web/').pop()),
-            imports: chunk.imports, lazy: chunk.dynamicImports,
-          };
-        }
-      },
-    }],
+    plugins: [react()],
     build: {
       outDir: resolve(out,'web'), emptyOutDir: true, assetsInlineLimit: 0,
       rollupOptions: { input: resolve(web,'proof.html') },
     },
   });
-  return graph;
 }

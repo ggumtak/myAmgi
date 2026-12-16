@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'friends')]
 
 import studio
+from catalog import ALL
 
 
 def studio_scene(options):
@@ -139,8 +140,10 @@ def export(options, name, nodes, *, animated=False, flags=()):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('jobs', nargs='+', choices=['figure', 'poses', 'room', 'buttons', 'all'])
-    parser.add_argument('--work', type=Path, default=HERE.parents[2] / '.proof' / 'art')
+    parser.add_argument('jobs', nargs='+', choices=['figure', 'poses', 'room', 'furnish', 'buttons', 'kit', 'registration', 'all'])
+    parser.add_argument('--cast', default='all', help='쉼표로 구분한 모형 이름')
+    parser.add_argument('--reuse', action='store_true', help='이미 렌더링한 포즈를 다시 묶기')
+    parser.add_argument('--work', type=Path, default=HERE.parents[2] / '.proof' / 'studio')
     parser.add_argument('--out', type=Path, default=HERE.parents[1] / 'src' / 'game' / 'world' / 'assets')
     parser.add_argument('--device', choices=['optix', 'cpu'], default='cpu')
     parser.add_argument('--samples', type=int, default=96)
@@ -152,9 +155,17 @@ def main():
         parser.error('Intermediate and distribution paths must differ')
     for path in (args.work, args.out):
         path.mkdir(exist_ok=True, parents=True)
-    for job in ('figure', 'poses', 'room', 'buttons'):
+    kinds = [*ALL, 'reader'] if args.cast == 'all' else args.cast.split(',')
+    if not all(kind in ALL + ['reader'] for kind in kinds):
+        parser.error('알 수 없는 모형')
+    for job in ('figure', 'poses', 'room', 'furnish', 'buttons', 'kit', 'registration'):
         if job in args.jobs or 'all' in args.jobs:
-            __import__(job).build(args)
+            if job in ('figure', 'poses'):
+                for kind in kinds:
+                    print(job, kind, flush=True)
+                    __import__(job).build(args, kind)
+            else:
+                __import__(job).build(args)
 
 
 if __name__ == '__main__':

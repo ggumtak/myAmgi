@@ -10,7 +10,8 @@ const types = {
 };
 
 export async function serve(fixture, production=resolve(web,'dist')) {
-  const prefix = { ui: production, frames: resolve(out,'frames'),
+  const prefix = { ui: production, portraits: resolve(out,'portraits'),
+    reference: resolve(out,'reference'),
     friends: resolve(web,'public/friends') };
   const server = createServer(async (request, response) => {
     try {

@@ -26,15 +26,24 @@ export function finish(map: Texture) {
       #include <begin_vertex>
       skyAccess = smoothstep(.52, 1.67, position.y);`);
     shader.fragmentShader = 'varying float skyAccess;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
-      vec3 rim = normalize(vec3(.36, .88, .30));
-      float edge = pow(max(dot(normal, rim), 0.), 26.);
-      float shine = pow(max(dot(normal, normalize(vec3(-.32,.45,1.))),0.), 56.);
-      float gold = smoothstep(.9, .98, vColor.r) * smoothstep(.39, .44, vColor.g)
-         * (1. - smoothstep(.69, .77, vColor.g))
-         * max(smoothstep(.46,.49,vColor.g), 1. - smoothstep(.014,.024,vColor.b));
-      float pigment = smoothstep(.28,.64,max(vColor.g,vColor.b));
-      outgoingLight += vec3(1.88,1.62,1.26) * edge * (.055+.76*pigment) * skyAccess;
-      outgoingLight += vec3(.037,.033,.026) * shine;
+      vec3 rim = normalize(vec3(.375, .839, .395));
+      float edge = pow(max(dot(normal, rim), 0.), 24.);
+      float shine = pow(max(dot(normal, normalize(vec3(-.32,.45,1.))),0.), 43.);
+      float gold = 0.;
+      float glass = 0.;
+      #ifdef USE_COLOR_ALPHA
+        gold = 1. - smoothstep(.01, .06, abs(vColor.a-.5));
+        glass = 1. - smoothstep(.01, .06, abs(vColor.a-.75));
+        diffuseColor.a = 1.;
+      #endif
+      float direct = smoothstep(.61,.885, sampledDiffuseColor.g);
+      float indirect = smoothstep(.28, .735, sampledDiffuseColor.g);
+      float grazing = smoothstep(.53, .81, normal.y+normal.x*.365);
+      float edgeStrength = (.16+.48*direct)*(.55+.52*grazing)*indirect;
+      outgoingLight -= reflectedLight.directSpecular * (1.-indirect);
+      outgoingLight += vec3(1.,.86,.66) * edge * edgeStrength * skyAccess;
+      outgoingLight += vec3(.045,.037,.032) * shine * indirect;
+      outgoingLight += vec3(.049,.034,.037) * glass * smoothstep(.32,.9,normal.y);
       float rose = smoothstep(.83,.96,vColor.r) * (1. - smoothstep(.33,.50,vColor.g))
         * smoothstep(.06,.15,vColor.b);
       outgoingLight += vec3(.025,.035,.058) * rose * smoothstep(.05,.65,normal.x);
@@ -46,7 +55,7 @@ export function finish(map: Texture) {
       outgoingLight *= 1. - .20*gold;
       outgoingLight += gold * (vec3(1.4,1.09,.75) * (edge + shine*shine)
         + vec3(.68,.44,.18)*strip);
-      outgoingLight += vec3(.017, .011, .012);
+      outgoingLight += vec3(.014, .01, .012);
       if (min(min(vColor.r,vColor.g),vColor.b) > .99) outgoingLight = vec3(3.4,3.05,3.1);
       #include <opaque_fragment>`);
   };

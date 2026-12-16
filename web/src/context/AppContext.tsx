@@ -23,7 +23,7 @@ import {
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs } from './autoSyncRetry';
-import { GameContext, useGameState } from '../gameGate';
+import { GameContext, isGamePref, mergeSettings, useGameState } from '../gameGate';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -371,6 +371,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const setPrefs = useCallback(
     async (patch: Record<string, unknown>) => {
+      if (import.meta.env.MODE !== 'comet' && Object.keys(patch).some(isGamePref)) return false;
       const seq = ++prefsSeqRef.current;
       setPrefsState((prev) => {
         const next: HostPrefs = { ...prev };
@@ -386,7 +387,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const updated = await writePrefs(patch);
         if (seq === prefsSeqRef.current && updated) {
-          setPrefsState(updated);
+          setPrefsState(prev => mergeSettings(prev, updated));
           setPrefsReady(true);
         }
         return true;
@@ -401,7 +402,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         try {
           const fresh = await host.prefsGet();
           if (seq === prefsSeqRef.current && fresh) {
-            setPrefsState(fresh);
+            setPrefsState(prev => mergeSettings(prev, fresh));
             setPrefsReady(true);
           }
         } catch {
