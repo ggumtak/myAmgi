@@ -346,6 +346,34 @@ class TestUiBundles(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 ui_bundles.check_comet({name: data})
 
+    def test_proof_is_excluded_from_both_outputs(self) -> None:
+        for name, data in [
+            ("proof.html", b"entry"), ("assets/three-12abCdEe.js", b"minified"),
+            ("assets/x.glb", b"model"), ("assets/x.woff2", b"glTF\x02\x00\x00\x00"),
+            ("assets/part.js", b"window.__THREE__"), ("assets/style.css", b".amgi-world{}"),
+            ("assets/shared.js", b"data:model/gltf-binary;base64,abcd"),
+            ("assets/index.js", b"/src/game/world/View.tsx"),
+            ("assets/x.js", b"THREE.GLTFLoader"), ("assets/model.js", b"EXT_meshopt_compression"),
+            ("assets/vendor.js", b"import('three')"), ("assets/lib.js", b'export * from "three"'),
+        ]:
+            for check in (ui_bundles.check_no_proof, ui_bundles.check_comet):
+                with self.subTest(name=name, check=check.__name__), self.assertRaisesRegex(ValueError, "Development"):
+                    check({name: data})
+
+    def test_rejects_proof_data_outside_the_comet_ui_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.apk"
+            for name, data in [
+                ("assets/mesh.bin", b"glTF\x02\x00\x00\x00"),
+                ("assets/image.glb", b"asset"), ("assets/shared.js", b"window.__THREE__"),
+                ("assets/game/world/part.js", b"script"),
+            ]:
+                with zipfile.ZipFile(path, "w") as apk:
+                    apk.writestr("assets/ui/index.html", b"ui")
+                    apk.writestr(name, data)
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    ui_bundles.check_apk(path, {"index.html": b"ui"}, "comet")
+
 
 if __name__ == "__main__":
     unittest.main()

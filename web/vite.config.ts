@@ -29,6 +29,23 @@ function uiBundle(comet: boolean): Plugin {
         type: 'asset', fileName: 'ui-version.json',
         source: JSON.stringify({ version, minBuild, flavor: comet ? 'comet' : 'pro' }) + '\n',
       });
+      // The development entry is a separate build. Reject even a shared
+      // chunk that acquired one of its modules through a dynamic import.
+      for (const file of Object.values(bundle)) {
+        if (/\.(?:glb|gltf)$|(^|\/)proof\.html$/i.test(file.fileName)) {
+          this.error(`Unexpected development asset: ${file.fileName}`);
+        }
+        if (file.type !== 'chunk') continue;
+        for (const raw of file.moduleIds) {
+          const id = raw.replaceAll('\\', '/');
+          if (/\/(?:src\/game\/world|proof|node_modules\/three)\/|\.(?:glb|gltf)(?:\?|$)/i.test(id)) {
+            this.error(`Unexpected development module in ${file.fileName}: ${id}`);
+          }
+          if (comet && /\/src\/(?:.*\/)?(?:game\/|(?:ProGame|studyGame|HatchFriends|FriendArt|StudyBuddy|hatching|figures|streak|soundEffects)\.)/i.test(id)) {
+            this.error(`Comet includes a game module in ${file.fileName}: ${id}`);
+          }
+        }
+      }
       if (!comet) {
         const lazyGame = Object.values(bundle).some(chunk => chunk.type === 'chunk' &&
           chunk.isDynamicEntry && chunk.facadeModuleId?.endsWith('/src/game/ProGame.tsx'));
@@ -39,15 +56,6 @@ function uiBundle(comet: boolean): Plugin {
       // Public assets are opt-in on Comet, including any future game artwork or audio.
       for (const fileName of ['card-frame.html', 'icon.svg', 'manifest.webmanifest']) {
         this.emitFile({ type: 'asset', fileName, source: readFileSync(root + '/public/' + fileName) });
-      }
-      // Inspect Rollup's module graph even for code inlined into a shared, hashed chunk.
-      for (const chunk of Object.values(bundle)) {
-        if (chunk.type !== 'chunk') continue;
-        for (const id of chunk.moduleIds) {
-          if (/\/src\/(?:.*\/)?(?:game\/|(?:ProGame|studyGame|HatchFriends|FriendArt|StudyBuddy|hatching|figures|streak|soundEffects)\.)/i.test(id)) {
-            this.error(`Comet includes a game module in ${chunk.fileName}: ${id}`);
-          }
-        }
       }
     },
   };

@@ -10,6 +10,13 @@ MAX_ZIP = 50 * 1024 * 1024
 REQUIRED = {"index.html", "card-frame.html", "ui-version.json", "icon.svg", "manifest.webmanifest"}
 GAME_PATH = re.compile(r"friends?|game|hatch|buddy|animal|egg|petroom|soundeffects|reward|medal", re.I)
 VITE_HASH = re.compile(r"-[A-Za-z0-9_-]{8}(?=\.[^/.]+$)")
+PROOF_PATH = re.compile(r"(?:^|/)(?:proof|world|three|GLTFLoader|meshopt[_-]?decoder)(?:[-./]|$)|\.(?:glb|gltf)$", re.I)
+PROOF_CONTENT = re.compile(
+    rb"__THREE__|THREE\.(?:WebGLRenderer|GLTFLoader|REVISION)|three/(?:addons|examples)/|three\.module\.js|"
+    rb"""\b(?:from|import|require)\s*\(?\s*['"]three(?:/|['"])|"""
+    rb"EXT_meshopt_compression|MeshoptDecoder|data:model/gltf|\.glb\b|Z2xURgIAAA|"
+    rb"amgi-world|aw-scene|roomProof|game/world/"
+)
 GAME_CONTENT = re.compile(
     r"friends[./]|room\.|study\.(soundEffects|haptics)|navigator\.vibrate|"
     r"ProGame|createGame|gameStatus|\.settle\(|\.createFeedback|\.feedbackSettings|"
@@ -19,7 +26,16 @@ GAME_CONTENT = re.compile(
 )
 
 
+def check_no_proof(files: dict[str, bytes]) -> None:
+    for name, data in files.items():
+        if PROOF_PATH.search(VITE_HASH.sub("", name)) or data.startswith(b"glTF"):
+            raise ValueError(f"Development asset in UI: {name}")
+        if name.lower().endswith((".js", ".mjs", ".css", ".html", ".json", ".svg", ".webmanifest")) and PROOF_CONTENT.search(data):
+            raise ValueError(f"Development content in UI: {name}")
+
+
 def check_comet(files: dict[str, bytes]) -> None:
+    check_no_proof(files)
     for name, data in files.items():
         if name not in REQUIRED and (
             not re.fullmatch(r"assets/[^/]+\.(js|css|woff2)", name) or GAME_PATH.search(VITE_HASH.sub("", name))
@@ -39,8 +55,16 @@ def check_apk(apk: Path, files: dict[str, bytes], flavor: str) -> None:
             raise ValueError(f"{apk}: bundled UI file list differs from web output")
         if flavor == "comet":
             for entry in archive.namelist():
-                if not entry.startswith(prefix) and GAME_PATH.search(entry):
+                if entry.startswith(prefix) or entry.endswith("/"):
+                    continue
+                if GAME_PATH.search(entry) or PROOF_PATH.search(entry):
                     raise ValueError(f"Unexpected Comet APK asset: {entry}")
+                if entry.startswith("assets/"):
+                    with archive.open(entry) as asset:
+                        if asset.read(4) == b"glTF":
+                            raise ValueError(f"Unexpected Comet APK model: {entry}")
+                    if entry.lower().endswith((".js", ".mjs", ".html", ".css")):
+                        check_no_proof({entry: archive.read(entry)})
         for name, data in files.items():
             if archive.read(prefix + name) != data:
                 raise ValueError(f"{apk}: wrong UI asset {name}")
@@ -61,8 +85,10 @@ def package_ui(web: Path, dist: Path, build: str, apks: bool) -> None:
             raise ValueError(f"{root}: unexpected UI version or flavor: {meta!r}")
         if flavor == "comet":
             check_comet(files)
-        elif not any(n.startswith("friends/") for n in files):
-            raise ValueError("Pro is missing game assets")
+        else:
+            check_no_proof(files)
+            if not any(n.startswith("friends/") for n in files):
+                raise ValueError("Pro is missing game assets")
         if apks:
             check_apk(dist / f"myAmgi-{flavor.title()}-{build}.apk", files, flavor)
 

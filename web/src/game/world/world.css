@@ -1,0 +1,104 @@
+.amgi-world {
+  --gap: clamp(4px, 1.75vw, 8px);
+  display: grid;
+  margin: 0 auto;
+  padding: var(--safe-top) max(16px, var(--safe-right)) calc(16px + var(--safe-bottom)) max(16px, var(--safe-left));
+  max-width: 588px;
+  grid-template-columns: minmax(0,1fr);
+  align-items: center;
+  user-select: none;
+}
+.amgi-world header, .amgi-world h1, .aw-caption {
+  display: flex;
+  align-items: center;
+}
+.amgi-world header { min-height: 68px; gap: 4px; grid-column: 1 / -1; }
+.amgi-world h1 {
+  margin: 0 auto 0 0;
+  gap: 8px;
+  font-size: clamp(20px, 5.6vw, 24px);
+  font-weight: 900;
+  letter-spacing: -.025em;
+}
+.amgi-world h1 svg { color: var(--primary); }
+.amgi-world .aw-mode { font-size: 14px; padding: 0 8px; gap: 5px; color: var(--text-2); }
+@media (max-width: 359px) {
+  .amgi-world[data-renderer=fallback] .aw-mode { font-size: 13px; padding-inline: 3px; }
+  .amgi-world[data-renderer=fallback] .aw-mode svg { display: none; }
+}
+.aw-stage {
+  background: var(--surface-2);
+  border-radius: var(--r-xl);
+  overflow: hidden;
+  position: relative;
+  aspect-ratio: 1;
+}
+.aw-scene, .aw-load, .aw-scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.aw-scene {
+  touch-action: pan-y pinch-zoom;
+  cursor: grab;
+  -webkit-tap-highlight-color: transparent;
+}
+.aw-scene:active { cursor: grabbing; }
+.aw-scene canvas { pointer-events: none; }
+.aw-load { display: grid; place-content: center; text-align: center; background: var(--surface-2); }
+.aw-actions { display: grid; gap: 12px; min-width: 0; }
+.aw-caption { justify-content: center; gap: 10px; margin: 16px 0 4px; font-size: 15px; }
+.aw-caption strong {
+  padding: 4px 9px;
+  background: var(--primary-soft);
+  color: var(--green-text);
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 800;
+  flex: none;
+}
+.aw-caption span { font-weight: 700; }
+.aw-touch, .aw-looks, .aw-main { display: grid; gap: var(--gap); }
+.aw-touch { grid-template-columns: 48px repeat(2, minmax(0,1fr)) 48px; }
+.aw-looks { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.aw-main { grid-template-columns: minmax(0,1fr) minmax(0,1.23fr); margin-top: 4px; }
+.aw-actions .amgi-btn {
+  padding-inline: 2px;
+  gap: 4px;
+  white-space: normal;
+  flex-wrap: wrap;
+  align-content: center;
+}
+.aw-touch .amgi-btn { font-size: clamp(13px,3.93vw,15px); }
+.aw-touch .amgi-btn:first-child, .aw-touch .amgi-btn:last-child { color: var(--text-2); }
+.aw-touch .amgi-btn:nth-child(2) { --btn-text: var(--red-text); }
+.aw-touch .amgi-btn:nth-child(3) { --btn-text: var(--orange-text); }
+.aw-reverse { transform: scaleX(-1); }
+.aw-looks .amgi-btn {
+  --btn-h: 82px;
+  --btn-text: var(--text);
+  flex-direction: column;
+  padding-block: 6px;
+  font-size: 14px;
+  gap: 2px;
+}
+.aw-looks .amgi-btn[aria-pressed=true] {
+  --btn-fill: var(--blue-soft);
+  --btn-text: var(--blue-text);
+  --btn-edge: var(--blue-edge);
+  --btn-line: var(--blue);
+}
+.aw-looks span { width: 46px; height: 46px; background: url('./assets/icons.webp') no-repeat 0 / 400% 100%; }
+.aw-main .amgi-btn { font-size: clamp(15px,4.35vw,17px); gap: 6px; }
+.aw-hint { margin: 0; color: var(--text-2); font-size: 13px; text-align: center; }
+@media (min-width: 840px) {
+  .amgi-world {
+    grid-template-columns: minmax(0,1fr) minmax(308px,37%);
+    column-gap: 24px;
+    max-width: 1040px;
+    padding-inline: 24px;
+    padding-top: calc(20px + var(--safe-top));
+  }
+  .amgi-world header { min-height: 80px; }
+  .aw-actions { gap: 16px; }
+  .aw-caption { margin-top: 0; font-size: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .amgi-world .amgi-btn { transition: none; transform: none; }
+}
