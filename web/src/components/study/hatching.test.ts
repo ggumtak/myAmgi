@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   APPEARANCES, FRIENDS, collected, earnedEggs, eggProgress, friendForEgg, friendsToday,
-  hatchEggs, homeCompanion, metToday, readAlbum, readDraws, visit,
+  companionFor, hatchEggs, homeCompanion, lookPatch, metToday, readAlbum, readDraws, visit,
 } from './hatching';
+import { BY_GRADE, CHANCE, FRIEND_DATA, GRADES, OUTFITS } from './friends';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
 import { getHomeStreak, setHomeStreak } from '../../ui/homeStreak';
@@ -49,29 +50,88 @@ describe('five eggs per book', () => {
     expect(friendsToday(day)).not.toEqual(friendsToday('2026-12-17'));
   });
 
-  it('uses the start date and lane 1, favoring the least seen in the first three and every fifth', () => {
+  it('keeps 30 unique profiles and the original six', () => {
+    expect(FRIENDS).toHaveLength(30);
+    expect(new Set(FRIENDS.map(f => FRIEND_DATA[f].file)).size).toBe(30);
+    expect(GRADES.map(g => BY_GRADE[g].length)).toEqual([12, 10, 6, 2]);
+    expect(FRIENDS.slice(0, 6).map(f => FRIEND_DATA[f].nickname)).toEqual(['모찌', '호두', '보리', '콩이', '단풍', '포포']);
+    for (const f of FRIENDS) {
+      expect(f).toMatch(/^[가-힣]{1,10}$/);
+      const { file, nickname, hello, reply } = FRIEND_DATA[f];
+      expect(file).toMatch(/^[a-z]+$/);
+      expect([nickname, hello, reply].every(Boolean)).toBe(true);
+    }
+  });
+
+  it('uses the start date, grade lane 0 and friend lane 1 in the specified order', () => {
     const draws: Record<string, number> = {};
     const sequence = [];
     for (let k = 1; k <= 30; k++) {
       const friend = friendForEgg(20261216, k, draws);
       expect(friendForEgg(20261216, k, { ...draws })).toBe(friend);
       expect(eggProgress(600, k - 1).next).toEqual({ number: k, golden: k % 5 === 0, taps: k % 5 ? 3 : 7 });
-      if (k <= 3 || k % 5 === 0) {
-        expect(draws[friend] ?? 0).toBe(Math.min(...FRIENDS.map(f => draws[f] ?? 0)));
+      const grade = FRIEND_DATA[friend].grade;
+      if (k === 1) expect(grade).toBe('흔함');
+      if (k % 30 === 0) expect(grade).toBe('전설');
+      else if (k % 10 === 0) expect(grade).toBe('특별');
+      else if (k % 5 === 0) expect(grade).not.toBe('전설');
+      if (k === 2 || k === 3 || k % 5 === 0) {
+        const candidates = k % 10 === 5 ? FRIENDS.slice(0, 28) : BY_GRADE[grade];
+        expect(draws[friend] ?? 0).toBe(Math.min(...candidates.map(f => draws[f] ?? 0)));
       } else {
         expect(friendForEgg(20261216, k, { [friend]: 500 })).toBe(friend);
       }
       sequence.push(friend);
       draws[friend] = (draws[friend] ?? 0) + 1;
     }
-    expect(sequence.slice(0, 10)).toEqual(['개구리', '곰', '고양이', '곰', '토끼', '곰', '개구리', '개구리', '여우', '펭귄']);
-    expect(draws).toEqual({ 개구리: 7, 곰: 5, 고양이: 4, 토끼: 5, 여우: 5, 펭귄: 4 });
+    expect(sequence.slice(0, 10)).toEqual(['개구리', '부엉이', '사슴', '사자', '고슴도치', '수달', '돼지', '돼지', '여우', '카피바라']);
+    expect(sequence[29]).toBe('유니콘');
+  });
+
+  it('uses 60/28/10/2 for ordinary eggs and picks uniformly within each grade', () => {
+    const counts: Record<string, number> = {};
+    const samples = 200_000;
+    for (let k = 4; k < samples * 5 / 4 + 4; k++) {
+      if (k % 5 === 0) continue;
+      const f = friendForEgg(20261216, k, {});
+      counts[f] = (counts[f] ?? 0) + 1;
+    }
+    expect(GRADES.map(g => CHANCE[g])).toEqual([60, 28, 10, 2]);
+    for (const g of GRADES) {
+      const rates = BY_GRADE[g].map(f => counts[f] * 100 / samples);
+      expect(Math.abs(rates.reduce((a, b) => a + b, 0) - CHANCE[g])).toBeLessThan(0.35);
+      for (const rate of rates) expect(Math.abs(rate - CHANCE[g] / rates.length)).toBeLessThan(0.2);
+    }
+  });
+
+  it('applies every guarantee even if a legendary arrived early', () => {
+    for (let seed = 20260101; seed <= 20260131; seed++) {
+      const draws: Record<string, number> = {};
+      for (let k = 1; k <= earnedEggs(1200); k++) {
+        const f = friendForEgg(seed, k, draws);
+        draws[f] = (draws[f] ?? 0) + 1;
+        if (k === 3) expect(Object.keys(draws)).toHaveLength(3);
+        if (k === earnedEggs(200)) expect(BY_GRADE.특별.some(f => draws[f])).toBe(true);
+        if (k === earnedEggs(600)) expect(BY_GRADE.전설.some(f => draws[f])).toBe(true);
+      }
+      expect(BY_GRADE.전설.every(f => draws[f])).toBe(true);
+      expect(friendForEgg(seed, 30, { 유니콘: 8 })).toBe('아기용');
+      expect(friendForEgg(seed, 60, { 아기용: 2, 유니콘: 1 })).toBe('유니콘');
+      const high = Object.fromEntries(FRIENDS.map(f => [f, 5]));
+      expect(friendForEgg(seed, 15, { ...high, 유니콘: 0, 아기용: 0, 알파카: 4 })).toBe('알파카');
+      expect(friendForEgg(seed, 40, { ...high, 호랑이: 4, 토끼: 0 })).toBe('호랑이');
+      for (const k of [2, 3]) {
+        const grade = FRIEND_DATA[friendForEgg(seed, k, {})].grade;
+        const only = BY_GRADE[grade][0];
+        expect(friendForEgg(seed, k, { ...high, [only]: 4 })).toBe(only);
+      }
+    }
   });
 
   it('batches the same sequence as opening one at a time, even across reloads', () => {
     const batch = hatchEggs({}, day, day, 1, 30);
     expect(batch.result).toMatchObject({ total: 30, golden: 6 });
-    expect(batch.result.meetings).toHaveLength(6);
+    expect(batch.result.meetings).toHaveLength(20);
     expect(batch.result.meetings.reduce((n, m) => n + m.count, 0)).toBe(30);
     expect(batch.result.meetings.reduce((n, m) => n + m.golden, 0)).toBe(6);
     let saved: Record<string, unknown> = {};
@@ -81,8 +141,8 @@ describe('five eggs per book', () => {
       saved = JSON.parse(JSON.stringify(single.patch));
     }
     expect(saved).toEqual(batch.patch);
-    expect(Object.values(readAlbum(saved)).flat()).toEqual(FRIENDS.map(() => day));
-    expect(new Set(metToday(day, saved))).toEqual(new Set(FRIENDS));
+    expect(Object.values(readAlbum(saved)).flat()).toEqual(batch.result.meetings.map(() => day));
+    expect(metToday(day, saved)).toEqual(batch.result.meetings.map(m => m.friend));
   });
 
   it('summarizes a large backlog by friend and counts golden eggs across a split inside a book', () => {
@@ -115,14 +175,14 @@ describe('five eggs per book', () => {
     const home = { friend: '곰', crowned: true };
     const prefs = {
       'friends.home': home,
-      'friends.album': { ...Object.fromEntries(FRIENDS.map(f => [f, crown])), 수달: [null, day, day], 'bad.1': [day] },
-      'friends.draws': { ...Object.fromEntries(FRIENDS.map(f => [f, 4])), 여우: 'oops', 수달: 10, 'bad.1': 1 },
+      'friends.album': { ...Object.fromEntries(FRIENDS.map(f => [f, crown])), 미래친구: [null, day, day], 'bad.1': [day] },
+      'friends.draws': { ...Object.fromEntries(FRIENDS.map(f => [f, 4])), 여우: 'oops', 미래친구: 10, 'bad.1': 1 },
       'friends.today': { day, names: ['곰', '곰', null, 'bad'] },
     };
     const { patch, result } = hatchEggs(prefs, day, day, 5, 5);
     expect(result.meetings[0]).toMatchObject({ friend: '여우', first: false, unlocked: false });
-    expect(patch['friends.album']).toMatchObject({ 곰: crown, 여우: crown, 수달: [day] });
-    expect(readDraws(patch)).toMatchObject({ 곰: 4, 여우: 4, 수달: 10 });
+    expect(patch['friends.album']).toMatchObject({ 곰: crown, 여우: crown, 미래친구: [day] });
+    expect(readDraws(patch)).toMatchObject({ 곰: 4, 여우: 4, 미래친구: 10 });
     expect('friends.home' in patch).toBe(false);
     expect(homeCompanion({ ...prefs, ...patch })).toEqual(home);
     expect(metToday(day, JSON.parse(JSON.stringify(patch)))).toEqual(['곰', '여우']);
@@ -163,6 +223,57 @@ describe('daily review counter', () => {
 });
 
 describe('keepsakes', () => {
+  it('unlocks the five outfits on meetings, independently of the day counter', () => {
+    expect(OUTFITS.map(o => [o.id, o.at])).toEqual([
+      ['ribbon', 2], ['scarf', 3], ['hat', 4], ['cape', 6], ['wings', 8],
+    ]);
+    const home = { friend: '곰', crowned: false };
+    const album = { 곰: [day] };
+    for (const { id, at } of OUTFITS) {
+      const locked = { 'friends.home': home, 'friends.album': album, 'friends.draws': { 곰: at - 1 },
+        'friends.outfits': { 곰: id, 미래친구: 'hat-1' } };
+      expect(lookPatch(locked, '곰', id)).toBeNull();
+      expect(homeCompanion(locked)).toEqual(home);
+      const unlocked = { ...locked, 'friends.draws': { 곰: at } };
+      expect(lookPatch(unlocked, '곰', 'crown')).toBeNull();
+      expect(lookPatch(unlocked, '곰', id)).toEqual({
+        'friends.home': home, 'friends.outfits': { 곰: id, 미래친구: 'hat-1' },
+      });
+      expect(homeCompanion(unlocked)).toEqual({ ...home, outfit: id });
+    }
+  });
+
+  it('remembers basic looks for individual friends and switches a pinned friend atomically', () => {
+    const days = ['2026-12-01', '2026-12-03', day];
+    const album = { 토끼: days, 아기용: days };
+    const draws = { 토끼: 6, 아기용: 9 };
+    const prefs = { 'friends.album': album, 'friends.draws': draws, 'friends.home': { friend: '토끼', crowned: true } };
+    const basic = lookPatch(prefs, '아기용', 'basic');
+    expect(basic).toEqual({ 'friends.outfits': { 아기용: 'basic' } });
+    const dressed = { ...prefs, ...basic, ...lookPatch({ ...prefs, ...basic }, '토끼', 'cape') };
+    expect(dressed['friends.home']).toEqual({ friend: '토끼', crowned: false });
+    expect(homeCompanion(dressed)).toEqual({ friend: '토끼', crowned: false, outfit: 'cape' });
+    const crowned: Record<string, unknown> = { ...dressed, ...lookPatch(dressed, '토끼', 'crown') };
+    expect(crowned).toMatchObject({ ...prefs, 'friends.outfits': { 아기용: 'basic' } });
+    expect(crowned['friends.outfits']).not.toHaveProperty('토끼');
+    expect(homeCompanion(crowned)).toEqual(prefs['friends.home']);
+    expect(companionFor(crowned, '아기용', album, draws)).toEqual({ friend: '아기용', crowned: false });
+  });
+
+  it('ignores unknown, unsafe or locked looks and non-portable draw counters', () => {
+    const home = { friend: '고양이', crowned: false };
+    expect(lookPatch({}, '토끼', 'basic')).toBeNull();
+    for (const value of [0, -1, NaN, Infinity, 5.9, 1_000_000, '8', {}, null]) {
+      const damaged = { 'friends.draws': { 고양이: value }, 'friends.home': home,
+        'friends.album': { 고양이: [day] }, 'friends.outfits': { 고양이: 'wings', 'bad.1': 'hat', 토끼: '../hat' } };
+      expect(readDraws(damaged)).toEqual({ 고양이: 1 });
+      expect(homeCompanion(damaged)).toEqual(home);
+      expect(lookPatch(damaged, '고양이', 'basic')).toEqual({ 'friends.home': home, 'friends.outfits': { 고양이: 'basic' } });
+    }
+    expect(homeCompanion({ 'friends.home': home, 'friends.draws': { 고양이: 8 },
+      'friends.album': { 고양이: [day] }, 'friends.outfits': { 고양이: 'unknown' } })).toEqual(home);
+  });
+
   it('keeps the last daily album from older versions without granting unopened friends', () => {
     const day = '2026-12-10';
     const first = friendsToday(day)[0];
@@ -210,6 +321,6 @@ describe('keepsakes', () => {
       for (const f of FRIENDS) album = visit(album, f, day);
     }
     expect(collected(album)).toBe(APPEARANCES);
-    expect(Object.values(album).flat()).toHaveLength(18);
+    expect(Object.values(album).flat()).toHaveLength(90);
   });
 });

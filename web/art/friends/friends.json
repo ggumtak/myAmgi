@@ -1,0 +1,23 @@
+{
+  "original": {
+    "bunny": "토끼", "bear": "곰", "cat": "고양이",
+    "frog": "개구리", "fox": "여우", "penguin": "펭귄"
+  },
+  "additions": {
+    "흔함": {
+      "puppy": "강아지", "hamster": "햄스터", "chick": "병아리",
+      "pig": "돼지", "sheep": "양", "mouse": "생쥐"
+    },
+    "드묾": {
+      "panda": "판다", "koala": "코알라", "squirrel": "다람쥐", "raccoon": "너구리",
+      "hedgehog": "고슴도치", "otter": "수달", "owl": "부엉이", "deer": "사슴",
+      "alpaca": "알파카", "turtle": "거북이"
+    },
+    "특별": {
+      "tiger": "호랑이", "lion": "사자", "redpanda": "레서판다", "sloth": "나무늘보",
+      "seal": "물범", "capybara": "카피바라"
+    },
+    "전설": { "unicorn": "유니콘", "dragon": "아기용" }
+  },
+  "wear": ["ribbon", "scarf", "hat", "cape", "wings"]
+}
