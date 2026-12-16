@@ -466,6 +466,7 @@ function CommandPaletteSlot({
 function AppShell() {
   const {
     prefs,
+    game,
     resolvedTheme,
     closeSyncSheet,
     syncSheetOpen,
@@ -661,6 +662,17 @@ function AppShell() {
   const showNavChrome = activeTab !== null;
   const isDecksRoot =
     route.kind === 'decks' || (route.kind === 'deck' && isWideSplit);
+
+  // A sync, global undo or import changes collectionVersion. Individual ratings don't.
+  const lastCheck = useRef<{ home: boolean; studying: boolean; version: number } | null>(null);
+  useEffect(() => {
+    if (!game) return;
+    const last = lastCheck.current;
+    lastCheck.current = { home: isDecksRoot, studying: isStudy, version: collectionVersion };
+    if (!last || last.version !== collectionVersion || (isDecksRoot && !last.home) || (!isStudy && last.studying)) {
+      void game.settle();
+    }
+  }, [game, isDecksRoot, isStudy, collectionVersion]);
 
   const toastLayout = isStudy ? 'study' : showNavChrome ? 'nav' : 'plain';
   useEffect(() => {

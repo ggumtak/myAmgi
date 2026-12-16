@@ -128,10 +128,14 @@ export function playStudySound(
   }
 }
 
-export function triggerHaptic(kind: HapticKind, enabled = true): void {
+export function triggerHaptic(kind: HapticKind | number, enabled = true): void {
   if (!enabled) return;
   if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
   try {
+    if (typeof kind === 'number') {
+      navigator.vibrate(kind);
+      return;
+    }
     switch (kind) {
       case 'flip':
         navigator.vibrate(10);

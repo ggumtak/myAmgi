@@ -57,12 +57,33 @@ internal object TransferPreferences {
         "goal.targetCards" -> integer(5..1000)
         "decks.sort" -> { v -> v.text() in setOf("name", "due") }
         "editor.lastDeckId", "editor.lastNotetypeId" -> { v -> (v.number()?.longOrNull ?: 0L) > 0 }
-        "friends.day" -> ::day
-        "friends.opened" -> integer(0..friends.size)
-        "friends.album" -> ::album
-        "friends.home" -> { v ->
-            v is JsonObject && v.size == 2 && v["friend"]?.text() in friends && boolean(v["crowned"])
+        "friends.day", "room.start", "room.day" -> ::day
+        "friends.opened" -> integer(0..6) // Last day from the original six-egg version.
+        "friends.album" -> entries(200, name::matches) { days ->
+            days is JsonArray && days.size in 1..3 && days.all(::day) && days.distinct().size == days.size
         }
+        "friends.home" -> { v ->
+            v is JsonObject && v.size == 2 && v["friend"]?.text()?.matches(name) == true && boolean(v["crowned"])
+        }
+        "friends.hatched" -> exactInteger(0L..9_999_999L)
+        "friends.today" -> { v ->
+            v is JsonObject && v.size == 2 && v["day"]?.let(::day) == true && names(v["names"], 200)
+        }
+        "friends.draws" -> entries(200, name::matches, exactInteger(1L..999999L))
+        "friends.outfits" -> entries(200, name::matches, ::item)
+        "room.goal" -> ::item
+        "room.wallet" -> { v -> v is JsonObject && v.keys == walletFields && v.values.all(walletAmount) }
+        "room.owned" -> entries(300, itemId::matches, exactInteger(1L..999L))
+        "room.layout" -> { v ->
+            v is JsonArray && v.size <= 100 && v.all { entry ->
+                entry is JsonObject && entry.size == 3 && item(entry["item"]) &&
+                    entry["x"]?.let(coordinate) == true && entry["y"]?.let(coordinate) == true
+            }
+        }
+        "room.theme" -> { v ->
+            v is JsonObject && v.size == 2 && item(v["wall"]) && item(v["floor"])
+        }
+        "room.friends" -> { v -> names(v, 12) }
         "study.keyBindings" -> ::bindings
         "browser.sortColumn" -> { v -> v.text().let { it == "" || it in columns } }
         "browser.columns.cards", "browser.columns.notes" -> { v ->
@@ -80,19 +101,27 @@ internal object TransferPreferences {
     private fun JsonElement.number() = (this as? JsonPrimitive)?.takeUnless { it.isString }
     private fun boolean(v: JsonElement?) = v == JsonPrimitive(true) || v == JsonPrimitive(false)
     private fun integer(range: IntRange): (JsonElement) -> Boolean = { it.number()?.intOrNull in range }
+    private fun exactInteger(range: LongRange): (JsonElement) -> Boolean =
+        { it.number()?.content?.toLongOrNull() in range }
     private fun decimal(range: ClosedRange<Double>): (JsonElement) -> Boolean =
         { it.number()?.doubleOrNull?.let(range::contains) == true }
 
-    // hatching.ts also recovers old albums from just friends.day and friends.opened.
-    private val friends = setOf("토끼", "곰", "고양이", "개구리", "여우", "펭귄")
+    private val name = Regex("[가-힣]{1,10}")
+    private val itemId = Regex("[a-z0-9-]{1,24}")
+    private val walletFields = setOf("coins", "earned", "work", "at")
+    private val walletAmount = exactInteger(0L..9_000_000_000_000_000L)
+    private val coordinate = exactInteger(0L..1000L)
+    private fun names(v: JsonElement?, limit: Int) = v is JsonArray && v.size <= limit &&
+        v.all { it.text()?.matches(name) == true } && v.distinct().size == v.size
+    private fun item(v: JsonElement?) = v?.text()?.matches(itemId) == true
     private fun day(v: JsonElement): Boolean {
         val date = v.text() ?: return false
         return date.length == 10 && runCatching { LocalDate.parse(date) }.isSuccess
     }
-
-    private fun album(v: JsonElement) = v is JsonObject && v.all { (friend, days) ->
-        friend in friends && days is JsonArray && days.size in 1..3 &&
-            days.all(::day) && days.distinct().size == days.size
+    private fun entries(
+        limit: Int, validKey: (String) -> Boolean, validValue: (JsonElement) -> Boolean
+    ): (JsonElement) -> Boolean = { v ->
+        v is JsonObject && v.size <= limit && v.all { (key, value) -> validKey(key) && validValue(value) }
     }
 
     private val columns = setOf(

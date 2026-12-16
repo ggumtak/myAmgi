@@ -23,6 +23,7 @@ import {
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs } from './autoSyncRetry';
+import { createStudyGame, type GameStatus } from '../components/study/studyGame';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -39,6 +40,8 @@ export interface AppSyncContextValue {
 export interface AppContextValue {
   info: HostInfo | null;
   prefs: HostPrefs;
+  game: ReturnType<typeof createStudyGame> | null;
+  gameStatus: GameStatus;
   prefTheme: PrefTheme;
   resolvedTheme: ResolvedTheme;
   setPref: (key: string, value: unknown) => Promise<void>;
@@ -163,6 +166,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [info, setInfo] = useState<HostInfo | null>(null);
   const [prefs, setPrefsState] = useState<HostPrefs>({});
+  const [prefsReady, setPrefsReady] = useState(false);
+  const [gameStatus, setGameStatus] = useState<GameStatus>({ pending: 0, unavailable: false });
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncProgress, setSyncProgress] = useState<ProgressEvent | null>(null);
@@ -359,6 +364,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // (or recovery fetch) may replace the optimistic state.
   const prefsSeqRef = useRef(0);
   const prefsWriteTail = useRef(Promise.resolve());
+  const writePrefs = useCallback((patch: HostPrefs) => {
+    const write = prefsWriteTail.current.then(() => host.prefsSet(patch));
+    prefsWriteTail.current = write.then(() => undefined, () => undefined);
+    return write;
+  }, []);
+
+  // Game rewards are visible only after an atomic host write. Don't overwrite other pending settings.
+  const game = useMemo(() => prefsReady ? createStudyGame(async patch => {
+    if (!await writePrefs(patch)) return false;
+    setPrefsState(prev => ({ ...prev, ...patch }));
+    return true;
+  }, setGameStatus) : null, [prefsReady, writePrefs]);
+
   const setPrefs = useCallback(
     async (patch: Record<string, unknown>) => {
       const seq = ++prefsSeqRef.current;
@@ -374,10 +392,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return next;
       });
       try {
-        const write = prefsWriteTail.current.then(() => host.prefsSet(patch));
-        prefsWriteTail.current = write.then(() => undefined, () => undefined);
-        const updated = await write;
-        if (seq === prefsSeqRef.current) setPrefsState(updated ?? {});
+        const updated = await writePrefs(patch);
+        if (seq === prefsSeqRef.current && updated) {
+          setPrefsState(updated);
+          setPrefsReady(true);
+        }
         return true;
       } catch (err) {
         // Never reject: callers use `void setPref(...)`. Roll back to the host's state.
@@ -389,14 +408,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         );
         try {
           const fresh = await host.prefsGet();
-          if (seq === prefsSeqRef.current) setPrefsState(fresh ?? {});
+          if (seq === prefsSeqRef.current && fresh) {
+            setPrefsState(fresh);
+            setPrefsReady(true);
+          }
         } catch {
           // Host unreachable: keep the optimistic state until the next successful write
         }
         return false;
       }
     },
-    [showToast]
+    [showToast, writePrefs]
   );
 
   const setPref = useCallback(
@@ -883,18 +905,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     Promise.all([
       host.info(controller.signal).catch(() => null),
-      host.prefsGet(controller.signal).catch((): HostPrefs => ({})),
+      host.prefsGet(controller.signal).catch(() => null),
       host.syncStatus(controller.signal).catch(() => null),
     ]).then(([loadedInfo, loadedPrefs, loadedSync]) => {
       if (cancelled) return;
       if (loadedInfo) setInfo(loadedInfo);
       if (loadedPrefs && prefsSeqRef.current === 0) {
         setPrefsState(loadedPrefs);
+        setPrefsReady(true);
         prefsRef.current = loadedPrefs;
       }
       if (loadedSync) {
         applySyncStatus(loadedSync);
-        maybeStartupAutoSync(loadedSync, prefsSeqRef.current ? prefsRef.current : loadedPrefs);
+        maybeStartupAutoSync(loadedSync, prefsRef.current);
       } else {
         retrySyncStatus(0);
       }
@@ -1074,6 +1097,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       info,
       prefs,
+      game,
+      gameStatus,
       prefTheme,
       resolvedTheme,
       setPref,
@@ -1105,6 +1130,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [
       info,
       prefs,
+      game,
+      gameStatus,
       prefTheme,
       resolvedTheme,
       setPref,
