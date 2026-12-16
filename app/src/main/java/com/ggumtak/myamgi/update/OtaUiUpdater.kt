@@ -15,12 +15,12 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 /**
- * Checks and atomically installs Web UI OTA bundles (`ui-version.json` + `ui-bundle.zip`)
+ * Checks and atomically installs the APK flavor’s Web UI OTA bundle
  * from the `update-files` GitHub release into `filesDir/ui-ota/`.
  */
 object OtaUiUpdater {
-    const val UI_VERSION_FILE = UiBundle.VERSION_FILE
-    const val UI_BUNDLE_ZIP = "ui-bundle.zip"
+    // Remote names differ, but both APKs and both ZIPs contain ui-version.json at the UI root.
+    private val suffix = if (BuildConfig.IS_COMET) "-comet" else ""
     private const val MAX_BUNDLE_BYTES = 50L * 1024 * 1024
 
     /**
@@ -35,7 +35,7 @@ object OtaUiUpdater {
         val needsNewerApp: Boolean = false
     )
 
-    private data class ParsedVersionMeta(val version: String, val minBuild: Int)
+    internal data class ParsedVersionMeta(val version: String, val minBuild: Int)
 
     /** Shared OkHttpClient for OTA UI and asset updaters to avoid duplicate connection/thread pools. */
     internal val httpClient: OkHttpClient by lazy {
@@ -50,18 +50,22 @@ object OtaUiUpdater {
     fun uiOtaDir(context: Context): File = File(context.applicationContext.filesDir, "ui-ota")
 
     fun versionUrl(repo: String = BuildConfig.GITHUB_REPO): String =
-        UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, UI_VERSION_FILE, repo)
+        UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, "ui-version$suffix.json", repo)
 
     fun bundleUrl(repo: String = BuildConfig.GITHUB_REPO): String =
-        UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, UI_BUNDLE_ZIP, repo)
+        UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, "ui-bundle$suffix.zip", repo)
 
-    private fun parseVersionMeta(bytes: ByteArray): ParsedVersionMeta? {
+    /** Used for both the remote announcement and the extracted ZIP, before replacing any files. */
+    internal fun parseNewerVersion(bytes: ByteArray, currentUiVersion: String?): ParsedVersionMeta? {
         val obj = runCatching {
             Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
         }.getOrNull() ?: return null
+        if (!UiBundle.matchesFlavor(obj, BuildConfig.FLAVOR_NAME)) return null
         val version = (obj["version"] as? JsonPrimitive)?.contentOrNull?.trim()
             ?.takeIf { it.isNotEmpty() && it.any(Char::isDigit) }
             ?: return null
+        val baseline = currentUiVersion?.takeIf { it.isNotBlank() } ?: "0"
+        if (UiBundle.compareVersions(version, baseline) <= 0) return null
         // Missing minBuild = 0; an unreadable value is treated as "needs a newer app" (fail safe).
         val minBuild = when (val raw = obj["minBuild"]) {
             null, is JsonNull -> 0
@@ -72,7 +76,7 @@ object OtaUiUpdater {
     }
 
     /**
-     * Checks `ui-version.json` and `ui-bundle.zip` on `update-files`.
+     * Checks the matching manifest and ZIP on `update-files`.
      * Returns null if no newer UI bundle is available (including 404). A newer bundle whose `minBuild`
      * exceeds [nativeBuild] is returned with [Available.needsNewerApp] = true (never to be applied).
      */
@@ -91,14 +95,10 @@ object OtaUiUpdater {
             if (!resp.isSuccessful) return null
             resp.body?.bytes() ?: return null
         }
-        val meta = parseVersionMeta(versionBytes) ?: return null
+        val meta = parseNewerVersion(versionBytes, currentUiVersion) ?: return null
         val remoteVersion = meta.version
         val minBuild = meta.minBuild
 
-        val baseline = currentUiVersion?.takeIf { it.isNotBlank() } ?: "0"
-        if (UiBundle.compareVersions(remoteVersion, baseline) <= 0) {
-            return null
-        }
         if (minBuild > nativeBuild) {
             return Available(
                 version = remoteVersion,
@@ -130,11 +130,12 @@ object OtaUiUpdater {
     }
 
     /**
-     * Downloads `ui-bundle.zip`, validates against Zip Slip and version mismatch, extracts into
+     * Downloads the matching ZIP, validates paths, flavor and version, extracts into
      * `filesDir/ui-ota-staging`, and atomically swaps into `filesDir/ui-ota`.
      */
     fun apply(
         context: Context,
+        currentUiVersion: () -> String?,
         expectedVersion: String? = null,
         bundleUrl: String = bundleUrl(),
         onProgress: (Int) -> Unit = {}
@@ -154,7 +155,7 @@ object OtaUiUpdater {
             extractZipSafely(partZip, stagingDir)
 
             val indexFile = File(stagingDir, "index.html")
-            val versionFile = File(stagingDir, UI_VERSION_FILE)
+            val versionFile = File(stagingDir, UiBundle.VERSION_FILE)
             require(indexFile.isFile && indexFile.length() > 0L) {
                 "UI 번들에 index.html이 없습니다."
             }
@@ -162,8 +163,8 @@ object OtaUiUpdater {
                 "UI 번들에 ui-version.json이 없습니다."
             }
 
-            val meta = parseVersionMeta(versionFile.readBytes())
-                ?: throw IllegalStateException("유효한 UI 버전 정보를 읽을 수 없습니다.")
+            val meta = parseNewerVersion(versionFile.readBytes(), currentUiVersion())
+                ?: throw IllegalStateException("이 기기에 적용할 수 있는 새 화면이 아닙니다.")
             val extractedVersion = meta.version
             if (!expectedVersion.isNullOrBlank() && extractedVersion != expectedVersion) {
                 throw IllegalStateException("UI 번들 버전 불일치 ($extractedVersion != $expectedVersion)")

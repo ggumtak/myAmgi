@@ -472,6 +472,7 @@ class AndroidPlatform(context: Context) : Platform {
             return try {
                 val appliedVersion = OtaUiUpdater.apply(
                     context = app,
+                    currentUiVersion = { serverRef?.ui?.version() },
                     expectedVersion = uiAvail.version,
                     bundleUrl = uiAvail.bundleUrl,
                     onProgress = { pct ->

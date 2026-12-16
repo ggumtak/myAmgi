@@ -1,5 +1,12 @@
 # myAmgi 인수인계
 
+## 2026-12-16 · Comet 학습 전용 빌드 (작업 트리, 미배포)
+
+- `codex/comet-no-game`에서 화면과 OTA를 에디션별로 분리했다. 새 게임 탭·효과는 `web/src/game/ProGame.tsx`에서만 연결한다. `gameGate.ts`가 일반 기기로 확인될 때까지 게임을 불러오지 않는다. Comet의 설정 API에서는 게임 값을 숨기고 원본과 오프라인 이전 v1을 유지한다.
+- 빌드 64 이하는 공용 OTA를 먼저 받지 않도록 최소 빌드를 65로 올렸다. 최초 배포는 APK가 필요하다. `update-files`에서 Pro의 기존 두 파일과 `ui-bundle-comet.zip`, `ui-version-comet.json`의 버전·에디션을 확인한다.
+- Windows에서 `ankiRpc.test.ts`를 제외한 웹 247건, 두 화면 빌드, 배포 도구 11건, 코어 79건을 통과했다. Android는 에디션별 45건 통과, 한자 자료 관련 2건 생략이다. 로컬 Gradle 초기화 스크립트로 생성된 BuildConfig의 컴파일 경로와 임시 서명 키를 지정했다. 오프라인 캐시에 없는 릴리스 린트를 제외하고 두 에디션의 디버그·릴리스 APK와 OTA의 화면 파일을 대조했다.
+- 감독자는 Unix 통합 테스트와 정식 린트·서명 빌드를 다시 실행한다. 실기기에서 빌드 64 → 새 APK → 다음 OTA, 홈·완료 화면과 잔상, Pro 흑백 테마와 전자잉크 기기의 차이를 확인한다.
+
 ## 2026-12-16 · 책 한 권과 누적 알 (작업 트리)
 
 - 하루 10~20장씩 공부해도 매번 다음 알에 가까워지도록 날짜가 바뀌어도 진행도를 유지한다.
@@ -76,7 +83,7 @@
 python3 -m unittest -v tools/test_tools.py
 ```
 
-웹 통합 테스트에서 공식 엔진을 실행하려면 먼저 데스크톱 배포본을 준비한다. APK는 기존 `web/dist`를 가져오므로 화면을 먼저 빌드한다.
+웹 통합 테스트에서 공식 엔진을 실행하려면 먼저 데스크톱 배포본을 준비한다. 두 화면을 먼저 빌드한다. Pro APK는 `web/dist`, Comet APK는 `web/dist-comet`을 사용한다. `BUILD_NUMBER`를 지정했다면 `python3 tools/ui_bundles.py "$BUILD_NUMBER" ota`로 두 ZIP과 메타데이터를 확인한다.
 
 | 항목 | 결과 |
 | --- | --- |

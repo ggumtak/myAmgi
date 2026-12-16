@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && npm run build:pro && npm run build:comet",
+    "build:pro": "vite build",
+    "build:comet": "vite build --mode comet",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"

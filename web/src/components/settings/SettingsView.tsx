@@ -1,8 +1,9 @@
 import { StudyReminderSettings } from './StudyReminderSettings';
-import type React from 'react';
+import React from 'react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp, useAppSync, type PrefTheme } from '../../context/AppContext';
+import { useStudyGame } from '../../gameGate';
 import {
   host,
   HostApiError,
@@ -38,11 +39,9 @@ import {
   SPEED_FOCUS_CHOICES,
   resolveAudioRate,
   resolveFontScale,
-  resolveHaptics,
   resolveInterruptAudio,
   resolveKeepScreenOn,
   resolveLineHeight,
-  resolveSoundEffects,
   resolveSpeedFocusAutoReveal,
   resolveSpeedFocusSecs,
   resolveSwipeGrading,
@@ -148,6 +147,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     navigate,
     registerBackHandler,
   } = useApp();
+  const game = useStudyGame();
   const { syncStatus, updateProgress } = useAppSync();
   const { page, openUpdate } = parseSettingsSubPath(subPath);
   const fromStudy = isSettingsFromStudy(subPath);
@@ -463,8 +463,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   const leftHandedMode = prefs['study.leftHanded'] === true;
   const tapToFlip = resolveTapToFlip(prefs);
   const swipeToGrade = resolveSwipeGrading(prefs, info);
-  const soundEffects = resolveSoundEffects(prefs, info);
-  const haptics = resolveHaptics(prefs, info);
   const keepScreenOn = resolveKeepScreenOn(prefs, info);
   const audioRate = resolveAudioRate(prefs);
   const speedFocusSecs = resolveSpeedFocusSecs(prefs);
@@ -1113,7 +1111,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             />
           </SectionCard>
 
-          <SectionCard title="소리 · 피드백">
+          <SectionCard title={game ? game.soundTitle : '카드 소리'}>
             {switchRow(
               'pref-study-autoplay',
               '소리 자동 재생',
@@ -1135,26 +1133,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               onClick={() => setAudioRateMenuOpen(true)}
               control={valueTrigger(formatAudioRateLabel(audioRate))}
             />
-            {switchRow(
-              'pref-study-sfx',
-              '효과음',
-              isEinkTheme ? false : soundEffects,
-              (next) => void setPref('study.soundEffects', next),
-              isEinkTheme
-                ? '흑백(전자책) 테마에서는 자동으로 꺼져 있어요'
-                : '정답·연속 콤보·완료 시 가벼운 소리로 알려줘요',
-              isEinkTheme
-            )}
-            {switchRow(
-              'pref-study-haptics',
-              '진동 피드백',
-              isEinkTheme ? false : haptics,
-              (next) => void setPref('study.haptics', next),
-              isEinkTheme
-                ? '흑백(전자책) 테마에서는 자동으로 꺼져 있어요'
-                : '카드 뒤집기와 채점 시 짧은 진동으로 반응해요',
-              isEinkTheme
-            )}
+            {game && game.feedbackSettings(prefs, isEinkTheme).map(row => (
+              <React.Fragment key={row.id}>
+                {switchRow(row.id, row.label, row.checked, next => void setPref(row.key, next), row.description, isEinkTheme)}
+              </React.Fragment>
+            ))}
           </SectionCard>
 
           <SectionCard title="집중 · 타이머">
@@ -1461,7 +1444,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             />
           </SectionCard>
           <p className="amgi-settings-footnote">
-            이 기기의 일반 백업에는 미디어와 myAmgi 설정·도감이 포함되지 않아요.
+            이 기기의 일반 백업에는 미디어와 myAmgi {game ? game.backupLabel : '설정'}이 포함되지 않아요.
             홈의 ‘전체 컬렉션 내보내기’는 미디어까지 담은 Anki 파일(.colpkg)을 만들어요.
           </p>
         </>

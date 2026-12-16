@@ -18,12 +18,12 @@ class OfflineTransferTest {
     private lateinit var host: HostApi
     private val media get() = File(AnkiEngine.getMediaDir(), "미디어.svg")
 
-    private fun start(flavor: String) {
+    private fun start(flavor: String, eink: Boolean = flavor == "comet") {
         AnkiEngine.closeAll()
         AnkiEngine.nativeLoader = { RustBackendLoader.ensureSetup() }
         val root = File(data, flavor).apply { mkdirs() }
         val platform = object : Platform {
-            override fun info() = PlatformInfo("android", "test", 0, flavor, flavor == "comet", "test")
+            override fun info() = PlatformInfo("android", "test", 0, flavor, eink, "test")
         }
         val assets = DirAssetSource(root)
         host = HostServer(assets, null, assets, root, platform, collectionDir = File(root, "collection")).api
@@ -45,6 +45,58 @@ class OfflineTransferTest {
     private fun apply(id: String) = call("apply", "id" to id, "replace" to true)
     private fun conflict(block: () -> Unit) {
         assertEquals(409, assertThrows(HostError::class.java, block).status)
+    }
+
+    @Test fun gamePrefsSurviveProCometProWithoutBeingVisibleOrWritableFromCometUi() {
+        start("pro")
+        val game = jsonOf(
+            "friends.day" to "2026-12-15", "friends.opened" to 3,
+            "friends.album" to mapOf("곰" to listOf("2026-12-16")),
+            "friends.home" to mapOf("friend" to "곰", "crowned" to false),
+            "friends.hatched" to 1, "friends.draws" to mapOf("곰" to 1),
+            "room.start" to "2026-12-15", "room.day" to "2026-12-16",
+            "room.wallet" to mapOf("coins" to 0, "earned" to 0, "work" to 123, "at" to 456),
+            "study.soundEffects" to true, "study.haptics" to true
+        )
+        assertEquals(game, host.call("prefs.set", game))
+        val fromPro = export()
+
+        start("comet")
+        apply(preview(fromPro).requireStr("id"))
+        start("comet")
+        assertEquals(game, host.prefs.all())
+        val file = File(host.dataDir, "prefs.json")
+        val before = file.readBytes()
+        assertEquals(jsonOf(), host.call("prefs.get", jsonOf()))
+        assertEquals(jsonOf(), host.call("prefs.set", jsonOf("friends.home" to null, "room.day" to "2026-12-17")))
+        assertTrue(before.contentEquals(file.readBytes()))
+        val study = jsonOf("theme" to "light", "goal.targetCards" to 30)
+        val patch = JsonObject(study + jsonOf(
+            "friends.album" to null, "friends.hatched" to 0, "room.wallet" to null,
+            "room.future" to true, "study.soundEffects" to false, "study.haptics" to null
+        ))
+        assertEquals(study, host.call("prefs.set", patch))
+        assertEquals(JsonObject(game + study), host.prefs.all())
+        val fromComet = export()
+
+        start("pro")
+        host.prefs.set(jsonOf("friends.album" to null, "room.wallet" to null))
+        apply(preview(fromComet).requireStr("id"))
+        assertEquals(JsonObject(game + study), host.call("prefs.get", jsonOf()))
+    }
+
+    @Test fun proOnEinkHardwareProtectsGamePrefsRegardlessOfTheSelectedTheme() {
+        start("pro", eink = true)
+        val saved = jsonOf("friends.day" to "2026-12-15", "room.goal" to "desk")
+        host.prefs.set(saved)
+        val light = jsonOf("theme" to "light")
+        assertEquals(light, host.call("prefs.set", jsonOf("theme" to "light", "room.goal" to null)))
+        assertEquals(light, host.call("prefs.get", jsonOf()))
+        assertEquals(JsonObject(saved + light), host.prefs.all())
+
+        start("pro", eink = false)
+        val mono = jsonOf("theme" to "eink")
+        assertEquals(JsonObject(saved + mono), host.call("prefs.set", mono))
     }
 
     @Test fun bothFlavorsReplaceWithConsentAndRecoverTheOtherCollection() {

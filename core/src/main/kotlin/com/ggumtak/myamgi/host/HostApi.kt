@@ -42,10 +42,18 @@ class HostApi(
     private val transfer by lazy { OfflineTransfer(this) }
     private val collectionAccess = ReentrantReadWriteLock()
 
+    // Only the web prefs API is restricted. OfflineTransfer retains the entire validated snapshot.
+    private val studyOnly = platform.info().let { it.eink || it.flavor == "comet" }
+    private fun uiPrefs(values: JsonObject): JsonObject =
+        if (!studyOnly) values else JsonObject(values.filterKeys { key ->
+            !key.startsWith("friends.") && !key.startsWith("room.") &&
+                key != "study.soundEffects" && key != "study.haptics"
+        })
+
     private val handlers: Map<String, (JsonObject) -> JsonElement> = mapOf(
         "info" to { _ -> info() },
-        "prefs.get" to { _ -> prefs.all() },
-        "prefs.set" to { a -> prefs.set(a) },
+        "prefs.get" to { _ -> uiPrefs(prefs.all()) },
+        "prefs.set" to { a -> uiPrefs(prefs.set(uiPrefs(a))) },
         "collection.status" to { _ -> collectionStatus() },
         "sync.status" to { _ -> sync.status() },
         "sync.login" to { a -> sync.login(a.str("user").orEmpty(), a.str("password").orEmpty(), a.str("endpoint")) },

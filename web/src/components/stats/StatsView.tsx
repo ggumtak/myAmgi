@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { toNumber } from '../../anki';
 import { useApp } from '../../context/AppContext';
+import { useStudyGame } from '../../gameGate';
 import {
   ActionMenu,
   ErrorState,
@@ -10,7 +11,6 @@ import {
   IconChevronRight,
   IconClock,
   IconClose,
-  IconFlame,
   IconStats,
   LoadingState,
 } from '../../ui';
@@ -136,6 +136,7 @@ const StatsHeatmapCard = memo(function StatsHeatmapCard({
   todayAnswerCount: number;
   studyTodayDate: Date;
 }) {
+  const game = useStudyGame();
   const [selectedHeatCell, setSelectedHeatCell] = useState<HeatCell | null>(null);
   const heatScrollRef = useRef<HTMLDivElement | null>(null);
   const heatGridRef = useRef<HTMLDivElement | null>(null);
@@ -270,10 +271,10 @@ const StatsHeatmapCard = memo(function StatsHeatmapCard({
           </span>
           <span
             className={`amgi-chip amgi-heat-chip ${
-              heatmapInfo.currentStreak > 0 ? 'is-streak' : ''
+              game && heatmapInfo.currentStreak > 0 ? 'is-streak' : ''
             }`.trim()}
           >
-            <IconFlame size={15} />
+            {game && <game.Flame size={15} />}
             <span className="amgi-heat-chip-label">연속</span>
             <span className="amgi-heat-chip-val tabular">
               {heatmapInfo.currentStreak}

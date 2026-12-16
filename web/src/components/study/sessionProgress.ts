@@ -15,7 +15,6 @@ export interface SessionStats {
   avgMs: number;
   rollingAvgMs: number;
   missedCardIds: Set<number>;
-  pendingRedemptionIds: Set<number>;
 }
 
 export interface FocusRoundStats {
@@ -128,16 +127,13 @@ export class SessionProgress {
     let passedCount = 0;
     let totalMs = 0;
     const missedCardIds = new Set<number>();
-    const pendingRedemptionIds = new Set<number>();
 
     for (const a of this.answers) {
       totalMs += a.msTaken;
       if (a.passed) {
         passedCount += 1;
-        pendingRedemptionIds.delete(a.cardId);
       } else {
         missedCardIds.add(a.cardId);
-        pendingRedemptionIds.add(a.cardId);
       }
 
       if (a.rating === 'good' || a.rating === 'easy') {
@@ -178,20 +174,12 @@ export class SessionProgress {
       avgMs,
       rollingAvgMs,
       missedCardIds,
-      pendingRedemptionIds,
     };
     return this.cachedStats;
   }
 
-  isPendingRedemption(cardId: number): boolean {
-    return this.stats().pendingRedemptionIds.has(cardId);
-  }
-
-  predictNextCombo(rating: SessionRating): number {
-    const current = this.stats().combo;
-    if (rating === 'good' || rating === 'easy') return current + 1;
-    if (rating === 'hard') return current;
-    return 0;
+  lastAnswerFailed(cardId: number): boolean {
+    return this.latest.get(cardId) === false;
   }
 
   markFocusRoundStart() {

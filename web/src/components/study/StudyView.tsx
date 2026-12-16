@@ -2,23 +2,20 @@ import { CustomStudySheet } from '../decks/CustomStudySheet';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import * as host from '../../host';
-import { StudyBuddy } from '../../ui/StudyBuddy';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
 import { useStudyRollover } from '../stats/useStudyRollover';
 import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
-import { HatchFriends } from './HatchFriends';
 import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
-import { firstReviewMessage } from './streak';
 import { useApp } from '../../context/AppContext';
+import { useReviewFeedback, useStudyGame } from '../../gameGate';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { WhiteboardOverlay, type WhiteboardOverlayHandle } from './WhiteboardOverlay';
 import { StudyQuickSettingsSheet } from './StudyQuickSettingsSheet';
 import {
   ErrorState,
-  IconAward,
   IconCheck,
   IconClock,
   IconClose,
@@ -26,7 +23,6 @@ import {
   IconEdit,
   IconEye,
   IconFlag,
-  IconFlameFilled,
   IconKeyboard,
   IconMore,
   IconPen,
@@ -47,8 +43,6 @@ import {
   SheetOrDialog,
   Switch,
   hasOpenModal,
-  playStudySound,
-  triggerHaptic,
   useHomeStreak,
   setHomeStreak,
   useToast,
@@ -56,11 +50,9 @@ import {
 import {
   resolveAudioRate,
   resolveFontScale,
-  resolveHaptics,
   resolveInterruptAudio,
   resolveKeepScreenOn,
   resolveLineHeight,
-  resolveSoundEffects,
   resolveSpeedFocusAutoReveal,
   resolveSpeedFocusSecs,
   resolveSwipeGrading,
@@ -100,8 +92,6 @@ import {
   formatAvgSecsKo,
   formatCountdownKo,
   formatEstimatedRemainingKo,
-  isComboMilestone,
-  isMatureGraduation,
   stripSoundTags,
   type NextDueDeck,
 } from './studyHelpers';
@@ -124,12 +114,6 @@ interface PreparedCardData {
   note: anki.Note;
   fields: anki.Notetype['fields'];
   deckConfig: anki.DeckConfig['config'] | null;
-}
-
-interface MicroFeedback {
-  id: number;
-  text: string;
-  tone: 'good' | 'milestone' | 'mature';
 }
 
 // Help sheet: a row's keys wrap at the right instead of widening the sheet.
@@ -238,21 +222,6 @@ function ratingToKey(rating: anki.Rating): SessionRating {
   }
 }
 
-function ratingToIntervalIndex(rating: anki.Rating): number {
-  switch (rating) {
-    case anki.Rating.AGAIN:
-      return 0;
-    case anki.Rating.HARD:
-      return 1;
-    case anki.Rating.GOOD:
-      return 2;
-    case anki.Rating.EASY:
-      return 3;
-    default:
-      return 2;
-  }
-}
-
 type LoadMode = 'reset' | 'quiet';
 
 function canUndoInStudy(
@@ -312,7 +281,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const {
     info,
     prefs,
-    game,
     setPref,
     resolvedTheme,
     collectionVersion,
@@ -325,6 +293,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     registerKeyHandler,
     setCardInputFocused,
   } = useApp();
+  const game = useStudyGame();
   const { showToast } = useToast();
   const homeStreak = useHomeStreak();
   useStudyRollover(homeStreak?.rolloverHour, reloadDailyReviews);
@@ -374,9 +343,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   // Tracks whether we had an active card in this session before reaching Congrats
   const hadActiveCardRef = useRef<boolean>(false);
 
-  const feedbackTimerRef = useRef<number | null>(null);
-  const feedbackSeqRef = useRef<number>(1);
-
   const deckConfigCacheRef = useRef<Map<number, Promise<anki.DeckConfig['config'] | null>>>(
     new Map()
   );
@@ -413,7 +379,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     dir: 'left' | 'right' | null;
     ready: boolean;
   }>({ dir: null, ready: false });
-  const [microFeedback, setMicroFeedback] = useState<MicroFeedback | null>(null);
+  const [microFeedback, setMicroFeedback] = useState<React.ReactNode>(null);
 
   // Congrats state (when queue is empty)
   const [congratsData, setCongratsData] = useState<anki.CongratsInfoResponse | null>(null);
@@ -425,7 +391,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const [nextDueDeck, setNextDueDeck] = useState<NextDueDeck | null>(null);
   const [nextLearnTargetMs, setNextLearnTargetMs] = useState<number | null>(null);
   const [waitSecsLeft, setWaitSecsLeft] = useState<number>(0);
-  const [celebrateCongrats, setCelebrateCongrats] = useState(false);
+  const [completionArt, setCompletionArt] = useState<React.ReactNode>(null);
 
   // Sub-modals / pickers
   const [flagPickerOpen, setFlagPickerOpen] = useState(false);
@@ -454,20 +420,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     syncSessionState();
   }, [syncSessionState]);
 
-  const showMicroFeedback = useCallback(
-    (text: string, tone: MicroFeedback['tone']) => {
-      if (feedbackTimerRef.current !== null) {
-        window.clearTimeout(feedbackTimerRef.current);
-      }
-      const id = feedbackSeqRef.current++;
-      setMicroFeedback({ id, text, tone });
-      feedbackTimerRef.current = window.setTimeout(() => {
-        feedbackTimerRef.current = null;
-        setMicroFeedback((cur) => (cur && cur.id === id ? null : cur));
-      }, isEink ? 2400 : 1900);
-    },
-    [isEink]
-  );
+  const feedback = useReviewFeedback(game, prefs, isEink, setMicroFeedback);
 
   const setShowAnswerSync = useCallback((value: boolean) => {
     showAnswerRef.current = value;
@@ -533,14 +486,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const twoButtonMode = useMemo(() => resolveTwoButtonMode(prefs, info), [prefs, info]);
   const tapToFlip = useMemo(() => resolveTapToFlip(prefs), [prefs]);
   const swipeEnabled = useMemo(() => resolveSwipeGrading(prefs, info), [prefs, info]);
-  const soundEnabled = useMemo(
-    () => !isEink && resolveSoundEffects(prefs, info),
-    [prefs, info, isEink]
-  );
-  const hapticsEnabled = useMemo(
-    () => !isEink && resolveHaptics(prefs, info),
-    [prefs, info, isEink]
-  );
   const keepScreenOn = useMemo(() => resolveKeepScreenOn(prefs, info), [prefs, info]);
   const speedFocusSecs = useMemo(() => resolveSpeedFocusSecs(prefs), [prefs]);
   const speedFocusAutoReveal = useMemo(() => resolveSpeedFocusAutoReveal(prefs), [prefs]);
@@ -577,11 +522,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       }
     }
   }, [audioRate]);
-
-  const soundEnabledRef = useRef(soundEnabled);
-  soundEnabledRef.current = soundEnabled;
-  const hapticsEnabledRef = useRef(hapticsEnabled);
-  hapticsEnabledRef.current = hapticsEnabled;
 
   const stopAudio = useCallback(() => {
     audioAbortRef.current.aborted = true;
@@ -1027,7 +967,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           if (isStale()) return;
           applyCommon();
           const completedNow = hadActiveCardRef.current && session.stats().answered > 0;
-          if (completedNow) void game?.settle();
+          if (game && completedNow) void game.settle();
           hadActiveCardRef.current = false;
           currentCardIdRef.current = null;
           shownCardRef.current = null;
@@ -1059,11 +999,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             setNextLearnTargetMs(null);
             setWaitSecsLeft(0);
           }
-          setCelebrateCongrats(completedNow && !secsWait && !isEinkRef.current);
-          if (completedNow && !secsWait) {
-            playStudySound('complete', { enabled: soundEnabledRef.current });
-            triggerHaptic('complete', hapticsEnabledRef.current);
-          }
+          if (feedback) setCompletionArt(completedNow && !secsWait ? feedback.complete() : null);
           setLoading(false);
           return;
         }
@@ -1099,7 +1035,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         setCanScrollDown(false);
         setNextLearnTargetMs(null);
         setWaitSecsLeft(0);
-        setCelebrateCongrats(false);
+        if (feedback) setCompletionArt(null);
         setActiveFlag((firstCard.card?.flags ?? 0) & 0b111);
         setIsMarked((firstPrepared.note.tags ?? []).includes('marked'));
         resetCardTimer();
@@ -1137,6 +1073,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       deckId,
       info?.eink,
       game,
+      feedback,
       session,
       syncSessionState,
       prepareQueuedCard,
@@ -1192,9 +1129,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       // Invalidate in-flight loads and release shell state on leave.
       loadGenRef.current++;
       loadedDeckIdRef.current = null;
-      if (feedbackTimerRef.current !== null) {
-        window.clearTimeout(feedbackTimerRef.current);
-      }
       stopAudio();
       setCardInputFocused(false);
     };
@@ -1385,7 +1319,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       setShowAnswerSync(true);
       setSpeedFocusTriggered(false);
       resetSwipeVisual();
-      triggerHaptic('flip', hapticsEnabled);
+      if (feedback) feedback.flip();
 
       sendAnswerToFrame(
         {
@@ -1416,7 +1350,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     [
       setShowAnswerSync,
       resetSwipeVisual,
-      hapticsEnabled,
+      feedback,
       sendAnswerToFrame,
       autoPlayAudio,
       playAvTagList,
@@ -1493,8 +1427,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           elapsed >= speedFocusSecs * 1000 && !hasOpenModal() && document.visibilityState !== 'hidden') {
         speedFocusFiredRef.current = true;
         setSpeedFocusTriggered(true);
-        playStudySound('nudge', { enabled: soundEnabledRef.current });
-        triggerHaptic('flip', hapticsEnabledRef.current);
+        if (feedback) feedback.nudge();
         if (speedFocusAutoReveal) handleShowAnswer();
       }
       if (!timer.frozen && (showTimer || (speedFocusSecs && !speedFocusFiredRef.current))) {
@@ -1521,7 +1454,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     };
   }, [
     timer, syncTimer, prepared, frameVisible, onBreak, answering, showAnswer, showTimer,
-    speedFocusSecs, speedFocusAutoReveal, updateTimerDisplay, handleShowAnswer,
+    speedFocusSecs, speedFocusAutoReveal, updateTimerDisplay, handleShowAnswer, feedback,
   ]);
 
   // Reset swipe drag whenever answer hides or whiteboard opens
@@ -1545,19 +1478,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       loadGenRef.current++;
       stopAudio();
 
-      // Compute against the pre-answer state. Only celebrate once Anki accepts the rating.
       const ratingKey = ratingToKey(rating);
       const passed = rating !== anki.Rating.AGAIN;
-      const wasPendingRedemption = session.isPendingRedemption(cidNum);
-      const projectedCombo = session.predictNextCombo(ratingKey);
-      const hitMilestone =
-        (rating === anki.Rating.GOOD || rating === anki.Rating.EASY) &&
-        isComboMilestone(projectedCombo);
-      const graduatedMature = isMatureGraduation(
-        activeCard.states,
-        rating,
-        prepared?.intervals?.[ratingToIntervalIndex(rating)]
-      );
+      const onAccepted = feedback && feedback.prepare(session, homeStreak, cidNum, rating, ratingKey,
+        activeCard.states, prepared?.intervals);
 
       try {
         const msTaken = anki.recordedAnswerMs(timer.elapsed(), prepared?.deckConfig?.capAnswerTimeToSecs);
@@ -1568,28 +1492,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           msTaken
         );
         addDailyReview();
-        game?.answered();
-        const message = firstReviewMessage(homeStreak, session.stats().answered);
-        if (message) {
-          showMicroFeedback(message, 'milestone');
-          playStudySound('milestone', { enabled: soundEnabled });
-          triggerHaptic('milestone', hapticsEnabled);
-        } else if (hitMilestone) {
-          playStudySound('milestone', { enabled: soundEnabled });
-          triggerHaptic('milestone', hapticsEnabled);
-          showMicroFeedback(`${projectedCombo}연속 정답!`, 'milestone');
-        } else if (wasPendingRedemption && passed) {
-          playStudySound('easy', { enabled: soundEnabled, combo: Math.max(2, projectedCombo) });
-          triggerHaptic('good', hapticsEnabled);
-          showMicroFeedback('방금 틀린 카드 해결!', 'good');
-        } else if (graduatedMature) {
-          playStudySound('milestone', { enabled: soundEnabled });
-          triggerHaptic('milestone', hapticsEnabled);
-          showMicroFeedback('장기 기억 달성!', 'mature');
-        } else {
-          playStudySound(ratingKey, { enabled: soundEnabled, combo: projectedCombo });
-          triggerHaptic(passed ? 'good' : 'again', hapticsEnabled);
-        }
+        if (game) game.answered();
+        if (onAccepted) onAccepted();
         // A review to upload: the automatic sync on hide uses its short interval again.
         markLocalActivity();
         // The answered card may come straight back (learning step); keep static rendered fields
@@ -1640,9 +1544,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       prepared,
       info?.eink,
       session,
-      soundEnabled,
-      hapticsEnabled,
-      showMicroFeedback,
+      feedback,
       homeStreak,
       game,
       timer,
@@ -1670,9 +1572,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         return;
       }
       const result = await anki.undo();
-      void game?.settle();
+      if (game) void game.settle();
       void reloadDailyReviews();
-      setMicroFeedback(null);
+      if (game) setMicroFeedback(null);
       const undoneCardId = session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();
       markLocalActivity();
@@ -1705,7 +1607,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     setAnswering(true);
     try {
       const result = await anki.redo();
-      void game?.settle();
+      if (game) void game.settle();
       void reloadDailyReviews();
       session.redo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();
@@ -2458,9 +2360,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     return formatEstimatedRemainingKo(sessionStats.rollingAvgMs, remainingDueCount);
   }, [sessionStats.answered, sessionStats.rollingAvgMs, remainingDueCount]);
 
-  const isCurrentCardRedemption =
-    prepared !== null && sessionStats.pendingRedemptionIds.has(prepared.cardId);
-
   const canSwipeNow = swipeEnabled && showAnswer && !isEink && !whiteboardOpen && !answering;
   const canSwipeNowRef = useRef(canSwipeNow);
   canSwipeNowRef.current = canSwipeNow;
@@ -2701,15 +2600,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 <span>{pomodoro.phase === 'breakDue' ? '곧 휴식' : `${pomodoro.minutesLeft}분`}</span>
               </button>
             )}
-            {sessionStats.combo >= 3 && !onBreak && (
-              <span
-                className={`amgi-study-combo tabular ${isComboMilestone(sessionStats.combo) ? 'is-milestone' : ''}`}
-                aria-label={`${sessionStats.combo}연속 정답`}
-              >
-                {!isEink && <IconFlameFilled size={13} />}
-                <span>{sessionStats.combo}연속</span>
-              </span>
-            )}
+            {game && !onBreak && <game.Combo count={sessionStats.combo} isEink={isEink} />}
           </div>
 
           <div className="amgi-study-info-right">
@@ -2744,8 +2635,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 ))}
               </span>
             )}
-            {!onBreak && homeStreak && (
-              <HatchFriends key={homeStreak.dayKey} streak={homeStreak} placement="review" />
+            {game && !onBreak && homeStreak && (
+              <game.Button key={homeStreak.dayKey} streak={homeStreak} placement="review" />
             )}
           </div>
         </div>
@@ -2829,7 +2720,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         </div>
       ) : !activeCard || !prepared ? (
         <div className="amgi-study-congrats-wrap">
-          <div className={`amgi-study-congrats ${celebrateCongrats ? 'is-celebrating' : ''}`}>
+          <div className="amgi-study-congrats">
             <div className="amgi-study-congrats-heading">
               <span
                 className={`amgi-study-congrats-check ${isEmptyDeck ? 'is-empty' : ''}`}
@@ -2837,21 +2728,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               >
                 {isEmptyDeck ? (
                   <IconDeck size={48} strokeWidth={2.4} />
-                ) : completedToday && !isEink ? (
-                  <StudyBuddy celebrate={waitSecsLeft <= 0} />
+                ) : game && completedToday && !isEink ? (
+                  <game.Companion celebrate={waitSecsLeft <= 0} />
                 ) : (
                   <IconCheck size={52} strokeWidth={3.2} />
                 )}
-                {celebrateCongrats && !isEink && (
-                  <span className="amgi-study-burst" aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                  </span>
-                )}
+                {game && !isEink && completionArt}
               </span>
 
               <h2 className="amgi-study-congrats-title">
@@ -2903,7 +2785,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 </div>
                 {congratsStreak && (
                   <div className="amgi-study-summary-streak">
-                    <IconFlameFilled size={16} />
+                    {game && <game.FlameFilled size={16} />}
                     <span className="tabular">
                       현재{' '}
                       <strong>
@@ -2929,7 +2811,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               </p>
             )}
 
-            {homeStreak && <HatchFriends key={homeStreak.dayKey} streak={homeStreak} />}
+            {game && homeStreak && <game.Button key={homeStreak.dayKey} streak={homeStreak} />}
 
             {(congratsData?.haveSchedBuried || congratsData?.haveUserBuried) && (
               <button
@@ -3057,35 +2939,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               )}
 
               <div className="amgi-study-card-badges">
-                {!isCurrentCardRedemption && !microFeedback && (
+                {(game && (microFeedback ?? game.retryLabel(session, prepared.cardId))) ?? (
                   <span className="amgi-study-side">{showAnswer ? '정답' : '문제'}</span>
-                )}
-                {(isCurrentCardRedemption || microFeedback) && (
-                  <div className="amgi-study-card-top-left">
-                    {isCurrentCardRedemption && !microFeedback && (
-                      <span className="amgi-study-redemption-chip" aria-label="방금 틀린 카드 다시 도전">
-                        <IconRefresh size={13} />
-                        <span>다시 도전</span>
-                      </span>
-                    )}
-                    {microFeedback && (
-                      <span
-                        key={microFeedback.id}
-                        role="status"
-                        aria-live="polite"
-                        className={`amgi-study-feedback-chip amgi-study-feedback-${microFeedback.tone}`}
-                      >
-                        {microFeedback.tone === 'mature' ? (
-                          <IconAward size={14} />
-                        ) : microFeedback.tone === 'milestone' ? (
-                          <IconFlameFilled size={14} />
-                        ) : (
-                          <IconCheck size={14} />
-                        )}
-                        <span>{microFeedback.text}</span>
-                      </span>
-                    )}
-                  </div>
                 )}
 
                 {canScrollDown && !whiteboardOpen && (

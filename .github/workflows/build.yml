@@ -36,6 +36,8 @@ jobs:
     timeout-minutes: 45
     env:
       BUILD_NUMBER: ${{ github.run_number }}
+      # Both modes publish ZIPs before the corresponding version files.
+      UI_FILES: ui-bundle.zip ui-bundle-comet.zip ui-version.json ui-version-comet.json
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +45,7 @@ jobs:
           fetch-depth: 0
 
       # apk_needed=false ("OTA-only") only when every file changed since the commit of the published
-      # APKs (tag `latest`) is UI-only. Then only ui-version.json + ui-bundle.zip are published to
+      # APKs (tag `latest`) is UI-only. Then only both flavors’ UI_FILES are published to
       # update-files. Anything else, or any doubt, builds and publishes APKs as before.
       # Later steps test `!= 'false'`, so a missing output also means a full APK build.
       - name: Decide build mode (APK or OTA-only UI)
@@ -224,7 +226,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Build web UI bundle
+      - name: Build Pro and Comet web UIs
         working-directory: web
         env:
           BUILD_NUMBER: ${{ github.run_number }}
@@ -302,17 +304,11 @@ jobs:
             --version "${GITHUB_RUN_NUMBER}" \
             --repo "${GITHUB_REPOSITORY}" \
             --tag update-files
-          cp web/dist/ui-version.json dist/ui-version.json
-          (cd web/dist && zip -qr "../../dist/ui-bundle.zip" .)
-          ls -lh dist
 
-      - name: Prepare OTA-only UI bundle files
-        if: steps.mode.outputs.apk_needed == 'false'
+      - name: Package and verify both UI bundles (APK and OTA-only)
         run: |
-          mkdir -p dist
-          cp web/dist/ui-version.json dist/ui-version.json
-          (cd web/dist && zip -qr "../../dist/ui-bundle.zip" .)
-          cat dist/ui-version.json
+          python3 -m unittest -v tools/test_tools.py
+          python3 tools/ui_bundles.py "$GITHUB_RUN_NUMBER" "${{ steps.mode.outputs.apk_needed == 'false' && 'ota' || 'apk' }}"
           ls -lh dist
 
       - name: Make flavor-specific binary delta patches
@@ -370,7 +366,8 @@ jobs:
           # and which assets may stay there; every other asset is deleted at the very end.
           # When the PC package ships, add its pattern here, e.g. "myAmgi-PC-${n}.zip".
           LATEST_KEEP=("${pro_apk}" "${comet_apk}")
-          UPDATE_KEEP=("myAmgi-Pro-${n}.from-*.patch" "myAmgi-Comet-${n}.from-*.patch" "ota-manifest.json" "ota__*" "ui-version.json" "ui-bundle.zip")
+          read -r -a ui_files <<< "$UI_FILES"
+          UPDATE_KEEP=("myAmgi-Pro-${n}.from-*.patch" "myAmgi-Comet-${n}.from-*.patch" "ota-manifest.json" "ota__*" "${ui_files[@]}")
 
           matches() { # name pattern...
             local name="$1" pat; shift
@@ -431,6 +428,8 @@ jobs:
             bname="$(basename "$f")"
             if matches "$bname" "${LATEST_KEEP[@]}"; then
               latest_files+=("$f")
+            elif matches "$bname" "${ui_files[@]}"; then
+              continue  # appended below in release order
             elif matches "$bname" "${UPDATE_KEEP[@]}"; then
               update_files+=("$f")
             else
@@ -441,6 +440,11 @@ jobs:
             echo "::error::dist/ is missing ${pro_apk} or ${comet_apk}; nothing published"
             exit 1
           fi
+
+          for name in "${ui_files[@]}"; do
+            [ -s "dist/$name" ] || { echo "::error::Missing dist/$name"; exit 1; }
+            update_files+=("dist/$name")
+          done
 
           # 1) Updater files first: new builds look for patches/OTA here.
           u_title="앱 자동 업데이트용 파일 (직접 받지 마세요)"
@@ -494,7 +498,7 @@ jobs:
           prune latest
           prune update-files
 
-      - name: Publish OTA-only UI bundle (update-files; no APK, no prune)
+      - name: Publish OTA-only UI bundles (update-files; no APK, no prune)
         if: steps.mode.outputs.apk_needed == 'false' && (github.ref_name == 'main' || github.ref_name == github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -511,7 +515,8 @@ jobs:
             done
           }
 
-          for f in dist/ui-bundle.zip dist/ui-version.json; do
+          for name in $UI_FILES; do
+            f="dist/$name"
             if [ ! -s "$f" ]; then
               echo "::error::$f is missing; nothing published"
               exit 1
@@ -528,15 +533,16 @@ jobs:
 
           # Bundle first, version file last: a device that sees the new version finds its bundle.
           # Release `latest`, its tag, apk-history and every other update-files asset stay untouched.
-          retry 5 gh release upload update-files dist/ui-bundle.zip --clobber \
-            || { echo "::error::Upload of ui-bundle.zip failed"; exit 1; }
-          retry 5 gh release upload update-files dist/ui-version.json --clobber \
-            || { echo "::error::Upload of ui-version.json failed"; exit 1; }
-          echo "Published OTA UI $(cat dist/ui-version.json) to update-files"
+          for name in $UI_FILES; do
+            retry 5 gh release upload update-files "dist/$name" --clobber \
+              || { echo "::error::Upload of $name failed"; exit 1; }
+          done
+          echo "Published OTA UI $(cat dist/ui-version*.json) to update-files"
           {
             echo "### OTA-only UI published"
             echo ""
             echo "\`$(cat dist/ui-version.json)\`"
+            echo "\`$(cat dist/ui-version-comet.json)\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Archive APK history (newest 10 per flavor)

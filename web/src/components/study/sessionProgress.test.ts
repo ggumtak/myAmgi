@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { predictNextCombo } from '../../game/feedback';
 import {
   SessionProgress,
   clearSessionProgressCache,
@@ -59,20 +60,20 @@ describe('session progress', () => {
     progress.record(3, true, 3, { rating: 'hard', msTaken: 5000 });
     expect(progress.stats().combo).toBe(2);
     expect(progress.stats().maxCombo).toBe(2);
-    expect(progress.predictNextCombo('good')).toBe(3);
-    expect(progress.predictNextCombo('hard')).toBe(2);
-    expect(progress.predictNextCombo('again')).toBe(0);
+    expect(predictNextCombo(progress.stats().combo, 'good')).toBe(3);
+    expect(predictNextCombo(progress.stats().combo, 'hard')).toBe(2);
+    expect(predictNextCombo(progress.stats().combo, 'again')).toBe(0);
 
     // AGAIN resets combo and marks card 4 as missed + pending redemption
     progress.record(4, false, 4, { rating: 'again', msTaken: 6000 });
     expect(progress.stats().combo).toBe(0);
     expect(progress.stats().maxCombo).toBe(2);
-    expect(progress.isPendingRedemption(4)).toBe(true);
+    expect(progress.lastAnswerFailed(4)).toBe(true);
     expect(Array.from(progress.stats().missedCardIds)).toEqual([4]);
 
     // Passing card 4 clears pending redemption while keeping it in session missedCardIds for Congrats
     progress.record(4, true, 5, { rating: 'good', msTaken: 4000 });
-    expect(progress.isPendingRedemption(4)).toBe(false);
+    expect(progress.lastAnswerFailed(4)).toBe(false);
     expect(Array.from(progress.stats().missedCardIds)).toEqual([4]);
     expect(progress.stats().combo).toBe(1);
     expect(progress.stats().answered).toBe(5);
@@ -83,10 +84,10 @@ describe('session progress', () => {
 
     // Undo restores pending redemption state cleanly
     progress.undo(5, 6);
-    expect(progress.isPendingRedemption(4)).toBe(true);
+    expect(progress.lastAnswerFailed(4)).toBe(true);
     expect(progress.stats().combo).toBe(0);
     progress.redo(6, 7);
-    expect(progress.isPendingRedemption(4)).toBe(false);
+    expect(progress.lastAnswerFailed(4)).toBe(false);
     expect(progress.stats().combo).toBe(1);
   });
 
@@ -127,19 +128,19 @@ describe('session progress', () => {
     const afterMiss = progress.stats();
     expect(afterMiss).not.toBe(initial);
     expect(progress.stats()).toBe(afterMiss);
-    expect(progress.isPendingRedemption(10)).toBe(true);
-    expect(progress.predictNextCombo('good')).toBe(1);
+    expect(progress.lastAnswerFailed(10)).toBe(true);
+    expect(predictNextCombo(progress.stats().combo, 'good')).toBe(1);
 
     progress.undo(1, 2);
     const afterUndo = progress.stats();
     expect(afterUndo).not.toBe(afterMiss);
     expect(afterUndo.answered).toBe(0);
-    expect(progress.isPendingRedemption(10)).toBe(false);
+    expect(progress.lastAnswerFailed(10)).toBe(false);
 
     progress.redo(2, 3);
     const afterRedo = progress.stats();
     expect(afterRedo).not.toBe(afterUndo);
-    expect(progress.isPendingRedemption(10)).toBe(true);
+    expect(progress.lastAnswerFailed(10)).toBe(true);
 
     progress.reset();
     const afterReset = progress.stats();

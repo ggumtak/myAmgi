@@ -1770,73 +1770,26 @@ button.amgi-chip {
   white-space: nowrap;
 }
 
-.amgi-streak {
+.amgi-record-link {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 4px;
   min-height: 44px;
-  padding: 0 10px;
-  border: none;
-  border-radius: var(--radius-pill);
-  background: var(--orange-soft);
-  color: var(--orange-text);
+  padding: 0 6px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
   font-size: 15px;
-  font-weight: 900;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.amgi-streak:active {
-  background: var(--surface-2);
-}
-
-@media (hover: hover) {
-  .amgi-streak:hover {
-    background: var(--orange-soft);
-  }
-}
-
-.amgi-streak > svg {
-  color: var(--orange);
-}
-
-.amgi-streak.is-at-risk {
-  background: var(--surface-2);
-  color: var(--text-2);
-}
-
-.amgi-streak.is-at-risk > svg {
-  color: var(--text-2);
-}
-
-:root[data-theme="eink"] .amgi-streak {
-  border: 2px solid #000000;
-  border-radius: var(--radius-pill);
-  min-height: 44px;
-  margin-right: 4px;
-  background: #000000;
-  color: #FFFFFF;
-}
-
-:root[data-theme="eink"] .amgi-streak > svg {
-  color: #FFFFFF;
-}
-
-:root[data-theme="eink"] .amgi-streak.is-at-risk {
-  background: #FFFFFF;
-  color: #000000;
-  border-style: dashed;
-}
-
-:root[data-theme="eink"] .amgi-streak.is-at-risk > svg {
-  color: #000000;
-}
+.amgi-record-link:active { background: var(--surface-2); }
 
 @media (max-width: 350px) {
   .amgi-wordmark svg { display: none; }
-  .amgi-streak { padding-inline: 6px; }
 }
 
 /* Sync button: idle · syncing (spin) · needs attention (orange dot) · error (red !) */
@@ -3346,24 +3299,6 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-toast {
   background: var(--surface);
 }
 
-.amgi-streak-hub-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: var(--r-md);
-  background: var(--orange-soft);
-  color: var(--orange);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-:root[data-theme="eink"] .amgi-streak-hub-icon {
-  background: #000000;
-  color: #FFFFFF;
-  border: 2px solid #000000;
-}
-
 .amgi-streak-hub-days {
   font-size: 24px;
   font-weight: 900;
@@ -3393,7 +3328,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-toast {
   color: var(--text-2);
 }
 
-.amgi-badge-log h3 {
+.amgi-streak-record h3 {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3401,49 +3336,15 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-toast {
   font-size: 17px;
 }
 
-.amgi-badge-log h3 span,
-.amgi-badge-log p {
+.amgi-streak-record h3 span,
+.amgi-streak-record p {
   color: var(--text-2);
   font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
 }
 
-.amgi-badge-log p { margin: 10px 0 0; }
-.amgi-streak-badges {
-  margin-top: 10px;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.amgi-streak-badges > span {
-  background: var(--surface-2);
-  color: var(--text-3);
-  border-radius: var(--r-sm);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 8px 0;
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.amgi-streak-badges .is-earned {
-  background: var(--orange-soft);
-  color: var(--orange-text);
-}
-
-.amgi-streak-badges .is-earned svg {
-  fill: var(--yellow);
-}
-
-:root[data-theme="eink"] .amgi-streak-badges .is-earned {
-  background: var(--text);
-  color: var(--surface);
-}
-
+.amgi-streak-record p { margin: 10px 0 0; }
 .amgi-reminder-time.amgi-input {
   width: auto;
   min-width: 0;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useStudyGame } from '../../gameGate';
 import { host, HostApiError, type BackupEntry, type ExportResult, type TransferPreview } from '../../host';
 import { markTransferPicker, restartAfterTransfer } from '../../transferSession';
 import { IconDownload, IconShield, IconUpload, SectionCard, SettingRow, SheetOrDialog } from '../../ui';
@@ -19,6 +20,8 @@ interface Props {
 
 export default function OfflineTransfer({ formatDate, formatSize }: Props) {
   const { suppressNextHiddenSync } = useApp();
+  const game = useStudyGame();
+  const settings = game ? game.settingsLabel : '설정';
   const input = useRef<HTMLInputElement>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [agreed, setAgreed] = useState(false);
@@ -99,7 +102,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
       <SectionCard title="오프라인 이전" action={<span className="amgi-setting-pill">.myamgi · v1</span>}>
         <SettingRow
           label="이전 파일 만들기"
-          description="덱과 카드 원본, 미디어, 학습 기록과 일정, FSRS, 획순 배속 등 앱 설정과 도감"
+          description={'덱과 카드 원본, 미디어, 학습 기록과 일정, FSRS, 획순 배속 등 앱 ' + settings}
           onClick={() => void run('이전 파일 만드는 중…', async () => ({
             kind: 'save', title: '이전 파일 저장', file: await host.transferExport(),
           }))}
@@ -205,7 +208,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
                 <dt>미디어</dt><dd>{panel.item.media.toLocaleString()}개</dd>
                 <dt>FSRS</dt><dd>{panel.item.fsrs ? '사용' : '사용 안 함'}</dd>
                 <dt>앱 설정</dt><dd>{panel.item.settings.toLocaleString()}개</dd>
-                <dt>수집 도감</dt><dd>{panel.item.hasAlbum ? '있음' : '없음'}</dd>
+                {game && <><dt>{game.albumLabel}</dt><dd>{panel.item.hasAlbum ? '있음' : '없음'}</dd></>}
               </dl>
               <p>현재 데이터와 합치지 않고 파일에 저장된 시점으로 바꿔요. 신뢰하는 파일만 가져오세요.</p>
             </>
@@ -213,7 +216,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
           {panel?.kind === 'confirm' && (
             <>
               <strong>{panel.name}</strong>
-              <p>이 기기의 덱과 카드, 미디어, 학습 기록과 일정, 이전 대상 설정과 도감을 교체해요.</p>
+              <p>이 기기의 덱과 카드, 미디어, 학습 기록과 일정, 이전 대상 {settings}을 교체해요.</p>
               <p>같은 파일을 다시 써도 카드가 늘지 않아요. 단, 이후에 편집하거나 공부한 내용도 파일 시점으로 돌아가요.</p>
               <p className="amgi-sheet-note">먼저 이 기기에 안전 백업을 남겨요. AnkiWeb 전체 동기화 시 덮어쓸 방향을 확인하세요.</p>
               <label className="amgi-transfer-consent">

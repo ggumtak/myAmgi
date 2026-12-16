@@ -59,7 +59,7 @@ class HostServer(
     private class CachedAsset(val bytes: ByteArray, val etag: String, val mime: String)
 
     val events = EventBus()
-    val ui = UiBundle(uiBuiltIn, uiOtaDir, nativeBuild)
+    val ui = UiBundle(uiBuiltIn, uiOtaDir, nativeBuild, platform.info().takeIf { it.platform == "android" }?.flavor)
     val api: HostApi
 
     private val tokenBytes: ByteArray = token.toByteArray(Charsets.UTF_8)
