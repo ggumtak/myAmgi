@@ -90,7 +90,9 @@ def ball(name, parent, pos, size, color, rot=(0,0,0), power=1, taper=0, n=32):
             a,b = 1+j*n+i,1+j*n+ni
             fs.append((a,b,b+n,a+n))
         fs.append((len(vs)-1,1+(m-2)*n+i,1+(m-2)*n+ni))
-    return surface(name,parent,pos,vs,fs,color,rot)
+    form = surface(name,parent,pos,vs,fs,color,rot)
+    form['profile'] = [*size, float(power), float(taper)]
+    return form
 
 
 def curve(name, parent, coords, width, color, ends=True):

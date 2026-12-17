@@ -3,7 +3,8 @@ import json
 from math import pi
 
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
 
 from catalog import ALL, WEAR
 from export import export, studio_scene
@@ -41,6 +42,24 @@ def clothes(kind, style, small=False):
                         vertex.co.x += side*.15*weight
     bpy.context.view_layer.update()
     return pieces
+
+
+def fit_pins(pieces):
+    # 주름의 기울기에 맞춰 별 장식이 안감 쪽으로 뚫고 나오지 않게 붙인다.
+    cloth = next(p for p in pieces if p.name.startswith('Royal cape')).data
+    front = Vector((0, -1, 0))
+    tree = BVHTree.FromPolygons([v.co for v in cloth.vertices],
+                                [list(f.vertices) for f in cloth.polygons])
+    for pin in pieces:
+        if not pin.name.startswith('Wishing star'):
+            continue
+        at, normal, _, _ = tree.ray_cast(pin.location + front, -front)
+        if normal.dot(front) < 0:
+            normal.negate()
+        pin.location = at + normal*.014
+        spin = Quaternion((0, 1, 0), pin.rotation_euler.y)
+        pin.rotation_euler = (front.rotation_difference(normal) @ spin).to_euler()
+    bpy.context.view_layer.update()
 
 
 def socket(style, parts):
@@ -103,6 +122,8 @@ def build(args):
         if example == 'dragon':
             bpy.context.scene.camera.data.ortho_scale = 3.321 * 1.055
         pieces = clothes(example, style, small=True)
+        if style == 'cape':
+            fit_pins(pieces)
         masters[label] = socket(style, pieces)
         objects[label] = list(rig.groups({}, pieces))
     layouts = {}

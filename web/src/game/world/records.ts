@@ -141,7 +141,8 @@ export function readWorld(prefs: HostPrefs): World | null {
   try {
     const record = readGame(prefs);
     check(record && prefs['room.goal'] && !record.bookmark.fenced);
-    const pages = availablePages(record.wallet.work-record.bookmark.origin);
+    const { origin } = record.bookmark;
+    const pages = availablePages(Math.max(record.wallet.work - origin, origin > 0 ? 1 : 0));
     const owned = prefs['room.owned']===undefined ? {} : prefs['room.owned'];
     check(validStock(owned,pages));
     const clothes=wardrobe(prefs);

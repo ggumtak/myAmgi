@@ -53,8 +53,8 @@ export function profiles() {
   const mid=arrange(cast.slice(0,2),layout);
   const large=arrange(cast,{...layout,m04:{socket:3,turn:0},m10:{socket:4,turn:0}},recorded,true);
   const one=arrange(cast.slice(0,1),{m03:layout.m03,m09:layout.m09});
-  const busy={...recorded,'friends.outfits':{양:'wings',아기용:'wings',고슴도치:'wings'}};
-  const dense=arrange([actor(busy,'양'),actor(busy,'아기용'),actor(busy,'고슴도치')],readWorld(large)!.room.pieces,busy);
+  const busy={...recorded,'friends.outfits':{유니콘:'wings',아기용:'wings',알파카:'wings'}};
+  const dense=arrange([actor(busy,'유니콘'),actor(busy,'아기용'),actor(busy,'알파카')],readWorld(large)!.room.pieces,busy);
   const current=137;
   const balance=Number(studyIncome(zero,readGame(zero)!,current));
   const before=current-41;

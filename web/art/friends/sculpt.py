@@ -130,7 +130,9 @@ class Toy:
             xx,yy,zz = verts[k]
             verts.append((xx,yy+lift+.018,zz))
             faces.append((k,k+n,l+n,l))
-        return surface(name, self.head, (0,0,0), verts, faces, color)
+        patch = surface(name, self.head, (0,0,0), verts, faces, color)
+        patch['inlay'] = [float(v) for v in (x,z,w,h,turn,lift,depth,taper)]
+        return patch
 
     def limbs(self, hand=None, foot=None, *, build=None, stance=.464, shoulder=.536):
         for s in SIDES:

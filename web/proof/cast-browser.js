@@ -1,5 +1,6 @@
 import { album, list, clothes, labels } from './portrait';
-import { lab, difference } from './fidelity.mjs';
+import { portraitSize } from '../src/game/world/visual/portraits';
+import { lab, difference, faceEdges, detachedPixels, pawSpots } from './fidelity.mjs';
 
 function canvas(width, height) {
   const image = document.createElement('canvas');
@@ -47,6 +48,12 @@ function page(title, columns, per, side, labels, dark = false, subjects = list) 
 }
 
 const pixels = canvas(256,256);
+const full=canvas(512,512);
+function nativePixels(image) {
+  full.clearRect(0,0,512,512);
+  full.drawImage(image,0,0,512,512);
+  return full.getImageData(0,0,512,512).data;
+}
 function data(image) {
   pixels.clearRect(0,0,256,256);
   pixels.drawImage(image,0,0,256,256);
@@ -102,6 +109,76 @@ function compare(reference, frame, marks) {
   return {ok,overlap,eyes,nose,mouth,lights,head,body,cheeks,maxPatch,worst};
 }
 
+const peakAt = file=>({frog:.25,puppy:.43,otter:.39,owl:.24,tiger:.24,sloth:.72,seal:.42,deer:.26,unicorn:.29}[file]??.53);
+
+// 각도와 손이 드러나는 순간을 실제 입체 재질과 관절로 렌더링한다.
+export async function inspectCast(marks) {
+  const padding=1.1;
+  // 작업실에서 살짝 돌려 둔 몸과 머리를 되돌려 얼굴 정면과 양쪽 45도를 본다.
+  const front=.26-.046;
+  const angles=[front-Math.PI/4,front,front+Math.PI/4,front+Math.PI];
+  const details={};
+  const studio=await album(1024,padding);
+  const side=560, gap=12, rowHeight=side+40+gap, view=704, motion=616;
+  const faces=canvas(6*(side+gap), Math.ceil(list.length/3)*rowHeight);
+  faces.fillStyle='#ebddc9';
+  faces.fillRect(0,0,faces.canvas.width,faces.canvas.height);
+  function tile(sheet, image, x,y,side,label,src=[0,0,1024]) {
+    sheet.fillStyle='#fff8ec';
+    sheet.fillRect(x,y,side,side+40);
+    sheet.drawImage(image,...src,src[2],x,y,side,side);
+    sheet.fillStyle='#593b31';
+    sheet.font='bold 20px "Malgun Gothic"';
+    sheet.textAlign='center';
+    sheet.fillText(label,x+side/2,y+side+26);
+  }
+  try {
+    for (const [i,{file,nickname,friend}] of list.entries()) {
+      const actor=await studio.model(file);
+      const views=canvas(4*view, 2*(view+40));
+      const actions=canvas(5*motion, 2*(motion+40));
+      try {
+        for(const [row,look] of ['basic','crown'].entries()) {
+          const which=row?'왕관':'기본';
+          const id=file+(row?'-star':'');
+          const head=marks[id].head;
+          const detached=[], paws=[];
+          details[id]={detached,paws};
+          const span=(file==='hamster'?2.54:2.14)*1024/portraitSize(file,look)/padding;
+          const y=512+(head[1]*4+18-512)/padding;
+          const crop=[512-span*.5,y-span*.5,span].map(Math.round);
+          for (const [col,yaw] of angles.entries()) {
+            const image=actor.draw(look,yaw);
+            detached.push(detachedPixels(nativePixels(image)));
+            tile(views,image,col*view,row*(view+40),view,nickname+' · '+which);
+            if (yaw===front) tile(faces,image,(i%3*2+row)*(side+gap)+gap/2,Math.floor(i/3)*rowHeight+gap/2,side,
+              nickname+' · '+friend+' · '+which,crop);
+          }
+          const poses=[['p0',.58,0],['p1',file === 'fox' ? .4 : .45,0],['p2',.25,-.19],['p2',.75,.44],['p3',peakAt(file),0]];
+          for(const [col,[clip,t,yaw]] of poses.entries()) {
+            const image=actor.draw(look,yaw,clip,t);
+            const lit=nativePixels(image);
+            detached.push(detachedPixels(lit));
+            tile(actions,image,col*motion,row*(motion+40),motion,
+              nickname+' · '+['숨 고르기','쓰다듬기','나르기','나르기','재주'][col]);
+            paws.push(pawSpots(lit,nativePixels(actor.pawRegions())));
+          }
+        }
+        await window.savePlate('angles/'+file+'-views',views.canvas.toDataURL());
+        await window.savePlate('angles/'+file+'-actions',actions.canvas.toDataURL());
+      } finally { actor.remove(); views.canvas.width=actions.canvas.width=0; }
+    }
+    await window.savePlate('faces',faces.canvas.toDataURL());
+    for(let row=0;row<faces.canvas.height;row+=2*rowHeight) {
+      const sheet=canvas(faces.canvas.width,2*rowHeight);
+      sheet.drawImage(faces.canvas,0,-row);
+      await window.savePlate('faces-'+(1+row/(2*rowHeight)),sheet.canvas.toDataURL());
+      sheet.canvas.width=0;
+    }
+    return details;
+  } finally { studio.dispose(); faces.canvas.width=0; }
+}
+
 export async function capture(marks, quick, plates) {
   const studio=await album(512);
   const sheets={
@@ -130,6 +207,7 @@ export async function capture(marks, quick, plates) {
           const flat=await actor.flat(look);
           sheet.draw(index,0,ref); sheet.draw(index,1,gl); sheet.draw(index,2,flat);
           results[name]={gl:compare(original,gl,marks[name]), flat:compare(original,flat,marks[name])};
+          results[name].edges=faceEdges(nativePixels(ref),nativePixels(gl),marks[name]);
           if (look==='basic') {
             results[name].contact=actor.soles();
             results[name].fit=actor.fittings();
@@ -137,7 +215,7 @@ export async function capture(marks, quick, plates) {
           if(!quick) sheets.evening.draw(index,look==='crown'?1:0,actor.draw(look,.2,null,0,true));
         }
         if(!quick) {
-          const peak={frog:.25,puppy:.43,otter:.39,owl:.24,tiger:.24,sloth:.72,seal:.42,deer:.26,unicorn:.29}[file]??.53;
+          const peak=peakAt(file);
           for(const [i,t] of [.58,.45,.25,peak].entries())
             sheets.motions30.draw(index,i,actor.draw('basic',i===2?-.19:0,'p'+i,t));
           for(const [i,look] of clothes.entries()){

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { difference } from '../../proof/fidelity.mjs';
+import { difference, faceEdges, detachedPixels, pawSpots } from '../../proof/fidelity.mjs';
 
 const source=new URL('../../src/game/world/assets/',import.meta.url);
 const read=name=>readFileSync(new URL(name,source));
@@ -126,7 +126,17 @@ describe('world assets',()=>{
     for (const node of skin) {
       const p=json.meshes[node.mesh].primitives[0];
       const a=p.attributes;
-      expect(bytes(a.JOINTS_0).every(j=>j<joints.length)).toBe(true);
+      const indices=bytes(a.JOINTS_0);
+      expect(indices.every(j=>j<joints.length)).toBe(true);
+      // 조명을 보정한 밝은 털이 눈의 반짝임으로 바뀌면 작은 흰 얼룩이 생긴다.
+      for (const layer of [a.COLOR_0,a.COLOR_1]) {
+        if (layer==null) continue;
+        const color=bytes(layer);
+        expect(color.length).toBe(indices.length);
+        const stray=color.findIndex((r,i)=>i%4===0 && Math.min(r,color[i+1],color[i+2])>255*.99
+          && !/^Eye[LR]$/.test(bones[indices[i]]));
+        expect(stray).toBe(-1);
+      }
       expect(bytes(a.WEIGHTS_0).every((x,i)=>x===(i%4===0?255:0))).toBe(true);
       if (node.name==='base' && id!=='reader') {
         const front=bytes(a.COLOR_0),alternate=bytes(a.COLOR_1);
@@ -134,6 +144,41 @@ describe('world assets',()=>{
       }
     }
   });
+
+  it('keeps a single smooth shell across the two colours of the fox tail',async()=>{
+    const {json,bytes}=await model('fox.glb');
+    const base=json.nodes.find(node=>node.name==='base');
+    const {attributes:a,indices}=json.meshes[base.mesh].primitives[0];
+    const tail=json.skins[0].joints.findIndex(i=>json.nodes[i].name==='Tail');
+    const joint=bytes(a.JOINTS_0), raw=bytes(indices);
+    const corners=new Uint16Array(raw.buffer,raw.byteOffset,raw.byteLength/2);
+    // UV와 색상 때문에 나눈 정점은 위치와 법선이 모두 같을 때만 다시 잇는다.
+    function field(index) {
+      const data=bytes(index), stride=data.length/json.accessors[index].count;
+      return i=>data.subarray(i*stride,(i+1)*stride).join(',');
+    }
+    const position=field(a.POSITION), normal=field(a.NORMAL);
+    const vertices=new Map(), edges=new Map();
+    let faces=0;
+    for(let i=0;i<corners.length;i+=3) {
+      if(joint[4*corners[i]]!==tail) continue;
+      const v=Array.from(corners.subarray(i,i+3),j=>{
+        const key=position(j)+'/'+normal(j);
+        if(!vertices.has(key)) vertices.set(key,vertices.size);
+        return vertices.get(key);
+      });
+      for(let j=0;j<3;j++) {
+        const x=v[j], y=v[(j+1)%3];
+        const edge=Math.min(x,y)+','+Math.max(x,y);
+        edges.set(edge,(edges.get(edge)??0)+1);
+      }
+      faces++;
+    }
+    // 구와 같은 닫힌 표면 하나의 오일러 지표는 2다. 겹쳐 놓은 두 조각이면 4가 된다.
+    expect([...edges.values()].every(n=>n===2)).toBe(true);
+    expect(vertices.size-edges.size+faces).toBe(2);
+  });
+
   it('connects each costume to the matching kit mesh', async()=>{
     expect(ids.length).toBe(31);
     const kit=await model('kit.glb');
@@ -167,5 +212,40 @@ describe('world assets',()=>{
   it('checks CIEDE2000 against known perceptual differences',()=>{
     expect(difference([50,2.6772,-79.7751],[50,0,-82.7485])).toBeCloseTo(2.0425,4);
     expect(difference([50,0,0],[50,-1,2])).toBeCloseTo(2.3669,4);
+  });
+
+  it('rejects a thin crease in smooth fur and tolerates a shifted original marking',()=>{
+    const marks={eyes:[[96,128],[160,128]],cheeks:[[90,154],[166,154]],head:[128,96]};
+    function portrait(x) {
+      const image=new Uint8Array(512*512*4).fill(255);
+      for(let y=170;y<220;y++) image.fill(211,4*(512*y+x),4*(512*y+x)+3);
+      return image;
+    }
+    const original=portrait(224);
+    expect(faceEdges(original,portrait(226),marks).ok).toBe(true);
+    const crack=faceEdges(original,portrait(256),marks);
+    expect(crack.ok).toBe(false);
+    expect(crack.largest).toBeGreaterThanOrEqual(50);
+    const hole=original.slice();
+    hole[(512*240+256)*4+3]=0;
+    expect(faceEdges(original,hole,marks)).toMatchObject({ok:false,holes:1});
+  });
+
+  it('measures a separated limb even when its sole is on the ground',()=>{
+    const side=16, image=new Uint8Array(side*side*4);
+    for(let i=0;i<8*side;i++) image[i*4+3]=255;
+    for(let i=12*side;i<side*side;i++) image[i*4+3]=255;
+    expect(detachedPixels(image,side)).toBe(4*side);
+    for(let y=8;y<12;y++) image[(y*side+y)*4+3]=255;
+    expect(detachedPixels(image,side)).toBe(0);
+  });
+
+  it('distinguishes baked spots on a paw from markings in the paint',()=>{
+    const side=24, image=new Uint8Array(side*side*4).fill(255);
+    const paint=image.slice(), i=4*(side*12+12);
+    image.fill(218,i,i+3);
+    expect(pawSpots(image,paint,side)).toMatchObject({count:1,peak:37});
+    paint.fill(218,i,i+3);
+    expect(pawSpots(image,paint,side).count).toBe(0);
   });
 });

@@ -14,7 +14,8 @@ DENSITY = {
     'Muzzle': (26, 16), 'Chocolate eye': (20, 12), 'Catchlight': (12, 6),
     'Twinkle': (10, 6), 'Foot': (28, 16), 'Paw': (18, 10),
     'Tuft': (16, 10), 'Horn': (16, 14), 'Pad': (16, 8),
-    'Rosy cheeks': (22, 3), 'Temple scale': (16, 3),
+    'Eye stripe': (30, 4), 'Brow': (28, 4),
+    'Rosy cheeks': (24, 3), 'Temple scale': (16, 3),
     'Lower fold': (24, 10), 'Fold': (24, 8), 'Scarf fringe': (10, 10),
     'Quill': (14, 11), 'Covert': (12, 7), 'Crown pearl': (20, 10),
     'Wing pin': (6, 4), 'Bean': (10, 6), 'Nostril': (12, 6),
@@ -27,8 +28,9 @@ DENSITY = {
     'Webbed foot': (24, 14), 'Slipper': (20, 12), 'Hoof': (18, 12),
     'Dapple': (22, 4), 'Facial disc': (26, 6), 'Eye mask': (22, 5),
     'Brush': (20, 12), 'Snow tip': (18, 12), 'Tangerine': (20, 12),
-    'Plume': (22, 26), 'Tail blaze': (16, 18), 'Ringed tail': (16, 21),
-    'Striped brush': (16, 21), 'Rainbow tail': (12, 16), 'Tiger tail': (14, 22),
+    'Curl': (16, 38), 'Plume': (20, 32), 'Tail blaze': (16, 18), 'Ringed tail': (16, 21),
+    'Corkscrew': (10, 35), 'Striped brush': (16, 21), 'Rainbow tail': (14, 18), 'Tiger tail': (14, 22),
+    'Mane': (14, 14), 'Forelock': (16, 18),
     'Seal tail': (16, 15), 'Wag': (16, 18), 'River tail': (16, 19),
     'Bib': (32, 7), 'Cream chin': (30, 7), 'Chin': (28, 7),
     'Blush': (18, 10), 'Cheek pouch': (22, 12), 'Flipper': (18, 12),
@@ -107,7 +109,7 @@ def sample(item, graph):
         geo = baked.to_mesh()
         try:
             verts = [(v.co.copy(), v.normal.copy()) for v in geo.vertices]
-            if item.type == 'CURVE':
+            if item.type == 'CURVE' and not item.data.splines[0].use_cyclic_u:
                 return rounded_curve(verts, 4 + 2*item.data.bevel_resolution)
             faces = [(tuple(p.vertices), p.material_index) for p in geo.polygons]
             return verts, faces
@@ -201,7 +203,13 @@ def layout(item, verts, polygons):
             u = [(i-n//4) % n for i in face]
             if max(u) == n-1 and min(u) == 0:
                 u = [v or n for v in u]
-            uvs.append([(v*circumference/n, arc[i//n]) for v, i in zip(u, face)])
+            # 닫힌 선은 처음과 끝의 정점을 공유하고 UV만 한 바퀴 길이만큼 편다.
+            rows = [i//n for i in face]
+            if min(rows) == 0 and max(rows) == len(arc)-1:
+                end = arc[-1] + (center[0]-center[-1]).length
+                uvs.append([(v*circumference/n, arc[row] if row else end) for v, row in zip(u, rows)])
+            else:
+                uvs.append([(v*circumference/n, arc[row]) for v, row in zip(u, rows)])
         return uvs
     # 경도선이 만나는 극점 근처에서도 납작한 곡면에 비례해 섬이 찌그러지지 않게 한다.
     n, m = density(item)
@@ -243,7 +251,7 @@ def interior(points, objects):
         yield hidden
 
 
-def combine(label, parts, *, low, layouts=None, palette=None):
+def combine(label, parts, *, low, layouts=None, palette=None, surfaces=None):
     """One draw per independently removable piece. Rigid weights preserve inset details."""
     verts, normals, faces, materials, slots, groups = [], [], [], [], [], {}
     charts, objects = [], []
@@ -256,17 +264,27 @@ def combine(label, parts, *, low, layouts=None, palette=None):
         for item, _ in parts:
             if item.type == 'CURVE':
                 wing = item.name.startswith('Wing spar')
-                item.data.resolution_u = 11 if wing else 2 if len(item.data.splines[0].bezier_points) > 10 else 5
+                if label == 'cape' and item.name.startswith(('Hem', 'Braid')):
+                    # 원본이 이미 촘촘한 망토의 금실은 매듭 사이에 고리를 더 넣지 않는다.
+                    item.data.resolution_u = 1
+                else:
+                    item.data.resolution_u = 11 if wing else 2 if len(item.data.splines[0].bezier_points) > 10 else 5
                 item.data.bevel_resolution = 3 if wing else 1
             for mod in item.modifiers:
                 if mod.type == 'BEVEL':
                     mod.segments = 5 if item.name.startswith(('Crown', 'Wing membrane')) else 3 if item.name.startswith(('Pointed ear','Folded ear')) else 2
     graph = bpy.context.evaluated_depsgraph_get()
     for item, joint in parts:
-        matrix = item.matrix_world
+        rebuilt = surfaces is not None and item in surfaces
+        if rebuilt and surfaces[item] is None:
+            continue
+        matrix = item.parent.matrix_world if rebuilt else item.matrix_world
         direction = matrix.to_3x3().inverted().transposed()
         flipped = matrix.determinant() < 0
-        if low:
+        if rebuilt:
+            points, polygons, uv = surfaces[item]
+            charts.extend(uv)
+        elif low:
             points, polygons = sample(item, graph)
             charts.extend(layout(item, [v for v, _ in points], polygons))
         else:
@@ -301,6 +319,8 @@ def combine(label, parts, *, low, layouts=None, palette=None):
         if low:
             solid = item.name.partition('.')[0] in ('Cheeks', 'Body', 'Belly', 'Foot', 'Muzzle',
                                                    'Paw', 'Chocolate eye', 'Lower fold', 'Fold', 'Tuft')
+            if rebuilt and item.name.startswith('Muzzle'):
+                solid = False
             tree = BVHTree.FromPolygons(verts, faces[first:]) if solid else None
             objects.append((offset, len(verts), joint, tree))
     if low:

@@ -54,6 +54,23 @@ if (cast.length && cast.every(c=>c.gl?.eyes && c.flat?.eyes)) {
       max(samples,s=>[s.head,s.body,...s.cheeks]),max(samples,s=>s.maxPatch));
   }
   row('기준','모두','98% 이상','2 이하','0','4 이하','10 이하');
+  if (cast.every(c=>c.edges)) {
+    const edges=cast.map(c=>c.edges);
+    lines.push('','512픽셀 원본과 비교한 얼굴 경계 검사에서 '+edges.filter(e=>e.ok).length+' / '+edges.length+
+      '장이 통과했다. 새로 생긴 선의 가장 큰 연결 영역은 '+Math.max(...edges.map(e=>e.largest))+
+      '픽셀이고 한 얼굴의 합계는 최대 '+Math.max(...edges.map(e=>e.count))+'픽셀이다.');
+  }
+  if (cast.every(c=>c.detached)) {
+    const areas=cast.flatMap(c=>c.detached);
+    lines.push('','[확대한 얼굴](faces.png) · [각도와 동작](angles/)','',
+      '각도와 동작별 윤곽 '+areas.length+'장에서 따로 떨어진 부분의 최대 크기는 '+Math.max(...areas)+'픽셀이다. 16픽셀 미만이어야 한다.');
+  }
+  if (cast.every(c=>c.paws)) {
+    const paws=cast.flatMap(c=>c.paws);
+    lines.push('','손발 음영은 '+paws.filter(p=>p.samples>0 && !p.count).length+' / '+paws.length+
+      '장이 통과했다. 같은 표면의 여덟 이웃보다 14단계 이상 어두운 화소는 총 '+
+      paws.reduce((sum,p)=>sum+p.count,0)+'개다. 최대 밝기 차이는 '+max(paws,p=>p.peak)+'단계다.');
+  }
   const feet=cast.map(c=>c.contact).filter(Boolean), looks=cast.map(c=>c.fit).filter(Boolean);
   if (feet.length && looks.length)
     lines.push('','색차는 CIEDE2000으로 계산했다. 발이 바닥에서 가장 많이 떨어진 거리는 '+max(feet,c=>c.maxGap)+'픽셀이다. 허용 거리는 2픽셀이다.',

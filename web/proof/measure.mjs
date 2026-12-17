@@ -7,7 +7,7 @@ import { web, out, buildProof } from './build.mjs';
 import { serve } from './server.mjs';
 import { sizes } from './sizes.mjs';
 import { opening, cycles, interactions, profiles, economy } from './metrics.mjs';
-import { behavior, journey, marathon, delayed, decorate, purchase, library, suspend, gesture, ledger, renderers, contrast } from './behavior.mjs';
+import { behavior, journey, marathon, returning, delayed, decorate, purchase, library, suspend, gesture, ledger, renderers, contrast } from './behavior.mjs';
 import { fixture } from './fixture.mjs';
 import { shots } from './shots.mjs';
 import { review } from './review.mjs';
@@ -106,6 +106,7 @@ try {
       return {ok:true,single,together};
     });
     await check('marathon',()=>marathon(browser));
+    await check('returning',()=>returning(browser));
     await check('library',()=>library(browser,examples));
     const busy=await serve(fixture('pro',examples.dense));
     try {

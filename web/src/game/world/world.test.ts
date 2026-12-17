@@ -201,6 +201,55 @@ describe('atomic writes',()=>{
     return {read,game,save,publish,persist,get:()=>prefs};
   }
 
+  it('keeps the same shop and route decisions through a profile upgrade and reload',async()=>{
+    const day='2026-12-16';
+    const start={ 'room.start':day,'room.day':day,'friends.hatched':0 };
+    const blankPrefs: HostPrefs={...start,'room.wallet':{work:0,at:0,coins:0,earned:0},
+      'room.goal':packBookmark({origin:0,shownWork:0,shownEarned:0,fenced:false})};
+    const blank=readWorld(blankPrefs)!;
+    expect(blank.pages).toEqual([]);
+    expect(offered(blank.pages,blank.owned)).toEqual([]);
+    const work=1300;
+    const target=storage({...start,'room.wallet':{work,at:work,coins:0,earned:0}});
+    vi.spyOn(anki,'graphs').mockResolvedValue(proto.stats.GraphsResponse.create({
+      buttons:{allTime:{learning:[work,0,0,0],young:[0,0,0,0],mature:[0,0,0,0]}},
+      reviews:{count:{}},rolloverHour:4,
+    }));
+    await target.game.settle();
+    const visit=readWorld(target.get())!;
+    expect(visit.record.bookmark.origin).toBe(work);
+    expect(visit.record.wallet.coins).toBe(13000);
+    expect(visit.pages.length).toBeGreaterThan(0);
+    const sample={...start,'room.wallet':{work:1,at:1,coins:10,earned:10}};
+    for (const origin of [0,1]) {
+      const prefs={...sample,'room.goal':packBookmark({origin,shownWork:1,shownEarned:10,fenced:false})};
+      expect(readWorld(prefs)?.pages).toEqual(visit.pages);
+    }
+    const [id]=offered(visit.pages,visit.owned);
+    expect(id).toBeDefined();
+    const offer=quote(id,visit.owned)!;
+    expect(transaction(blankPrefs,blank.version,{kind:'buy',offer})).toBeNull();
+    const board=visit.pages[0];
+    const draft=solutions(board,board.minimum)[0];
+    expect(()=>roomPatch(blankPrefs,{...blank,draft})).toThrow();
+    expect(transaction(target.get(),visit.version,{kind:'route',draft})?.result.draft).toEqual(draft);
+    const paid=await execute(target.game,visit,{kind:'buy',offer});
+    expect(paid?.owned[id]).toBe(offer.to);
+    expect((await execute(target.game,paid!,{kind:'route',draft}))?.draft).toEqual(draft);
+    await target.game.settle();
+    const saved=readWorld(structuredClone(target.get()))!;
+    expect(saved.draft).toEqual(draft);
+    expect(saved.owned[id]).toBe(offer.to);
+    expect(saved.record.wallet).toEqual({work,at:work,coins:13000-offer.price,earned:13000});
+    expect(readWorld({...blankPrefs,'room.owned':saved.owned})).toBeNull();
+    const layout={'room.layout':target.get()['room.layout'],'room.theme':target.get()['room.theme']};
+    expect(readWorld({...blankPrefs,...layout})).toBeNull();
+    for(const n of [1,2,17,116,943,10000]) {
+      const state={...target.get(),'room.wallet':{...saved.record.wallet,work:work+n,at:work+n}};
+      expect(readWorld(state)?.pages).toEqual(availablePages(n));
+    }
+  });
+
   it('charges exactly the displayed combined price, once, including when the reply is lost',async()=>{
     const states: HostPrefs[]=[];
     for(const i of [false,true]) {

@@ -113,11 +113,53 @@ export async function journey(browser,options={}) {
   });
 }
 
+export async function returning(browser) {
+  const day='2026-12-16';
+  const profile={'room.start':day,'room.day':day,'friends.hatched':0,
+    'room.wallet':{work:1300,at:1300,coins:0,earned:0}};
+  return scripted(browser,profile,{reduce:true},async(run,host)=>{
+    const {page}=run;
+    await run.enter();
+    await ready(page);
+    const balance=wallet(host);
+    assert.equal(balance.coins,13000);
+    assert.equal(await page.locator('.wr-receipt').count(),0);
+    await button(page,'책 보내기').waitFor();
+    await click(page,'가게');
+    await page.locator('.wr-stock button').first().click();
+    const buy=page.locator('.wr-product ~ button.wr-primary').first();
+    const price=Number((await buy.innerText()).replace(/\D/g,''));
+    assert(price>0);
+    await buy.click();
+    await click(page,'책방에 놓기');
+    await click(page,'완료');
+    await next(page,'home');
+    await click(page,'책 보내기');
+    await click(page,'같이 보기');
+    await next(page,'end');
+    await click(page,'이 장면 간직하기');
+    await button(page,'간직한 장면').waitFor();
+    await run.leave();
+    await page.reload();
+    await button(page,'동물키우기').first().waitFor();
+    await run.enter();
+    await click(page,'간직한 장면');
+    await next(page,'saved');
+    assert.deepEqual(wallet(host),{...balance,coins:balance.coins-price});
+    assert.equal(host.answers(),0);
+    return {intact:true};
+  });
+}
+
 export async function marathon(browser) {
   return scripted(browser,{},{reduce:true,flat:true},async(run,host)=>{
     const {page}=run;
     await waitStore(host,p=>!!p['room.goal']);
     assert.equal(wallet(host).earned,0);
+    await run.enter();
+    await ready(page);
+    for(const label of ['가게','책 보내기']) assert.equal(await button(page,label).count(),0);
+    await run.leave();
     host.reviews(110000);
     await run.enter();
     await waitStore(host,p=>p['room.wallet'].work===110000);
