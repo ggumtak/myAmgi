@@ -248,15 +248,16 @@ export function homeCompanion(prefs: Prefs, album = readAlbum(prefs)): Companion
   return companionFor(prefs, friend, album, readDraws(prefs, album));
 }
 
+export function canWear(friend: Friend, look: Look, album: Album, draws: Counts) {
+  const days = album[friend]?.length ?? 0;
+  if (!days || !FRIENDS.includes(friend)) return false;
+  if (look === 'crown') return days >= CROWN_DAYS;
+  return look === 'basic' || OUTFITS.some(o => o.id === look && draws[friend] >= o.at);
+}
+
 export function lookPatch(prefs: Prefs, friend: Friend, look: Look): Prefs | null {
   const album = readAlbum(prefs);
-  const days = album[friend]?.length ?? 0;
-  if (!days || !FRIENDS.includes(friend)) return null;
-  if (look === 'crown' && days < CROWN_DAYS) return null;
-  if (look !== 'basic' && look !== 'crown') {
-    const count = readDraws(prefs, album)[friend];
-    if (!OUTFITS.some(o => o.id === look && count >= o.at)) return null;
-  }
+  if (!canWear(friend, look, album, readDraws(prefs,album))) return null;
   const outfits: Record<string, string> = {};
   for (const [name, id] of Object.entries(record(prefs['friends.outfits']))) {
     if (friendName.test(name) && typeof id === 'string' && /^[a-z0-9-]{1,24}$/.test(id)) outfits[name] = id;

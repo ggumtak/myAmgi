@@ -43,7 +43,7 @@
 }
 .amgi-friend-album.is-collection .amgi-toy { width: min(86px, 76%); }
 .amgi-hatch-game .is-collection button { padding: 8px 4px; gap: 5px; }
-.amgi-hatch-game .is-collection button:not(.is-missing) { border-bottom-color: var(--grade); }
+.amgi-hatch-game .is-collection button { border-bottom-color: var(--grade); }
 .amgi-friend-album strong { font-size: 15px; font-weight: 900; }
 .amgi-hatch-game .is-today button { flex: 0 1 61px; min-width: 48px; padding: 3px 0 5px; }
 .amgi-friend-album.is-today .amgi-toy { width: 46px; }
@@ -52,15 +52,7 @@
   border-color: var(--green);
   color: var(--green-text);
 }
-.amgi-hatch-game .amgi-friend-album button.is-missing {
-  background: var(--surface-2);
-  border-style: dashed;
-  border-bottom-width: 2px;
-}
-.amgi-friend-album .is-missing .amgi-toy { filter: brightness(0); opacity: .48; }
-:root[data-theme="dark"] .amgi-friend-album .is-missing .amgi-toy { filter: brightness(0) invert(1); }
 .amgi-friend-meter { display: flex; margin-top: auto; gap: 2px; color: var(--orange-text); }
-.amgi-friend-meter svg[fill="none"] { color: var(--text-3); }
 .amgi-home-pick {
   display: grid;
   place-items: center;
@@ -80,7 +72,7 @@
   grid-auto-flow: dense;
   gap: 6px;
 }
-.amgi-wardrobe :is(button.is-locked, p) { grid-column: 1 / -1; }
+.amgi-wardrobe p { grid-column: 1 / -1; }
 .amgi-hatch-game .amgi-wardrobe button {
   display: flex;
   align-items: center;
@@ -108,5 +100,4 @@
 }
 .amgi-wardrobe p { text-align: center; }
 
-:root[data-theme="eink"] .amgi-friend-album .is-missing .amgi-toy { opacity: 1; }
 :root[data-theme="eink"] .amgi-wardrobe button { min-height: 56px; }

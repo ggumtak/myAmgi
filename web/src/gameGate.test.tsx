@@ -29,8 +29,7 @@ vi.mock('./context/AppContext', () => ({
 }));
 
 function render(children: React.ReactNode) {
-  const value = game && { game, gameStatus: { pending: 0, unavailable: false } };
-  return renderToStaticMarkup(<GameContext.Provider value={value}>{children}</GameContext.Provider>);
+  return renderToStaticMarkup(<GameContext.Provider value={game}>{children}</GameContext.Provider>);
 }
 
 function screens() {
@@ -51,6 +50,26 @@ afterEach(() => {
 });
 
 describe('study game boundary', () => {
+  it('updates the egg display between checkpoints without publishing a profile or calling the host', async () => {
+    const save = vi.fn(), publish = vi.fn(), listener = vi.fn();
+    const get = vi.spyOn(host, 'prefsGet');
+    const make = (await studyGameLoader(pro)!()).createGame;
+    const first = make(save, publish);
+    const other = make(save, publish);
+    const before = first.progress.read();
+    const stop = first.progress.subscribe(listener);
+    first.answered();
+    expect(before).toEqual({ pending: 0, unavailable: false });
+    expect(first.progress.read().pending).toBe(1);
+    expect(first.progress.read()).toBe(first.progress.read());
+    stop();
+    first.answered();
+    expect(first.progress.read().pending).toBe(2);
+    expect(other.progress.read().pending).toBe(0);
+    expect(listener).toHaveBeenCalledTimes(1);
+    for (const action of [save, publish, get]) expect(action).not.toHaveBeenCalled();
+  });
+
   it.each([
     null, { flavor: 'pro' }, { flavor: 'comet', eink: true }, { flavor: 'comet', eink: false },
     { flavor: 'pro', eink: true },
