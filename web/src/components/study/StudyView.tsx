@@ -10,7 +10,7 @@ import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
 import { useApp } from '../../context/AppContext';
-import { useReviewFeedback, useStudyGame } from '../../gameGate';
+import { useStudyGame } from '../../gameGate';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { WhiteboardOverlay, type WhiteboardOverlayHandle } from './WhiteboardOverlay';
 import { StudyQuickSettingsSheet } from './StudyQuickSettingsSheet';
@@ -379,7 +379,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     dir: 'left' | 'right' | null;
     ready: boolean;
   }>({ dir: null, ready: false });
-  const [microFeedback, setMicroFeedback] = useState<React.ReactNode>(null);
 
   // Congrats state (when queue is empty)
   const [congratsData, setCongratsData] = useState<anki.CongratsInfoResponse | null>(null);
@@ -391,7 +390,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const [nextDueDeck, setNextDueDeck] = useState<NextDueDeck | null>(null);
   const [nextLearnTargetMs, setNextLearnTargetMs] = useState<number | null>(null);
   const [waitSecsLeft, setWaitSecsLeft] = useState<number>(0);
-  const [completionArt, setCompletionArt] = useState<React.ReactNode>(null);
 
   // Sub-modals / pickers
   const [flagPickerOpen, setFlagPickerOpen] = useState(false);
@@ -420,7 +418,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     syncSessionState();
   }, [syncSessionState]);
 
-  const feedback = useReviewFeedback(game, prefs, isEink, setMicroFeedback);
 
   const setShowAnswerSync = useCallback((value: boolean) => {
     showAnswerRef.current = value;
@@ -999,7 +996,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             setNextLearnTargetMs(null);
             setWaitSecsLeft(0);
           }
-          if (feedback) setCompletionArt(completedNow && !secsWait ? feedback.complete() : null);
           setLoading(false);
           return;
         }
@@ -1035,7 +1031,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         setCanScrollDown(false);
         setNextLearnTargetMs(null);
         setWaitSecsLeft(0);
-        if (feedback) setCompletionArt(null);
         setActiveFlag((firstCard.card?.flags ?? 0) & 0b111);
         setIsMarked((firstPrepared.note.tags ?? []).includes('marked'));
         resetCardTimer();
@@ -1073,7 +1068,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       deckId,
       info?.eink,
       game,
-      feedback,
       session,
       syncSessionState,
       prepareQueuedCard,
@@ -1319,7 +1313,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       setShowAnswerSync(true);
       setSpeedFocusTriggered(false);
       resetSwipeVisual();
-      if (feedback) feedback.flip();
 
       sendAnswerToFrame(
         {
@@ -1350,7 +1343,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     [
       setShowAnswerSync,
       resetSwipeVisual,
-      feedback,
       sendAnswerToFrame,
       autoPlayAudio,
       playAvTagList,
@@ -1427,7 +1419,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           elapsed >= speedFocusSecs * 1000 && !hasOpenModal() && document.visibilityState !== 'hidden') {
         speedFocusFiredRef.current = true;
         setSpeedFocusTriggered(true);
-        if (feedback) feedback.nudge();
         if (speedFocusAutoReveal) handleShowAnswer();
       }
       if (!timer.frozen && (showTimer || (speedFocusSecs && !speedFocusFiredRef.current))) {
@@ -1454,7 +1445,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     };
   }, [
     timer, syncTimer, prepared, frameVisible, onBreak, answering, showAnswer, showTimer,
-    speedFocusSecs, speedFocusAutoReveal, updateTimerDisplay, handleShowAnswer, feedback,
+    speedFocusSecs, speedFocusAutoReveal, updateTimerDisplay, handleShowAnswer,
   ]);
 
   // Reset swipe drag whenever answer hides or whiteboard opens
@@ -1480,8 +1471,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
 
       const ratingKey = ratingToKey(rating);
       const passed = rating !== anki.Rating.AGAIN;
-      const onAccepted = feedback && feedback.prepare(session, homeStreak, cidNum, rating, ratingKey,
-        activeCard.states, prepared?.intervals);
 
       try {
         const msTaken = anki.recordedAnswerMs(timer.elapsed(), prepared?.deckConfig?.capAnswerTimeToSecs);
@@ -1492,8 +1481,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           msTaken
         );
         addDailyReview();
-        if (game) game.answered();
-        if (onAccepted) onAccepted();
         // A review to upload: the automatic sync on hide uses its short interval again.
         markLocalActivity();
         // The answered card may come straight back (learning step); keep static rendered fields
@@ -1544,9 +1531,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       prepared,
       info?.eink,
       session,
-      feedback,
-      homeStreak,
-      game,
       timer,
       resetSwipeVisual,
       stopAudio,
@@ -1572,9 +1556,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         return;
       }
       const result = await anki.undo();
-      if (game) void game.settle();
       void reloadDailyReviews();
-      if (game) setMicroFeedback(null);
       const undoneCardId = session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();
       markLocalActivity();
@@ -1597,7 +1579,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       answeringRef.current = false;
       setAnswering(false);
     }
-  }, [onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity, game]);
+  }, [onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity]);
 
   const handleRedo = useCallback(async () => {
     if (!canRedo || answeringRef.current || onBreak) return;
@@ -1607,7 +1589,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     setAnswering(true);
     try {
       const result = await anki.redo();
-      if (game) void game.settle();
       void reloadDailyReviews();
       session.redo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();
@@ -1623,7 +1604,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       answeringRef.current = false;
       setAnswering(false);
     }
-  }, [canRedo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity, game]);
+  }, [canRedo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity]);
 
   const undoToastAction = useMemo(
     () => ({ label: '되돌리기', onClick: handleUndo }),
@@ -2600,7 +2581,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 <span>{pomodoro.phase === 'breakDue' ? '곧 휴식' : `${pomodoro.minutesLeft}분`}</span>
               </button>
             )}
-            {game && !onBreak && <game.Combo count={sessionStats.combo} isEink={isEink} />}
           </div>
 
           <div className="amgi-study-info-right">
@@ -2634,9 +2614,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                   </React.Fragment>
                 ))}
               </span>
-            )}
-            {game && !onBreak && homeStreak && (
-              <game.Button key={homeStreak.dayKey} streak={homeStreak} placement="review" />
             )}
           </div>
         </div>
@@ -2733,7 +2710,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                 ) : (
                   <IconCheck size={52} strokeWidth={3.2} />
                 )}
-                {game && !isEink && completionArt}
               </span>
 
               <h2 className="amgi-study-congrats-title">
@@ -2939,9 +2915,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               )}
 
               <div className="amgi-study-card-badges">
-                {(game && (microFeedback ?? game.retryLabel(session, prepared.cardId))) ?? (
-                  <span className="amgi-study-side">{showAnswer ? '정답' : '문제'}</span>
-                )}
+                <span className="amgi-study-side">{showAnswer ? '정답' : '문제'}</span>
 
                 {canScrollDown && !whiteboardOpen && (
                   <button

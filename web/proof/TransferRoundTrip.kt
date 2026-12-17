@@ -10,7 +10,7 @@ fun main(args: Array<String>) {
     var previous = buildJsonObject { put("room.friends", buildJsonArray { add("토끼") }) }
     for (record in profiles) {
         val state = record.jsonObject
-        check("room.wallet" in state)
+        check(("room.wallet" in state) xor ("room.ledger" in state))
         val saved = TransferPreferences.portable(state)
         check(saved == state)
         val decoded = Json.parseToJsonElement(saved.toString()).jsonObject

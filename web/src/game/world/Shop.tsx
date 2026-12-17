@@ -1,16 +1,19 @@
+import { amountText, benefit, priceText } from '../numbers';
+import { offer as effect } from '../offers';
+import { UNIT, type Mill } from '../work';
 import { useState } from 'react';
 import { IconChevronRight, IconUndo } from '../../ui';
 import { ButtonArt, Head } from './Cards';
 import { FRIEND_DATA } from '../../components/study/friends';
 import { countMarks, solutions } from './delivery';
-import { hasPiece, isPiece, money, movable, offered, pieceName, product, quote, type Item, type Piece } from './inventory';
+import { hasPiece, isPiece, items, movable, offered, pieceName, product, quote, type Item, type Piece } from './inventory';
 import { propKey } from './paths';
 import { reactions, sockets } from './placement';
 import { angles, customize, decorations, lamps } from './state';
 import type { Visit } from './useVisit';
 import { plate } from './visual/FlatView';
 
-function ItemArt({v,id}:{v:Visit;id:Item|Piece}) {
+export function ItemArt({v,id}:{v:Visit;id:Item|Piece}) {
   const owned=v.world.owned;
   const preview=v.mode!=='shop'||v.purchase||id==='m09'||id==='m10'?undefined:quote(id,owned,v.bundle);
   const key=propKey(id,preview?{...owned,[id]:preview.to}:owned,id==='m08'||(v.mode==='edit' && v.room.double),
@@ -25,25 +28,28 @@ const departments: Record<Item,string>={
   m00:'소품',m01:'가구',m02:'탈것',m03:'소품',m04:'가구',m05:'벽과 바닥',m06:'벽과 바닥',m07:'소품',m08:'탈것',
 };
 
-export function Shop({v}:{v:Visit}) {
+export function Shop({v,mill}:{v:Visit;mill:Mill}) {
   const [filter,set]=useState('');
   const {owned,pages}=v.world;
   const options=offered(pages,owned);
   const groups=Array.from(new Set(options.map(id=>departments[id])));
-  if(v.proposal) return <Preview v={v} id={v.proposal}/>;
+  if(v.proposal) return <Preview v={v} id={v.proposal} mill={mill}/>;
   return <>
     <div className="wr-heading"><h2>책방 가게</h2><button className="wr-link" onClick={()=>v.startEdit()}>꾸미기 <IconChevronRight size={16}/></button></div>
     {groups.length>1 && <div className="wr-filters" aria-label="가게 물건 고르기">
       {['',...groups].map(label=><button key={label} aria-pressed={label===filter} onClick={()=>set(label)}>{label||'모두'}</button>)}
     </div>}
+    {!options.length && <p className="wr-note">가게가 한적하네요. 새싹이가 책방을 지키고 있어요.</p>}
     <div className="wr-stock">
       {options.filter(id=>!filter||departments[id]===filter).map(id=>{
         const offer=quote(id,owned);
         const {name,effects}=product(id);
+        const upgrade=offer && effect(mill,'P',items.indexOf(id));
         return <button key={id} onClick={()=>v.browse(id)}>
           <ItemArt v={v} id={id}/>
           <b>{name}</b>
-          {offer?<span className="wr-price"><ButtonArt icon="bean"/>{money(offer.price)}콩</span>:<span className="wr-owned">내 물건</span>}
+          {offer?<span className="wr-price"><ButtonArt icon="bean"/>{priceText(offer.price)}콩</span>:<span className="wr-owned">내 물건</span>}
+          {upgrade && <b className="wr-price">{benefit(mill,upgrade.power)}</b>}
           <small>{effects[offer?.from??effects.length-1]}</small>
           <span className="wr-preview-label">놓아 보기</span>
         </button>;
@@ -52,14 +58,15 @@ export function Shop({v}:{v:Visit}) {
   </>;
 }
 
-function Preview({v,id}:{v:Visit;id:Item}) {
-  const {owned,record}=v.world;
+function Preview({v,id,mill}:{v:Visit;id:Item;mill:Mill}) {
+  const {owned}=v.world;
   const {name,effects}=product(id);
   const offer=quote(id,owned);
   const all=quote(id,owned,true);
   const chosen=v.bundle?all:offer;
   const form=v.purchase?.to??chosen?.to??owned[id]??1;
-  const coins=record.wallet.coins;
+  const upgrade=chosen && effect(mill, 'P', items.indexOf(id), BigInt(chosen.to));
+  const due=BigInt(chosen?.price??0)*UNIT-mill.bal;
   const cart=id==='m02' && v.board;
   const alternative=cart && solutions(v.board,v.board.minimum+1).find(r=>countMarks(r.mask)>v.board.minimum);
   function showPath() {
@@ -80,10 +87,11 @@ function Preview({v,id}:{v:Visit;id:Item}) {
         <button aria-pressed={!v.bundle} onClick={()=>v.setBundle(false)}>기본 모습</button>
         <button aria-pressed={v.bundle} onClick={()=>v.setBundle(true)}>장식도 함께</button>
       </div>}
-      <button className="wr-primary" disabled={v.tx.busy || coins<chosen.price} onClick={()=>v.buy(chosen)}>
-        {chosen.from?'장식 구매':'구매'} · {money(chosen.price)}콩
+      {upgrade && <p className="wr-note">{benefit(mill,upgrade.power)}</p>}
+      <button className="wr-primary" disabled={v.tx.busy || due>0n} onClick={()=>v.buy(chosen)}>
+        {chosen.from?'장식 구매':'구매'} · {priceText(chosen.price)}콩
       </button>
-      {coins<chosen.price && <p className="wr-note">새김콩이 모자라요. {money(chosen.price-coins)}콩 더 있으면 살 수 있어요.</p>}
+      {due>0n && <p className="wr-note">새김콩이 모자라요. {amountText(due)}콩 더 있으면 살 수 있어요.</p>}
     </>}
     {!!owned[id] && <button className={offer && !v.purchase?'':'wr-primary'} onClick={()=>v.startEdit(id)}>
       {isPiece(id) && v.world.room.pieces[id]?'자리 옮기기':'책방에 놓기'}

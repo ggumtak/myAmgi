@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from './anki';
 import { AppProvider, useApp, useAppSync } from './context/AppContext';
-import { useStudyGame } from './gameGate';
+import { useReviewGame, useStudyGame } from './gameGate';
 import { host, signalUiReady } from './host';
 import {
   ActionMenu,
@@ -55,9 +55,17 @@ async function loadStudyView() {
 const LazyStudyView = lazy(loadStudyView);
 function StudyView(props: StudyViewProps) {
   const [entry] = useState(() => prefetchedStudy ?? LazyStudyView);
+  const game = useReviewGame();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!game) return;
+    let live = true;
+    void game.beginReview().finally(() => { if (live) setReady(true); });
+    return () => { live = false; void game.endReview(); };
+  }, [game]);
   // Allow the existing loading indicator to paint before mounting the card frame.
   const Screen = useDeferredValue(entry, null);
-  return Screen ? <Screen {...props} /> : <LoadingState fill />;
+  return Screen && (game === null || ready) ? <Screen {...props} /> : <LoadingState fill />;
 }
 const BrowserView = lazy(() =>
   import('./components/browser/BrowserView').then((m) => ({ default: m.BrowserView }))
@@ -679,10 +687,10 @@ function AppShell() {
     if (!game) return;
     const last = lastCheck.current;
     lastCheck.current = { home: isDecksRoot, studying: isStudy, version: collectionVersion };
-    if (!last || last.version !== collectionVersion || (isDecksRoot && !last.home) || (!isStudy && last.studying)) {
+    if (!isStudy && !last?.studying && (!extra || (last && last.version !== collectionVersion)) && (!last || last.version !== collectionVersion || (isDecksRoot && !last.home))) {
       void game.settle();
     }
-  }, [game, isDecksRoot, isStudy, collectionVersion]);
+  }, [game, isDecksRoot, isStudy, collectionVersion, extra]);
 
   const toastLayout = isStudy ? 'study' : showNavChrome ? 'nav' : 'plain';
   useEffect(() => {

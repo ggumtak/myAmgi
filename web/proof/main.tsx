@@ -1,14 +1,13 @@
-import { host } from '../src/host';
-import { createStudyGame } from '../src/components/study/studyGame';
+import { createStudyGame, profileClient } from '../src/components/study/studyGame';
 import { bench, profiles } from './moments';
 
 let commit:number|undefined;
-const game=createStudyGame(async patch=>{
+const game=createStudyGame({ ...profileClient, async commit(request){
   const start=performance.now();
-  const result=await host.prefsSet(patch);
+  const result=await profileClient.commit(request);
   commit=performance.now()-start;
   return result;
-},()=>{});
+}},()=>{});
 
 async function checkpoint() {
   commit=undefined;

@@ -24,6 +24,7 @@ class HostApi(
     syncTransport: SyncTransport = EngineSyncTransport()
 ) {
     val prefs = Prefs(File(dataDir, "prefs.json"))
+    internal val profile = ProfileStore(dataDir, prefs, platform)
     val progress = ProgressPump(events)
     val backups = BackupService(File(dataDir, "backups"), prefs, log)
     val uploadDir: File = File(dataDir, "tmp/upload")
@@ -36,6 +37,7 @@ class HostApi(
         log = log,
         prefs = prefs,
         backupBeforeDownload = { backups.create("before-full-download") },
+        replacing = { profile.replace(it) },
         onRunningChanged = { running, text -> platform.onSyncRunningChanged(running, text) }
     )
 
@@ -53,7 +55,20 @@ class HostApi(
     private val handlers: Map<String, (JsonObject) -> JsonElement> = mapOf(
         "info" to { _ -> info() },
         "prefs.get" to { _ -> uiPrefs(prefs.all()) },
-        "prefs.set" to { a -> uiPrefs(prefs.set(uiPrefs(a))) },
+        "prefs.set" to { a ->
+            val changes = uiPrefs(a)
+            if (changes.keys.any(ProfileLedger::protectedKey)) throw HostError(409,
+                "이 기록은 더 새로운 버전에서 저장했어요. 앱을 업데이트하면 이어서 이용할 수 있어요.", "profile-protocol")
+            uiPrefs(prefs.set(changes))
+        },
+        "profile.snapshot" to { a ->
+            if (studyOnly) throw HostError.unsupported()
+            profile.snapshot(a.bool("activity", false))
+        },
+        "profile.commit" to { a ->
+            if (studyOnly) throw HostError.unsupported()
+            profile.commit(a)
+        },
         "collection.status" to { _ -> collectionStatus() },
         "sync.status" to { _ -> sync.status() },
         "sync.login" to { a -> sync.login(a.str("user").orEmpty(), a.str("password").orEmpty(), a.str("endpoint")) },
@@ -66,7 +81,7 @@ class HostApi(
         "backup.list" to { _ -> jsonOf("keep" to backups.keep(), "backups" to backups.list().map { entryJson(it) }) },
         "backup.restore" to { a ->
             sync.abortMedia()
-            val safety = progress.run("restore") { backups.restore(a.requireStr("name")) }
+            val safety = profile.replace { progress.run("restore") { backups.restore(a.requireStr("name")) } }
             sync.invalidateMediaCache()
             jsonOf("ok" to true, "safetyBackup" to safety.name)
         },
@@ -81,7 +96,7 @@ class HostApi(
         },
         "transfer.preview" to { a -> transfer.preview(a) },
         "transfer.cancel" to { a -> transfer.cancel(a.requireStr("id")) },
-        "transfer.apply" to { a -> transfer.apply(a) },
+        "transfer.apply" to { a -> transfer.apply(a).also { profile.swapped() } },
         "transfer.list" to { jsonOf("backups" to backups.transferBackups().map(::entryJson)) },
         "log.get" to { _ -> logGet() },
         "platform.share" to { a -> platform.share(hostTempFile(a.requireStr("path")), a.str("name") ?: File(a.requireStr("path")).name); ok() },
@@ -112,9 +127,11 @@ class HostApi(
         val h = handlers[name] ?: throw HostError(404, "알 수 없는 기능입니다: $name", "unknown-function")
         // Never queue a stale sync/import to run against a different collection after a swap.
         val lock = when (name) {
-            "transfer.export", "transfer.preview", "transfer.cancel", "transfer.apply" -> collectionAccess.writeLock()
-            "sync.login", "sync.run", "sync.mediaRun", "sync.logout", "prefs.set",
-            "import.file", "export.package", "export.collection", "backup.restore", "backup.create" ->
+            "transfer.export", "transfer.preview", "transfer.cancel", "transfer.apply",
+            "backup.restore", "import.file" -> collectionAccess.writeLock()
+            "sync.run", "profile.snapshot",
+            "sync.login", "sync.mediaRun", "sync.logout", "prefs.set", "profile.commit",
+            "export.package", "export.collection", "backup.create" ->
                 collectionAccess.readLock()
             else -> return h(args)
         }
@@ -131,10 +148,12 @@ class HostApi(
 
     // The editor, reviewer and official Anki pages call the protobuf API directly.
     internal fun ankiCall(method: String, body: ByteArray): ByteArray {
-        val lock = collectionAccess.readLock()
+        val importing = method == "importAnkiPackage"
+        val lock = if (importing) collectionAccess.writeLock() else collectionAccess.readLock()
         if (!lock.tryLock()) throw HostError(409, "파일 이전이 진행 중입니다.", "busy")
         return try {
-            AnkiEngine.rawCall(method, body)
+            if (importing) profile.replace { AnkiEngine.rawCall(method, body) }
+            else AnkiEngine.rawCall(method, body)
         } finally {
             lock.unlock()
         }
@@ -153,6 +172,7 @@ class HostApi(
             "device" to p.device,
             "studyReminders" to p.studyReminders,
             "offlineTransfer" to true,
+            "profileProtocol" to UiBundle.PROFILE_PROTOCOL,
             "uiVersion" to ui.version(),
             "backendVersion" to BACKEND_VERSION
         )
@@ -218,7 +238,7 @@ class HostApi(
                     val safety = try {
                         progress.run("import") {
                             val b = backups.create("before-colpkg-import", prune = false)
-                            AnkiEngine.importColpkg(file.absolutePath)
+                            profile.replace { AnkiEngine.importColpkg(file.absolutePath) }
                             backups.prune()
                             b
                         }

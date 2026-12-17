@@ -37,6 +37,7 @@ function textureBytes(scene: Scene) {
       h = Math.max(1, h>>1);
     }
   }
+  if (scene.background instanceof Texture) count(scene.background, 4);
   scene.traverse(item => {
     if (!(item instanceof Mesh)) return;
     count(item.material.map, 4);
@@ -184,8 +185,12 @@ export function createStage(options: WebGLRendererParameters, signal: AbortSigna
       light(frame.night);
       hits.clear();
       // 작은 기기에서는 고정 렌즈로 찍은 배경만 채우고 움직일 수 있는 물건에 예산을 쓴다.
-      if (fixed) fixed.visible=!low && !frame.display.portrait;
-      scene.background=low || frame.display.portrait ? map : null;
+      const screen=low || !!frame.display.portrait;
+      if (fixed) fixed.visible=!screen;
+      // A screen quad and the room model use opposite vertical UV origins. Share the decoded bitmap.
+      map.offset.y=screen?1:0;
+      map.repeat.y=screen?-1:1;
+      scene.background=screen ? map : null;
       objects.forEach((node,id)=>{
         if (node.visible && !frame.objects.some(o=>o.key===id)) {
           const surface:MeshPhongMaterial=node.userData.surface;

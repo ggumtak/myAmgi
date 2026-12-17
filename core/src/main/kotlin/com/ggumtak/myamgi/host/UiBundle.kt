@@ -8,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.io.InputStream
+import java.security.MessageDigest
 
 /**
  * The myAmgi UI bundle: an OTA directory (used only when its `ui-version.json` is valid, newer than the
@@ -26,10 +27,18 @@ class UiBundle(
     private val builtIn: AssetSource,
     private val otaDir: File?,
     private val nativeBuild: Int = Int.MAX_VALUE,
-    private val flavor: String? = null
+    private val flavor: String? = null,
+    private val requireProtocol: Boolean = false
 ) {
     private data class OtaState(val exists: Boolean, val stamp: Long, val active: Boolean, val version: String?)
 
+    private val guarded by lazy {
+        requireProtocol || runCatching {
+            builtIn.open(VERSION_FILE)?.bufferedReader()?.use {
+                compatible(Json.parseToJsonElement(it.readText()).jsonObject)
+            } == true
+        }.getOrDefault(false)
+    }
     private val otaSource = otaDir?.let { DirAssetSource(it) }
 
     @Volatile
@@ -37,6 +46,7 @@ class UiBundle(
 
     val builtInVersion: String? by lazy { builtIn.open(VERSION_FILE)?.use { parseVersion(it) } }
 
+    @Synchronized
     private fun resolveOta(): OtaState {
         val dir = otaDir ?: return INACTIVE_OTA
         val vf = File(dir, VERSION_FILE)
@@ -47,11 +57,13 @@ class UiBundle(
             otaCache = INACTIVE_OTA
             return INACTIVE_OTA
         }
-        val stamp = vf.lastModified() xor (vf.length() * 31L) xor (indexFile.lastModified() * 17L)
+        val stamp = vf.lastModified() xor (vf.length() * 31L) xor (indexFile.lastModified() * 17L) xor
+            (File(dir, CHECKS).lastModified() * 13L)
         otaCache?.let { if (it.exists && it.stamp == stamp) return it }
         val parsed = runCatching {
             val obj = Json.parseToJsonElement(vf.readText(Charsets.UTF_8)).jsonObject
             if (flavor != null && !matchesFlavor(obj, flavor)) return@runCatching null
+            if (guarded && (!compatible(obj) || !complete(dir))) return@runCatching null
             extractVersion(obj) to extractMinBuild(obj)
         }.getOrNull()
         val ota = parsed?.first
@@ -82,6 +94,49 @@ class UiBundle(
 
     companion object {
         const val VERSION_FILE = "ui-version.json"
+        const val PROFILE_PROTOCOL = 2
+        const val CHECKS = "ui-checks.json"
+
+        fun compatible(metadata: JsonObject): Boolean =
+            metadata["profileProtocol"] == JsonPrimitive(PROFILE_PROTOCOL) &&
+                extractMinBuild(metadata) >= 65
+
+        // Check the files that will actually be served, including lazy imports and public assets.
+        // A partially copied directory must never shadow the APK.
+        fun complete(dir: File): Boolean = runCatching {
+            val manifest = File(dir, CHECKS)
+            require(manifest.length() in 1..1_048_576L)
+            val hashes = Json.parseToJsonElement(manifest.readText()).jsonObject
+            val files = dir.walkTopDown().filter { it.isFile && it != manifest }
+                .associateBy { it.relativeTo(dir).invariantSeparatorsPath }
+            require(hashes.keys == files.keys && "index.html" in files && VERSION_FILE in files &&
+                "card-frame.html" in files && files.getValue("index.html").length() > 0)
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(32768)
+            files.all { (name, file) ->
+                file.inputStream().use { stream ->
+                    while (true) {
+                        val n = stream.read(buffer)
+                        if (n < 0) break
+                        digest.update(buffer, 0, n)
+                    }
+                }
+                val hex = java.math.BigInteger(1, digest.digest()).toString(16).padStart(64, '0')
+                hashes[name] == JsonPrimitive(hex)
+            }
+        }.getOrDefault(false)
+
+        /** All paths are siblings. There is no copy into a live directory on rename failure. */
+        fun install(staging: File, target: File, previous: File) {
+            check(complete(staging)) { "화면 업데이트 파일이 손상되었습니다." }
+            check(!previous.exists() || previous.deleteRecursively())
+            check(!target.exists() || target.renameTo(previous))
+            if (!staging.renameTo(target)) {
+                previous.renameTo(target)
+                error("화면 업데이트를 적용할 수 없습니다.")
+            }
+            previous.deleteRecursively()
+        }
 
         private val INACTIVE_OTA = OtaState(exists = false, stamp = -1L, active = false, version = null)
         private val NON_DIGITS = Regex("\\D+")

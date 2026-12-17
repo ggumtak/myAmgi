@@ -36,7 +36,7 @@ and a `Host` header of `127.0.0.1:<port>` or `localhost:<port>`; otherwise `403`
 
 | Route | Behaviour |
 | --- | --- |
-| `GET /ui/**` | 루트의 `ui-version.json`에 `version`·`minBuild`·`flavor`를 기록한다. Android는 APK와 에디션이 같고 `index.html`이 있으며 내장판보다 최신이고 현재 빌드가 지원하는 OTA만 쓴다. 누락 파일은 내장판에서 읽는다. 데스크톱은 에디션과 최소 빌드를 검사하지 않는다. |
+| `GET /ui/**` | `ui-version.json`에 `version`·`minBuild`·`flavor`·`profileProtocol`을 기록한다. Android는 에디션과 저장 규약이 맞고 내장판보다 최신이며 현재 APK가 지원하는 OTA만 쓴다. `ui-checks.json`으로 파일 목록과 SHA-256을 확인한다. 불완전한 설치본은 내장판으로 대체한다. |
 | `GET /_app/**`, `GET /<official route>` | Official Anki SvelteKit pages from the backend artifact (`backend/sveltekit`): `deck-options`, `graphs`, `card-info`, `congrats`, `change-notetype`, `image-occlusion`, `import-anki-package`, `import-csv`, `import-page`. |
 | `GET /_anki/**` (static) | Official `backend/js`, `backend/css` (reviewer.js, reviewer.css, MathJax). |
 | `POST /_anki/<camelCaseMethod>` | Raw protobuf request → backend method `<method>Raw(byte[])` → raw protobuf response. Errors: status 500, body = UTF-8 message. Frontend-service methods the backend does not implement are answered by the host (see `HostServer`). |
@@ -54,7 +54,8 @@ UI state must not rely on `localStorage`: the port (and therefore the origin) ch
 - `info` → `{appVersion, build, flavor, platform: "android"|"desktop", eink, device, uiVersion, backendVersion, studyReminders?}`
 - Android에서 `info.studyReminders`가 참인 경우에만 `reminder.status`, `reminder.set {enabled, minuteOfDay}`, `reminder.settings`를 호출한다. 앞의 두 요청은 `{enabled, minuteOfDay, allowed}`를 반환한다. `enabled`는 사용자의 선택이며 `allowed`는 현재 시스템 권한과 알림 채널의 허용 여부다.
 - 알림은 기기별 SharedPreferences와 AlarmManager를 쓴다. 수신 시 다음 알림부터 예약하고 Anki의 `graphs("", 1)`과 최상위 덱별 잔여 수를 확인한다. 두 시간 이상 지연됐거나 Anki 날짜가 바뀐 알림은 생략한다. 재부팅과 시각·시간대 변경, 앱 교체 시 다시 예약한다.
-- `prefs.get` `{}` → all UI preferences as one JSON object; `prefs.set` `{key: value, ...}` (merged, persisted by the host; a `null` value deletes the key)
+- `prefs.get`은 화면용 설정을 반환한다. `prefs.set`은 일반 설정만 병합하며 값이 `null`인 키를 삭제한다. 손상된 파일을 빈 설정으로 대체하지 않는다.
+- `profile.snapshot`은 설정, 교체 여부와 시계 기준을 함께 반환한다. 채점 근거는 정산 시에만 요청한다. `profile.commit`은 같은 프로필에서 같은 버전을 읽은 요청만 받는다. Comet과 전자잉크 기기에서는 두 요청을 허용하지 않는다.
 - `collection.status` → open/closed, path, size, last error
 - `sync.status` → `{loggedIn, user, endpoint, running, phase, needsFullSync, lastSync, lastError}`, `sync.login {user, password, endpoint?}`, `sync.logout`, `sync.run {mode: "normal"|"upload"|"download"}` → `{ok, needsFullSync, serverMessage, lastSync}`, `sync.abort`
   (AnkiWeb protocol via the backend. "Full sync required" returns `needsFullSync: true` so the UI asks the owner for a direction — except that an empty local collection downloads and an empty server uploads automatically. A backup is taken before any download. Media sync follows unless pref `sync.media` is false. Progress over events. Errors: 401 not logged in / login expired, 409 busy or cancelled, 502 network.)
@@ -104,14 +105,14 @@ Anything not listed that needs the engine goes through `/_anki/<method>` directl
 - Pomodoro (`study/pomodoro.ts`, prefs `pomodoro.enabled`, `pomodoro.focusMin`, `pomodoro.breakMin`): focus time counts only while a card is on screen and the app is visible; the break starts at the next question, runs on the wall clock, and ends with a button. The round is module state, so it continues across decks. Shown as one faint "N분" beside the deck name; toggled with the `pomodoro` key action (default P) or the study menu.
 - 카드 타이머는 질문 프레임의 `rendered` 이벤트부터 `performance.now()`로 활성 시간을 누적한다. 앱이 숨겨지거나 시트가 열리거나 뽀모도로 휴식에 들어가면 일시 중단한다. `handleShowAnswer`는 오디오 정지와 주관식 답 비교 전에 `freezeOnReveal()`로 시간을 확정한다. 다음 출제에서 `reset()`할 때까지 재개할 수 없다.
 - `showTimer`는 화면 표시만 제어한다. `recallDisplay`에서 완전히 지난 초만 표시하고 4초부터 강조한다. 이 기준은 자동 공개와 채점에 관여하지 않는다. `stopTimerOnAnswer`는 다른 Anki 앱과 동기화하기 위해 보존한다. Anki 기록과 세션 평균에는 확정한 밀리초 값에 `capAnswerTimeToSecs`를 적용한다. 필터 덱에서는 카드의 원래 덱 설정을 읽는다.
-- 홈의 목표·달력·연속 기록·통계는 두 에디션 모두 Anki 기록을 쓴다. `web/src/gameGate.ts`는 설정과 호스트 정보가 확인되고 `info.eink === false`인 일반 기기에서만 게임을 불러온다. Comet 빌드와 Comet 호스트는 항상 제외한다. 흑백 테마는 표시 방식만 바꾼다. 새 게임 화면·효과·스타일은 `web/src/game/ProGame.tsx`에서 연결한다.
+- 홈의 목표·달력·연속 기록·통계는 두 에디션 모두 Anki 기록을 쓴다. `web/src/gameGate.ts`는 설정과 호스트 정보가 확인되고 `flavor`가 `pro`이고 `eink`가 `false`이며 `profileProtocol`이 2인 기기에서만 게임을 불러온다. Comet 빌드와 Comet 호스트는 항상 제외한다. 흑백 테마는 표시 방식만 바꾼다. 새 게임 화면·효과·스타일은 `web/src/game/ProGame.tsx`에서 연결한다.
 - Comet과 전자잉크 호스트에서는 `prefs.get`과 `prefs.set`의 웹 요청·응답에서 `friends.*`, `room.*`, 효과음·진동 설정을 제외한다. 기존 값은 유지하며 오프라인 이전 v1은 원본 설정에서 검증된 항목을 양방향으로 옮긴다.
 - `ProGame.tsx`가 홈과 복습에 필요한 기능과 탭 정보를 제공한다. `#/animals`에서만 `world/View.tsx`를 열고, 그림으로 조작할 수 있게 된 뒤에 입체 화면이 필요한 경우에만 `visual/Stage.ts`를 요청한다. 홈의 개봉은 기존 정지 그림과 도감만 사용한다. 검증 페이지와 합성 호스트는 별도 진입점에서만 빌드한다.
-- `studyGame.ts`는 게임 기록을 쓰는 유일한 경로다. 정산, 개봉, 옷, 홈 친구, 구매, 꾸미기, 경로와 장면을 한 줄로 처리하고 같은 요청의 중복 실행을 막는다. 처리 직전에는 호스트의 최신 기록을 읽는다. 구매는 가격과 소유 상태를 다시 확인하고 지갑과 물건을 한 번에 저장한다. 응답을 받지 못하면 설정을 다시 읽어 변경 대상 전체가 일치하는지 확인한다. 일반 설정 화면은 게임 키를 쓰지 않으며 늦게 돌아온 응답도 게임 기록을 덮지 않는다.
-- `settlement.ts`는 첫 확인에서 `room.start`와 `room.day`를 Anki 학습일로 고정하고 `room.wallet.at`에 전체 채점 수를 기록한다. 구버전 `friends.day`와 `friends.opened`의 일회성 복원은 유지한다. 기존 지갑에서 누적 공부만 있고 수입이 없으면 처음 확인할 때 한 번 반영한다. 이전 기록의 장수와 수입은 새 내역에서 구분한다.
-- 확인 시점에 `graphs('', 0)`의 `buttons.allTime`을 읽는다. 평소에는 학습일이나 감소 폭과 무관하게 종전 최고값을 넘은 채점만 인정한다. 기록 감소로 잔액이나 진행을 빼지 않는다. 복습 중에는 채점이 성공하면 `game/progress.ts`에서 알 표시만 갱신한다. 설정이 그대로면 게임 기록을 다시 검사하지 않는다. 채점 과정에서는 게임 때문에 설정이나 통계를 요청하지 않는다. `friendIncome.ts`는 추첨 시드와 누적 순서로 동료의 기여를 재현하며 카드별 정수 계산 결과를 묶어 더한다. 개봉 순서나 화면을 여는 시점이 수입을 바꾸지 않는다.
-- `host.ts`에서 컬렉션을 교체하는 작업은 같은 대기열에서 먼저 정산하고 `room.goal`에 표시를 남긴 뒤 실행한다. 교체 뒤에는 채점 기준만 새로 읽고 표시를 해제한다. 중간에 종료되면 동기화가 멈춘 것을 확인한 다음 이어서 처리한다. 설정도 함께 바꾸는 오프라인 이전은 미리보기와 승인 사이에 별도 준비 기록을 쓰지 않는다.
-- 저장 형식은 네이티브 빌드 65가 받는 환경 설정을 쓴다. `room.goal`에는 확인 기준과 내역 위치, `room.owned`에는 소유 정보, `room.layout`에는 물건, 자리, 책갈피와 간직한 장면, `room.theme`에는 벽과 바닥이 들어간다. `records.ts`에서 경계, 중복, 소유권과 경로를 확인하며 읽기 실패를 새 프로필로 바꾸지 않는다. `friends.home`, `friends.outfits`와 도감 기록을 함께 사용한다.
+- `studyGame.ts`는 정산과 구매 등 한 프로필의 쓰기를 순서대로 처리한다. 호스트의 최신 상태로 경과 시간과 가격을 계산하고 지갑과 소유권을 한 번에 저장한다. 응답을 잃으면 저장된 버전과 거래 식별자를 읽어 성공 여부를 판별한다. 다른 프로필로 바뀌면 기존 대기열을 폐기한다.
+- `settlement.ts`는 학습 시작 전 기준을 확보하고 학습을 마치거나 화면을 나가면 `graphs('', 0)`의 `buttons.allTime`을 확인한다. 학습 중 개별 채점에는 게임 처리가 없다. 이전 최고값보다 늘어난 실제 채점만 새 일감으로 받는다. 구버전에서 이미 지급한 기록은 첫 전환 때 최근 학습분만 한 번 일감으로 반영하며 지갑 잔액과 동물 기록을 그대로 옮긴다.
+- `work.ts`는 일감이 남아 있는 동안의 수입을 정수로 계산한다. 같은 부팅에서는 절전 시간을 포함하는 경과 시계를 쓰고 재시작과 이전 시에는 저장된 시간 기준을 함께 확인한다. `numbers.ts`의 표시 단위는 수입, 가격과 잔액에 똑같이 적용한다. `counter.ts`가 화면의 금액을 갱신할 때는 저장이나 장면 그리기를 요청하지 않는다.
+- `ProfileStore`는 컬렉션 교체 전후에 `room.history`로 채점 기준을 구분한다. 도중에 종료되면 기준부터 복구한다. 오프라인 이전은 컬렉션과 검증된 설정을 함께 교체한다. 이전 파일을 다시 가져와도 최초 전환 혜택을 중복 적용하지 않는다.
+- `room.ledger`와 `room.goal`의 형식 표시를 함께 저장하고 같은 쓰기에서 예전 `room.wallet`을 제거한다. `room.owned`, `room.layout`, `room.theme`, 도감과 의상 등 기존 기록을 유지한다. 저장값의 형식과 관계를 확인할 수 없으면 쓰기를 보류한다.
 - `useVisit.ts`가 입력과 저장을 맡고 `paths.ts`가 같은 장면의 자세와 위치를 계산한다. 두 화면 모두 이 값을 사용한다. 숨김과 화면 종료 시 프레임, 관찰자, 이미지, 그래픽 자원과 효과음을 정리한다. 제작 과정과 측정법은 [책방 문서](../web/art/world/README.md)에 있다.
 - 맞춤 학습은 `CustomStudySheet`를 공유한다. 한도 추가 가능 수는 하위 덱을 포함한 가용 수에서 이미 대기 중인 수를 뺀다. 연습은 Anki의 `CRAM_KIND_ALL` 미리 보기를 이용하며, 시작 전에 실제로 풀 수 있는 카드가 반환되는지 확인한다.
 - Card rendering uses the official `reviewer.js`/`reviewer.css` from the backend so templates, MathJax, cloze, type-in-answer and audio behave as in Anki.
@@ -135,7 +136,7 @@ Engine-backed, own UI: deck list with counts, deck create/rename/delete/move/col
 - Release `update-files` holds machine files for in-app updates (delta patches, OTA bundle, manifests). `apk-history` keeps older APKs for patch generation.
 - `applicationId`, provider authorities and the signing key never change.
 - `.github/workflows/build.yml`은 배포에 성공한 `latest` 이후 화면·문서 등 허용된 경로만 바뀌고 현재 APK가 최소 빌드를 충족하면 화면만 배포한다. 이때 APK·태그·패치·배포 이력은 유지한다. 확인 실패나 `force_apk` 지정 시에는 APK도 빌드한다.
-- `npm run build`가 Pro용 `web/dist`와 Comet용 `web/dist-comet`을 만들며 Gradle이 에디션별로 `assets/ui`에 넣는다. 두 배포 방식 모두 Vite 모듈과 `tools/ui_bundles.py`로 Comet의 게임 코드·자산과 ZIP 크기(압축 50 MiB, 해제 100 MiB)를 검사한다. APK 배포 시 내장 파일도 바이트 단위로 대조한다.
+- `npm run build`가 Pro용 `web/dist`와 Comet용 `web/dist-comet`을 만들며 Gradle이 에디션별로 `assets/ui`에 넣는다. 두 배포 방식 모두 Vite 모듈과 `tools/ui_bundles.py`로 Comet의 게임 코드·자산과 ZIP 크기(압축 25,000,000바이트, 해제 32,000,000바이트)를 검사한다. APK 배포 시 내장 파일도 바이트 단위로 대조한다.
 - `update-files`에는 `ui-bundle.zip`(Pro)과 `ui-bundle-comet.zip`을 먼저 올리고 각각 `ui-version.json`과 `ui-version-comet.json`을 올린다. 공지·압축 내부·기동 시 캐시의 `flavor`를 모두 검사한다. 에디션 표시가 없는 구버전은 Pro만 허용한다.
-- 빌드 64 이하는 두 에디션이 같은 URL을 쓴다. 분리 전 기기가 더 최신인 공용 화면을 먼저 받지 않도록 `web/min-native-build.json`을 65로 올린다. 두 에디션 모두 먼저 APK를 갱신한다. 최소 빌드를 검사하지 않는 15 이하에서도 호스트 정보가 확인되기 전에는 게임을 표시하지 않는다.
+- `web/min-native-build.json`에서 `minBuild`가 `apk`이면 워크플로가 `UI_NATIVE_BUILD`를 정한다. 전체 빌드는 `github.run_number`와 같은 APK 버전 코드를 쓴다. 화면만 배포할 때는 `latest` 태그에서 성공한 빌드 번호와 두 APK의 번호가 일치하고 태그의 저장 규약도 같아야 한다. 확인할 수 없으면 전체 빌드를 실행한다. Vite와 배포 도구에서 같은 값을 검사한다.
 - Signing: secrets `SIGNING_KEYSTORE_BASE64` etc., else the key in the Actions cache `myamgi-signing-v1`. If neither exists the job fails; a new key is generated only with `workflow_dispatch` input `allow_new_signing_key`. Every APK build prints the certificate SHA-256 fingerprint in the log and job summary.

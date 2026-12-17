@@ -136,7 +136,8 @@ class SyncService(
     private val mediaStateProbe: MediaStateProbe = MediaStateProbe { AnkiEngine.mediaFingerprint() },
     private val retryBackoffMillis: Long = 2000L,
     private val maxMediaRetries: Int = 5,
-    private val notificationThrottleMillis: Long = 1500L
+    private val notificationThrottleMillis: Long = 1500L,
+    private val replacing: (() -> Unit) -> Unit = { it() }
 ) {
     private val running = AtomicBoolean(false)
     private val abortRequested = AtomicBoolean(false)
@@ -640,7 +641,7 @@ class SyncService(
         phase = "download"
         publishState(forceNotify = true)
         invalidateMediaCache()
-        transport.fullSync(creds, upload = false, serverMediaUsn = mediaUsn)
+        replacing { transport.fullSync(creds, upload = false, serverMediaUsn = mediaUsn) }
     }
 
     private fun tryFastSkipMediaLocked(serverMediaUsn: Int, current: MediaFingerprint): Boolean = synchronized(mediaLock) {

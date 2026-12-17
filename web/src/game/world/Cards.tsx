@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Egg, Figure, FriendArt } from '../../components/study/FriendArt';
-import { FRIEND_DATA, OUTFITS, type Friend, type Look } from '../../components/study/friends';
-import { PAIRS, production, workingDraws } from '../../components/study/friendIncome';
-import { readDraws } from '../../components/study/hatching';
-import { IconChevronRight, IconSpark } from '../../ui';
+import { FRIENDS, FRIEND_DATA, OUTFITS, type Friend, type Look } from '../../components/study/friends';
+import { amountText, balanceText, exact, benefit, incomeText } from '../numbers';
+import { offer } from '../offers';
+import { collection, forecast, remaining, UNIT } from '../work';
+import { PAIRS } from '../../components/study/friendIncome';
+import { openedCounts } from '../ledger';
+import { project } from './counter';
+import { IconChevronRight, IconRefresh, IconSpark } from '../../ui';
 import { money } from './inventory';
 import { angles, looks, type Actor } from './state';
 import type { Visit } from './useVisit';
@@ -41,28 +45,6 @@ export const jobs:Record<Friend,string> = {
   아기용: '금박 새기기',
 };
 
-const work:Partial<Record<Friend,string>>={
-  판다:'흔한 친구마다 1콩씩 더 보태요.',
-  코알라:'짝꿍 한 쌍마다 2콩씩 더 보태요.',
-  다람쥐:'다시 만난 횟수를 모아 다섯 번마다 1콩씩, 20콩까지 더 보태요.',
-  너구리:'다른 드문 친구마다 1콩씩 더 보태요.',
-  고슴도치:'두 번 이상 만난 친구마다 1콩씩 더 보태요.',
-  수달:'두 장마다 6콩을 더 보태요.',
-  부엉이:'네 장마다 12콩을 더 보태요.',
-  사슴:'다섯 장마다 15콩을 더 보태요.',
-  알파카:'열 장마다 30콩을 더 보태요.',
-  거북이:'스무 장마다 60콩을 더 보태요.',
-  호랑이:'열 장마다 그 장의 힘을 네 배만큼 더해요.',
-  사자:'짝꿍이 보태는 힘을 두 배로 키워요.',
-  레서판다:'드문 친구들이 보태는 콩을 두 배로 늘려요.',
-  나무늘보:'스무 장마다 그 장의 힘을 열 배만큼 더해요.',
-  물범:'다섯 장마다 그 장의 힘을 한 번 더 보태요.',
-  카피바라:'다시 만난 친구들이 보태는 콩을 두 배로 늘려요.',
-  유니콘:'카드마다 모은 콩을 두 배로 늘려요.',
-  아기용:'다섯 장마다 그 장에 모은 콩을 여섯 배로 늘려요.',
-};
-const gain = { 흔함:4, 드묾:10, 특별:20, 전설:40 };
-
 export function ButtonArt({icon}:{icon:'shop'|'paint'|'bean'|'letter'|'book'}) {
   const index=['shop','paint','bean','letter','book'].indexOf(icon);
   return <span aria-hidden="true" className="wr-button-art" style={{backgroundPositionX:index*25+'%'}}/>;
@@ -84,7 +66,7 @@ export function Talk({v}:{v:Visit}) {
       <strong>{who?FRIEND_DATA[who.friend].nickname:name}</strong>
       <p>{message}</p>
     </div>
-    {mode==='home' && <button className="wr-pet" onClick={()=>v.pet(index)} aria-label={name+' 쓰다듬기'}>
+    {mode==='room' && <button className="wr-pet" onClick={()=>v.pet(index)} aria-label={name+' 쓰다듬기'}>
       <svg viewBox="0 0 32 32" width="25" height="25" aria-hidden>
         <path fill="currentColor" d="M16 28C-9 12 7-2 16 8 25-2 41 12 16 28"/>
         <path stroke="#fff3e0" d="M7 13q0-3 3-3" fill="none" strokeWidth="2.5" strokeLinecap="round"/>
@@ -118,6 +100,8 @@ export function Friends({v}:{v:Visit}) {
   const shown=Array.from(new Set([...list,...v.friends]));
   return <>
     <EggBar v={v}/>
+    {!shown.length && !v.egg.next && <><Talk v={v}/>
+      <button onClick={()=>v.pet(0,true)}><Head/>새싹이랑 놀기</button></>}
     {v.reveal && v.reveal.total>1 && <p className="wr-note">알 {money(v.reveal.total)}개를 열었어요. 반가운 얼굴부터 만나 보세요.</p>}
     <div className="wr-friends">
       {shown.map(f=><button key={f} onClick={()=>v.openFriend(f)}>
@@ -184,44 +168,58 @@ export function Seats({v}:{v:Visit}) {
 export function Role({v}:{v:Visit}) {
   const f=v.guest!.friend;
   const {nickname,grade}=FRIEND_DATA[f];
+  const s=v.world.record.mill;
+  const next=offer(s, 'A', s.order.indexOf(FRIENDS.indexOf(f)));
   const friends=PAIRS.flatMap(([a,b])=>a===f?[b]:b===f?[a]:[]).filter(n=>v.friends.includes(n));
   return <>
     <h3>{nickname} · {jobs[f]}</h3>
-    <p>카드를 공부할 때마다 {gain[grade]}콩씩 보태요. {work[f]}</p>
-    <p>지금까지 {money(readDraws(v.prefs)[f])}번 만났어요.</p>
+    <p>{grade==='전설'?'책방 전체의 수입을 두 배로 키워요.':'책방에서 함께 일하면 더 많이 벌어요.'}</p>
+    {next && <p>{next.from?'레벨업':'고용'} · {benefit(s,next.power)}</p>}
+    <p>지금까지 {money(openedCounts(v.prefs,s).draws[f])}번 만났어요.</p>
     {friends.length>0 && <p>함께 일하는 짝꿍 · {friends.map(f=>FRIEND_DATA[f].nickname).join(', ')}</p>}
     <button onClick={()=>v.setSheet('receipt')}>새김콩 내역 <IconChevronRight size={18}/></button>
   </>;
 }
 
 function Amount({text}:{text:string}) {
-  return <bdi className="wr-amount">{text.match(/[^,]+,?/g)?.map((part,i)=><span key={i}>{part}</span>)}</bdi>;
+  // Break compact Korean amounts at the unit boundary. Keep exact receipts in groups of three.
+  return <bdi className="wr-amount">{/[ ×]/.test(text) ? text :
+    text.match(/[^,]+,?/g)?.map((part,i)=><span key={i}>{part}</span>)}</bdi>;
 }
 
-export function Receipt({v,delta}:{v:Visit;delta:{work:number;earned:number}}) {
-  const {record}=v.world;
-  const draws=workingDraws(v.prefs,record);
-  const {base,amount,joint,repeats,pairs}=production(draws);
-  const opened=readDraws(v.prefs);
-  const rows=PAIRS.filter(([a,b])=>opened[a] && opened[b]);
-  const sums=[['공부한 카드',money(record.wallet.work)+'장'],['기본과 친구들의 힘',base.toLocaleString('ko-KR')+'콩'],
-    ['다시 만난 횟수',repeats.toLocaleString('ko-KR')+'번'],['짝꿍',pairs+'쌍 · '+Number(joint)/100+'배'],
-    ['모은 새김콩',money(record.wallet.earned)+'콩'],['가게에서 쓴 새김콩',money(record.wallet.earned-record.wallet.coins)+'콩']];
+export type Delta = { work: bigint; earned: bigint };
+export function Receipt({v,delta}:{v:Visit;delta:Delta}) {
+  const [revision,refresh]=useState(0);
+  const record=v.world.record.mill, anchor=v.game.anchoredAt();
+  const s=useMemo(()=>project(record,anchor),[record,anchor,revision]);
+  const {pairs}=collection(s);
+  const advanced=s.power*remaining(s)-s.ink;
+  const sums=[
+    ['지난 방문 후 공부한 카드',delta.work.toLocaleString('ko-KR')+'장'],
+    ['가져온 새김콩',exact(s.open*UNIT)+'콩'],
+    ['일해서 번 콩',exact(s.gross-s.prior)+'콩'],
+    ['남은 일에서 미리 받은 콩',amountText(advanced)+'콩'],
+    ['사용한 콩',exact(s.spent*UNIT)+'콩'],
+    ['함께하는 짝꿍',pairs+'쌍'],
+    ['10장 더 공부하면',amountText(forecast(s))+'콩'],
+  ];
   return <>
     <div className="wr-summary">
-      {delta.work>0 && <b>공부한 <Amount text={money(delta.work)+'장'}/><br/><Amount text={'+'+money(delta.earned)+'콩'}/></b>}
-      <b>가진 새김콩<br/><Amount text={money(record.wallet.coins)+'콩'}/></b>
+      {delta.earned>0n && <b>자리를 비운 사이<br/><Amount text={'+'+amountText(delta.earned)+'콩'}/></b>}
+      <b>가진 새김콩<br/><Amount text={exact(s.bal)+'콩'}/></b>
     </div>
-    <p>카드를 공부할 때만 새김콩이 모여요. 알을 깨기 전부터 친구들이 함께해요.</p>
+    <div className="wr-income">
+      <b>{incomeText(s)}</b>
+      <button onClick={()=>refresh(n=>n+1)} aria-label="새로 보기 · 수입 듣기"><IconRefresh size={18}/>새로 보기</button>
+      <span className="amgi-sr-only" role="status" aria-atomic="true">
+        {revision>0 && <span key={revision}>{balanceText(s)}</span>}
+      </span>
+    </div>
+    <p>공부한 카드가 원고가 돼요. 앱을 닫아도 친구들이 책을 만들며 콩을 벌어요. 알을 깨기 전부터 함께해요.</p>
     <dl className="wr-ledger">
       {sums.map(([title,value])=><div key={title}><dt>{title}</dt><dd><Amount text={value}/></dd></div>)}
     </dl>
-    <h3>한 장에 모이는 콩</h3>
-    <p>기본 10콩에 친구와 짝꿍의 힘이 더해져요. 책방에 앉은 친구가 바뀌어도 같아요.</p>
-    <dl className="wr-ledger">
-      {[1,2,4,5,10,20].filter(i=>i===1||[1,2,4,5,10].filter(j=>j<i && i%j===0).every(j=>amount(j)!==amount(i))).map(i=>
-        <div key={i}><dt>{i===1?'보통 한 장':i+'번째마다'}</dt><dd><Amount text={amount(i).toLocaleString('ko-KR')+'콩'}/></dd></div>)}
-    </dl>
-    {rows.length>0 && <p>함께하는 짝꿍 · {rows.map(([a,b])=>FRIEND_DATA[a].nickname+' ♡ '+FRIEND_DATA[b].nickname).join(', ')}</p>}
+    <p>톡톡 누르면 일해서 벌 콩을 조금 먼저 받아요. 미리 받은 콩은 일해서 번 콩에 포함돼요.</p>
+    <p>10장으로 벌 콩은 지금 도구와 친구들을 기준으로 계산했어요.</p>
   </>;
 }

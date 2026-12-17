@@ -22,6 +22,10 @@ data class PlatformInfo(
 interface Platform {
     fun info(): PlatformInfo
 
+    /** Process-relative fallback. A process restart is never mistaken for the same monotonic clock. */
+    fun bootId(): String = processBoot
+    fun elapsedMs(): Long = (System.nanoTime() - processStart) / 1_000_000L
+
     fun share(file: File, name: String): Unit = throw HostError.unsupported("공유")
     fun openExternal(url: String): Unit = throw HostError.unsupported("외부 링크 열기")
     fun tts(text: String, lang: String?, rate: Double?): Unit = throw HostError.unsupported("음성 읽기")
@@ -44,3 +48,6 @@ interface Platform {
     /** Notifies shell when a long-running sync starts, updates phase, or finishes. */
     fun onSyncRunningChanged(running: Boolean, statusText: String? = null) = Unit
 }
+
+private val processBoot = java.util.UUID.randomUUID().toString().replace("-", "")
+private val processStart = System.nanoTime()

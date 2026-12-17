@@ -164,7 +164,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [info, setInfo] = useState<HostInfo | null>(null);
   const [prefs, setPrefsState] = useState<HostPrefs>({});
-  const [prefsReady, setPrefsReady] = useState(false);
+  const [prefsReady, setPrefsReady] = useState<boolean>();
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncProgress, setSyncProgress] = useState<ProgressEvent | null>(null);
@@ -367,7 +367,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return write;
   }, []);
 
-  const gameState = useGameState(prefsReady ? info : null, writePrefs, setPrefsState);
+  const gameState = useGameState(prefsReady === undefined ? undefined : prefsReady ? info : null, setPrefsState);
 
   const setPrefs = useCallback(
     async (patch: Record<string, unknown>) => {
@@ -898,11 +898,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     Promise.all([
       host.info(controller.signal).catch(() => null),
-      host.prefsGet(controller.signal).catch(() => null),
+      host.prefsGet(controller.signal).catch(error => {
+        if (!cancelled && error instanceof HostApiError && error.detail === 'prefs-damaged')
+          showToast(error.message, 'error');
+        return null;
+      }),
       host.syncStatus(controller.signal).catch(() => null),
     ]).then(([loadedInfo, loadedPrefs, loadedSync]) => {
       if (cancelled) return;
       if (loadedInfo) setInfo(loadedInfo);
+      if (!loadedPrefs) setPrefsReady(ready => ready ?? false);
       if (loadedPrefs && prefsSeqRef.current === 0) {
         setPrefsState(loadedPrefs);
         setPrefsReady(true);
@@ -921,7 +926,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       controller.abort();
     };
-  }, [applySyncStatus, maybeStartupAutoSync]);
+  }, [applySyncStatus, maybeStartupAutoSync, showToast]);
 
   // Studying counts as local activity for the hide-time auto-sync heuristic.
   useEffect(() => {

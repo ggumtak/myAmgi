@@ -5,10 +5,38 @@ import {serve} from './server.mjs';
 import {session,button,quiet,ready,released,waitStatus,isRoom} from './observe.mjs';
 import {grade,question} from './review.mjs';
 
-const wallet=h=>({...h.prefs['room.wallet']});
+// Production continues while inspecting and decorating. Compare permanent purchases
+// separately and assert conservation on every observed balance.
+const wallet=h=>{
+  const s=h.prefs['room.ledger'];
+  assert(s);
+  const unit=64152000000000000000n;
+  assert.equal(BigInt(s.bal)+BigInt(s.spent)*unit,BigInt(s.open)*unit+BigInt(s.gross)-BigInt(s.prior));
+  return {work:Number(s.work),at:Number(s.at),open:Number(s.open),spent:Number(s.spent)};
+};
+const priceOf=async buy=>{
+  const match=/([0-9,]+)만콩/.exec(await buy.innerText());
+  assert(match);
+  return Number(match[1].replaceAll(',',''));
+};
 const game=state=>Object.fromEntries(Object.entries(state).filter(([key])=>/^(friends|room)\./.test(key)));
-const next=(page,mode)=>page.locator('.wr-view[data-mode="'+mode+'"]').waitFor();
-const click=(p,label)=>button(p,label).first().click();
+const next=async(page,mode)=>{
+  if (mode==='home') {
+    await page.locator('.wr-view:is([data-mode=room],[data-mode=home])').waitFor();
+    if (await page.locator('[data-mode=room]').count()) await button(page,'뒤로 가기').first().click();
+  }
+  await page.locator('.wr-view[data-mode="'+mode+'"]').waitFor();
+};
+async function click(p,label){
+  if (['간직한 장면','장면 고르기','입체로 다시 보기'].includes(label)
+      && await p.locator('[data-mode=home]').count() && !await p.locator('[role=dialog]').count())
+    await button(p,'책방 설정').click();
+  await button(p,label).first().click();
+}
+async function inspect(p) {
+  await click(p,'책방 구경');
+  await p.getByRole('button',{name:/가까이 보기/}).first().click();
+}
 
 export async function scripted(browser,profile,options,act) {
   const host=fixture('pro',profile);
@@ -16,9 +44,10 @@ export async function scripted(browser,profile,options,act) {
   let run;
   try {
     run=await session(browser,server.origin,options);
+    await waitStore(host,p=>!!p['room.ledger']);
     const result=await act(run,host);
     assert.deepEqual(host.errors,[]);
-    return {ok:true,...result,states:host.profiles.map(game).filter(s=>s['room.wallet'])};
+    return {ok:true,...result,states:host.profiles.map(game).filter(s=>s['room.ledger'])};
   } finally {
     try { await run?.close(); } finally { await server.close(); }
   }
@@ -37,7 +66,7 @@ async function study(run,host,n) {
   const after=await page.evaluate(()=>window.observed());
   assert.equal(after.paints,state.paints);
   assert.equal(after.draws,state.draws);
-  const game=requests.slice(start).filter(url=>isRoom(url)||/\/friends\/|\/(graphs|prefs\.set|prefs\.get)$/.test(url));
+  const game=requests.slice(start).filter(url=>isRoom(url)||/\/friends\/|\/(graphs|prefs\.set|prefs\.get|profile\.snapshot|profile\.commit)$/.test(url));
   assert.deepEqual(game,[]);
   await page.evaluate(()=>{location.hash='#/decks';});
   await button(page,'동물키우기').first().waitFor();
@@ -57,12 +86,20 @@ export async function journey(browser,options={}) {
     const {page}=run;
     await waitStore(host,p=>!!p['room.goal']);
     const samples=await study(run,host,37);
+    await waitStore(host,p=>Number(p['room.ledger'].work)===samples.length);
+    assert.equal(host.prefs['room.ledger'].bal,'0');
+    host.elapse(900000);
     await run.enter();
     await ready(page);
-    await waitStore(host,p=>p['room.wallet'].work===samples.length);
-    await page.locator('.wr-receipt').waitFor();
+    await waitStore(host,p=>Number(p['room.ledger'].work)===samples.length);
+    await page.locator('.mill-rate').waitFor();
     const paid=wallet(host);
-    assert.equal(paid.earned,paid.coins);
+    assert(BigInt(host.prefs['room.ledger'].bal)>0n);
+    const rate=await page.locator('.mill-rate').innerText();
+    await click(page,'동물');
+    await page.locator('.mill-introduce').waitFor();
+    assert.equal(await page.locator('.mill-row').count(),0);
+    await page.locator('.mill-introduce').click();
     await page.locator('.wr-eggs button').last().click();
     await next(page,'cast');
     await page.locator('.wr-friends button').first().click();
@@ -70,15 +107,19 @@ export async function journey(browser,options={}) {
     await click(page,'자리 고르기');
     await page.locator('.wr-modal button').first().click();
     await next(page,'home');
+    assert.equal(await page.locator('.mill-rate').innerText(),rate);
+    await click(page,'동물');
+    assert(await page.locator('.mill-row').count()>0);
     await click(page,'가게');
     const item=page.locator('.wr-stock button').filter({hasText:'잉크 도장'});
     await item.click();
     const buy=page.locator('.wr-product ~ button.wr-primary').first();
-    const price=Number((await buy.innerText()).replace(/\D/g,''));
+    const price=await priceOf(buy);
+    assert(await buy.isEnabled());
     host.fail('after');
     await buy.evaluate(el=>{el.click();el.click();});
     await waitStore(host,p=>p['room.owned']?.m00===1);
-    assert.equal(wallet(host).coins,paid.coins-price);
+    assert.equal(wallet(host).spent,price);
     await click(page,'책방에 놓기');
     await click(page,'돌리기');
     const before=host.log.length;
@@ -90,7 +131,7 @@ export async function journey(browser,options={}) {
     await next(page,'home');
     await click(page,'책 보내기');
     await click(page,'힌트');
-    await click(page,'같이 보기');
+    await click(page,'함께 보내기');
     await next(page,'end');
     await click(page,'선물하기');
     await click(page,'이 장면 간직하기');
@@ -104,11 +145,12 @@ export async function journey(browser,options={}) {
       await click(page,'그때처럼 다시 보기');
       await ready(page);
     }
-    assert.deepEqual(wallet(host),{...paid,coins:paid.coins-price});
+    assert.deepEqual(wallet(host),{...paid,spent:price});
     await run.leave();
     await study(run,host,6);
-    await waitStore(host,p=>p['room.wallet'].work===host.answers());
-    assert(wallet(host).earned>paid.earned);
+    await waitStore(host,p=>Number(p['room.ledger'].work)===host.answers());
+    assert.equal(wallet(host).spent,price);
+    assert.equal(wallet(host).work,samples.length+6);
     return {answers:host.answers(),intact:true};
   });
 }
@@ -122,20 +164,20 @@ export async function returning(browser) {
     await run.enter();
     await ready(page);
     const balance=wallet(host);
-    assert.equal(balance.coins,13000);
-    assert.equal(await page.locator('.wr-receipt').count(),0);
+    assert.equal(balance.open,13000);
+    assert.equal(await page.locator('.mill-return').count(),0);
     await button(page,'책 보내기').waitFor();
     await click(page,'가게');
     await page.locator('.wr-stock button').first().click();
     const buy=page.locator('.wr-product ~ button.wr-primary').first();
-    const price=Number((await buy.innerText()).replace(/\D/g,''));
+    const price=await priceOf(buy);
     assert(price>0);
     await buy.click();
     await click(page,'책방에 놓기');
     await click(page,'완료');
     await next(page,'home');
     await click(page,'책 보내기');
-    await click(page,'같이 보기');
+    await click(page,'함께 보내기');
     await next(page,'end');
     await click(page,'이 장면 간직하기');
     await button(page,'간직한 장면').waitFor();
@@ -145,7 +187,7 @@ export async function returning(browser) {
     await run.enter();
     await click(page,'간직한 장면');
     await next(page,'saved');
-    assert.deepEqual(wallet(host),{...balance,coins:balance.coins-price});
+    assert.deepEqual(wallet(host),{...balance,spent:price});
     assert.equal(host.answers(),0);
     return {intact:true};
   });
@@ -155,23 +197,25 @@ export async function marathon(browser) {
   return scripted(browser,{},{reduce:true,flat:true},async(run,host)=>{
     const {page}=run;
     await waitStore(host,p=>!!p['room.goal']);
-    assert.equal(wallet(host).earned,0);
+    assert.equal(host.prefs['room.ledger'].gross,'0');
     await run.enter();
     await ready(page);
     for(const label of ['가게','책 보내기']) assert.equal(await button(page,label).count(),0);
     await run.leave();
     host.reviews(110000);
     await run.enter();
-    await waitStore(host,p=>p['room.wallet'].work===110000);
+    await waitStore(host,p=>Number(p['room.ledger'].work)===110000);
     const start=wallet(host);
-    assert(start.earned>0 && start.coins===start.earned);
-    await page.locator('.wr-receipt').waitFor();
+    assert.equal(host.profiles.find(p=>p['room.ledger']?.work==='110000')['room.ledger'].bal,'0');
+    await page.locator('.mill-rate').waitFor();
     await click(page,'책 보내기');
-    await click(page,'같이 보기');
+    await click(page,'함께 보내기');
     await next(page,'end');
     await click(page,'책방으로');
+    await click(page,'친구들과 알 보기');
     await page.locator('.wr-eggs button').last().click();
     await next(page,'cast');
+    await page.locator('.wr-egg').waitFor({state:'hidden'});
     assert.equal(await page.locator('.wr-egg').count(),0);
     await page.locator('.wr-friends button').first().click();
     await next(page,'friend');
@@ -182,14 +226,15 @@ export async function marathon(browser) {
     assert.deepEqual(wallet(host),start);
     host.reviews(start.at+1);
     await run.enter();
-    await waitStore(host,p=>p['room.wallet'].work===start.work+1);
+    await waitStore(host,p=>Number(p['room.ledger'].work)===start.work+1);
     const now=wallet(host);
-    assert(now.earned>start.earned && now.coins===now.earned);
+    assert.equal(now.work,start.work+1);
+    assert.equal(now.spent,start.spent);
     await click(page,'가게');
     await page.locator('.wr-stock button').filter({hasText:'잉크 도장'}).click();
     await page.locator('.wr-product ~ button.wr-primary').first().click();
     await waitStore(host,p=>p['room.owned']?.m00===1);
-    assert(wallet(host).coins<now.coins && wallet(host).earned===now.earned);
+    assert(wallet(host).spent>now.spent);
     await run.leave();
     return {credit:true};
   });
@@ -202,19 +247,19 @@ export async function delayed(browser,examples) {
     await run.enter();
     await click(page,'꾸미기');
     await click(page,'돌리기');
-    host.fail('before');
+    host.fail('offline');
     await click(page,'완료');
     const again=button(page,'다시 저장');
     await again.waitFor();
     await click(page,'돌리기');
     await again.waitFor({state:'hidden'});
     const gate=Promise.withResolvers();
-    await page.route('**/api/host/prefs.set',async r=>{
+    await page.route('**/api/host/profile.commit',async r=>{
       await gate.promise;
       await r.continue();
     },{times:1});
     try {
-      const write=page.waitForRequest('**/api/host/prefs.set');
+      const write=page.waitForRequest('**/api/host/profile.commit');
       await click(page,'완료');
       await write;
       await page.locator('.wr-view[aria-busy=true]').waitFor();
@@ -238,7 +283,7 @@ export async function interruptions(browser,example) {
     const {page}=run;
     const save=async(action,check,scope='.wr-view')=>{
       const previous=JSON.stringify(game(host.prefs));
-      host.fail('before');
+      host.fail('offline');
       await action();
       const again=page.locator(scope).getByText('다시 저장',{exact:true});
       await again.waitFor();
@@ -253,12 +298,12 @@ export async function interruptions(browser,example) {
     await page.locator('.wr-stock button').first().click();
     await save(()=>page.locator('.wr-primary').first().click(),p=>!!p['room.owned']);
     const charged=wallet(host);
-    assert(charged.coins<initial.coins);
+    assert(charged.spent>initial.spent);
     await click(page,'책방에 놓기');
     await save(()=>click(page,'완료'),p=>!!p['room.layout']);
     await next(page,'home');
     await click(page,'책 보내기');
-    await save(()=>click(page,'같이 보기'),p=>p['room.layout'].some(r=>r.item.startsWith('d')));
+    await save(()=>click(page,'함께 보내기'),p=>p['room.layout'].some(r=>r.item.startsWith('d')));
     await next(page,'end');
     await save(()=>click(page,'이 장면 간직하기'),p=>p['room.layout'].some(r=>r.item.startsWith('p')));
     await click(page,'선물하기');
@@ -268,7 +313,7 @@ export async function interruptions(browser,example) {
     await next(page,'end');
     assert(await button(page,'간직한 장면').isDisabled());
     await click(page,'책방으로');
-    await click(page,'친구들');
+    await click(page,'친구들과 알 보기');
     await page.locator('.wr-friends button').first().click();
     await click(page,'옷 입히기');
     const change=page.locator('.wr-modal .wr-options button[aria-pressed=false]').first();
@@ -282,7 +327,7 @@ export async function interruptions(browser,example) {
     await page.locator('.amgi-topbar [aria-label^="오늘의 친구"]').click();
     await page.getByRole('button',{name:/내 도감/}).click();
     await page.getByRole('button',{name:/토끼 .*별/}).first().click();
-    host.fail('before');
+    host.fail('offline');
     await click(page,'홈에 두기');
     await page.getByText(/모습을 저장할 수 없어요/).waitFor();
     assert(!host.prefs['friends.home']);
@@ -324,7 +369,7 @@ export async function behavior(browser,examples) {
     await click(page,'입체로 다시 보기');
     await waitStatus(page,'gl');
     await click(page,'책 보내기');
-    await click(page,'같이 보기');
+    await click(page,'함께 보내기');
     await next(page,'play');
     await lose(page);
     await next(page,'end');
@@ -337,12 +382,12 @@ export async function behavior(browser,examples) {
     const {page}=run;
     const start=wallet(host);
     await run.enter();
-    await page.locator('.wr-shortcuts button').first().click();
+    await inspect(page);
     await click(page,'오른쪽으로 돌리기');
     await click(page,'쓰다듬기');
     await click(page,'책방으로');
     await click(page,'책 보내기');
-    await click(page,'같이 보기');
+    await click(page,'함께 보내기');
     await next(page,'end');
     await ready(page);
     const output=await page.evaluate(()=>window.observed());
@@ -355,9 +400,10 @@ export async function behavior(browser,examples) {
     const {page}=run;
     const start=wallet(host);
     await run.enter();
+    await click(page,'친구들과 알 보기');
     const crack=page.locator('.wr-egg');
     for (let i=0;i<9 && !(await crack.innerText()).includes('1번 더');i++) await crack.click();
-    host.fail('before');
+    host.fail('offline');
     await crack.click();
     await button(page,'다시 저장').waitFor();
     host.fail('after');
@@ -399,7 +445,7 @@ export async function decorate(browser,examples) {
     await finish.first().click();
     await finish.last().click();
     await home.click();
-    host.fail('before');
+    host.fail('offline');
     await click(page,'저장하고 마치기');
     await click(page,'다시 저장');
     await released(page);
@@ -434,7 +480,7 @@ export async function purchase(browser,examples,combined) {
       const bundle=button(page,'장식도 함께');
       if (combined && await bundle.count()) { await bundle.click(); changed=true; }
       const buy=page.locator('.wr-product ~ button.wr-primary').first();
-      const price=Number((await buy.innerText()).replace(/\D/g,''));
+      const price=await priceOf(buy);
       assert(price>0);
       const prev=host.profiles.length;
       host.fail(count%2?'after':'both');
@@ -443,7 +489,7 @@ export async function purchase(browser,examples,combined) {
       assert.equal(await page.getByRole('button',{name:/구매/}).count(),0);
       assert.equal(host.profiles.length,prev+1);
       spent+=price;
-      assert.deepEqual(wallet(host),{...initial,coins:initial.coins-spent});
+      assert.deepEqual(wallet(host),{...initial,spent});
       await click(page,'가게로');
     }
     assert(spent>0 && !await option.count());
@@ -460,7 +506,7 @@ export async function purchase(browser,examples,combined) {
     await click(page,'완료');
     await next(page,'home');
     await run.leave();
-    assert.deepEqual(wallet(host),{...initial,coins:initial.coins-spent});
+    assert.deepEqual(wallet(host),{...initial,spent});
     return {owned:host.prefs['room.owned'],spent};
   });
 }
@@ -504,21 +550,43 @@ export async function library(browser,examples) {
     const owned=structuredClone(host.prefs['room.owned']);
     host.reviews(initial.at+35000);
     await run.enter();
-    await waitStore(host,p=>p['room.wallet'].work===initial.work+35000);
+    await waitStore(host,p=>Number(p['room.ledger'].work)===initial.work+35000);
     const credit=wallet(host);
-    assert(credit.coins>initial.coins && credit.coins-initial.coins===credit.earned-initial.earned);
-    await page.locator('.wr-receipt').click();
+    assert.equal(credit.spent,initial.spent);
+    assert.equal(credit.work,initial.work+35000);
+    const cash=page.locator('.mill-wallet');
+    await cash.blur();
+    const before=await cash.getAttribute('aria-label');
+    await pause(120);
+    await cash.focus();
+    const spoken=await cash.getAttribute('aria-label');
+    assert.match(spoken,/가진 새김콩 [0-9,]+콩 · 초당/);
+    assert.notEqual(spoken,before);
+    await cash.click();
     await page.locator('.wr-ledger').first().waitFor();
+    const voice=page.locator('.wr-income [role=status]');
+    assert.equal(await voice.innerText(),'');
+    const refresh=button(page,'새로 보기 · 수입 듣기');
+    await refresh.click();
+    const current=await voice.textContent();
+    assert.match(current,/가진 새김콩 [0-9,]+콩 · 초당/);
+    await pause(1100);
+    assert.equal(await voice.textContent(),current);
+    await refresh.click();
+    assert.notEqual(await voice.textContent(),current);
     await page.keyboard.press('Escape');
     await page.locator('.wr-modal').waitFor({state:'hidden'});
     await click(page,'책 보내기');
-    await click(page,'같이 보기');
+    await click(page,'함께 보내기');
     await next(page,'end');
     await click(page,'책방으로');
     await click(page,'간직한 장면');
     await next(page,'saved');
     assert.deepEqual(wallet(host),credit);
-    assert.deepEqual(host.prefs['room.layout'],layout);
+    // Sending a different route updates its draft, leaving the room and favorite intact.
+    const permanent=rows=>rows.filter(r=>!r.item.startsWith('d'));
+    assert.deepEqual(permanent(host.prefs['room.layout']),permanent(layout));
+    assert(host.prefs['room.layout'].some(r=>r.item.startsWith('d') && r.x>=900));
     assert.deepEqual(host.prefs['room.owned'],owned);
     await run.leave();
     return {credit:true};
@@ -531,7 +599,7 @@ export async function suspend(browser,examples) {
     const {page}=run;
     const start=wallet(host);
     await run.enter();
-    await page.locator('.wr-shortcuts button').first().click();
+    await inspect(page);
     await click(page,'쓰다듬기');
     await page.waitForFunction(()=>window.observed().cues>0);
     await ready(page);
@@ -547,15 +615,17 @@ export async function suspend(browser,examples) {
     await show(false);
     await released(page);
     const hidden=await quiet(page,400);
+    await waitStatus(page,'loading');
     await show(true);
     await waitStatus(page,'gl');
     await next(page,'friend');
     await click(page,'책방으로');
     await click(page,'책 보내기');
-    await click(page,'같이 보기');
+    await click(page,'함께 보내기');
     await next(page,'play');
     await show(false);
     await released(page);
+    await waitStatus(page,'loading');
     await show(true);
     await next(page,'end');
     await waitStatus(page,'gl');
@@ -587,7 +657,7 @@ export async function gesture(browser,examples) {
     await next(page,'home');
     const row=host.prefs['room.layout'].find(r=>r.item.startsWith('m00-'));
     assert.deepEqual([row.x,row.y],[122,795]);
-    await page.locator('.wr-shortcuts button').first().click();
+    await inspect(page);
     await ready(page);
     await at(.5,.44);
     await page.mouse.down();
@@ -610,16 +680,16 @@ export async function ledger(browser,examples) {
     await run.leave();
     const start=wallet(host);
     host.reviews(start.at+5);
-    host.fail('before');
+    host.fail('offline');
     await run.enter();
     const retry=button(page,'다시 확인');
     await retry.waitFor();
     assert.deepEqual(wallet(host),start);
     host.fail('both');
     await retry.click();
-    await waitStore(host,p=>p['room.wallet'].work===start.work+5);
+    await waitStore(host,p=>Number(p['room.ledger'].work)===start.work+5);
     const next=wallet(host);
-    assert(next.earned>start.earned && next.earned-start.earned===next.coins-start.coins);
+    assert.equal(next.work,start.work+5);assert.equal(next.spent,start.spent);
     await run.leave();
     await run.enter();
     assert.deepEqual(wallet(host),next);
@@ -628,18 +698,36 @@ export async function ledger(browser,examples) {
   const read=await scripted(browser,examples.part,{reduce:true},async(run,host)=>{
     const {page}=run;
     const start=wallet(host);
-    const marker=host.prefs['room.goal'];
-    host.fail('before');
+    const marker=host.prefs['room.ledger'].welcome;
+    // A live fixture legitimately earns money even between two adjacent navigation clicks.
+    // Check the exact same instant first, then a measured interval, then the same instant again.
+    host.freeze();
+    host.fail('read');
     await run.enter();
     const retry=button(page,'다시 확인');
     await retry.waitFor();
-    assert.equal(host.prefs['room.goal'],marker);
+    assert.equal(host.prefs['room.ledger'].welcome,marker);
     host.fail('both');
     await retry.click();
-    await waitStore(host,p=>p['room.goal']!==marker);
+    await retry.waitFor({state:'hidden'});
+    assert.equal(host.prefs['room.ledger'].welcome,marker);
+    const paid=BigInt(host.prefs['room.ledger'].gross);
     await run.leave();
     await run.enter();
-    assert(!await page.locator('.wr-receipt').count());
+    assert(!await page.locator('.mill-return').count());
+    assert.equal(BigInt(host.prefs['room.ledger'].gross),paid);
+    await run.leave();
+    host.elapse(1000);
+    await run.enter();
+    const earned=BigInt(host.prefs['room.ledger'].gross)-paid;
+    const beans=earned*10000n/64152000000000000000n;
+    assert(beans>0n && beans<10000n);
+    assert.equal(await page.locator('.mill-return b').innerText(),'+'+beans.toLocaleString('ko-KR'));
+    await run.leave();
+    await run.enter();
+    assert(!await page.locator('.mill-return').count());
+    assert.equal(BigInt(host.prefs['room.ledger'].gross),paid+earned);
+    assert.equal(host.prefs['room.ledger'].welcome,marker);
     assert.deepEqual(wallet(host),start);
     await run.leave();
   });
@@ -650,29 +738,38 @@ export async function renderers(browser,examples) {
   const software=await scripted(browser,examples.one,{software:true},async(run)=>{
     await run.enter();
     await ready(run.page);
-    assert(!run.requests.some(path=>/\.glb$|\/Stage-/.test(path)));
+    assert(!run.requests.some(path=>/\.glb(?:\.pack)?$|\/Stage-/.test(path)));
     await run.leave();
   });
   const limited=await scripted(browser,examples.dense,{low:true,limited:true,reduce:true},async(run,host)=>{
     const {page}=run;
     const initial=wallet(host);
     await run.enter();
-    assert(!run.requests.some(path=>/\.glb$|\/Stage-/.test(path)));
-    await page.locator('.wr-shortcuts button').first().click();
+    assert(!run.requests.some(path=>/\.glb(?:\.pack)?$|\/Stage-/.test(path)));
+    await click(page,'책방 구경');
+    await waitStatus(page,'flat');
+    await page.getByRole('button',{name:/가까이 보기/}).first().click();
     await waitStatus(page,'gl');
     await click(page,'책방으로');
+    await waitStatus(page,'flat');
+    await click(page,'책방 구경');
     await waitStatus(page,'flat');
     await quiet(page,250);
     const idle=await page.evaluate(()=>window.observed());
     assert.equal(idle.contexts,idle.closed);
     assert.equal(idle.bytes,0);
-    await click(page,'책방 메뉴');
+    await next(page,'home');
+    await waitStatus(page,'flat');
+    await click(page,'책방 설정');
     await click(page,'그림으로 계속 보기');
-    await page.locator('.wr-shortcuts button').first().click();
+    await waitStore(host,p=>p['room.ledger'].options[2]==='flat');
+    await waitStatus(page,'flat');
+    await inspect(page);
     await waitStatus(page,'flat');
     await click(page,'책방으로');
-    await click(page,'책방 메뉴');
+    await click(page,'책방 설정');
     await click(page,'입체로 다시 보기');
+    await waitStore(host,p=>p['room.ledger'].options[2]==='3d');
     await waitStatus(page,'flat');
     assert.deepEqual(wallet(host),initial);
     await run.leave();
@@ -681,10 +778,10 @@ export async function renderers(browser,examples) {
     const {page}=run;
     await run.enter();
     for (let i=0;i<3;i++) {
-      await click(page,'책방 메뉴');
+      await click(page,'책방 설정');
       await click(page,'그림으로 보기');
       await waitStatus(page,'flat');
-      await click(page,'책방 메뉴');
+      await click(page,'책방 설정');
       await click(page,'입체로 다시 보기');
       await waitStatus(page,'gl');
     }
@@ -698,7 +795,7 @@ export async function contrast(browser,examples) {
   for (const dark of [false,true]) await scripted(browser,{...examples.mid,theme:dark?'dark':'light'},
     {dark},async run=>{
       await run.enter();
-      const ratios=await run.page.locator('.wr-send').evaluate(async node=>{
+      const ratios=await run.page.locator('.mill-buy.can-buy').first().evaluate(async node=>{
         const l=style=>{
           const [r,g,b]=style.match(/[0-9.]+/g).map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4);
           return .2126*r+.7152*g+.0722*b;

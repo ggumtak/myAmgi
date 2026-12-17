@@ -1,4 +1,4 @@
-import { FRIEND_DATA, type Look } from '../../components/study/friends';
+import { FRIEND_DATA, FRIENDS, type Look } from '../../components/study/friends';
 import { trace, type Board } from './delivery';
 import { movable, type Item, type Owned, type Piece } from './inventory';
 import { clamp, distance, seatAt, seats, spot, type Hit, type Spot } from './placement';
@@ -6,7 +6,11 @@ import type { Actor, Clip, Room } from './state';
 import { measurements, portraitSize, turns, type ModelId } from './visual/portraits';
 
 export type Page = { board: Board; mask: number };
+const beats = { tap:160, level:220, hire:650, levelUp:850, assemble:550, finish:1600, star:1500, rally:650, guest:1100 };
+export type Act = keyof typeof beats;
+export const tasks = ['원고 나르기','도장 찍기','책 정리하기','책장 넘기기','수레 밀기','책 묶기'];
 export type Motion = {
+  act?: Act;
   who: number;
   clip: Clip | 'turn' | 'place';
   from?: number;
@@ -15,6 +19,7 @@ export type Motion = {
   partner?: number;
   target?: 'window' | 'shelf';
   page?: Page;
+  work?: boolean;
 };
 export type Display = {
   room: Room;
@@ -23,6 +28,7 @@ export type Display = {
   portrait?: Actor;
   ending?: number;
   dark: boolean;
+  workshop?: boolean;
 };
 
 type Position = Spot & { span: number; depth: number };
@@ -62,6 +68,8 @@ export function propKey(id: Item|Piece, owned: Owned, double = true, plain?:Room
 }
 
 export function duration(motion: Motion) {
+  if (motion.act) return beats[motion.act];
+  if (motion.work) return 1580;
   if (motion.page) return Math.min(4940, 1550+390*trace(motion.page.board,motion.page.mask).path.length);
   return {p0:1333,p1:910,p2:1940,p3:2180,turn:335,place:466}[motion.clip];
 }
@@ -155,6 +163,8 @@ function delivery(frame: Frame, page: Page) {
   if (bell) bell.tilt=.18*reach(.78,.81,.9,.989,t)*Math.sin(t*68);
 }
 
+export const workSeats = (length: number) => length===1?[.41]:length===2?[.263,.551]:[.175,.41,.644];
+
 export function sample(display: Display, time: number, gesture?: Gesture): Frame {
   const {room,motion,owned,portrait} = display;
   const t = clamp(time);
@@ -183,10 +193,60 @@ export function sample(display: Display, time: number, gesture?: Gesture): Frame
       pose.yaw=mix(yaw,heading,reach(0,.33,.65,1,t));
     }
     if (gesture && 'who' in gesture && index===gesture.who) pose.yaw=gesture.yaw;
+    if (display.workshop) {
+      const seats = workSeats(cast.length);
+      const stamp = motion?.work ? Math.sin(Math.PI * t) : 0;
+      const beat = (t * 2 + index * .24) % 1;
+      Object.assign(pose, {u:seats[index],v:index===1?.736:.754,
+        span:cast.length===1?.318:cast.length===2?.287:index===1?.257:.243,
+        depth:.8+index*.01, yaw:index===cast.length-1 && index ? -.21:.2});
+      if (motion?.work) {
+        const job=cast.length && room.cast[index] ? FRIENDS.indexOf(room.cast[index].friend)%6 : 0;
+        const wave=Math.sin(beat*Math.PI*2)*stamp;
+        pose.clip=(['p2','p1','p0','p1','p2','p3'] as const)[job];
+        if (job===0||job===4) pose.u+=wave*(job===0?.024:.038);
+        if (job===2||job===3) pose.yaw+=wave*.42;
+        if (job===5) pose.v+=wave*.014;
+        pose.cycle = beat;
+        pose.weight = stamp;
+        pose.lift = (job===1?.075:.043) * Math.max(0,wave);
+      } else if (motion?.act) {
+        const act=motion.act;
+        const accent=act==='star'||act==='finish'||act==='guest';
+        const group=accent||act==='rally'||act==='levelUp';
+        const lift=Math.sin(Math.PI*t);
+        if (group || index===focus) {
+          pose.clip=group?'p3':'p1';
+          pose.weight=lift;
+          pose.cycle=t;
+          pose.lift=lift*(accent?.145:group?.105:.052)*(1+Math.sin(2*Math.PI*t+index*1.4)*.36);
+        }
+        if (act==='star' && index===focus) {
+          pose.span*=1+.15*lift;
+          if (id==='tiger') pose.u+=.055*Math.sin(t*2*Math.PI)*lift;
+          else if (id==='sloth') pose.yaw+=.8*lift;
+          else if (id==='dragon') pose.lift+=.15*lift;
+          else if (id==='unicorn') pose.yaw+=Math.sin(t*4*Math.PI)*lift;
+        }
+        if (act==='hire' && index===focus) pose.u-=.12*(1-ease(0,.62,t));
+
+      }
+    }
     return pose;
   });
   const objects: Placed[] = [];
-  if (!portrait) for (const id of movable) {
+  if (display.workshop) {
+    const u = actors[0].u;
+    const action = motion?.work ? t * 2 % 1 : motion?.act ? t : 0;
+    const carry = motion?.act==='tap'||motion?.act==='level' ? 0 : ease(.1,.84,action);
+    objects.push({ id:'m09', key:propKey('m09',owned), u:u+.054+(.747-u)*carry, v:.775, depth:1.24,
+      span:.21, turn:0, lift:.104*Math.sin(Math.PI*carry), tilt:1 });
+    for (const [id, x, w] of [['m00',u-.084,.127], ['m07',.075,.127], ['m02',.655,.205]] as const) {
+      if (!owned[id] || (id==='m07' && u<.3)) continue;
+      objects.push({id,key:propKey(id,owned,room.double,room.plain),u:x,v:.786,depth:1.15,span:w,
+        lift:id==='m00' ? .059*Math.sin(Math.PI*action) : 0,turn:0,tilt:id==='m02'?.1*Math.sin(Math.PI*action):0});
+    }
+  } else if (!portrait) for (const id of movable) {
     const pos = room.pieces[id];
     if (!pos && !(id==='m09' && (motion?.page || display.ending!==undefined))) continue;
     const here = spot(id,pos?.socket??10);

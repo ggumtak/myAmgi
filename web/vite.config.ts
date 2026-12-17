@@ -10,8 +10,8 @@ const gameModule = /\/src\/(?:.*\/)?(?:game\/|(?:ProGame|studyGame|settlement|Ha
 const friendContent = [
   /amgi-(album|wardrobe|meeting-reward|new-look|home-pick|look-actions|book-marks|dressed)/,
   /-wear-(ribbon|scarf|hat|cape|wings)|\.answered\(\)/,
-  /ProGame|동물키우기|새김콩|창가 책방|책 보내기|wr-scene|with-friends|#\/animals|room\.wallet|__THREE__|MeshoptDecoder|EXT_meshopt_compression|\.glb\b/,
-  /모은 알|번째 만남|왕관 모습|드묾|아기용|레서판다/,
+  /ProGame|동물키우기|새김콩|창가 책방|책 보내기|wr-scene|with-friends|#\/animals|room\.(wallet|ledger)|__THREE__|MeshoptDecoder|EXT_meshopt_compression|\.glb\b/,
+  /mill-(?:goal|wallet|scene)|제본기|새싹 작업대|목표로 정하기|묶음 보기|모은 알|번째 만남|왕관 모습|드묾|아기용|레서판다/,
 ];
 
 // Build 64 and earlier use the same OTA names on both editions. They need the APK split first.
@@ -30,14 +30,17 @@ function uiBundle(comet: boolean): Plugin {
         readFileSync(path: string, encoding: string): string;
       };
       const file = root + '/min-native-build.json';
-      const { minBuild } = JSON.parse(readFileSync(file, 'utf8'));
-      if (!Number.isInteger(minBuild) || minBuild < 0) {
-        throw new Error(`${file}: "minBuild" must be a non-negative integer`);
+      const policy = JSON.parse(readFileSync(file, 'utf8'));
+      // A local build without a versionCode is for sideloaded development only.
+      const minBuild = policy.minBuild === 'apk'
+        ? Number(env?.UI_NATIVE_BUILD ?? env?.BUILD_NUMBER ?? 2147483647) : policy.minBuild;
+      if (!Number.isInteger(minBuild) || minBuild < 65 || minBuild > 2147483647 || policy.profileProtocol !== 2) {
+        throw new Error(`${file}: invalid native compatibility settings`);
       }
       const version = `2.0.${env?.BUILD_NUMBER || '1'}`;
       this.emitFile({
         type: 'asset', fileName: 'ui-version.json',
-        source: JSON.stringify({ version, minBuild, flavor: comet ? 'comet' : 'pro' }) + '\n',
+        source: JSON.stringify({ version, minBuild, flavor: comet ? 'comet' : 'pro', profileProtocol: 2 }) + '\n',
       });
       const chunks = Object.values(bundle).filter(chunk => chunk.type === 'chunk');
       const entryFor = (suffix: string) => chunks.find(c => c.isDynamicEntry &&
@@ -45,9 +48,19 @@ function uiBundle(comet: boolean): Plugin {
       const entry = entryFor('/src/game/ProGame.tsx');
       const tab = entryFor('/src/game/world/View.tsx');
       const stage = entryFor('/src/game/world/visual/Stage.ts');
-      const model = /\.(?:glb|gltf)(?:\?|$)/i;
+      const model = /\.(?:glb|gltf)(?:\.pack)?(?:\?|$)/i;
+      // Keep the embedded and extracted installations small. Only the on-demand
+      // model loader expands these, one requested file at a time. AAPT strips .gz suffixes.
+      if (!comet) {
+        const { gzipSync } = await nodeImport('node:zlib');
+        for (const file of Object.values(bundle)) {
+          if (file.type === 'asset' && file.fileName.endsWith('.glb.pack'))
+            file.source = gzipSync(file.source, { level: 9 });
+        }
+      }
       const renderer = /\/node_modules\/three\//;
-      const world = /\/src\/game\/world\//;
+      // Save validation shares the pure record codecs. UI, art and scene logic remain tab-only.
+      const world = /\/src\/game\/world\/(?!(?:records|inventory|placement|state|delivery)\.ts$|folio\.json$)/;
       for (const file of Object.values(bundle)) {
         if (/(^|\/)proof(?:[.\/-]|$)/i.test(file.fileName) || (comet && model.test(file.fileName))) {
           this.error(`Unexpected asset: ${file.fileName}`);
@@ -108,6 +121,21 @@ function uiBundle(comet: boolean): Plugin {
         this.emitFile({ type: 'asset', fileName, source: readFileSync(root + '/public/' + fileName) });
       }
     },
+    async writeBundle(options) {
+      const nodeImport = (specifier: string) => import(/* @vite-ignore */ specifier);
+      const fs = await nodeImport('node:fs');
+      const { createHash } = await nodeImport('node:crypto');
+      const dir = options.dir!;
+      const hashes: Record<string, string> = {};
+      const names: string[] = fs.readdirSync(dir, { recursive: true });
+      for (const raw of names.sort()) {
+        const name = raw.replaceAll('\\', '/');
+        const file = dir + '/' + name;
+        if (name === 'ui-checks.json' || !fs.statSync(file).isFile()) continue;
+        hashes[name] = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+      }
+      fs.writeFileSync(dir + '/ui-checks.json', JSON.stringify(hashes) + '\n');
+    },
   };
 }
 
@@ -121,7 +149,10 @@ export default defineConfig(({ mode }) => {
       outDir: comet ? 'dist-comet' : 'dist',
       sourcemap: false,
       // Vite는 트리 셰이킹 전에 URL 자산을 내보낸다. 기기별 진입점도 분석 전에 분리한다.
-      rollupOptions: comet ? { external: ['./game/ProGame'] } : {},
+      rollupOptions: comet ? { external: ['./game/ProGame'] } : {
+        output: { assetFileNames: asset => 'assets/[name]-[hash][extname]'
+          + (asset.names.some(name => name.endsWith('.glb')) ? '.pack' : '') },
+      },
     },
     test: { globals: true, environment: 'node' },
   };

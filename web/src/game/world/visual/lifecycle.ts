@@ -14,7 +14,7 @@ type Options = {
   cue: (beat: 'step'|'seal'|'bell') => void;
 };
 
-function weakDevice() {
+export function weakDevice() {
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   return (memory !== undefined && memory <= 4) || navigator.hardwareConcurrency <= 4;
 }
@@ -176,10 +176,12 @@ export function mount(host: HTMLElement, options: Options) {
         flat.width=overlay.width=size;
         flat.height=overlay.height=Math.round(size*.75);
       }
-      if (low && frame.actors.length>2 && wanted && !blocked) {
+      const complex=frame.actors.length>2 || frame.actors.filter(a=>a.look==='wings').length>1;
+      if (low && complex && wanted && !blocked) {
         if (!limited) release();
         limited=true;
       } else if (wanted && limited && (frame.actors.length!==previous?.actors.length ||
+        frame.actors.some((a,i)=>a.look!==previous?.actors[i]?.look || a.id!==previous?.actors[i]?.id) ||
         frame.display.portrait?.friend!==previous?.display.portrait?.friend ||
         frame.objects.length!==previous?.objects.length)) {
         limited=false;
@@ -267,6 +269,8 @@ export function mount(host: HTMLElement, options: Options) {
   function pause() {
     view?.dispose();
     view=undefined;
+    // The released canvas is no longer a usable frame, even when the next session uses the same renderer.
+    announce('loading');
     gesture=undefined;
     if (display.motion && display.motion!==finished) {
       finished=display.motion;

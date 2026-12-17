@@ -64,7 +64,7 @@ export function Surface({v,children}:{v:Visit;children?:ReactNode}) {
     const {target,start}=current;
     const p=point(e);
     if (Math.hypot(start.u-p.u,start.v-p.v)<.022 && !current.drag && current.yaw===undefined) return;
-    if (typeof target==='number' && (mode==='friend'||mode==='home'||editing)) {
+    if (typeof target==='number' && (mode==='friend'||mode==='room'||editing)) {
       const a=display.portrait??room.cast[target];
       if (!a) return;
       current.yaw=clamp(turns[a.angle]+(p.u-start.u)*3.1,turns[0],turns[4]);
@@ -114,7 +114,7 @@ export function Surface({v,children}:{v:Visit;children?:ReactNode}) {
         aria-label={pieceName(item)+' '+spot.label+'에 놓기'} aria-pressed={i===at}
         onClick={()=>v.put(item,pos)}><span aria-hidden>{i===at?'✓':'＋'}</span></button>;
     })}</div>}
-    {mode==='home' && room.cast.length>1 && !display.motion && <span className="wr-picked" aria-hidden
+    {mode==='room' && room.cast.length>1 && !display.motion && <span className="wr-picked" aria-hidden
       style={{left:seat.u*100+'%',top:seat.v*100+'%'}}>♥</span>}
     {children}
   </div>;

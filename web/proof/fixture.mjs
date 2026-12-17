@@ -9,13 +9,15 @@ const decode = (name,data) => type(name).decode(data);
 export function fixture(flavor='pro', initial={}) {
   let index=1;
   const errors=[], log=[], profiles=[];
-  let total=initial['room.wallet']?.at??0, fault='', staleRead=false;
+  let skew=0, recent, fixed, last=Date.now();
+  const now=()=>(fixed??Date.now())+skew;
+  let total=Number(initial['room.ledger']?.at??0)||initial['room.wallet']?.at||0, fault='', staleRead=false;
   let days=1;
   const prefs={
     'theme':'light', 'sync.auto':false, 'study.keepScreenOn':false, 'study.haptics':false, 'study.soundEffects':false,...structuredClone(initial),
   };
   const hosts={
-    info:{appVersion:'test',build:100,flavor,platform:'desktop',eink:false,device:'test'},
+    info:{appVersion:'test',build:100,flavor,platform:'desktop',profileProtocol:2,eink:false,device:'test'},
     'sync.status':{running:false,loggedIn:false},
     'collection.status':{open:true,size:100000},
   };
@@ -46,7 +48,7 @@ export function fixture(flavor='pro', initial={}) {
       case 'answerCard': {
         const input=decode('scheduler.CardAnswer',body);
         if (Number(input.cardId)!==index) throw new Error('Mismatched reviewer transition');
-        index++; total++;
+        index++; total++; last=now();
         return encode('collection.OpChanges',{card:true});
       }
       case 'renderExistingCard': {
@@ -88,17 +90,27 @@ export function fixture(flavor='pro', initial={}) {
       try { data=rpc(name,body); }
       catch(error) { errors.push(error.message); response.writeHead(500); response.end(); return true; }
     } else {
-      if ((staleRead || fault==='read') && name==='prefs.get') {
+      if ((staleRead || fault==='read') && (name==='prefs.get'||name==='profile.snapshot')) {
         staleRead=false; fault='';
         response.writeHead(503,{'content-type':'application/json'});
         response.end('{}');
         return true;
       }
-      if (name==='prefs.set') {
-        const patch=JSON.parse(body);
-        if (fault==='before') {
-          fault=''; response.writeHead(503,{'content-type':'application/json'}); response.end('{}');return true;
+      if (name==='profile.snapshot') {
+        hosts[name]={epoch:'a'.repeat(32),generation:prefs['room.history']?.token??null,prefs,
+          stamp:['b'.repeat(32),'c'.repeat(32),String(now()),String(now())],
+          activity:{count:total,latest:last,recent:recent??total}};
+      }
+      if (name==='prefs.set'||name==='profile.commit') {
+        const req=JSON.parse(body), patch=name==='prefs.set'?req:req.patch;
+        if(name==='profile.commit' && (flavor==='comet'||req.epoch!=='a'.repeat(32)||
+          req.rev!==(prefs['room.ledger']?.rev??'0')||req.generation!==(prefs['room.history']?.token??null))){
+          response.writeHead(409,{'content-type':'application/json'});response.end('{}');return true;
         }
+        if (fault==='before'||fault==='offline') {
+          fault=fault==='offline'?'before':''; response.writeHead(503,{'content-type':'application/json'}); response.end('{}');return true;
+        }
+        if(req.reconcile)delete prefs['room.history'];
         for (const [key,value] of Object.entries(patch)) {
           if (value===null) delete prefs[key];
           else prefs[key]=value;
@@ -111,7 +123,7 @@ export function fixture(flavor='pro', initial={}) {
           return true;
         }
       }
-      data=JSON.stringify(name.startsWith('prefs.') ? prefs : hosts[name] || {});
+      data=JSON.stringify(name.startsWith('prefs.')||name==='profile.commit' ? prefs : hosts[name] || {});
       content='application/json';
     }
     response.writeHead(200,{'content-type':content,'cache-control':'no-store'});
@@ -119,5 +131,6 @@ export function fixture(flavor='pro', initial={}) {
     return true;
   }
   return {handle,errors,answers:()=>index-1,log,prefs,profiles,
+    freeze:()=>{fixed??=Date.now();},elapse:ms=>{skew+=ms;},recent:n=>{recent=n;},hosts,
     fail:kind=>{fault=kind;}, reviews:n=>{total=n;}, days:n=>{days=n;} };
 }

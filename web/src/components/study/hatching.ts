@@ -188,10 +188,10 @@ export function recoverLegacy(prefs: Prefs, day: string, reviews: number) {
 }
 
 /** Draw in order against the running totals. The result stays small even for a large batch. */
-export function hatchEggs(prefs: Prefs, start: string, day: string, first: number, last: number) {
+export function hatchEggs(prefs: Prefs, start: string, day: string, first: number, last: number, extended?: Counts) {
   const seed = Number(start.replaceAll('-', ''));
   let album = readAlbum(prefs);
-  const draws = readDraws(prefs, album);
+  const draws = extended ?? readDraws(prefs, album);
   const names = metToday(day, prefs, album);
   const meetings = new Map<Friend, Meeting>();
   for (let k = first; k <= last; k++) {
@@ -207,7 +207,7 @@ export function hatchEggs(prefs: Prefs, start: string, day: string, first: numbe
       album = updated;
       if (!names.includes(friend)) names.push(friend);
     }
-    draws[friend] = Math.min(MAX_DRAWS, (draws[friend] ?? 0) + 1);
+    draws[friend] = Math.min(extended ? Number.MAX_SAFE_INTEGER : MAX_DRAWS, (draws[friend] ?? 0) + 1);
     meeting.count++;
     if (k % 5 === 0) meeting.golden++;
   }

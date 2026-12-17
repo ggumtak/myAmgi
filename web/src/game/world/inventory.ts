@@ -71,12 +71,3 @@ export function validStock(raw: unknown, pages: Board[]): raw is Owned {
 }
 
 export const money = (beans: number) => beans.toLocaleString('ko-KR');
-
-/** 좁은 머리글에만 큰 수를 줄여 쓴다. 내역과 읽기용 이름에는 정확한 수를 표시한다. */
-export function purse(beans: number) {
-  if (beans<1_000_000) return money(beans);
-  const scale=beans>=1e12?1e12:beans>=1e8?1e8:1e4;
-  const units=scale===1e12?'조':scale===1e8?'억':'만';
-  const n=Math.floor(beans/(scale/10))/10;
-  return money(n)+units;
-}

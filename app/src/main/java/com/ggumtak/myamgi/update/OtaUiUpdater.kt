@@ -60,7 +60,8 @@ object OtaUiUpdater {
         val obj = runCatching {
             Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
         }.getOrNull() ?: return null
-        if (!UiBundle.matchesFlavor(obj, BuildConfig.FLAVOR_NAME)) return null
+        if (!UiBundle.matchesFlavor(obj, BuildConfig.FLAVOR_NAME) ||
+            !runCatching { UiBundle.compatible(obj) }.getOrDefault(false)) return null
         val version = (obj["version"] as? JsonPrimitive)?.contentOrNull?.trim()
             ?.takeIf { it.isNotEmpty() && it.any(Char::isDigit) }
             ?: return null
@@ -173,17 +174,7 @@ object OtaUiUpdater {
                 throw IllegalStateException("이 화면 업데이트를 쓰려면 먼저 앱을 업데이트해야 합니다.")
             }
 
-            backupDir.deleteRecursively()
-            if (targetDir.exists()) {
-                if (!targetDir.renameTo(backupDir)) {
-                    targetDir.deleteRecursively()
-                }
-            }
-            if (!stagingDir.renameTo(targetDir)) {
-                stagingDir.copyRecursively(targetDir, overwrite = true)
-                stagingDir.deleteRecursively()
-            }
-            backupDir.deleteRecursively()
+            UiBundle.install(stagingDir, targetDir, backupDir)
             return extractedVersion
         } finally {
             partZip.delete()

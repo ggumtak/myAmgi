@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as anki from '../../anki';
 import proto from '../../anki/generated';
-import { host, type HostPrefs } from '../../host';
+import type { HostPrefs } from '../../host';
 import { mergeSettings } from '../../gameGate';
 import { FRIENDS } from '../../components/study/friends';
-import { createStudyGame } from '../../components/study/studyGame';
+import { storage, migrated } from '../testProfile';
+import { UNIT } from '../work';
+import { affordable, goal, offer as improvement, pinOf } from '../offers';
 import { packBookmark } from '../../components/study/settlement';
-import { availablePages, countMarks, hint, mark, marker, solutions, trace, validRoute } from './delivery';
+import { availablePages, countMarks, hint, mark, marker, solutions, trace, validRoute, variant, fixedCell, pageFor } from './delivery';
 import { execute, transaction, type Command } from './commands';
 import { items, movable, offered, product, quote, type Owned } from './inventory';
 import { adjusted, atSocket, compatible, freeSpot, moveTo, place, preview, reactions, sockets } from './placement';
@@ -37,7 +39,7 @@ function arranged(prefs: HostPrefs): Room {
 
 describe('books',()=>{
   it('has an exact minimum for each delivery, and assistance from any legal first move',()=>{
-    for(const board of availablePages(Number.MAX_SAFE_INTEGER/2048)) {
+    for(const board of availablePages(Number.MAX_SAFE_INTEGER/2048).flatMap(p=>[p,variant(p,true)])) {
       expect(solutions(board,board.minimum-1)).toHaveLength(0);
       for(const limit of [board.minimum,board.minimum+1]){
         const valid=solutions(board,limit);
@@ -47,7 +49,7 @@ describe('books',()=>{
           expect(trace(board,mask).stop).toBe('arrived');
         }
         for(let cell=0;cell<12;cell++) for(let d=-1;d<4;d++){
-          if(cell===board.target) continue;
+          if(fixedCell(board,cell)) continue;
           let mask=mark(0,cell,d);
           expect(marker(mask,cell)).toBe(d);
           for(let i=0;i<12;i++){
@@ -60,6 +62,23 @@ describe('books',()=>{
         }
         expect(validRoute(board,mark(0,board.target,0),limit)).toBe(false);
       }
+    }
+  });
+  it('preserves both versions of a route, including the correct stamp and stop order',()=>{
+    const prefs=stocked(), world=readWorld(prefs)!;
+    for (const base of world.pages) {
+      const board=variant(base,true);
+      const route=solutions(board,board.minimum)[0];
+      const {path}=trace(board,route.mask);
+      expect(path).not.toContain(board.skip);
+      expect(path.indexOf(board.via!)).toBeGreaterThan(path.indexOf(board.stamp));
+      expect(validRoute(board,mark(0,board.skip!,0),board.minimum)).toBe(false);
+      const favorite={room:world.room,owned:world.owned,route,ending:0};
+      const draft={board:base.id,mask:0};
+      const saved={...prefs,...roomPatch(prefs,{...world,draft,favorite})};
+      expect(readWorld(saved)).toMatchObject({favorite,draft});
+      expect(pageFor([],board.id)).toBeUndefined();
+      expect(variant(board,false)).toEqual(base);
     }
   });
   it('takes useful alternate routes and explains a stop without changing the record',()=>{
@@ -191,16 +210,6 @@ describe('portable room',()=>{
 
 describe('atomic writes',()=>{
   afterEach(()=>vi.restoreAllMocks());
-  function storage(initial: HostPrefs) {
-    let prefs=structuredClone(initial);
-    const persist=(patch: HostPrefs)=>{ prefs=structuredClone({...prefs,...patch}); return prefs; };
-    const read=vi.spyOn(host,'prefsGet').mockImplementation(async()=>structuredClone(prefs));
-    const save=vi.fn(async(patch: HostPrefs): Promise<HostPrefs|boolean>=>persist(patch));
-    const publish=vi.fn();
-    const game=createStudyGame(save,vi.fn(),publish);
-    return {read,game,save,publish,persist,get:()=>prefs};
-  }
-
   it('keeps the same shop and route decisions through a profile upgrade and reload',async()=>{
     const day='2026-12-16';
     const start={ 'room.start':day,'room.day':day,'friends.hatched':0 };
@@ -218,7 +227,7 @@ describe('atomic writes',()=>{
     await target.game.settle();
     const visit=readWorld(target.get())!;
     expect(visit.record.bookmark.origin).toBe(work);
-    expect(visit.record.wallet.coins).toBe(13000);
+    expect(visit.record.mill.bal).toBe(13000n*UNIT);
     expect(visit.pages.length).toBeGreaterThan(0);
     const sample={...start,'room.wallet':{work:1,at:1,coins:10,earned:10}};
     for (const origin of [0,1]) {
@@ -240,12 +249,12 @@ describe('atomic writes',()=>{
     const saved=readWorld(structuredClone(target.get()))!;
     expect(saved.draft).toEqual(draft);
     expect(saved.owned[id]).toBe(offer.to);
-    expect(saved.record.wallet).toEqual({work,at:work,coins:13000-offer.price,earned:13000});
+    expect(saved.record.mill.bal).toBe(BigInt(13000-offer.price)*UNIT);
     expect(readWorld({...blankPrefs,'room.owned':saved.owned})).toBeNull();
     const layout={'room.layout':target.get()['room.layout'],'room.theme':target.get()['room.theme']};
     expect(readWorld({...blankPrefs,...layout})).toBeNull();
     for(const n of [1,2,17,116,943,10000]) {
-      const state={...target.get(),'room.wallet':{...saved.record.wallet,work:work+n,at:work+n}};
+      const state=migrated(target.get(),work+n);
       expect(readWorld(state)?.pages).toEqual(availablePages(n));
     }
   });
@@ -253,7 +262,7 @@ describe('atomic writes',()=>{
   it('charges exactly the displayed combined price, once, including when the reply is lost',async()=>{
     const states: HostPrefs[]=[];
     for(const i of [false,true]) {
-      const target=storage(profile());
+      const target=storage(migrated(profile()));
       let paid=0;
       for(const id of items) {
         for(;;){
@@ -268,9 +277,10 @@ describe('atomic writes',()=>{
           expect(duplicate).toBeNull();
           expect(result?.owned[id]).toBe(offer.to);
           const patch=target.save.mock.calls.at(-1)![0];
-          expect(Object.keys(patch).sort()).toEqual(['room.owned','room.wallet']);
+          expect(Object.keys(patch).sort()).toEqual(['room.ledger','room.owned']);
           paid+=offer.price;
-          expect(result?.record.wallet).toEqual({...world.record.wallet,coins:90000000-paid});
+          expect(result?.record.mill.bal).toBe(BigInt(90000000-paid)*UNIT);
+          expect(result?.record.mill.power).toBeGreaterThan(world.record.mill.power);
           expect(await execute(target.game,world,buy)).toBeNull();
         }
       }
@@ -279,19 +289,41 @@ describe('atomic writes',()=>{
       states.push(target.get());
       target.read.mockRestore();
     }
-    expect(states[0]).toEqual(states[1]);
+    for (const key of ['owned','power','bal','spent'] as const) {
+      expect(readWorld(states[0])!.record.mill[key]).toEqual(readWorld(states[1])!.record.mill[key]);
+    }
+  });
+
+  it('keeps a goal after buying the selected item in the shop, even when it becomes affordable',async()=>{
+    const target=storage(migrated(profile()));
+    try {
+      const s=readWorld(target.get())!.record.mill;
+      const item=improvement(s,'P',0)!;
+      expect(await target.game.choose(item)).toBe(true);
+      const world=readWorld(target.get())!;
+      expect(world.record.mill.pin).toEqual(pinOf(item));
+      const result=await execute(target.game,world,{kind:'buy',offer:quote(items[0],world.owned)!});
+      expect(result).toBeTruthy();
+      const saved=readWorld(target.get())!.record.mill;
+      const next=goal(saved);
+      expect(saved.pin).toEqual(pinOf(next));
+      expect(saved.pin).not.toEqual(pinOf(item));
+      saved.bal=next.price*UNIT;
+      expect(affordable(saved,goal(saved))).toBe(true);
+      expect(goal(saved)).toEqual(next);
+    } finally { target.read.mockRestore(); }
   });
 
   it('checks funds and prerequisites again at commit',async()=>{
     const state=profile();
     const world=readWorld(state)!;
     expect(transaction(state,world.version,{kind:'buy',offer:quote('m08',{})!})).toBeNull();
-    const poor={...state,'room.wallet':{...world.record.wallet,coins:0}};
+    const poor=migrated({...state,'room.wallet':{...world.record.wallet,coins:0,earned:0}});
     expect(transaction(poor,world.version,{kind:'buy',offer:quote('m00',{})!})).toBeNull();
   });
 
   it('serializes a delayed settlement with a purchase, a stale draft, a look and a home change',async()=>{
-    const initial=profile();
+    const initial=migrated(profile());
     const {game,save,persist,get}=storage(initial);
     const shown=readWorld(initial)!;
     const before=shown.record.wallet;
@@ -315,10 +347,10 @@ describe('atomic writes',()=>{
     expect(paid?.owned.m00).toBe(1);
     expect([ignored,dressed,pinned]).toEqual([null,true,true]);
     const saved=get();
-    const {record:{wallet}}=readWorld(saved)!;
+    const {record:{wallet,mill}}=readWorld(saved)!;
     expect(wallet.work).toBe(before.work+1);
-    expect(wallet.earned).toBeGreaterThan(before.earned);
-    expect(wallet.earned-wallet.coins).toBe(offer.price);
+    expect(mill.gross).toBe(mill.prior);
+    expect(mill.gross-mill.bal).toBe(BigInt(offer.price)*UNIT);
     expect(saved['room.layout']).toBeUndefined();
     expect(saved['friends.outfits']).toMatchObject({곰:'scarf'});
     expect(saved['friends.home']).toMatchObject({friend:'곰'});
@@ -329,7 +361,7 @@ describe('atomic writes',()=>{
 
   for(const kind of ['buy','room','route','favorite'] as const) {
     it('handles interruption and retry of '+kind,async()=>{
-      const state:HostPrefs=kind==='buy'?profile():stocked();
+      const state:HostPrefs=migrated(kind==='buy'?profile():stocked());
       const {read,save,game,get,publish,persist}=storage(state);
       const world=readWorld(state)!;
       const page=world.pages[0], draft=solutions(page,page.minimum)[0];
@@ -341,18 +373,18 @@ describe('atomic writes',()=>{
       read.mockRejectedValueOnce(new Error());
       expect(await send()).toBeUndefined();
       expect(save).not.toHaveBeenCalled();
-      save.mockRejectedValueOnce(new Error());
+      save.mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error());
       expect(await send()).toBeUndefined();
       expect(publish).not.toHaveBeenCalled();
       expect(get()).toEqual(state);
-      save.mockImplementationOnce(async patch=>{ persist(patch); return state; });
+      save.mockImplementationOnce(async patch=>{ persist(patch); throw new Error(); });
       const [done,repeat]=await Promise.all([send(),send()]);
-      expect(done).toEqual(readWorld(get()));
+      expect(done?.version).toEqual(readWorld(get())?.version);
       expect(repeat).toBeNull();
       expect(save.mock.calls[0]).toEqual(save.mock.calls[1]);
       expect(await send()).toBeNull();
-      expect(save).toHaveBeenCalledTimes(2);
-      if(kind!=='buy') expect(get()['room.wallet']).toEqual(state['room.wallet']);
+      expect(save).toHaveBeenCalledTimes(3);
+      if(kind!=='buy') expect(readWorld(get())!.record.mill.bal).toEqual(world.record.mill.bal);
     });
   }
 });

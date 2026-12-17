@@ -5,6 +5,8 @@ import { out } from './build.mjs';
 import { button, ready } from './observe.mjs';
 import { scripted } from './behavior.mjs';
 
+const images=process.env.UI_PROOF_IMAGES ? resolve(process.env.UI_PROOF_IMAGES) : out;
+
 export async function validateLayout(page) {
   return page.evaluate(()=>{
     const box=document.querySelector('.wr-scene').getBoundingClientRect();
@@ -29,9 +31,10 @@ export async function validateLayout(page) {
 }
 
 export async function snap(page,name,room=false) {
-  const path=resolve(out,'rooms',name+'.png');
+  const path=resolve(images,'rooms',name+'.png');
   await page.evaluate(()=>document.fonts.ready);
-  const options={animations:'disabled',scale:'css',path};
+  // The reduced-motion fixture already stops the room. Do not fast-forward a live wallet.
+  const options={scale:'css',path};
   if (room) return page.locator('.wr-scene').screenshot({...options,scale:'device'});
   return page.screenshot(options);
 }
@@ -41,12 +44,12 @@ async function sheet(browser,shots) {
   try {
     const html=shots.map(data=>'<img width="390" src="data:image/png;base64,'+data.toString('base64')+'">').join('');
     await gallery.setContent('<body style="background:#be9876;margin:12px;display:grid;gap:12px;grid-template-columns:repeat(3,390px)">'+html);
-    await gallery.screenshot({path:resolve(out,'tab.png'),fullPage:true});
+    await gallery.screenshot({path:resolve(images,'tab.png'),fullPage:true});
   } finally { await gallery.close(); }
 }
 
 export async function shots(browser,examples) {
-  await mkdir(resolve(out,'rooms'),{recursive:true});
+  await mkdir(resolve(images,'rooms'),{recursive:true});
   const rooms=[],files=[];
   async function take(profile,options,name,action) {
     const prefs={...profile,'study.leftHanded':!!options.largeText,theme:options.dark?'dark':'light'};
@@ -60,8 +63,8 @@ export async function shots(browser,examples) {
       const data=await snap(page,name);
       if (!options.width) files.push(data);
       if (options.width===1024) {
-        await snap(page,name+'-room',true);
-        if (!options.flat && !options.dark) await writeFile(resolve(out,'wide.png'),data);
+        if (!await page.locator('[role="dialog"]').count()) await snap(page,name+'-room',true);
+        if (!options.flat && !options.dark) await writeFile(resolve(images,'wide.png'),data);
       }
       const result=await validateLayout(page);
       rooms.push({name,...result});
@@ -91,17 +94,17 @@ export async function shots(browser,examples) {
       }
     }
   }
-  for (const [key,action] of Object.entries({decorate,route,shop:click('가게'),cast:click('친구들')}))
+  for (const [key,action] of Object.entries({decorate,route,shop:click('가게'),cast:click('친구들과 알 보기')}))
     await take(examples.large,{width:320,height:640},'compact-'+key,action);
-  for (const [key,action] of Object.entries({visit:null,decorate,route,shop:click('가게'),cast:click('친구들')})) {
+  for (const [key,action] of Object.entries({visit:null,decorate,route,shop:click('가게'),cast:click('친구들과 알 보기')})) {
     for (const [tag,largeText] of [['large',24],['double',32]])
       await take(examples.large,{width:320,height:640,largeText},tag+'-'+key,action);
   }
   for (const [width,height] of [[320,640],[1024,768]]) {
     const settings={width,height,largeText:32,flat:true};
-    await take(examples.large,settings,'receipt-'+width,p=>p.locator('.wr-balance').click());
+    await take(examples.large,settings,'receipt-'+width,p=>p.locator('.mill-wallet').click());
     await take(examples.large,settings,'clothes-'+width,async p=>{
-      await click('친구들')(p);
+      await click('친구들과 알 보기')(p);
       await p.locator('.wr-friends button').first().click();
       await click('옷 입히기')(p);
     });

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -277,6 +278,61 @@ class TestMakeOtaManifest(unittest.TestCase):
 class TestUiBundles(unittest.TestCase):
     files = ["ui-bundle.zip", "ui-bundle-comet.zip", "ui-version.json", "ui-version-comet.json"]
 
+    def test_compatibility_follows_the_real_apk_even_if_run_numbers_skip(self) -> None:
+        policy = {"minBuild": "apk", "profileProtocol": 2}
+        self.assertEqual(179, ui_bundles.minimum_build(policy, "179", True, "179"))
+        self.assertEqual(179, ui_bundles.minimum_build(policy, "185", False, "179"))
+        for apks, native in [(True, "178"), (False, None), (False, "999")]:
+            with self.assertRaises(ValueError):
+                ui_bundles.minimum_build(policy, "179", apks, native)
+        workflow = (TOOLS_DIR.parent / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        self.assertIn("UI_NATIVE_BUILD=$apk_build", workflow)
+        self.assertIn("UI_NATIVE_BUILD=$BUILD_NUMBER", workflow)
+        self.assertIn("myAmgi-Comet-$apk_build.apk", workflow)
+        self.assertIn('grep -Fxq "$apk_build" <<< "$ok_runs"', workflow)
+        self.assertIn('git show "$base:web/min-native-build.json"', workflow)
+        self.assertIn('.profileProtocol == $next[0].profileProtocol', workflow)
+
+    def test_ui_only_release_checks_every_file_and_the_published_native_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"UI_NATIVE_BUILD": "179"}):
+            web, dist = Path(tmp) / "web", Path(tmp) / "out"
+            web.mkdir()
+            (web / "min-native-build.json").write_text('{"minBuild":"apk","profileProtocol":2}')
+
+            def stamp(root: Path) -> None:
+                hashes = {f.relative_to(root).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
+                          for f in root.rglob("*") if f.is_file() and f.name != "ui-checks.json"}
+                (root / "ui-checks.json").write_text(json.dumps(hashes))
+
+            for flavor, suffix in [("pro", ""), ("comet", "-comet")]:
+                root = web / ("dist" + suffix)
+                root.mkdir()
+                for name in ui_bundles.REQUIRED:
+                    (root / name).write_text("shared")
+                meta = {"version": "2.0.185", "flavor": flavor, "minBuild": 179, "profileProtocol": 2}
+                (root / "ui-version.json").write_text(json.dumps(meta))
+                if flavor == "pro":
+                    (root / "friends").mkdir()
+                    (root / "friends/egg.webp").write_bytes(b"art")
+                stamp(root)
+
+            def package() -> None:
+                ui_bundles.package_ui(web, dist, "185", False)
+
+            package()
+            for name in self.files:
+                self.assertTrue((dist / name).is_file())
+            with patch.object(ui_bundles, "MAX_EXPANDED", 32), self.assertRaisesRegex(ValueError, "exceeds OTA limits"):
+                package()
+            root = web / "dist-comet"
+            (root / "index.html").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "checksum manifest"):
+                package()
+            (root / "ui-version.json").write_text(json.dumps({**meta, "minBuild": 65}))
+            stamp(root)
+            with self.assertRaisesRegex(ValueError, "unexpected UI version"):
+                package()
+
     def test_release_and_prune_share_the_ota_list_in_zip_first_order(self) -> None:
         workflow = (TOOLS_DIR.parent / ".github/workflows/build.yml").read_text(encoding="utf-8")
         self.assertEqual(workflow.split("UI_FILES: ", 1)[1].splitlines()[0].split(), self.files)
@@ -341,6 +397,8 @@ class TestUiBundles(unittest.TestCase):
             ("assets/ProGame-abc.js", b"game"), ("assets/AnimalRoom-xyz.css", b"style"),
             ("assets/index-a.js", b"room.wallet"), ("assets/view-a.js", "동물키우기".encode()),
             ("assets/base.css", b".amgi-buddy{}"), ("assets/study.js", b"g.settle()"),
+            ("assets/base.css", b".mill-number{}"), ("assets/view.js", "목표로 정하기".encode()),
+            ("assets/other.js", b"profile.snapshot"), ("assets/other.js", b"profile.commit"),
             ("assets/shared.js", b"data:image/webp;base64,xyz"),
         ]:
             with self.subTest(name=name), self.assertRaises(ValueError):
@@ -360,6 +418,7 @@ class TestUiBundles(unittest.TestCase):
             ("assets/three-12abCdEe.js", b"minified"),
             ("assets/base.js", b"location.hash='#/animals'"), ("assets/part.css", b".wr-scene{}"),
             ("assets/x.glb", b"model"), ("assets/x.woff2", b"glTF\x02\x00\x00\x00"),
+            ("assets/font.woff2", gzip.compress(b"glTF\x02")),
             ("assets/part.js", b"window.__THREE__"), ("assets/style.css", b".amgi-world{}"),
             ("assets/shared.js", b"data:model/gltf-binary;base64,abcd"),
             ("assets/index.js", b"/src/game/world/View.tsx"),
@@ -375,6 +434,8 @@ class TestUiBundles(unittest.TestCase):
             path = Path(tmp) / "test.apk"
             for name, data in [
                 ("assets/mesh.bin", b"glTF\x02\x00\x00\x00"),
+                ("res/raw/font", gzip.compress(b"glTF\x02")), ("assets/part.glb.pack", b"asset"),
+                ("resources.arsc", "제본기".encode("utf-16-le")), ("classes.dex", "묶음 보기".encode()),
                 ("assets/image.glb", b"asset"), ("assets/shared.js", b"window.__THREE__"),
                 ("assets/game/world/part.js", b"script"),
                 ("res/raw/meta", b"glTF\x02"), ("lib/other.so", b"EXT_meshopt_compression"),

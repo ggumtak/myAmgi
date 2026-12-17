@@ -375,9 +375,14 @@ describe('Live desktop host RPC integration', () => {
       (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ??
       {};
 
+    // Spawn the JVM directly on Windows. The generated extensionless launcher is a shell script.
+    const windows = (globalThis as {process?:{platform?:string}}).process?.platform === 'win32';
+    const java = envObj.JAVA_HOME ? path.join(envObj.JAVA_HOME, 'bin', 'java.exe') : 'java.exe';
+    const main = ['-cp', path.join(repoRoot, 'desktop/build/install/desktop/lib/*'),
+      'com.ggumtak.myamgi.desktop.MainKt'];
     proc = spawn(
-      desktopBin,
-      ['--seed', '--no-open', '--port', String(port), '--token', token, '--dir', tempDir],
+      windows ? java : desktopBin,
+      [...(windows ? main : []), '--seed', '--no-open', '--port', String(port), '--token', token, '--dir', tempDir],
       {
         cwd: repoRoot,
         env: { ...envObj, LC_ALL: 'C.UTF-8' },
@@ -427,6 +432,7 @@ describe('Live desktop host RPC integration', () => {
     if (!proc) return;
     const info = await host.info();
     expect(info.platform).toBe('desktop');
+    expect(info.profileProtocol).toBe(2);
     expect(info.studyReminders).toBe(false);
     expect(info.backendVersion).toContain('26.09');
     expect(typeof info.eink).toBe('boolean');

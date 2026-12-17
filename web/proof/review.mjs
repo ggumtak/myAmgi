@@ -70,7 +70,7 @@ async function open(browser,options,flavor,visitRoom,useBaseline=!visitRoom) {
     if (visitRoom) {
       await app.enter();
       await ready(page);
-      await page.locator('.wr-pet').click();
+      await page.locator('.mill-touch').click();
       await app.leave();
     }
     await page.evaluate(()=>document.fonts.ready);
@@ -98,7 +98,7 @@ async function open(browser,options,flavor,visitRoom,useBaseline=!visitRoom) {
       const rating=all;
       const data={
         control,entryLegacy:entry.filter(legacy),room:[...entry.filter(p=>!visitRoom&&isRoom(p)),...all.filter(isRoom)],
-        game:rating.filter(legacy),graphs:rating.filter(path=>/\/(?:graphs|prefs.get|prefs.set)$/.test(path)),
+        game:rating.filter(legacy),graphs:rating.filter(path=>/\/(?:graphs|prefs\.get|prefs\.set|profile\.snapshot|profile\.commit)$/.test(path)),
         answers:host.answers(),idle,renderer:after.paints-before.paints,
         draws:after.draws-before.draws, raf:after.frames-before.frames,
         timing:distribution(times),samples:times.map(round),requests:counts(all),

@@ -22,6 +22,6 @@ const host = resolve(web,'../core/src/main/kotlin/com/ggumtak/myamgi/host');
 const dest = resolve(out,'transfer.jar');
 execFileSync(java,['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler.join(delimiter),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-cp',cp.join(delimiter),'-d',dest,resolve(host,'HostError.kt'),
-  resolve(host,'TransferPreferences.kt'),resolve(web,'proof/TransferRoundTrip.kt')],{stdio:'inherit'});
+  resolve(host,'ProfileLedger.kt'),resolve(host,'JsonUtil.kt'),resolve(host,'TransferPreferences.kt'),resolve(web,'proof/TransferRoundTrip.kt')],{stdio:'inherit'});
 execFileSync(java,['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[...cp,dest].join(delimiter),
-  'com.ggumtak.myamgi.host.TransferRoundTripKt', resolve(out,'profiles.json')],{stdio:'inherit'});
+  'com.ggumtak.myamgi.host.TransferRoundTripKt', process.env.UI_PROOF_PROFILES || resolve(out,'profiles.json')],{stdio:'inherit'});

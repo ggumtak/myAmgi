@@ -23,6 +23,7 @@ export interface HostInfo {
   backendVersion: string;
   studyReminders?: boolean;
   offlineTransfer?: boolean;
+  profileProtocol?: number;
 }
 
 export interface ReminderStatus {
@@ -269,7 +270,7 @@ function guardedHost<TReq extends object | undefined, TRes>(
   return sendHost<TReq, TRes>(fn, args, signal);
 }
 
-async function sendHost<TReq extends object | undefined, TRes>(
+export async function sendHost<TReq extends object | undefined, TRes>(
   fn: string,
   args?: TReq,
   signal?: AbortSignal
