@@ -1,5 +1,14 @@
 # myAmgi 인수인계
 
+## 2026-12-17 · Pro 동물키우기와 기록 이전 (로컬, 미배포)
+
+- `codex/animal-idle`에서 2.0.71의 홈과 학습 흐름을 유지했다. Pro 동물키우기에서 지갑, 초당 수입, 목표와 구매 효과를 함께 보여 준다. 한 번·다섯 번 구매와 묶음 검토를 지원한다. 꾸미기와 책 보내기는 책방 메뉴에서 연다.
+- 실제 채점은 일할 분량을 늘린다. 앱을 닫은 동안의 수입도 같은 계산을 쓴다. 금액을 표시할 때만 콩과 가격을 함께 1만 배로 바꾼다. 저장값과 구매 검사는 반올림하지 않는다. 숫자 갱신에 장면 그리기, 통계 요청, 설정 쓰기가 필요 없다. 문제 풀이 중에는 게임을 갱신하지 않는다.
+- 새 APK가 먼저 필요하다. `web/min-native-build.json`의 `apk`는 전체 빌드에서 GitHub Actions 실행 번호와 같은 Android 버전 코드로 정해진다. 이후 화면만 배포할 때는 워크플로가 성공한 빌드, 두 설치 파일의 번호와 해당 태그의 저장 규약을 확인해 `UI_NATIVE_BUILD`에 넣는다. 확인할 수 없으면 전체 빌드를 선택한다. Vite와 `tools/ui_bundles.py`의 검사값이 일치해야 한다.
+- 양쪽 APK가 기록 보존과 이전을 지원한다. Comet 화면에는 게임 모듈·그림·문구를 넣지 않는다. 구형 화면에서 보호된 설정을 덮어쓸 수 없다. 새 화면 설치 전에 목록과 파일별 해시를 검사한다. 손상된 기록은 초기화하지 않고 원본을 남긴다.
+- 웹 테스트 618건, 코어 90건, 배포 도구 16건을 통과했다. Pro·Comet의 디버그·릴리스 APK를 로컬에서 빌드했다. 각 조합에서 단위 테스트 45건이 통과했고 한자 앱 원본·APK 대조 2건은 생략했다. 합성 기록 401건을 코어 이전 코드로 왕복 확인했다.
+- Chrome에서 320·360·390·840·1024px 화면을 확인했다. 재생 중 프레임 간격 p95가 한 표본에서 42ms로 기준을 넘었고 해당 표본만 다시 측정했을 때 36.9ms였다. 로컬 캐시에 필요한 라이브러리가 없어 Android 린트를 완료하지 못했다. 실기기 WebView의 메모리·전력·발열과 저장 지연은 미확인이다.
+
 ## 2026-12-17 · Pro 책방과 입체 모형 보정
 
 - `codex/animal-game`의 `d8e9601`에서 수정했다. 기존 학습 기록을 불러온 뒤에는 가게 표시와 구매, 책 보내기와 간직한 장면에 `readWorld`의 같은 기준을 적용한다. 정산, 지갑, 설정 형식은 바뀌지 않았다.
@@ -97,10 +106,11 @@
 
 ## 유지할 동작
 
-- 일반 기기의 Pro에서 ‘다시’를 포함한 실제 채점을 센다. FSRS에는 관여하지 않는다. 권마다 10·25·45·70·100장에서 알을 받는다. 시작일과 누적 번호로 등급과 친구를 정하고 보장 규칙은 화면에 표시하지 않는다.
-- 첫 정산에서 `room.start`를 고정하고 `room.wallet.work`는 0, `at`은 전체 기간 채점 수로 시작한다. `room.day`는 마지막 정산 학습일이다. 증가분은 그날부터 오늘까지의 일별 합계로 제한한다. 200장 초과 감소는 기준만 재설정한다. 통계를 읽지 못하면 저장하지 않는다.
+- 일반 기기의 Pro에서 ‘다시’를 포함한 실제 채점을 센다. FSRS에는 관여하지 않는다. 첫 정산에서 `room.start`를 고정한다. 통계를 읽지 못하면 정산을 보류한다.
+- 기존 기기에서 처음 전환할 때 최근 24시간의 채점이나 가장 최근 학습일의 기록을 일할 분량으로 한 번 반영한다. 이미 지급한 콩을 다시 지급하거나 같은 채점을 두 번 세지 않는다. 보관 파일을 가져오거나 컬렉션을 교체할 때 이 전환 혜택을 반복하지 않는다.
+- `profile.snapshot`과 `profile.commit` 사이에 저장 버전과 컬렉션 교체 여부를 검사한다. `room.wallet`은 전환이 끝난 뒤 같은 쓰기에서 제거한다. `room.ledger`를 직접 편집하거나 예전 화면으로 되돌려 복구하지 않는다. 수입과 구매는 `studyGame.ts`의 대기열을 거친다.
 - 일반 알은 3톡, 황금알은 7톡, 여러 개는 ‘모두 열기’로 연다. 정산과 개봉은 한 경로로 직렬화한다. `friends.hatched`, `friends.draws`, 개봉 학습일 기준의 `friends.album`, 표시용 `friends.today`를 함께 저장한다. `friends.home`을 유지하고 예전 `friends.day`와 `friends.opened`는 복구용으로 읽기만 한다.
-- [Blender 제작 안내](web/art/friends/README.md)에 원본과 WebP 재생성 명령이 있다. Pro만 `web/public/friends/`의 파일을 그대로 배포한다. 30종은 종마다 기본·왕관 정지 2장, 5열 4행 동작 2장, 옷 5장이 필요하다. 옷을 입으면 본체와 옷을 한 요소로 움직인다.
+- [Blender 제작 안내](web/art/friends/README.md)에 원본과 WebP 재생성 명령이 있다. Pro만 `web/public/friends/`의 파일을 배포한다. 옷을 입으면 본체와 옷을 한 요소로 움직인다.
 - 하루는 Anki의 `rolloverHour`를 기준으로 나뉜다. `dailyReviews.ts`는 채점 직후 표시를 갱신한다. 동기화, 되돌리기, 학습 종료 후에는 Anki의 통계를 다시 불러온다. 연속 일수와 배지는 최근 1년 기록을 사용한다.
 - `cardTimer.ts`에서 질문 표시 후 활성 시간만 누적한다. `handleShowAnswer` 진입 즉시 `freezeOnReveal()`을 호출한다. 정답 비교, 정답 읽기, 채점 대기를 포함하지 않는다. 새 문제가 나와야 `reset()`으로 해제된다. `stopTimerOnAnswer`는 다른 Anki 앱과의 동기화에만 쓰고 `showTimer`는 표시만 제어한다. 통계와 세션 평균에만 최대 기록 시간을 적용한다. 필터 덱은 `originalDeckId`에서 설정을 읽는다.
 - 사용자는 4초 이상이면 직접 ‘다시’를 누른다. 카드와 완료 화면 모두 초 미만은 버린다. 3,999.99ms에서 3초, 4,000ms부터 4초로 표시한다. 4초 강조는 자동 공개나 채점과 분리한다. 사용자가 별도로 켠 답변 시간 알림과 자동 공개는 유지한다.
@@ -110,13 +120,14 @@
 ## 재검증
 
 ```sh
+export UI_NATIVE_BUILD="${UI_NATIVE_BUILD:-${BUILD_NUMBER:?BUILD_NUMBER 필요}}"
 ./gradlew :desktop:installDist :core:test
 (cd web && npm ci && npm run build && npm test)
 ./gradlew :app:testProDebugUnitTest :app:testCometDebugUnitTest :app:assembleProDebug :app:assembleCometDebug
 python3 -m unittest -v tools/test_tools.py
 ```
 
-웹 통합 테스트에서 공식 엔진을 실행하려면 먼저 데스크톱 배포본을 준비한다. 두 화면을 먼저 빌드한다. Pro APK는 `web/dist`, Comet APK는 `web/dist-comet`을 사용한다. `BUILD_NUMBER`를 지정했다면 `python3 tools/ui_bundles.py "$BUILD_NUMBER" ota`로 두 ZIP과 메타데이터를 확인한다.
+전체 빌드에서는 `BUILD_NUMBER`에 새 APK 번호를 지정한다. 화면만 검증할 때는 `UI_NATIVE_BUILD`에 저장 규약이 일치하는 배포 APK의 번호를 별도로 지정한다. 웹 통합 테스트에는 데스크톱 배포본이 필요하다. Pro APK는 `web/dist`, Comet APK는 `web/dist-comet`을 사용한다. `python3 tools/ui_bundles.py "$BUILD_NUMBER" ota`로 두 ZIP과 메타데이터를 확인한다.
 
 | 항목 | 결과 |
 | --- | --- |

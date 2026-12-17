@@ -47,20 +47,21 @@ export async function soak(browser,origin,options={}) {
       image.src=src;
       await image.decode();
       document.body.append(image);
+      for (const animation of document.getAnimations()) animation.pause();
     },'data:image/png;base64,'+snapshot.toString('base64'));
     await quiet(page);
-    const baseline=await measure(150);
+    const baseline=await measure(600);
     await page.evaluate(()=>document.querySelector('#control').remove());
     await run.enter();
     await ready(page);
     await quiet(page);
-    const active=await measure(300,async start=>{
-      for (let i=0;i<30;i++) {
+    const active=await measure(600,async start=>{
+      for (let i=0;i<60;i++) {
         await pause(Math.max(0,start+10000*i-performance.now()));
-        await page.locator('.wr-pet').click();
+        await page.locator('.mill-touch').click();
         await ready(page);
         await button(page,'책 보내기').click();
-        await button(page,'같이 보기').click();
+        await button(page,'함께 보내기').click();
         await page.locator('[data-mode="end"]').waitFor();
         await ready(page);
         await button(page,'책방으로').click();
@@ -70,7 +71,8 @@ export async function soak(browser,origin,options={}) {
     const mode=await page.locator('.wr-scene').getAttribute('data-renderer');
     assert.equal(mode,options.flat?'fallback':'gl');
     await quiet(page);
-    const idle=await measure(150);
+    await pause(5700);
+    const idle=await measure(600);
     const delta=round(idle.cpuPercentOfOneCore-baseline.cpuPercentOfOneCore);
     await run.leave();
     const exit=await quiet(page);

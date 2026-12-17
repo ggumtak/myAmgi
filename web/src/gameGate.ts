@@ -1,6 +1,6 @@
 import {
-  createContext, useContext, useEffect, useMemo, useRef, useState,
-  type Dispatch, type ReactNode, type SetStateAction,
+  createContext, useContext, useEffect, useMemo, useState,
+  type Dispatch, type SetStateAction,
 } from 'react';
 import { host, watchHistory, type HostInfo, type HostPrefs } from './host';
 import { restartAfterTransfer } from './transferSession';
@@ -15,34 +15,23 @@ function loadProGame() {
 
 // The only entry to the game. Even the shared OTA on older APKs must wait for a
 // confirmed non-e-ink display. The user-selected theme never identifies hardware.
-export function studyGameLoader(info: Partial<Pick<HostInfo, 'eink' | 'flavor'>> | null) {
-  if (comet || info?.eink !== false || info.flavor === 'comet') return null;
+export function studyGameLoader(info: Partial<Pick<HostInfo, 'eink' | 'flavor' | 'profileProtocol'>> | null) {
+  if (comet || info?.eink !== false || info.flavor !== 'pro' || info.profileProtocol !== 2) return null;
   return loadProGame;
 }
 
-export const GameContext = createContext<StudyGame | null>(null);
+export const GameContext = createContext<StudyGame | null | undefined>(null);
 
 // These hooks are fixed at build time. Rollup drops both the provider logic and
 // the optional branches at call sites from the Comet bundle.
+// Undefined waits for the initial profile decision on a direct review link.
+export const useReviewGame = comet
+  ? (): StudyGame | null => null
+  : function useReviewGame() { return useContext(GameContext); };
 export const useStudyGame = comet
   ? (): StudyGame | null => null
-  : function useStudyGame() { return useContext(GameContext); };
+  : function useStudyGame() { return useContext(GameContext) ?? null; };
 export const useGameState = comet ? () => null : useProGameState;
-export const useReviewFeedback = comet ? () => null : useProFeedback;
-
-function useProFeedback(
-  game: StudyGame | null,
-  prefs: HostPrefs,
-  isEink: boolean,
-  setMessage: (node: ReactNode) => void,
-) {
-  const latest = useRef({ prefs, isEink });
-  latest.current = { prefs, isEink };
-  const feedback = useMemo(() => game && game.createFeedback(() => latest.current, setMessage), [game, setMessage]);
-  useEffect(() => () => feedback?.dispose(), [feedback]);
-  return feedback;
-}
-
 export const isGamePref = comet ? () => false : (key: string) => /^(room|friends)\./.test(key);
 
 // 설정 화면에서 늦게 돌아온 응답은 이미 정산한 기록을 덮어쓸 수 없다.
@@ -59,20 +48,20 @@ function mergeProfile(previous: HostPrefs, source: HostPrefs) {
 }
 
 function useProGameState(
-  info: HostInfo | null,
-  writePrefs: (patch: HostPrefs) => Promise<HostPrefs>,
+  info: HostInfo | null | undefined,
   setPrefs: Dispatch<SetStateAction<HostPrefs>>,
-): StudyGame | null {
-  const load = studyGameLoader(info);
-  const [game, setGame] = useState<StudyGame | null>(null);
+): StudyGame | null | undefined {
+  const load = studyGameLoader(info ?? null);
+  const [game, setGame] = useState<StudyGame | null>();
   const get = useMemo(() => {
     let pending: Promise<StudyGame> | undefined;
     return (loader: typeof loadProGame) => pending ??= loader().then(({ createGame }) =>
-      createGame(writePrefs, fresh => setPrefs(prev => mergeProfile(prev, fresh)), restartAfterTransfer)
+      createGame(fresh => setPrefs(prev => mergeProfile(prev, fresh)), restartAfterTransfer)
     ).catch(error => { pending = undefined; throw error; });
-  }, [writePrefs, setPrefs]);
+  }, [setPrefs]);
 
   useEffect(() => watchHistory(async (kind, run) => {
+    if (window.location.hash.startsWith('#/study/') && kind === 'sync') return run();
     const loader = load ?? studyGameLoader(info ?? await host.info());
     if (!loader) return run();
     const profile = await get(loader);
@@ -81,13 +70,15 @@ function useProGameState(
 
   useEffect(() => {
     if (!load) {
-      setGame(null);
+      setGame(undefined);
       return;
     }
     let cancelled = false;
-    get(load).then(profile => { if (!cancelled) setGame(profile); }).catch(console.error);
+    get(load).then(profile => { if (!cancelled) setGame(profile); }).catch(() => {
+      if (!cancelled) setGame(null);
+    });
     return () => { cancelled = true; };
   }, [load, get]);
 
-  return load ? game : null;
+  return info === undefined ? undefined : load ? game : null;
 }

@@ -3,11 +3,11 @@ import type { IconProps } from '../ui/Icons';
 import { IconAward, IconFlame, IconFlameFilled, type HomeStreak } from '../ui';
 import { StudyBuddy } from '../ui/StudyBuddy';
 import { HatchFriends } from '../components/study/HatchFriends';
-import { createStudyGame, type Writer } from '../components/study/studyGame';
+import { createStudyGame, profileClient } from '../components/study/studyGame';
 import type { HostPrefs } from '../host';
 import { createProgress } from './progress';
 import { STREAK_BADGES, streakNudge } from '../components/study/streak';
-import { Combo, retryLabel, createFeedback, feedbackSettings } from './feedback';
+import { feedbackSettings } from './feedback';
 import './game.css';
 
 const Button = memo(HatchFriends);
@@ -35,12 +35,12 @@ function navigation() {
   };
 }
 
-export function createGame(save: Writer, publishPrefs: (prefs: HostPrefs) => void, reload?: () => void) {
+export function createGame(publishPrefs: (prefs: HostPrefs) => void, reload?: () => void) {
   const { notify, progress } = createProgress();
   return {
-    ...createStudyGame(save, notify, publishPrefs, reload), progress,
+    ...createStudyGame(profileClient, notify, publishPrefs, reload), progress,
     tab: navigation(), Button, Companion: StudyBuddy, GoalArt, WeekHeading, Badges,
-    Flame: IconFlame, FlameFilled: IconFlameFilled, Combo, retryLabel, createFeedback, feedbackSettings,
+    Flame: IconFlame, FlameFilled: IconFlameFilled, feedbackSettings,
     soundTitle: '소리 · 피드백', soundKeywords: '효과음 진동',
     settingsLabel: '설정과 도감', backupLabel: '설정·도감', albumLabel: '수집 도감',
   };

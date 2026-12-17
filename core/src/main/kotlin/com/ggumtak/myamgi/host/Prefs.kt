@@ -19,11 +19,17 @@ class Prefs(private val file: File) {
         cache?.let { return it }
         return synchronized(this) {
             cache?.let { return it }
-            val loaded = readJsonObjectFile(file) ?: JsonObject(emptyMap())
+            val loaded = readExisting()
             cache = loaded
             loaded
         }
     }
+
+    private fun damaged(): Nothing = throw HostError(409,
+        "저장된 설정을 읽을 수 없습니다. 원본을 보존했어요. 기록을 확인한 뒤 다시 시도해 주세요.", "prefs-damaged")
+
+    private fun readExisting(): JsonObject =
+        if (!file.exists()) JsonObject(emptyMap()) else readJsonObjectFile(file) ?: damaged()
 
     /** Merges [changes] into the stored object; a JSON `null` value removes the key. */
     @Synchronized
@@ -35,6 +41,8 @@ class Prefs(private val file: File) {
         }
         val obj = JsonObject(merged)
         if (obj == existing) return existing
+        // Do not overwrite an externally damaged or replaced file even with a warm cache.
+        if (readExisting() != existing) damaged()
         writeFileAtomically(file, Json.encodeToString(JsonElement.serializer(), obj).toByteArray(Charsets.UTF_8))
         cache = obj
         return obj
@@ -55,7 +63,9 @@ class Prefs(private val file: File) {
 
 internal fun readJsonObjectFile(file: File): JsonObject? {
     if (!file.isFile) return null
-    return runCatching { Json.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonObject }.getOrNull()
+    return runCatching {
+        Json.parseToJsonElement(file.readBytes().decodeToString(throwOnInvalidSequence = true)).jsonObject
+    }.getOrNull()
 }
 
 /** Writes to a sibling temp file and renames it over [target], so readers never see a partial file. */

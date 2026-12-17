@@ -59,7 +59,10 @@ class HostServer(
     private class CachedAsset(val bytes: ByteArray, val etag: String, val mime: String)
 
     val events = EventBus()
-    val ui = UiBundle(uiBuiltIn, uiOtaDir, nativeBuild, platform.info().takeIf { it.platform == "android" }?.flavor)
+    val ui = UiBundle(uiBuiltIn, uiOtaDir, nativeBuild, platform.info().takeIf { it.platform == "android" }?.flavor,
+        requireProtocol = platform.info().platform == "android" || File(dataDir, "prefs.json").let {
+            it.exists() && readJsonObjectFile(it)?.containsKey("room.ledger") != false
+        })
     val api: HostApi
 
     private val tokenBytes: ByteArray = token.toByteArray(Charsets.UTF_8)
@@ -84,6 +87,9 @@ class HostServer(
             AnkiEngine.setCollectionDir(collectionDir)
         }
         api = HostApi(dataDir, platform, ui, events, log, syncTransport)
+        // Close a pending replacement before either flavor can accept another rating.
+        // An unreadable file stays intact. prefs.get reports the actionable error to the UI.
+        runCatching { api.profile.reconcile() }.onFailure { log.info("Profile recovery deferred") }
     }
 
     val port: Int get() = http.listeningPort
@@ -344,7 +350,8 @@ class HostServer(
 
     private fun serveSvelteIndex(req: Req): NanoHTTPD.Response {
         val queryTheme = req.param("theme")?.trim()?.lowercase(Locale.ROOT)?.takeIf { it in VALID_THEMES }
-        val prefTheme = api.prefs.all().str("theme")?.trim()?.lowercase(Locale.ROOT)?.takeIf { it in VALID_THEMES }
+        val prefTheme = runCatching { api.prefs.all().str("theme") }.getOrNull()
+            ?.trim()?.lowercase(Locale.ROOT)?.takeIf { it in VALID_THEMES }
         val defaultTheme = if (platform.info().eink) "eink" else "auto"
         val fallbackTheme = queryTheme ?: prefTheme ?: defaultTheme
         val asset = svelteIndexCache[fallbackTheme] ?: run {

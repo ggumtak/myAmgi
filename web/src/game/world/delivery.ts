@@ -11,16 +11,20 @@ export interface Board {
   target: number;
   stamp: number;
   minimum: number;
+  via?: number;
+  skip?: number;
   request: string;
   reply: string;
 }
 export type Route = { board: number; mask: number };
-export type Stops = 'edge' | 'repeat' | 'miss' | 'arrived';
+export type Stops = 'edge' | 'repeat' | 'miss' | 'arrived' | 'blocked' | 'order';
 export const reasons: Record<Stops, string> = {
   edge: '여기서 길이 끊겼어. 가장자리에서 방향을 바꿔 볼까?',
   repeat: '같은 자리를 다시 지나왔어. 다른 쪽으로 돌려 보자.',
   miss: '도장을 살짝 지나쳤네. 도장을 찍고 도착해 보자.',
   arrived: '책이 도착했어!',
+  blocked: '잠든 친구가 있어. 옆으로 돌아가자.',
+  order: '발도장부터 콕! 그다음에 우체통에 들러 줘.',
 };
 
 const leaves = [
@@ -36,6 +40,27 @@ const leaves = [
   const [start,target,stamp,minimum] = [...code].map(d => parseInt(d,12));
   return { id, title, start, target, stamp, minimum, request, reply };
 });
+
+const harder = [
+  [5,7,6,3], [5,7,6,3], [5,10,9,3], [0,1,2,4],
+  [0,2,3,4], [0,1,3,4], [5,1,9,5], [1,5,6,5],
+].map(([stamp,via,skip,minimum], i): Board => ({
+  ...leaves[i], id:900+i, stamp, via, skip, minimum,
+  request:'발도장을 찍고 우체통에 들러 책을 전해 주세요. 낮잠 자는 친구는 돌아가요.',
+}));
+
+export function variant(board: Board, challenge: boolean) {
+  return (challenge ? harder : leaves)[board.id % 900];
+}
+
+export function pageFor(pages: Board[], id?: number) {
+  const base = pages.find(p=>p.id===id || p.id+900===id);
+  return base && variant(base,base.id!==id);
+}
+
+export function fixedCell(board: Board, cell: number) {
+  return cell===board.target || cell===board.skip;
+}
 
 export function availablePages(work: number) {
   return leaves.filter(({ id }) => parseInt(folio.a.slice(5*id, 5*id+5), 36) <= work*131 + 23 + id).reverse();
@@ -57,7 +82,8 @@ export function countMarks(mask: number) {
 
 export function validRoute(board: Board, mask: number, limit: number) {
   return Number.isInteger(mask) && mask >= 0 && mask < 5**12
-    && marker(mask,board.target) < 0 && countMarks(mask) <= limit;
+    && marker(mask,board.target) < 0 && countMarks(mask) <= limit
+    && (board.skip===undefined || marker(mask,board.skip)<0);
 }
 
 function neighbor(cell: number, direction: number) {
@@ -72,9 +98,11 @@ export function trace(board: Board, mask: number) {
   let stop: Stops = 'edge';
   while (cell >= 0) {
     if (path.includes(cell)) { stop = 'repeat'; break; }
+    if (cell===board.skip) { stop='blocked'; break; }
+    if (cell===board.via && !path.includes(board.stamp)) { stop='order'; break; }
     path.push(cell);
     if (cell === board.target) {
-      stop = path.includes(board.stamp) ? 'arrived' : 'miss';
+      stop = !path.includes(board.stamp) ? 'miss' : board.via!==undefined && !path.includes(board.via) ? 'order' : 'arrived';
       break;
     }
     const turn = marker(mask, cell);
@@ -88,9 +116,10 @@ export function trace(board: Board, mask: number) {
 export function solutions(board: Board, limit: number, current = 0) {
   const routes: Route[] = [];
   function walk(cell: number, visited: number, heading: number, left: number, mask: number) {
-    if (cell < 0 || visited & (1 << cell)) return;
+    if (cell < 0 || cell===board.skip || visited & (1 << cell)) return;
+    if (cell===board.via && !(visited & (1 << board.stamp))) return;
     if (cell === board.target) {
-      if (visited & (1 << board.stamp)) routes.push({ board: board.id, mask });
+      if ((visited & (1 << board.stamp)) && (board.via===undefined || visited & (1 << board.via))) routes.push({ board: board.id, mask });
       return;
     }
     for (let i=0; i<4; i++) {

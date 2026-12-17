@@ -4,7 +4,9 @@ import { studyDayKey } from '../decks/deckListLogic';
 import { sumReviewsEntry } from '../stats/statsLogic';
 import { earnedEggs, hatchEggs, MAX_HATCHED, MAX_DRAWS, recoverLegacy, validDay, type HatchResult } from './hatching';
 
-import { studyIncome } from './friendIncome';
+import { FRIENDS } from './friends';
+import { clock, drawRange, encode, newMill, openedCounts, requireValid, token, validateMill } from '../../game/ledger';
+import { advance, deposit, elapsedSince, max, strengthen, type Mill, type Stamp } from '../../game/work';
 
 interface Wallet {
   coins: number;
@@ -72,7 +74,7 @@ function validRecords(prefs: HostPrefs) {
 }
 
 /** A missing game is new. Never restart progress when the saved state is incomplete or malformed. */
-export function readGame(prefs: HostPrefs) {
+function readLegacy(prefs: HostPrefs) {
   if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) return null;
   const start = prefs['room.start'];
   const day = prefs['room.day'];
@@ -91,7 +93,35 @@ export function readGame(prefs: HostPrefs) {
   return { start, day, wallet, hatched, bookmark, legacy };
 }
 
+export function readGame(prefs: HostPrefs) {
+  try {
+    if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs) || !validRecords(prefs)) return null;
+    const start = prefs['room.start'], day = prefs['room.day'];
+    let old: Mill | undefined;
+    if (prefs['room.ledger'] === undefined) {
+      const state = readLegacy(prefs);
+      if (!state) {
+        if (['room.owned', 'room.theme', 'room.layout', 'room.friends'].some(key => key in prefs)) return null;
+        return state;
+      }
+      const { wallet, legacy, bookmark } = state;
+      old = newMill(['', '', '0', '0'], { ...wallet, coins: wallet.coins + legacy,
+        earned: wallet.earned + legacy, origin: bookmark.origin });
+      old.fence = bookmark.fenced ? 'legacy' : null;
+    } else requireValid(prefs['room.goal'] === 'v2' && !('room.wallet' in prefs));
+    requireValid(validDay(start) && validDay(day) && day >= start);
+    const { mill, hatched } = validateMill(prefs, start, old);
+    return { start, day, mill, hatched, wallet: { work: Number(mill.work), at: Number(mill.at) },
+      bookmark: { origin: Number(mill.origin), fenced: !!mill.fence } };
+  } catch { return null; }
+}
+
 export type GameRecord = NonNullable<ReturnType<typeof readGame>>;
+export type Evidence = {
+  stamp: Stamp;
+  activity: { count: number; recent: number; latest: number } | null;
+  interrupted?: boolean;
+};
 
 function ratings(g: Snapshot, since: string | undefined, now: Date) {
   const buttons = g.buttons?.allTime;
@@ -109,69 +139,131 @@ function ratings(g: Snapshot, since: string | undefined, now: Date) {
   const day = studyDayKey(now, g.rolloverHour);
   if (!validDay(day)) return null;
   const first = since ? (Date.parse(since) - Date.parse(day)) / 86_400_000 : 0;
-  let recent = 0;
+  let recent = 0, latest = 0, latestDay = -Infinity;
   // 날짜별 합계는 이전 버전의 첫 복원에만 쓴다.
   for (const [key, row] of Object.entries(days)) {
     const offset = Number(key);
     if (!Number.isSafeInteger(offset) || String(offset) !== key) return null;
-    if (offset < first || offset > 0) continue;
+    if (offset > 0) continue;
     if (!row || typeof row !== 'object' || Array.isArray(row) ||
         ![row.learn, row.relearn, row.young, row.mature, row.filtered].every(n => n === undefined || ratingCount(n))) {
       return null;
     }
-    recent += sumReviewsEntry(row);
+    const n = sumReviewsEntry(row);
+    if (offset >= first) recent += n;
+    if (n && offset > latestDay) { latestDay = offset; latest = n; }
   }
   if (!Number.isSafeInteger(recent)) return null;
-  return { day, actual, recent };
+  return { day, actual, recent, latest };
 }
 
-/** Build one patch for settlement and any openings. No changes are applied here. */
-export function settleGame(prefs: HostPrefs, g: Snapshot | null, now: Date, open?: OpenRequest) {
-  const state = readGame(prefs);
-  if (!g || state === null) return null;
-  const snapshot = ratings(g, state?.day, now);
-  if (!snapshot) return null;
-  const { day, actual, recent } = snapshot;
-  const patch: HostPrefs = {};
-  let result: HatchResult | null = null;
-  if (!state) {
-    // Match the old home counter just for today's legacy collection, never for new work.
-    const today = g.today?.answerCount ?? 0;
-    if (!ratingCount(today)) return null;
-    Object.assign(patch, recoverLegacy(prefs, day, Math.max(recent, today)), {
-      'room.start': day, 'room.day': day, 'friends.hatched': 0,
-      'room.goal': packBookmark({ fenced: false, origin: 0, shownWork: 0, shownEarned: 0 }),
-      'room.wallet': { coins: 0, earned: 0, work: 0, at: actual },
-    });
-    if (Object.keys(patch['friends.draws'] ?? {}).length > 200) return null;
-    return { patch, result, debt: 0 };
-  }
+/** Merge a patch exactly as Prefs.set does. */
+export function merged(before: HostPrefs, patch: HostPrefs) {
+  const out = { ...before, ...patch };
+  for (const key in patch) if (patch[key] === null) delete out[key];
+  return out;
+}
 
-  const { wallet, hatched, bookmark, legacy } = state;
-  const at = bookmark.fenced ? actual : Math.max(wallet.at, actual);
-  const work = wallet.work + (bookmark.fenced ? 0 : at - wallet.at);
-  const earned = earnedEggs(work);
-  if (earned > MAX_HATCHED) return null;
-  if (prefs['room.goal'] === undefined || bookmark.fenced) {
-    patch['room.goal'] = packBookmark({ ...bookmark, fenced: false });
-  }
-  if (at !== wallet.at || legacy) {
-    const beans = BigInt(legacy) + studyIncome(prefs, state, work);
-    const updated = {
-      coins: Number(BigInt(wallet.coins) + beans), earned: Number(BigInt(wallet.earned) + beans),
-      work, at,
-    };
-    if (!validWallet(updated)) return null;
-    patch['room.wallet'] = updated;
-  }
-  if (day > state.day) patch['room.day'] = day;
+export function ledgerPatch(mill: Mill): HostPrefs {
+  mill.rev++;
+  mill.tx = token();
+  return { 'room.ledger': encode(mill) };
+}
 
-  if (open && open.number === hatched + 1 && earned > hatched) {
-    const batch = hatchEggs(prefs, state.start, day < state.day ? state.day : day,
-      open.number, open.all ? earned : open.number);
-    if (Object.keys(batch.patch['friends.draws']).length > 200) return null;
-    Object.assign(patch, batch.patch);
-    result = batch.result;
+function openEggs(prefs: HostPrefs, start: string, day: string, s: Mill, open: OpenRequest, patch: HostPrefs) {
+  const { draws, hatched } = openedCounts(prefs, s);
+  const count = earnedEggs(Number(s.work));
+  if (open.number !== hatched + 1 || count <= hatched) return null;
+  const last = open.all ? count : open.number;
+  const batch = hatchEggs(prefs, start, day, open.number, last, draws);
+  s.over = [];
+  for (const [i, f] of FRIENDS.entries()) {
+    if (draws[f] > MAX_DRAWS) {
+      s.over.push([i, BigInt(draws[f])]);
+      draws[f] = MAX_DRAWS;
+    }
   }
-  return { patch, result, debt: at - actual };
+  if (last > MAX_HATCHED) s.over.push([30, BigInt(last)]);
+  Object.assign(patch, batch.patch, { 'friends.hatched': Math.min(MAX_HATCHED, last) });
+  return batch.result;
+}
+
+function addWork(s: Mill, start: string, count: bigint) {
+  const before = earnedEggs(Number(s.work));
+  requireValid(s.work + count <= BigInt(Number.MAX_SAFE_INTEGER));
+  s.work += count;
+  const after = earnedEggs(Number(s.work));
+  if (after > before) {
+    const current = Object.fromEntries(FRIENDS.map((f, i) => [f, Number(s.all[i])]));
+    s.all = drawRange(start, current, before, after, s.order);
+    while (s.levels.length < s.order.length) s.levels.push(0n);
+    strengthen(s);
+  }
+  deposit(s, count);
+}
+
+/** Native evidence is supplied by the profile queue. A missing clock never silently uses wall time. */
+export function settleGame(prefs: HostPrefs, g: Snapshot | null, evidence: Evidence, open?: OpenRequest) {
+  try {
+    const state = readGame(prefs);
+    requireValid(state !== null && g);
+    const stamp = clock(evidence.stamp);
+    const snapshot = ratings(g, state?.day, new Date(Number(stamp[3])));
+    requireValid(snapshot);
+    const { day, actual, recent, latest } = snapshot;
+    const { activity } = evidence;
+    const history = prefs['room.history'] as HostPrefs | undefined;
+    const patch: HostPrefs = {};
+    const start = state?.start ?? day;
+    const today = state && state.day > day ? state.day : day;
+    if (!state) {
+      const answers = g.today?.answerCount ?? 0;
+      requireValid(ratingCount(answers));
+      Object.assign(patch, recoverLegacy(prefs, day, Math.max(recent, answers)),
+        { 'room.start': start, 'room.day': day, 'friends.hatched': 0 });
+    }
+    const s = state?.mill ?? validateMill(merged(prefs, patch), start, newMill(stamp)).mill;
+    const first = !s.rev;
+    let delta = 0n;
+    const observed = BigInt(actual);
+    if (history) {
+      requireValid(typeof history.base === 'string' && typeof history.credit === 'string' &&
+        [history.base, history.credit].every(value => /^(0|[1-9]\d{0,15})$/.test(value) && natural(Number(value))));
+      s.at = BigInt(history.base);
+      delta = BigInt(history.credit);
+    } else if (!state || s.fence === 'legacy') s.at = observed;
+    delta += max(0n, observed - s.at);
+    s.at = max(s.at, observed);
+    s.fence = null;
+    if (first) {
+      s.stamp = stamp;
+      // An overlap with previously uncredited ratings is supplied only once. Already paid cards
+      // get working time, never another draw or a wallet deposit. Replacements never replay it.
+      const migrating = state || prefs['friends.day'] || prefs['friends.album'];
+      const window = activity?.count === actual && activity.recent > 0 ? activity.recent : latest;
+      requireValid(natural(window));
+      if (migrating && !history && !state?.bookmark.fenced) {
+        s.welcome = max(0n, BigInt(Math.min(actual, window)) - delta);
+      }
+      patch['room.goal'] = 'v2';
+      if ('room.wallet' in prefs) patch['room.wallet'] = null;
+    }
+    const elapsed = elapsedSince(s.stamp, stamp);
+    // Only a matching interrupted local session may be backdated. Imported and ambiguous work starts here.
+    const since = !first && !history && delta && evidence.interrupted && activity?.count === actual &&
+      activity.latest > Number(s.stamp[3]) && activity.latest <= Number(stamp[3])
+      ? Math.min(elapsed.ms, Number(stamp[3]) - activity.latest) : 0;
+    advance(s, elapsed.ms - since);
+    s.stamp = elapsed.stamp;
+    if (delta) addWork(s, start, delta);
+    if (first) deposit(s, s.welcome);
+    advance(s, since);
+    if (today !== state?.day) patch['room.day'] = today;
+    let result: HatchResult | null = null;
+    if (open) result = openEggs(merged(prefs, patch), start, today, s, open, patch);
+    Object.assign(patch, ledgerPatch(s));
+    const after = merged(prefs, patch);
+    requireValid(readGame(after));
+    return { patch, result, debt: Number(s.at - observed) };
+  } catch { return null; }
 }

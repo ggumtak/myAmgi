@@ -64,7 +64,7 @@ class UpdateInfoTest {
         assertEquals(base + if (comet) "ui-version-comet.json" else "ui-version.json", OtaUiUpdater.versionUrl("o/r"))
 
         fun parse(flavor: String, current: String = "2.0.65") = OtaUiUpdater.parseNewerVersion(
-            """{"version":"2.0.66","minBuild":65,"flavor":"$flavor"}""".toByteArray(), current
+            """{"version":"2.0.66","minBuild":65,"flavor":"$flavor","profileProtocol":2}""".toByteArray(), current
         )
         val accepted = parse(BuildConfig.FLAVOR_NAME)
         assertEquals("2.0.66", accepted?.version)
@@ -74,7 +74,10 @@ class UpdateInfoTest {
         assertNull(parse(BuildConfig.FLAVOR_NAME, "2.0.66"))
         assertNull(parse(BuildConfig.FLAVOR_NAME, "2.0.100"))
         val legacy = OtaUiUpdater.parseNewerVersion("""{"version":"2.0.64"}""".toByteArray(), "2.0.63")
-        assertEquals(!comet, legacy != null)
+        assertNull(legacy)
+        assertNull(OtaUiUpdater.parseNewerVersion(
+            """{"version":"2.0.99","minBuild":65,"flavor":"${BuildConfig.FLAVOR_NAME}"}""".toByteArray(), "2.0.65"
+        ))
     }
 
     @Test

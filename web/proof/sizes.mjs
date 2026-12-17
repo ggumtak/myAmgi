@@ -24,12 +24,14 @@ export function sizes(profiles) {
   const delta=difference(pro,archive.before.pro);
   const main=gzip(resolve(out,'main/pro')), current=gzip(resolve(web,'dist')), other=gzip(resolve(web,'dist-comet'));
   const added=current.total-main.total;
-  const engine=current.engine, ui=added-engine, shell=current.shell-main.shell;
+  const engine=current.engine, shell=current.shell-main.shell;
+  // The release used as a baseline already includes the renderer and the room.
+  const ui=current.files.filter(f=>/^assets\/(?:ProGame|View|sound)-/.test(f.name)).reduce((v,f)=>v+f.gzip,0);
   const json=Buffer.concat(['folio.json','assets/fit.json','assets/centers.json'].map(n=>readFileSync(resolve(web,'src/game/world',n))));
   const data=gzipSync(json).length;
   const maxBytes=fn=>Math.max(...profiles.map(p=>Buffer.byteLength(JSON.stringify(fn(p)))));
   const extra=maxBytes(p=>Object.fromEntries(Object.entries(p)
-    .filter(([key])=>['room.owned','room.theme','room.layout','room.goal'].includes(key))));
+    .filter(([key])=>['room.owned','room.theme','room.layout','room.goal','room.ledger','room.history'].includes(key))));
   const envelope=maxBytes(p=>p);
   const gates={
     zip:delta.zip<=5600000,expanded:delta.expanded<=7000000,
@@ -37,7 +39,7 @@ export function sizes(profiles) {
     comet:comet.zip<=25000000 && comet.expanded<=32000000 && other.engine===0,
     apk:delta.apk==null?null:delta.apk<=12500000,
     shell:shell<=2*1024,ui:ui>0 && ui<=95*1024,engine:engine>0 && engine<=255*1024,
-    added:added<=350*1024,production:Math.max(current.total,other.total)<=680*1024,
+    added:Math.max(added,engine+ui+Math.max(shell,0))<=350*1024,production:Math.max(current.total,other.total)<=680*1024,
     data:data<=100*1024,extra:extra<=16*1024,envelope:envelope<=32*1024,
   };
   return {ok:!Object.values(gates).includes(false),gates,archive,delta,shell,ui,engine,added,

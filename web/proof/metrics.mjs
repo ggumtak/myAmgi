@@ -54,8 +54,8 @@ export async function cycles(browser,origin,options={},n=30) {
     await cdp.send('Performance.enable');
     for (let i=0;i<n;i++) {
       await run.enter();
-      if (i%3===0) await page.locator('.wr-pet').click();
-      if (i%3===1) await page.locator('.wr-shortcuts button').first().click();
+      if (i%3===0) await page.locator('.mill-touch').click();
+      if (i%3===1) await page.locator('.mill-more button').first().click();
       const o=await run.leave();
       if ((i+1)%5===0 || !i) {
         await cdp.send('HeapProfiler.collectGarbage');
@@ -85,7 +85,7 @@ export async function interactions(browser,origin,options) {
       await button(page,'책 보내기').click();
       await page.locator('.wr-board').waitFor();
       const start=await page.evaluate(()=>window.stats.length);
-      await button(page,'같이 보기').click();
+      await button(page,'함께 보내기').click();
       await page.locator('[data-mode="end"]').waitFor();
       await ready(page);
       const frames=await page.evaluate(start=>window.stats.slice(start),start);
@@ -133,7 +133,7 @@ export async function economy(browser,origin,options) {
       for (let i=1;i<=42;i++) {
         host.reviews(start+i*300);
         rows.push(await page.evaluate(()=>window.__roomHarness.checkpoint()));
-        assert.equal(host.prefs['room.wallet'].work,start+i*300);
+        assert.equal(Number(host.prefs['room.ledger'].work),start+i*300);
       }
       assert.deepEqual(host.errors,[]);
       // 실제 Pro 정산 코드를 합성 호스트에 연결한다. 기기 저장 장치의 지연은 별도 측정한다.

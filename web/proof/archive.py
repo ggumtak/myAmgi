@@ -1,5 +1,6 @@
 """같은 방식으로 묶은 기준판과 실제 배포 파일의 크기를 확인한다."""
 import json
+import os
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -8,7 +9,7 @@ OUT = WEB.parent / ".proof"
 
 
 def production(flavor, suffix, control):
-    release = WEB.parent / "dist"
+    release = Path(os.environ.get("UI_PROOF_DIST", WEB.parent / "dist"))
     baseline = OUT / "main"
     if control:
         root = baseline / flavor

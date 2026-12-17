@@ -1,6 +1,5 @@
 import React from 'react';
 import { useApp, type PrefTheme } from '../../context/AppContext';
-import { useStudyGame } from '../../gameGate';
 import { SheetOrDialog, Switch } from '../../ui';
 import {
   AUDIO_RATE_CHOICES,
@@ -55,7 +54,6 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
   onClose,
 }) => {
   const { info, prefs, prefTheme, resolvedTheme, setPref } = useApp();
-  const game = useStudyGame();
 
   if (!open) return null;
 
@@ -289,21 +287,6 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
               />
             </div>
           )}
-
-          {game && game.feedbackSettings(prefs, isEink).map(row => (
-            <div className="amgi-qs-switch-row" key={row.id}>
-              <div className="amgi-qs-row-text">
-                <span className="amgi-qs-label">{row.label}</span>
-                <span className="amgi-qs-desc">{row.quickDescription}</span>
-              </div>
-              <Switch
-                checked={row.checked}
-                disabled={isEink}
-                onChange={checked => void setPref(row.key, checked)}
-                aria-label={row.label}
-              />
-            </div>
-          ))}
 
           <div className="amgi-qs-switch-row">
             <div className="amgi-qs-row-text">

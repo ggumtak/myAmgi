@@ -1,3 +1,5 @@
+import { goal, offer as improvement, pinOf, purchase } from '../offers';
+import { encode } from '../ledger';
 import type { HostPrefs } from '../../host';
 import type { createStudyGame } from '../../components/study/studyGame';
 import { items, offered, quote, type Offer } from './inventory';
@@ -19,13 +21,13 @@ export function transaction(prefs: HostPrefs, version: string, command: Command)
     const { offer } = command;
     if (!offered(world.pages,world.owned).includes(offer.id)) return null;
     const current = quote(offer.id,world.owned,offer.to>offer.from+1);
-    const { wallet } = world.record;
-    if (!current || current.from!==offer.from || current.to!==offer.to
-        || current.price!==offer.price || current.price>wallet.coins) return null;
-    patch = {
-      'room.wallet': { ...wallet,coins:wallet.coins-current.price },
-      'room.owned': { ...world.owned,[offer.id]:current.to },
-    };
+    const mill = world.record.mill;
+    const next = improvement(mill, 'P', items.indexOf(offer.id), BigInt(offer.to));
+    if (!mill.rev || !current || current.from!==offer.from || current.to!==offer.to
+        || current.price!==offer.price || !next || !purchase(mill, next)) return null;
+    // A purchase here can fulfill the pinned goal just like a purchase on the main screen.
+    mill.pin ??= pinOf(goal(mill));
+    patch = { 'room.ledger': encode(mill), 'room.owned': mill.owned };
   } else {
     if (command.kind==='favorite') {
       const { scene } = command;

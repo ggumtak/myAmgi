@@ -34,7 +34,7 @@ async function check(key,task) {
     console.log(key,results[key].ok?'통과':'미달');
   } catch(error) {
     process.exitCode=1;
-    results[key]={ok:false,error:error.message.split('\n')[0]};
+    results[key]={ok:false,error:error.message.slice(0,512),at:error.stack?.split('\n').find(s=>s.includes('/proof/'))?.trim()};
     console.error(key,results[key].error);
   }
   await writeFile(resolve(out,file+'.json'),JSON.stringify(report,(k,v)=>k==='states'?undefined:v,2)+'\n');

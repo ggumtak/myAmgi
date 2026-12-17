@@ -171,7 +171,7 @@ internal class OfflineTransfer(private val host: HostApi, private val space: Tra
                 try {
                     swap.install(stage, File(work, "retired")) {
                         AnkiEngine.ensureOpen()
-                        prefs.set(changes)
+                        prefs.set(host.profile.transferPatch(entry.settings, changes))
                         host.sync.invalidateMediaCache()
                     }
                 } catch (t: Throwable) {

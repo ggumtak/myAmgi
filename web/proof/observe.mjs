@@ -24,7 +24,7 @@ function observe({ noGL, software, plainImages, low }) {
   const measured = new WeakMap();
   const observer = new MutationObserver(()=>{
     const room = document.querySelector('.wr-scene');
-    if (!room || document.querySelector('.wr-controls button:enabled') === null) return;
+    if (!room || document.querySelector('.wr-controls button:enabled,.mill-buy:enabled') === null) return;
     const key=room.dataset.renderer;
     if (!['ready','flat','gl','fallback'].includes(key)) return;
     let marks = measured.get(room);
@@ -254,6 +254,7 @@ export async function session(browser, origin, options={}) {
     });
   }
   async function leave() {
+    await page.locator('.wr-view[aria-busy=false]').waitFor();
     await page.evaluate(()=>document.querySelector('.amgi-bottomnav .amgi-nav-item').click());
     await released(page);
     return page.evaluate(()=>window.observed());
@@ -265,7 +266,7 @@ export async function session(browser, origin, options={}) {
   return { page, cdp, context, requests, enter, leave, close };
 }
 
-export const isRoom=path=>/\/(?:View-|Stage-|sound-|a[12]-)|\.glb$|\/proof[./]|\/assets\/.*\.webp$/i.test(path);
+export const isRoom=path=>/\/(?:View-|Stage-|sound-|a[12]-)|\.glb(?:\.pack)?$|\/proof[./]|\/assets\/.*\.webp$/i.test(path);
 export const button=(page,name)=>page.getByRole('button',{name,exact:true});
 export const ready=page=>page.waitForFunction(()=>{
   const stage=document.querySelector('.wr-scene');

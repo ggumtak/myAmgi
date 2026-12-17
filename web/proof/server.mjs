@@ -6,7 +6,7 @@ import { web, out } from './build.mjs';
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.webp': 'image/webp', '.png': 'image/png', '.svg': 'image/svg+xml',
-  '.glb': 'model/gltf-binary', '.woff2': 'font/woff2', '.json': 'application/json',
+  '.pack': 'application/octet-stream', '.glb': 'model/gltf-binary', '.woff2': 'font/woff2', '.json': 'application/json',
 };
 
 export async function serve(fixture, production=resolve(web,'dist')) {

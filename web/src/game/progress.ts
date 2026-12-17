@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { GameStatus } from '../components/study/studyGame';
 import type { StudyGame } from '../gameGate';
 
-// 채점할 때는 알 표시만 갱신한다. 앱 전체에 전달하는 프로필은 정산 때 바뀐다.
+// 확인에 실패해도 저장된 프로필은 그대로 남겨 둔다.
 export function createProgress() {
   const listeners = new Set<() => void>();
   let status: GameStatus = { pending: 0, unavailable: false };
@@ -20,7 +20,7 @@ export function createProgress() {
 }
 
 const empty = createProgress().progress;
-export function useProgress(game: StudyGame | null) {
+export function useProgress(game: StudyGame | null | undefined) {
   const { read, subscribe } = game?.progress ?? empty;
   return useSyncExternalStore(subscribe, read, read);
 }

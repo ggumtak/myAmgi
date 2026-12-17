@@ -1,7 +1,7 @@
 import type { HostPrefs } from '../src/host';
 import { earnedEggs, hatchEggs } from '../src/components/study/hatching';
-import { packBookmark, readGame, settleGame } from '../src/components/study/settlement';
-import { studyIncome } from '../src/components/study/friendIncome';
+import { packBookmark, settleGame, type Evidence } from '../src/components/study/settlement';
+const evidence=():Evidence=>({stamp:['0'.repeat(32),'1'.repeat(32),'0',String(Date.now())],activity:null});
 import { items, product, type Owned } from '../src/game/world/inventory';
 import { readWorld, roomPatch } from '../src/game/world/records';
 import { actor, initialRoom, type Room } from '../src/game/world/state';
@@ -18,7 +18,7 @@ const zero:HostPrefs={
 };
 
 export function profiles() {
-  const earned=Number(studyIncome(zero,readGame(zero)!,work));
+  const earned=90_000_000;
   const unopened:HostPrefs={...zero,'room.wallet':{work,at:work,coins:earned,earned},
     'room.goal':packBookmark({origin:0,shownEarned:earned,shownWork:work,fenced:false})};
   const opened=structuredClone(unopened);
@@ -56,9 +56,9 @@ export function profiles() {
   const busy={...recorded,'friends.outfits':{유니콘:'wings',아기용:'wings',알파카:'wings'}};
   const dense=arrange([actor(busy,'유니콘'),actor(busy,'아기용'),actor(busy,'알파카')],readWorld(large)!.room.pieces,busy);
   const current=137;
-  const balance=Number(studyIncome(zero,readGame(zero)!,current));
+  const balance=34_000;
   const before=current-41;
-  const shown=Number(studyIncome(zero,readGame(zero)!,before));
+  const shown=20_000;
   const part:HostPrefs={
     ...zero,...hatchEggs(zero,start,days[0],1,earnedEggs(current)).patch,
     'room.day':days[0],
@@ -90,8 +90,8 @@ export function bench() {
     return times;
   }
   return {
-    settle:measure(()=>settleGame(large,sample,new Date())),
+    settle:measure(()=>settleGame(large,sample,evidence())),
     save:measure(()=>readWorld(JSON.parse(JSON.stringify(large)))),
-    rebuild:measure(i=>settleGame({...unopened,'room.start':'2025-10-'+String(i%2===0?11:12)},sample,new Date()),24),
+    rebuild:measure(i=>settleGame({...unopened,'room.start':'2025-10-'+String(i%2===0?11:12)},sample,evidence()),24),
   };
 }

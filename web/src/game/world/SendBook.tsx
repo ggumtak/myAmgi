@@ -1,6 +1,6 @@
 import { useRef, type KeyboardEvent } from 'react';
 import { IconChevronRight, IconUndo } from '../../ui';
-import { arrows, countMarks, directions, mark, marker, results, trace } from './delivery';
+import { arrows, countMarks, directions, fixedCell, mark, marker, pageFor, results, trace, variant } from './delivery';
 import { ButtonArt, Head, Talk } from './Cards';
 import { sameScene } from './records';
 import type { Visit } from './useVisit';
@@ -29,18 +29,21 @@ export function BoardGrid({v}:{v:Visit}) {
         const i=r*4+c;
         const start=board.start===i, stamp=board.stamp===i, target=board.target===i;
         const dir=marker(mask,i);
-        const title=start?'출발':stamp?'도장':target?'도착':'';
+        const via=i===board.via, skip=i===board.skip;
+        const title=start?'출발':stamp?'발도장':target?'도착':via?'우체통':skip?'낮잠':'';
         const step=path.indexOf(i);
         const toward=path[step+1]-i;
         const pathDir=step>=0?[1,4,-1,-4].indexOf(toward):-1;
         return <div key={i} role="gridcell" aria-selected={cell===i}>
-          <button className={[start?'from':stamp?'stamp':target?'to':'',step>=0?'path':'',help?.cell===i?'hint':''].join(' ')}
+          <button className={[start?'from':stamp?'stamp':target?'to':skip?'sleep':via?'mail':'',step>=0?'path':'',help?.cell===i?'hint':''].join(' ')}
             aria-label={[at(i),title,dir>=0?directions[dir]+' 책갈피':target?'':'빈칸'].filter(Boolean).join(' ')}
             aria-pressed={cell===i} onKeyDown={e=>key(e,i)}
             onClick={()=>{
               v.point(i);
               v.sound('touch');
             }}>
+            {skip && <b aria-hidden>zZ</b>}
+            {via && <ButtonArt icon="letter"/>}
             {target && <Head a={v.room.cast[1]??v.room.cast[0]}/>}
             {start && <img alt="" draggable={false} src={plate('r1')}/>}
             {stamp && <svg viewBox="0 0 36 36" aria-hidden width="34" height="34">
@@ -61,16 +64,21 @@ export function BoardGrid({v}:{v:Visit}) {
 
 export function Puzzle({v}:{v:Visit}) {
   const {mask,board,cell,arrow,help,tx}=v;
-  const onTarget=cell===board.target;
+  const onTarget=cell!==undefined && fixedCell(board,cell);
+  const hard=board.via!==undefined;
   const roomLeft=v.limit-countMarks(mask);
   return <>
     <div className="wr-heading">
       <button className="wr-page" onClick={()=>v.setSheet('pages')}>{board.title}<IconChevronRight size={17}/></button>
       <b>책갈피 {roomLeft}개</b>
     </div>
+    <div className="wr-row">
+      {['가볍게','한 수 더'].map((label,i)=><button key={label} aria-pressed={hard===!!i}
+        onClick={()=>{ if (hard!==!!i) v.route(variant(board,!!i)); }}>{label}</button>)}
+    </div>
     <p className="wr-request">{board.request}</p>
     <div className="wr-tip" role="status">
-      {v.answer || (onTarget?'책이 이 칸에 오면 친구가 받아요.':cell!==undefined?at(cell)+'에서 어느 쪽으로 갈까?':
+      {v.answer || (cell!==undefined && cell===board.skip?'쉿, 여기는 낮잠 자는 자리예요.':onTarget?'책이 이 칸에 오면 친구가 받아요.':cell!==undefined?at(cell)+'에서 어느 쪽으로 갈까?':
         '책은 오른쪽으로 출발해요. 칸을 누르고 방향을 골라 도장을 거쳐 가세요.')}
     </div>
     {cell!==undefined && !onTarget && <div className="wr-arrows">
@@ -87,17 +95,17 @@ export function Puzzle({v}:{v:Visit}) {
       <button onClick={v.guide}>힌트</button>
     </div>
     <div className="wr-row">
-      <button onClick={()=>v.send(true)} disabled={tx.busy}>같이 보기</button>
+      <button onClick={()=>v.send(true)} disabled={tx.busy}>함께 보내기</button>
       <button className="wr-primary" disabled={tx.busy} onClick={()=>v.send()}>보내기</button>
     </div>
-    <small>같이 보기를 누르면 친구가 길을 찾아 책을 보내요.</small>
+    <small>함께 보내기를 누르면 친구가 길을 찾아 책을 보내요.</small>
   </>;
 }
 
 export function Pages({v}:{v:Visit}) {
   return <>
     {v.world.favorite && <button onClick={v.favorite}><ButtonArt icon="book"/>간직한 장면</button>}
-    {v.world.pages.map(p=><button key={p.id} onClick={()=>v.route(p)} className="wr-scene-link">
+    {v.world.pages.map(p=><button key={p.id} onClick={()=>v.route(variant(p,v.board?.via!==undefined))} className="wr-scene-link">
       <span className="wr-route-tile" aria-hidden>
         {Array.from({length:12},(_,i)=><i key={i} className={p.stamp===i?'stamp':p.start===i?'from':p.target===i?'to':''}/>)}
       </span>
@@ -110,7 +118,7 @@ export function Pages({v}:{v:Visit}) {
 export function After({v}:{v:Visit}) {
   const saved=v.mode==='saved';
   const scene=saved?v.replay:v.arrival;
-  const page=v.world.pages.find(p=>p.id===scene?.route.board);
+  const page=pageFor(v.world.pages,scene?.route.board);
   const showing=!!scene && !!v.world.favorite && sameScene(v.world.favorite,{...scene,ending:v.ending});
   return <>
     <div className="wr-heading"><h2>{page?.title??v.board.title}</h2>
@@ -129,7 +137,8 @@ export function After({v}:{v:Visit}) {
       </>}
       {saved && !v.still && <button disabled={!!v.motion} onClick={v.replayScene}>그때처럼 다시 보기</button>}
       <div className="wr-row">
-        <button onClick={()=>v.route(page,scene?.route)}>{saved?'이 길로 놀기':'다시 보내기'}</button>
+        <button onClick={()=>v.route(page,scene?.route)}>{saved?'이 길로 놀기':'다시 해 보기'}</button>
+        {page && !saved && page.via===undefined && <button onClick={()=>v.route(variant(page,true))}>한 수 더</button>}
         <button className="wr-primary" onClick={()=>v.change('home')}>책방으로</button>
       </div>
     </>}

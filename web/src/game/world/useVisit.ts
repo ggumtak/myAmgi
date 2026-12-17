@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { FRIEND_DATA, type Friend, type Look } from '../../components/study/friends';
+import { weakDevice } from './visual/lifecycle';
+import { FRIENDS, FRIEND_DATA, type Friend, type Look } from '../../components/study/friends';
 import { eggProgress, type HatchResult } from '../../components/study/hatching';
 import type { StudyGame } from '../../gameGate';
-import { resolveSoundEffects } from '../../studyPrefs';
+import { resolveHaptics, resolveSoundEffects } from '../../studyPrefs';
 import { useMotion } from '../../ui/useMotion';
 import { execute, type Command } from './commands';
-import { countMarks, hint, mark, marker, reasons, solutions, trace, type Board, type Route } from './delivery';
-import { isPiece, money, pieceName, product, quote, type Item, type Offer, type Piece } from './inventory';
+import { countMarks, fixedCell, hint, mark, marker, pageFor, reasons, solutions, trace, variant, type Board, type Route } from './delivery';
+import { priceText } from '../numbers';
+import { isPiece, pieceName, product, quote, type Item, type Offer, type Piece } from './inventory';
 import type { Display, Motion } from './paths';
 import { adjusted, bringOut, clamp, freeSpot, place, preview, reactions, sockets, validPosition, type Hit, type Reaction } from './placement';
 import type { Sound } from './sound';
@@ -15,8 +17,8 @@ import { wardrobe, switchSeat, type Angle, type Position, type Room, type Scene,
 import type { Status } from './visual/lifecycle';
 import { turns } from './visual/portraits';
 
-type Mode='home'|'shop'|'edit'|'cast'|'friend'|'route'|'play'|'end'|'saved';
-type Sheet='settings'|'receipt'|'choice'|'pages'|'discard'|'role'|'seats'|'wardrobe'|'replace'|'objects';
+type Mode='home'|'room'|'shop'|'edit'|'cast'|'friend'|'route'|'play'|'end'|'saved';
+type Sheet='goals'|'pack'|'detail'|'settings'|'receipt'|'choice'|'pages'|'discard'|'role'|'seats'|'wardrobe'|'replace'|'objects';
 type Bookmarks = { draft: Route; trail: number[] };
 type Layout = { room: Room; trail: Room[] };
 type Focus = { friend: Friend; angle: Angle };
@@ -73,13 +75,17 @@ function useTransaction() {
 export function useVisit(game: StudyGame, world: World) {
   const {prefs,resolvedTheme,navigate,registerBackHandler}=useApp();
   const dark=resolvedTheme==='dark';
-  const still=!useMotion(resolvedTheme);
+  const {mill}=world.record;
+  const still=!useMotion(resolvedTheme)||mill.options[1];
   const sound=useSound(resolveSoundEffects(prefs) && resolvedTheme!=='eink');
+  const haptics=resolvedTheme!=='eink' && resolveHaptics(prefs);
   const tx=useTransaction();
   const [mode,setMode]=useState<Mode>('home');
   const [sheet,setSheet]=useState<Sheet>();
   const [status,setStatus]=useState<Status>('loading');
-  const [flat,setFlat]=useState(false);
+  const flat=mill.options[2]==='flat';
+  const setFlat=(value:boolean)=>tx.write(()=>game.options([mill.options[0],mill.options[1],value?'flat':'3d']),()=>{});
+  const [lead,setLead]=useState<Friend>();
   const [retries,retry]=useState(0);
   const retryStage=()=>retry(n=>n+1);
   const [motion,animate]=useState<Motion>();
@@ -111,6 +117,13 @@ export function useVisit(game: StudyGame, world: World) {
   const portrait=focus?clothes.actor(focus.friend,focus.angle):undefined;
   const home=world.room;
   const room=useMemo(()=>{
+    if (mode==='home') {
+      const hired=mill.order.filter((id,i)=>mill.revealed[id] && mill.levels[i]).map(i=>FRIENDS[i]);
+      const met=mill.order.filter(id=>mill.revealed[id]).map(i=>FRIENDS[i]);
+      const guests=[...new Set([...(lead?[lead]:[]),...hired,...home.cast.map(a=>a.friend),...met])];
+      const cast=guests.slice(0,weakDevice()?2:3).map(friend=>clothes.actor(friend));
+      return {...home,cast};
+    }
     if (mode==='saved' && replay) return replay.room;
     if (mode==='end' && arrival) return arrival.room;
     if (mode==='shop' && proposal) return preview(home,proposal);
@@ -118,7 +131,7 @@ export function useVisit(game: StudyGame, world: World) {
     if (home.cast[selected] && viewAngle!==undefined)
       return {...home,cast:home.cast.map((a,i)=>i===selected?{...a,angle:viewAngle}:a)};
     return home;
-  },[mode,home,proposal,layout,selected,viewAngle,arrival,replay]);
+  },[mode,home,proposal,layout,selected,viewAngle,arrival,replay,lead,clothes,mill]);
   const owned=useMemo(()=>{
     if (mode==='saved' && replay) return replay.owned;
     if (mode==='end' && arrival) return arrival.owned;
@@ -126,13 +139,14 @@ export function useVisit(game: StudyGame, world: World) {
     return world.owned;
   },[mode,proposal,world.owned,arrival,replay,bundle,purchase]);
   const display=useMemo<Display>(()=>({
-    room,owned,dark,motion,portrait:mode==='friend'?portrait:undefined,
+    room,owned,dark,motion,workshop:mode==='home',portrait:mode==='friend'?portrait:undefined,
     ending:mode==='saved'?replay?.ending:mode==='end'?ending:undefined,
   }),[room,owned,motion,dark,mode,portrait?.friend,portrait?.look,portrait?.angle,ending,replay]);
   const index=mode==='friend'?0:Math.min(selected,Math.max(0,room.cast.length-1));
   const guest=display.portrait??room.cast[index];
   const name=guest?names(guest.friend):'새싹이';
-  const board=world.pages.find(p=>p.id===puzzle?.draft.board)??world.pages[0];
+  const board=pageFor(world.pages,puzzle?.draft.board)??world.pages[0];
+  const drafts=useRef(new Map<number,number>());
   const mask=puzzle?.draft.mask??0;
   const limit=board?board.minimum+Number(!!world.owned.m02):0;
   const dirty=!!(mode==='edit' && layout?.trail.length);
@@ -180,13 +194,9 @@ export function useVisit(game: StudyGame, world: World) {
     }
   }
 
-  const began=useRef(false);
   useEffect(()=>{
-    if (!began.current) {
-      began.current=true;
-      if (!still) animate({who:0,clip:'p0'});
-    }
-  },[]);
+    if (mode==='home' && !still && mill.weight) animate({who:0,clip:'p0',work:true});
+  },[mode,still,!!mill.weight]);
 
   function openFriend(friend: Friend, first=false) {
     change('friend');
@@ -226,7 +236,7 @@ export function useVisit(game: StudyGame, world: World) {
     if (!portrait) return;
     const next=switchSeat(home,n,remove?undefined:portrait);
     commit({kind:'room',room:next},()=>{
-      change('home'); select(remove?0:n); adjust(undefined);
+      change('room'); select(remove?0:n); adjust(undefined);
       greet(next,remove?'다 읽으면 또 부를게!':'여기서 보니까 책방이 조금 다르게 보여.');
     });
   }
@@ -267,6 +277,7 @@ export function useVisit(game: StudyGame, world: World) {
   }
 
   function browse(id: Item) {
+    if (mode!=='shop') change('shop');
     choose(id); bought(undefined); setBundle(false);
     say(adjusted(home,preview(home,id)));
     sound('touch');
@@ -276,7 +287,7 @@ export function useVisit(game: StudyGame, world: World) {
   function buy(offer: Offer) {
     commit({kind:'buy',offer},()=>{
       bought(offer);
-      say(product(offer.id).name+' · '+money(offer.price)+'콩에 샀어요.');
+      say(product(offer.id).name+' · '+priceText(offer.price)+'콩에 샀어요.');
       sound('bell');
     });
   }
@@ -331,7 +342,7 @@ export function useVisit(game: StudyGame, world: World) {
     if (!dirty) { back(); return; }
     commit({kind:'room',room},()=>{
       if (leaving) { leaveNow(); return; }
-      change('home');
+      change('room');
       edit(undefined); adjust(undefined);
       greet(room,'우리 책방에 꼭 어울려!',item);
       sound('place');
@@ -339,12 +350,15 @@ export function useVisit(game: StudyGame, world: World) {
   }
 
   function route(page?: Board, path?: Route) {
-    const initial=page??world.pages.find(p=>p.id===world.draft?.board)??world.pages[0];
+    const previous=pageFor(world.pages,world.draft?.board);
+    const completed=previous && world.draft && trace(previous,world.draft.mask).stop==='arrived';
+    const initial=page??(completed ? variant(previous,true) : previous)??world.pages.at(-1);
+    if (puzzle) drafts.current.set(puzzle.draft.board,puzzle.draft.mask);
     if (!initial) return;
     change('route');
     point(undefined); advise(null); explain('');
     const route=path ?? world.draft;
-    const mask=route?.board===initial.id ? route.mask : 0;
+    const mask=path?.mask??drafts.current.get(initial.id)??(route?.board===initial.id ? route.mask : 0);
     update({draft:{board:initial.id,mask},trail:[]});
     sound('leaf');
   }
@@ -406,7 +420,7 @@ export function useVisit(game: StudyGame, world: World) {
 
   function replayScene() {
     if (!replay) return;
-    const page=world.pages.find(b=>b.id===replay.route.board);
+    const page=pageFor(world.pages,replay.route.board);
     if (!page) return;
     if (!still) animate({who:0,clip:'p2',page:{board:page,mask:replay.route.mask}});
     say(page.reply);
@@ -416,7 +430,7 @@ export function useVisit(game: StudyGame, world: World) {
   function favorite() {
     if (!world.favorite) return;
     change('saved'); show(world.favorite);
-    say(world.pages.find(b=>b.id===world.favorite?.route.board)?.reply??'');
+    say(pageFor(world.pages,world.favorite?.route.board)?.reply??'');
     sound('leaf');
   }
 
@@ -502,7 +516,7 @@ export function useVisit(game: StudyGame, world: World) {
     }
     else if (hit!=='book') {
       if (mode==='edit') { selectPiece(hit); return; }
-      if (hit==='m09' && world.pages.length && mode==='home') { route(); return; }
+      if (hit==='m09' && world.pages.length && mode==='room') { route(); return; }
       const found=suggestion(reactions(room,owned).filter(r=>r.prop===hit));
       if (found) {
         react(found);
@@ -518,10 +532,10 @@ export function useVisit(game: StudyGame, world: World) {
   }
 
   function markCell(dir: number) {
-    if (cell!==undefined && cell!==board.target) setMask(mark(mask,cell,dir));
+    if (cell!==undefined && !fixedCell(board,cell)) setMask(mark(mask,cell,dir));
   }
-  return {mode,change,back,sheet,setSheet,room,display,world,prefs,game,egg,friends,clothes,status,setStatus,flat,setFlat,
-    speech,say,motion,animate,done,sound,still,index,name,guest,openFriend,hatch,reveal,dress,seat,turn,pet,
+  return {mode,change,back,sheet,setSheet,setLead,room,display,world,prefs,game,egg,friends,clothes,status,setStatus,flat,setFlat,
+    speech,say,motion,animate,done,sound,haptics,still,index,name,guest,openFriend,hatch,reveal,dress,seat,turn,pet,
     touch,react,suggestion,proposal,browse,buy,purchase,bundle,setBundle,rotate,retries,retryStage,startEdit,item,pick,moving,move,put,selectPiece,layoutChange,finishEdit,
     leaveNow,position:position(item,room),canUndo:!!(mode==='edit'?layout?.trail.length:puzzle?.trail.length),
     undo,board,mask,limit,route,send,cell,point,help,guide,setMask,markCell,answer,ending,end,arrival,

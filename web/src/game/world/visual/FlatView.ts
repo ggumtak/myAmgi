@@ -24,7 +24,7 @@ function paths(frame: Frame) {
   const urls=frame.display.portrait ? [] : back(frame);
   for (const {id,look} of frame.actors) urls.push(...layers(id,look),...layers(id,look,true));
   for (const p of frame.objects) urls.push(plate(p.key));
-  if (frame.display.motion?.page || frame.display.ending!==undefined)
+  if (frame.display.workshop || frame.display.motion?.page || frame.display.ending!==undefined)
     urls.push(plate('r2'),plate('r3'),plate('r4'));
   return urls;
 }

@@ -13,14 +13,23 @@ import java.time.LocalDate
 
 /** Version 1 only transfers explicit, typed UI settings. Never export the prefs file or a namespace. */
 internal object TransferPreferences {
-    fun portable(all: JsonObject): JsonObject = JsonObject(all.filter { (key, value) ->
-        rule(key)?.invoke(value) == true
-    })
+    fun portable(all: JsonObject): JsonObject {
+        ProfileLedger.checkGroup(all)
+        val portable = JsonObject(all.filter { (key, value) -> rule(key)?.invoke(value) == true })
+        if (ProfileLedger.KEY in all || ProfileLedger.HISTORY in all || "room.start" in all) {
+            // Never produce a partial profile, even when an unrelated preference can be filtered out.
+            if (all.keys.any { ProfileLedger.protectedKey(it) && rule(it) != null && it !in portable }) {
+                throw HostError.badRequest("저장된 기록을 안전하게 이전할 수 없습니다.", "invalid-profile")
+            }
+        }
+        return portable
+    }
 
     fun validate(input: JsonObject): JsonObject {
         if (input.any { (key, value) -> rule(key)?.invoke(value) != true }) {
             throw HostError.badRequest("이전 파일의 앱 설정 형식이 올바르지 않습니다.", "invalid-transfer-preferences")
         }
+        ProfileLedger.checkGroup(input)
         return input
     }
 
@@ -72,6 +81,8 @@ internal object TransferPreferences {
         "friends.draws" -> entries(200, name::matches, exactInteger(1L..999999L))
         "friends.outfits" -> entries(200, name::matches, ::item)
         "room.goal" -> ::item
+        ProfileLedger.KEY -> ProfileLedger::valid
+        ProfileLedger.HISTORY -> ProfileLedger::validHistory
         "room.wallet" -> { v -> v is JsonObject && v.keys == walletFields && v.values.all(walletAmount) }
         "room.owned" -> entries(300, itemId::matches, exactInteger(1L..999L))
         "room.layout" -> { v ->

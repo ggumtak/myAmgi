@@ -1,6 +1,7 @@
 package com.ggumtak.myamgi.host
 
 import com.ggumtak.myamgi.engine.AnkiEngine
+import anki.scheduler.CardAnswer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import net.ankiweb.rsdroid.testing.RustBackendLoader
@@ -58,13 +59,17 @@ class OfflineTransferTest {
             "room.wallet" to mapOf("coins" to 0, "earned" to 0, "work" to 123, "at" to 456),
             "study.soundEffects" to true, "study.haptics" to true
         )
-        assertEquals(game, host.call("prefs.set", game))
+        conflict { host.call("prefs.set", game) }
+        host.prefs.set(game) // Existing file from the previous shell.
         val fromPro = export()
 
         start("comet")
         apply(preview(fromPro).requireStr("id"))
         start("comet")
-        assertEquals(game, host.prefs.all())
+        val guard = host.prefs.all().getValue(ProfileLedger.HISTORY)
+        assertEquals("456", guard.jsonObject.str("base"))
+        val restored = JsonObject(game + (ProfileLedger.HISTORY to guard))
+        assertEquals(restored, host.prefs.all())
         val file = File(host.dataDir, "prefs.json")
         val before = file.readBytes()
         assertEquals(jsonOf(), host.call("prefs.get", jsonOf()))
@@ -76,13 +81,52 @@ class OfflineTransferTest {
             "room.future" to true, "study.soundEffects" to false, "study.haptics" to null
         ))
         assertEquals(study, host.call("prefs.set", patch))
-        assertEquals(JsonObject(game + study), host.prefs.all())
+        assertEquals(JsonObject(restored + study), host.prefs.all())
         val fromComet = export()
 
         start("pro")
         host.prefs.set(jsonOf("friends.album" to null, "room.wallet" to null))
         apply(preview(fromComet).requireStr("id"))
-        assertEquals(JsonObject(game + study), host.call("prefs.get", jsonOf()))
+        assertEquals(JsonObject(restored + study), host.call("prefs.get", jsonOf()))
+    }
+
+    @Test fun protectedSnapshotSurvivesBothFlavorsAndCannotBeReplacedByAStaleUi() {
+        start("pro")
+        val saved = sampleProfile()
+        host.prefs.set(saved)
+        val snap = host.call("profile.snapshot", jsonOf()).jsonObject
+        conflict { host.call("prefs.set", jsonOf("room.goal" to null, "room.wallet" to jsonOf())) }
+        val file = export()
+        start("comet")
+        apply(preview(file).requireStr("id"))
+        assertEquals(saved, host.prefs.all())
+        for (name in listOf("profile.snapshot", "profile.commit")) {
+            assertThrows(HostError::class.java) { host.call(name, jsonOf()) }
+        }
+        assertEquals(jsonOf(), host.call("prefs.get", jsonOf()))
+        val back = export()
+        start("pro")
+        apply(preview(back).requireStr("id"))
+        assertEquals(saved, host.prefs.all())
+        conflict { host.call("profile.commit", jsonOf("epoch" to snap["epoch"], "rev" to "1", "generation" to null)) }
+        assertEquals(saved, host.prefs.all())
+    }
+
+    @Test fun nativeActivityUsesActualAnswersAndAnExactRollingWindow() {
+        start("pro")
+        val id = AnkiEngine.createDeck("검사용")
+        AnkiEngine.addNote(AnkiEngine.getNotetypeNames().first().id, id, listOf("앞", "뒤"), emptyList())
+        AnkiEngine.setCurrentDeck(id)
+        val card = AnkiEngine.getQueuedCards(1).getCards(0)
+        AnkiEngine.answerCard(card.card.id, card.states, CardAnswer.Rating.GOOD, 500)
+        val summary = activitySummary(System.currentTimeMillis())
+        assertEquals(1L, summary.count)
+        assertEquals(1L, summary.recent)
+        assertEquals(0L, activitySummary(summary.latest + 86400000L).recent)
+        assertTrue(AnkiEngine.undo())
+        assertEquals(0L, activitySummary(System.currentTimeMillis()).count)
+        assertTrue(AnkiEngine.redo())
+        assertEquals(1L, activitySummary(System.currentTimeMillis()).count)
     }
 
     @Test fun proOnEinkHardwareProtectsGamePrefsRegardlessOfTheSelectedTheme() {
@@ -134,7 +178,12 @@ class OfflineTransferTest {
         assertFalse(otherMedia.exists())
         assertEquals("source", media.readText())
         assertEquals(1, AnkiEngine.searchNotes("tag:study").size)
-        assertEquals(TransferPreferences.portable(settings), TransferPreferences.portable(host.prefs.all()))
+        val imported = TransferPreferences.portable(host.prefs.all())
+        assertEquals(TransferPreferences.portable(settings), JsonObject(imported - ProfileLedger.HISTORY))
+        val boundary = imported.getValue(ProfileLedger.HISTORY).jsonObject
+        assertEquals("0", boundary.str("base"))
+        assertEquals("0", boundary.str("credit"))
+        assertTrue(ProfileLedger.validHistory(boundary))
         assertEquals("local", host.prefs.all().str("test.token"))
         assertNull(host.prefs.all()["sync.auto"])
 

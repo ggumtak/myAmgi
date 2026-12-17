@@ -39,7 +39,9 @@ export function disposeTree(root: Object3D) {
 export async function loadModel(source: string, signal: AbortSignal) {
   const response = await fetch(source, { signal });
   if (!response.ok) throw new Error('모형을 불러올 수 없어요.');
-  const data = await response.arrayBuffer();
+  const data = source.endsWith('.glb.pack')
+    ? await new Response(response.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    : await response.arrayBuffer();
   signal.throwIfAborted();
   const model = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(data, '');
   if (signal.aborted) {

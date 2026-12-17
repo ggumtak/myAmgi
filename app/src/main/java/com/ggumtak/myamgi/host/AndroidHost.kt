@@ -89,6 +89,15 @@ class AndroidPlatform(context: Context) : Platform {
     private fun activeActivity(): Activity? =
         activityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
 
+    private val boot by lazy {
+        runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT) }
+            .getOrNull()?.takeIf { it >= 0 }?.toString(16)?.padStart(32, '0')
+    }
+    override fun bootId(): String = boot ?: super.bootId()
+    // Even if the boot count is unavailable, a live process has a stable ID. Include
+    // deep sleep in its elapsed time. The ID changes on restart in that case.
+    override fun elapsedMs(): Long = android.os.SystemClock.elapsedRealtime()
+
     override fun info(): PlatformInfo {
         val profile = DeviceProfile.current(app)
         return PlatformInfo(

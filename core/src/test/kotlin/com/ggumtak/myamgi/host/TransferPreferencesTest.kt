@@ -41,7 +41,7 @@ class TransferPreferencesTest {
         assertEquals(settings, copy)
         assertEquals(settings, TransferPreferences.validate(copy))
 
-        val file = tmp.newFile()
+        val file = tmp.root.resolve("prefs.json")
         val destination = Prefs(file)
         destination.set(JsonObject(local + jsonOf("theme" to "dark", "study.strokeSpeed.9" to 2)))
         repeat(2) {
@@ -80,7 +80,7 @@ class TransferPreferencesTest {
         val source = JsonObject(game + local)
         val copy = TransferPreferences.portable(source)
         assertEquals(game, TransferPreferences.validate(copy))
-        val file = tmp.newFile()
+        val file = tmp.root.resolve("prefs.json")
         val destination = Prefs(file)
         destination.set(local)
         destination.set(TransferPreferences.changes(destination.all(), copy))
@@ -160,7 +160,7 @@ class TransferPreferencesTest {
     }
 
     @Test fun protectsLocalValuesNotIncludedInSafetyCopyEvenWhenIncomingHasTheSameKey() {
-        val destination = Prefs(tmp.newFile())
+        val destination = Prefs(tmp.root.resolve("prefs.json"))
         val unsupported = jsonOf(
             "study.keyBindings" to mapOf("showOrGood" to listOf("SpecialReaderButton")),
             "theme" to "future-theme"
@@ -207,7 +207,8 @@ class TransferPreferencesTest {
     }
 
     private fun assertRejected(bad: JsonObject) {
-        assertEquals(jsonOf(), TransferPreferences.portable(bad))
+        if ("room.start" in bad) assertThrows(HostError::class.java) { TransferPreferences.portable(bad) }
+        else assertEquals(jsonOf(), TransferPreferences.portable(bad))
         val error = assertThrows(HostError::class.java) { TransferPreferences.validate(bad) }
         assertEquals(400, error.status)
         assertThrows(HostError::class.java) { TransferPreferences.changes(settings, bad) }

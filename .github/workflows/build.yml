@@ -56,6 +56,12 @@ jobs:
         run: |
           decide() { # apk_needed reason
             echo "apk_needed=$1" >> "$GITHUB_OUTPUT"
+            # Both packaging checks and Vite consume the actual APK versionCode.
+            if [ "$1" = "true" ]; then
+              echo "UI_NATIVE_BUILD=$BUILD_NUMBER" >> "$GITHUB_ENV"
+            else
+              echo "UI_NATIVE_BUILD=$apk_build" >> "$GITHUB_ENV"
+            fi
             if [ "$1" = "true" ]; then mode="full APK build"; else mode="OTA-only (UI bundle only, no APK)"; fi
             echo "Build mode: ${mode} - $2"
             {
@@ -75,11 +81,11 @@ jobs:
           fi
           # The tag moves before the APK upload; only trust it when that run finished successfully.
           if ! ok_runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${base}&status=success&per_page=100" \
-            --jq '[.workflow_runs[] | select((.path // "" | startswith(".github/workflows/build.yml")) and (.event == "push" or .event == "workflow_dispatch"))] | length')"; then
+            --jq '.workflow_runs[] | select((.path // "" | startswith(".github/workflows/build.yml")) and (.event == "push" or .event == "workflow_dispatch")) | .run_number')"; then
             decide true "could not look up the run that published tag 'latest' (${base})"
             exit 0
           fi
-          if [ "${ok_runs:-0}" = "0" ]; then
+          if [ -z "$ok_runs" ]; then
             decide true "no successful build run found for tag 'latest' (${base})"
             exit 0
           fi
@@ -113,13 +119,28 @@ jobs:
 
           # A UI that needs a newer native build than the published APK (web/min-native-build.json)
           # would be ignored by every device: ship an APK with it instead.
-          if ! min_build="$(jq -er '.minBuild | numbers' web/min-native-build.json)"; then
-            decide true "web/min-native-build.json has no numeric minBuild"
+          if ! assets="$(gh release view latest --json assets --jq '.assets[].name')"; then
+            decide true "could not read the published APKs from release latest"
             exit 0
           fi
-          if ! apk_build="$(gh release view latest --json assets --jq '.assets[].name' \
-            | sed -n 's/^myAmgi-Pro-\([0-9][0-9]*\)\.apk$/\1/p' | sort -n | tail -n 1)" || [ -z "$apk_build" ]; then
-            decide true "could not read the published APK build number from release latest"
+          apk_build="$(sed -n 's/^myAmgi-Pro-\([0-9][0-9]*\)\.apk$/\1/p' <<< "$assets" | sort -n | tail -n 1)"
+          if [ -z "$apk_build" ] || ! grep -Fxq "myAmgi-Comet-$apk_build.apk" <<< "$assets"; then
+            decide true "matching Pro and Comet APKs were not found"
+            exit 0
+          fi
+          # Multiple runs can share a SHA. A matched pair left over from the preceding
+          # release is not proof that the tagged native build was uploaded successfully.
+          if ! grep -Fxq "$apk_build" <<< "$ok_runs"; then
+            decide true "the published pair does not match a successful run for the tagged commit"
+            exit 0
+          fi
+          if ! git show "$base:web/min-native-build.json" | jq -e --slurpfile next web/min-native-build.json \
+            '.profileProtocol == $next[0].profileProtocol and .profileProtocol == 2' >/dev/null; then
+            decide true "the published build does not declare the required profile protocol"
+            exit 0
+          fi
+          if ! min_build="$(jq -er --argjson apk "$apk_build" '.minBuild | if . == "apk" then $apk else numbers end' web/min-native-build.json)"; then
+            decide true "web/min-native-build.json has no valid minBuild"
             exit 0
           fi
           if [ "$min_build" -gt "$apk_build" ]; then

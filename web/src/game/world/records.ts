@@ -1,7 +1,7 @@
 import type { HostPrefs } from '../../host';
 import { FRIENDS } from '../../components/study/friends';
-import { readGame } from '../../components/study/studyGame';
-import { availablePages, results, trace, validRoute, type Board, type Route } from './delivery';
+import { readGame } from '../../components/study/settlement';
+import { availablePages, pageFor, results, trace, validRoute, type Board, type Route } from './delivery';
 import { hasPiece, items, movable, validStock, type Owned } from './inventory';
 import { sockets, validPosition } from './placement';
 import { decorations, initialRoom, looks, wardrobe, type Actor, type Angle, type Room, type Scene, type World } from './state';
@@ -86,7 +86,7 @@ function verifyRoom(room: Room, owned: Owned, clothes: Apparel) {
 }
 
 function verifyRoute(route: Route, pages: Board[], owned: Owned, finished=false) {
-  const board = pages.find(p=>p.id===route.board);
+  const board = pageFor(pages,route.board);
   check(board && validRoute(board,route.mask,board.minimum+Number(!!owned.m02)));
   if (finished) check(trace(board,route.mask).stop==='arrived');
 }
