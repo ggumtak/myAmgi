@@ -17,7 +17,7 @@ export interface Session {
 }
 export interface Section { correct: number; total: number; score?: number }
 export interface Mock {
-  id: string; at: number; day: string; level: Level; timed: boolean; retake: boolean; sections: Section[];
+  id: string; at: number; day: string; level: Level; timed: boolean; retake: boolean; readingOnTime?: boolean; sections: Section[];
 }
 
 const dayMs = 86400000;
@@ -49,6 +49,7 @@ export const validPair = (correct?: number, total?: number) =>
 
 export function validMock(m: Mock) {
   return LEVELS.includes(m.level) && validDate(m.day) && typeof m.timed === 'boolean' && typeof m.retake === 'boolean'
+    && (m.readingOnTime === undefined || typeof m.readingOnTime === 'boolean')
     && Array.isArray(m.sections) && m.sections.length === sections(m.level).length
     && m.sections.every((s, i) => s && validPair(s.correct, s.total)
       && (s.score === undefined || inRange(s.score, 0, 60 * scale(m.level, i))));
@@ -66,7 +67,7 @@ export function result(m: Mock) {
   const ratios = rates.map((rate, i) => scores[i] === undefined ? rate / 65 : scores[i]! / 40);
   const weakest = ratios.indexOf(Math.min(...ratios));
   return { rates, mean, total, passed, safety, weakest, weak: ratios[weakest] < 1,
-    qualifies: mean >= 75 && rates.every(n => n >= 70) };
+    qualifies: mean < 75 || rates.some(n => n < 70) ? false : m.readingOnTime };
 }
 
 export function threeInRow(mocks: Mock[]) {
@@ -97,12 +98,14 @@ export function readiness(mocks: Mock[], goal: Goal, day: string, deadline: stri
     const byDate = eligible(current, target).filter(m => m.day <= due && m.day > shift(examDate, -365));
     const triple = months === 1;
     const met = triple ? threeInRow(byDate) : byDate.some(m => result(m).mean >= percent);
-    return { due, target, percent, triple, met, missed: !met && day > due };
+    const unknown = triple && !met && byDate.some(m => result(m).qualifies === undefined);
+    return { due, target, percent, triple, met, unknown, missed: !unknown && !met && day > due };
   });
   const review = day >= deadline && day < examDate;
   const monday = shift(day, -((new Date(day).getUTCDay() + 6) % 7));
   const weekly = runs.some(m => m.day >= monday);
-  return { latest, last, previous, checks, review, weekly,
+  const strict = threeInRow(runs.slice(-3));
+  return { latest, last, previous, checks, review, weekly, strict,
     promote: review || !!last?.weak || checks.some(c => c.missed) };
 }
 

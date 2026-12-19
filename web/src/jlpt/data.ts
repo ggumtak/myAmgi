@@ -70,6 +70,7 @@ export async function loadReview(level: Level, kind: ReviewKind): Promise<Review
   });
   const row: ReviewRow = {
     due: seen.size, later: waiting.size, steps,
+    reviewed: rated.length > 0,
     finished: rated.filter(id => !seen.has(id)).length,
   };
   if (first) {

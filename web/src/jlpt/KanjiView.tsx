@@ -1,3 +1,4 @@
+import { KanjiText } from './KanjiSheet';
 import { WINDOW } from './plan';
 import type { Plan } from './usePlan';
 import { InlineRetry } from './InlineRetry';
@@ -55,7 +56,7 @@ export function RelatedWords({ plan }: { plan: Plan }) {
         <dl lang="ja">
           {data.related.map(({ glyph, words }) => (
             <div key={glyph}>
-              <dt>{glyph}</dt>
+              <dt><KanjiText>{glyph}</KanjiText></dt>
               <dd>{words.map(entry => (
                 <div key={entry.id}>
                   <strong>{entry.word}</strong>

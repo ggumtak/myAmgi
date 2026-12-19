@@ -46,6 +46,7 @@ export interface ReviewRow {
   target?: { deckId: number; label: string; mixed: boolean; level?: string };
   later?: number;
   finished?: number;
+  reviewed?: boolean;
   pending?: boolean;
   retry?: () => void;
 }

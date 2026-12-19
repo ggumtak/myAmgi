@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { CustomStudySheet } from '../components/decks/CustomStudySheet';
+import { Ear } from './Ear';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
 import { IconCheck, IconPlay } from '../ui';
@@ -88,6 +89,7 @@ function Reviews({ reviews }: Pick<Plan, 'reviews'>) {
       {row('grammar')}
       <details>
         <summary>시간 날 때 (선택){!optionalIncomplete && ` ${reviews.optional.toLocaleString()}장`}</summary>
+        <div className="jlpt-muted">음성과 한국어→일본어 카드는 선택이에요. 진도에는 포함되지 않아요.</div>
         {optionalKinds.map(row)}
       </details>
     </li>
@@ -154,6 +156,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
           </button>
         )}
       </PaceSummary>
+      {(words.introduced > 0 || reviews.rows.words?.reviewed) && <Ear level={plan.goal.level} bonus />}
       <MockCard plan={plan} compact />
       <section className="amgi-card" aria-label="오늘의 학습">
         <div className="jlpt-line">
@@ -212,7 +215,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
                     {plan.slot.count ? `${clock(plan.slot.ms)} / 15:00 · ${plan.slot.count}문제 · 정답률 ${plan.slot.percent}%`
                       : '어휘·문법 연습'}
                   </div>
-                  {focus && <div className="jlpt-muted">오늘은 {typeLabels[focus]} 위주로 풀어요.</div>}
+                  {focus && <div className="jlpt-muted">덱 문제는 {typeLabels[focus]} 위주로 풀어요.</div>}
                 </div>
               </div>
               {plan.slot.available ? (

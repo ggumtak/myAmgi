@@ -11,7 +11,7 @@ const day = '2027-05-01';
 const book: Book = { id: 'a', at: 1, title: 'Test', skill: 'reading', unit: 0, link: '',
   current: 3, total: 22, deadline: '2027-05-11' };
 function mock(at: number, raw = [70, 75, 80], scores: number[] = [], level: Level = 'N3'): Mock {
-  return { at, id: String(at), day, level, timed: true, retake: false,
+  return { at, id: String(at), day, level, timed: true, retake: false, readingOnTime: true,
     sections: raw.map((correct, i) => ({ total: 100, correct, score: scores[i] })) };
 }
 const ready = (items: Mock[], today = day) => readiness(items, DEFAULT_GOAL, today, '2027-06-06');

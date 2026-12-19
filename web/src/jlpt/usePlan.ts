@@ -33,7 +33,7 @@ let cache: { key: string; promise: Promise<Result> } | undefined;
 const noSubscription = () => () => {};
 const empty = () => undefined;
 
-function useOptional<T>(source?: ReturnType<typeof optionalRead<T>>, idle = false) {
+export function useOptional<T>(source?: ReturnType<typeof optionalRead<T>>, idle = false) {
   const state = useSyncExternalStore<ReadState<T> | undefined>(source?.subscribe ?? noSubscription, source?.get ?? empty, empty);
   useEffect(() => {
     if (!source) return;

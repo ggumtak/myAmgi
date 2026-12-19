@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { KanjiText, useKanjiOpen } from '../KanjiSheet';
 import { useToast } from '../../ui/Toast';
 import { byType, clock, summarize } from './logic';
 import { basicContent, type Question } from './parser';
@@ -8,12 +9,14 @@ import { InlineRetry } from '../InlineRetry';
 import { reasons, typeLabels, type Attempt, type Reason } from './types';
 
 function Recording({ file }: { file: string }) {
+  const sheet = useKanjiOpen();
   const { showToast } = useToast();
   const playing = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => {
     playing.current?.pause();
     playing.current = null;
   }, []);
+  useEffect(() => { if (sheet) playing.current?.pause(); }, [sheet]);
   async function play() {
     playing.current?.pause();
     const audio = new Audio('/media/' + encodeURIComponent(file));
@@ -46,7 +49,7 @@ function BasicPoint({ id }: { id: number }) {
   return (
     <details className="jlpt-q-review" onToggle={e => { if (e.currentTarget.open) void read(); }}>
       <summary>이 문법 다시 보기</summary>
-      {failed ? <InlineRetry message="문법 설명을 불러오지 못했어요." retry={read} /> : body}
+      {failed ? <InlineRetry message="문법 설명을 불러오지 못했어요." retry={read} /> : <KanjiText>{body}</KanjiText>}
     </details>
   );
 }
@@ -62,13 +65,13 @@ export function Feedback({ item, answer, onReason, busy }: {
         <span>{answer.choice && '내 답 ' + position(answer.choice) + '번 · '}정답 {position(item.correctId)}번</span>
       </div>
       <div>
-        <div lang="ja" className="jlpt-q-jp">{item.promptRuby}</div>
-        {item.promptKo && <div className="jlpt-muted">{item.promptKo}</div>}
+        <div lang="ja" className="jlpt-q-jp"><KanjiText>{item.promptRuby}</KanjiText></div>
+        {item.promptKo && <div className="jlpt-muted"><KanjiText>{item.promptKo}</KanjiText></div>}
       </div>
       {(item.answerRuby || item.answerKo) && (
         <div>
-          {item.answerRuby && <div lang="ja" className="jlpt-q-jp">{item.answerRuby}</div>}
-          {item.answerKo && <div className="jlpt-muted">{item.answerKo}</div>}
+          {item.answerRuby && <div lang="ja" className="jlpt-q-jp"><KanjiText>{item.answerRuby}</KanjiText></div>}
+          {item.answerKo && <div className="jlpt-muted"><KanjiText>{item.answerKo}</KanjiText></div>}
         </div>
       )}
       {answer.mode === 'practice' && item.audio && <Recording file={item.audio} />}
@@ -85,20 +88,20 @@ export function Feedback({ item, answer, onReason, busy }: {
       )}
       {item.order && <div className="jlpt-q-explanation">
         <strong>정답 순서</strong>
-        {item.order.map((id, i) => <div key={id}>{i === item.star ? '★' : i + 1} · {item.choices.find(c => c.id === id)?.front}</div>)}
+        {item.order.map((id, i) => <div key={id}>{i === item.star ? '★' : i + 1} · <KanjiText>{item.choices.find(c => c.id === id)?.front}</KanjiText></div>)}
       </div>}
       {item.basicId && <BasicPoint key={item.basicId} id={item.basicId} />}
-      {item.explanation && <div className="jlpt-q-explanation">{item.explanation}</div>}
+      {item.explanation && <div className="jlpt-q-explanation"><KanjiText>{item.explanation}</KanjiText></div>}
       <ol className="jlpt-q-list">
         {item.choices.map((choice, index) => (
           <li key={choice.id} className="jlpt-q-detail" data-answer={choice.id === item.correctId ? 'right'
             : choice.id === answer.choice ? 'wrong' : undefined}>
             <div>
               <strong>{index + 1}번 {choice.id === item.correctId && '· 정답 '}{choice.id === answer.choice && '· 내 답'}</strong>
-              <div className="jlpt-q-jp" lang="ja">{choice.ruby}</div>
-              {choice.ko && <div className="jlpt-muted">{choice.ko}</div>}
+              <div className="jlpt-q-jp" lang="ja"><KanjiText>{choice.ruby}</KanjiText></div>
+              {choice.ko && <div className="jlpt-muted"><KanjiText>{choice.ko}</KanjiText></div>}
             </div>
-            {choice.explanation && <div className="jlpt-q-explanation">{choice.explanation}</div>}
+            {choice.explanation && <div className="jlpt-q-explanation"><KanjiText>{choice.explanation}</KanjiText></div>}
           </li>
         ))}
       </ol>

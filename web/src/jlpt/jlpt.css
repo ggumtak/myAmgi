@@ -1,3 +1,27 @@
+.jlpt-ready { overflow-wrap: anywhere; min-width: 0; }
+.jlpt-week { border-radius: 12px; padding: 14px; background: var(--blue-soft); }
+.jlpt-week strong { color: var(--blue-text); }
+.jlpt-ready .amgi-btn { white-space: normal; }
+.amgi-stats-grid .jlpt-ready { grid-column: 1 / -1; }
+.jlpt-glyph {
+  color: inherit; font: inherit; line-height: inherit; padding: 0; background: none; border: 0;
+  text-decoration: underline dotted var(--blue-text); text-underline-offset: .17em;
+}
+.jlpt-related .jlpt-glyph { min-width: 44px; min-height: 44px; }
+.jlpt-links, .jlpt-ear { overflow-wrap: anywhere; padding-block: 8px; }
+.jlpt-links > .jlpt-line strong { font-size: 2.4rem; }
+.jlpt-link-row {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 4px 12px; background: none; border: 0; border-top: 1px solid var(--line);
+  color: inherit; width: 100%; padding: 12px 0; text-align: start; font: inherit;
+}
+.jlpt-link-row small { color: var(--text-2); }
+.jlpt-link-row span:last-child { flex-basis: 100%; }
+.jlpt-ear-start { align-self: flex-start; }
+.jlpt-ear label { padding: 10px 0; }
+.jlpt-ear .amgi-btn { flex: 1 1 auto; min-height: 48px; white-space: normal; }
+.jlpt-heard { padding: 16px; border-radius: 14px; background: var(--blue-soft); }
+.jlpt-heard [lang=ja] { font-size: 1.25rem; line-height: 2.1; }
 /* Shared by the entry and the three JLPT sections. */
 .jlpt-home, .jlpt-page {
   font-size: .9375rem;

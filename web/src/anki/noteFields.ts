@@ -17,6 +17,52 @@ async function rows<T>(sql: string, args: (string | number)[]) {
   return decodeJsonBytes<T[]>(result.json);
 }
 
+// Keep note IDs as decimal text, including in the bound IN list. Only read
+// large rendered examples for a small batch of already selected notes.
+export async function wordRows(name: string, template: string, levels: readonly string[],
+  request: 'recent' | { glyph: string } | { ids: string[] }) {
+  const type = await notetypeByName(name);
+  const ord = type?.templates.findIndex(t => t.name === template) ?? -1;
+  if (!type || ord < 0) return [];
+  const args: (string | number)[] = [];
+  function field(key: string) {
+    const index = type!.fields.findIndex(f => f.name === key);
+    if (index < 0) return "''";
+    args.push(index);
+    return 'field_at_index(n.flds, ?)';
+  }
+  const recent = request === 'recent';
+  const sheet = !recent && 'glyph' in request;
+  if (recent && !['WordAudioFile', 'ExamplesRendered', 'Reading', 'Meaning'].every(k => type.fields.some(f => f.name === k))) return [];
+  const columns = recent ? [
+    '(select max(id) from revlog where cid = c.id and ease > 0 and type in (0,1,2,3))',
+    '(select max(id) from revlog where cid = c.id and ease > 0 and (type = 0 or (type in (1,3) and ease = 1)))',
+  ] : ['0', '0'];
+  const fields = recent ? [] : ['Word', 'Reading', 'Meaning', 'WordAudioFile', sheet ? 'KanjiDetails' : 'ExamplesRendered'];
+  columns.push(...fields.map(field));
+  args.push(name, ord);
+  const level = field('JLPT');
+  args.push(...levels);
+  let filter = 'c.type != 0';
+  if (sheet) {
+    const matches = (key: string) => {
+      const column = field(key);
+      args.push(request.glyph);
+      return `instr(${column}, ?)`;
+    };
+    filter = `(${matches('Word')} or ${matches('KanjiDetails')} or length(${field('KanjiDetails')}) <= 1)`;
+  } else if (!recent) {
+    if (!request.ids.length) return [];
+    filter = 'n.id in (' + request.ids.map(() => '?').join(',') + ')';
+    args.push(...request.ids);
+  }
+  const result = await rows<[string, number, number | null, number | null, ...string[]]>(
+    `select cast(n.id as text), c.type, ${columns.join(', ')} from notes n join cards c on c.nid=n.id
+     where n.mid=(select id from notetypes where name=?) and c.ord=? and ${level} in (${levels.map(() => '?').join(',')}) and ${filter}`, args);
+  return result.map(([id, status, last, priority, ...values]) => ({ id, started: status !== 0,
+    last: last ?? 0, priority: priority ?? 0, fields: Object.fromEntries(fields.map((k, i) => [k, values[i] ?? ''])) }));
+}
+
 // prop:due=0 can round an intraday timestamp past the next study-day boundary down to zero.
 export async function learningAfterRollover(cutoff: number) {
   const ids = await rows<[number]>('select id from cards where queue = 1 and due >= ?', [cutoff]);

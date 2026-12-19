@@ -1,5 +1,5 @@
 import type React from 'react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { toNumber } from '../../anki';
 import { useApp } from '../../context/AppContext';
@@ -34,6 +34,8 @@ import {
   type StatsRangeDays,
 } from './statsLogic';
 import './stats.css';
+
+const StatsBridge = lazy<React.ComponentType<{ hour: number }>>(() => import('../../jlpt/Readiness').catch(() => ({ default: () => null })));
 
 type DeckScope =
   | { kind: 'all' }
@@ -1390,6 +1392,7 @@ export const StatsView: React.FC = () => {
               )}
             </section>
 
+            <Suspense fallback={null}><StatsBridge hour={graphsData?.rolloverHour ?? 4} /></Suspense>
             {/* Card 2: 1년 학습 잔디 */}
             <StatsHeatmapCard
               todayAnswerCount={graphsData?.today?.answerCount ?? 0}

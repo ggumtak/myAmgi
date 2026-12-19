@@ -14,7 +14,9 @@ import {
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
 import { questionReader } from '../anki/noteFields';
-import { seedGrammar, seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
+import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
+import { readRetention } from '../jlpt/readinessLogic';
+import { seedEar, seedGrammar, seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { loadKanji } from '../jlpt/kanjiData';
 import { optionalRead } from '../jlpt/optionalRead';
@@ -790,10 +792,10 @@ describe('Live desktop host RPC integration', () => {
     const type = (await notetypes.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘')!;
     for (const child of ['A', 'B', 'C']) {
       const id = await decks.createSimpleDeck('Test::어휘::N5::' + child);
-      await notes.addNote({ notetypeId: type.id!, fields: ['X' + child, '', '', ''], tags: [] }, id);
+      await notes.addNote({ notetypeId: type.id!, fields: ['X' + child, '', '', '', '', '', '', ''], tags: [] }, id);
     }
     const top = await decks.createSimpleDeck('Test::어휘::N1');
-    await notes.addNote({ notetypeId: type.id!, fields: ['X5', '', '', ''], tags: [] }, top);
+    await notes.addNote({ notetypeId: type.id!, fields: ['X5', '', '', '', '', '', '', ''], tags: [] }, top);
     const extended = await loadProgress('N1');
     expect(extended.rows[1]).toMatchObject({ label: 'N5 추가', started: 1, remaining: 3 });
     expect(extended.rows.slice(0, 6).map(r => r.started + r.remaining)).toEqual([1, 4, 1, 0, 1, 1]);
@@ -938,6 +940,30 @@ describe('Live desktop host RPC integration', () => {
     expect(changed?.stats).toMatchObject({ total: 5, started: 1, remaining: 4, missing: 0 });
     await scheduler.undo();
     expect((await loadKanji(3, 'N3', day, await decks.deckTree()))?.stats).toEqual(before.stats);
+  }, 20000);
+
+  it('loads recorded examples, linked kanji and scoped true retention after the int64 import', async ctx => {
+    if (!proc) return ctx.skip();
+    const { glyph, ids } = await seedEar();
+    const nt = (await notetypes.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘')!;
+    expect(nt.id!.toString()).toBe('9007199254740993');
+    const data = await prepareEar('N3', undefined);
+    expect(data.items).toHaveLength(10);
+    expect(data.items.every(i => i.example.file === 'test-sentence.wav' && ![ids[11], ids[12]].map(String).includes(i.id))).toBe(true);
+    const groups = await linkedWords('N3', glyph);
+    expect(groups.some(([sound]) => sound === 'てすと')).toBe(true);
+    expect(groups.flatMap(([, list]) => list).find(w => w.id === String(ids[11]))?.started).toBe(false);
+    expect(await gloss(glyph)).toBe('B');
+    // Count 50 recognition passes and exclude 50 sibling failures in the same window.
+    const sql = `with recursive seq(i) as (values(1) union all select i+1 from seq where i<50)
+      insert into revlog(id,cid,usn,ease,ivl,lastIvl,factor,time,type)
+      select ?+i+c.ord*100,c.id,-1,case c.ord when 0 then 3 else 1 end,24,22,2500,1000,1
+      from seq cross join cards c where c.nid=? and c.ord in (0,2)`;
+    await rpc('runDbCommand', anki.generic.Json, anki.generic.Json, {
+      json: encodeJsonBytes({ kind: 'query', sql, args: [Date.now() - 86400000, String(ids[0])], first_row_only: false }),
+    });
+    expect((await readRetention('N3')).rate).toBeGreaterThan(90);
+    expect((await readRetention('N5')).rate).toBeUndefined();
   }, 20000);
 
   it('surfaces typed AnkiError and HostApiError on invalid requests', async () => {

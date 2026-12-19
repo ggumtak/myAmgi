@@ -110,7 +110,7 @@ type ParsedRoute =
   | { kind: 'decks' }
   | { kind: 'deck'; deckId: number }
   | { kind: 'study'; deckId: number; mode: ReviewerMode }
-  | { kind: 'jlpt'; questions?: boolean; practice?: 'daily' | 'retry' }
+  | { kind: 'jlpt'; progress?: boolean; questions?: boolean; practice?: 'daily' | 'retry' }
   | { kind: 'browse'; query?: string }
   | { kind: 'noteNew'; deckId?: number }
   | { kind: 'noteEdit'; noteId: number }
@@ -136,7 +136,7 @@ function parseHashRoute(rawHash: string): ParsedRoute {
   if (pathname === '/decks') {
     return { kind: 'decks' };
   }
-  if (pathname === '/jlpt') return { kind: 'jlpt' };
+  if (pathname === '/jlpt') return { kind: 'jlpt', progress: params.get('tab') === 'progress' };
   if (pathname === '/jlpt/questions') {
     const practice = params.get('set');
     return { kind: 'jlpt', questions: true, practice: practice === 'daily' || practice === 'retry' ? practice : undefined };
@@ -908,7 +908,7 @@ function AppShell() {
       case 'study':
         return <StudyView key={`${route.deckId}/${route.mode}`} deckId={route.deckId} reviewerMode={route.mode} />;
       case 'jlpt':
-        return <JlptView questions={route.questions} practice={route.practice} />;
+        return <JlptView progress={route.progress} questions={route.questions} practice={route.practice} />;
       case 'browse':
         return <BrowserView initialQuery={route.query} />;
       case 'noteNew':

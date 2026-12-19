@@ -133,7 +133,7 @@ export function relatedWords(index: Index, learned: Set<string>, studied: Set<nu
       if (!distinct.has(key) || studied.has(word.id)) distinct.set(key, word);
     }
     const words = [...distinct.values()].sort((a, b) => Number(studied.has(b.id)) - Number(studied.has(a.id)));
-    if (words.length) related.push({ glyph, words: words.slice(0, 2) });
+    related.push({ glyph, words: words.slice(0, 2) });
   }
   return { related, upcoming: future.size };
 }

@@ -171,10 +171,14 @@ function choices(nodes: Element['children'], side: 'front' | 'back' | 'explanati
   return { items, unit: list.attrs['data-shuffle-unit-id'] };
 }
 
-function recording(raw: string) {
+export function recording(raw: string) {
   const nodes = parse(raw).filter(node => typeof node !== 'string' || node.trim());
   const item = nodes[0];
   if (nodes.length !== 1 || typeof item === 'string' || item.tag !== 'audio') return;
+  return audioFile(item);
+}
+
+function audioFile(item: Element) {
   const file = item.attrs.src;
   if (file && /^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,240}\.(mp3|m4a|aac|ogg|opus|wav)$/iu.test(file)) return file;
 }
@@ -225,6 +229,29 @@ function contents(node: Element): string {
 function without(nodes: Nodes, skip: Set<Element>): Nodes {
   return nodes.filter(n => typeof n === 'string' || !skip.has(n))
     .map(n => typeof n === 'string' ? n : { ...n, children: without(n.children, skip) });
+}
+
+export function examples(raw: string) {
+  const blocks = elements(parse(raw)).filter(n => n.tag === 'section' && has(n, 'audio-scope'));
+  return blocks.flatMap(block => {
+    const nodes = elements(block.children);
+    const audio = nodes.filter(n => n.tag === 'audio');
+    const file = audio.length === 1 && audioFile(audio[0]);
+    // The pitch visualization is a second Japanese rendering of the same sentence.
+    const jp = nodes.filter(n => n.attrs.lang === 'ja' && !has(n, '_jba') && !has(n, 'pitch'));
+    const ko = nodes.filter(n => n.attrs.lang === 'ko' || has(n, '_j4h'));
+    if (!file || jp.length !== 1 || ko.length !== 1) return [];
+    const sentence = render(jp[0].children);
+    const translation = render(ko[0].children);
+    return sentence && translation ? [{ file, sentence, translation }] : [];
+  });
+}
+
+export function detailGlyphs(raw: string) {
+  return elements(parse(raw)).flatMap(n => {
+    const value = n.attrs['data-kanji-character']?.normalize('NFKC');
+    return n.tag === 'article' && value && /^\p{Unified_Ideograph}$/u.test(value) ? [value] : [];
+  });
 }
 
 export function basicContent(raw: string) {

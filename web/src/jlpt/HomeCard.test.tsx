@@ -15,7 +15,7 @@ import { DEFAULT_DAILY, DEFAULT_GOAL, type Level } from './settings';
 import { usePlan } from './usePlan';
 
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ navigate: vi.fn() }) }));
-vi.mock('./usePlan', () => ({ usePlan: vi.fn() }));
+vi.mock(import('./usePlan'), async original => ({ ...await original(), usePlan: vi.fn() }));
 
 const day = '2026-12-19';
 const today = { reviews: { words: { due: 3, target: { deckId: 1, label: 'N5 어휘', mixed: false } },

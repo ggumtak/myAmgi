@@ -4,6 +4,9 @@ import { studyDayKey } from '../components/decks/deckListLogic';
 import { useStudyRollover } from '../components/stats/useStudyRollover';
 import { useApp } from '../context/AppContext';
 import { EmptyState, ErrorState, getHomeStreak, IconArrowLeft, IconSettings, LoadingState } from '../ui';
+import { Ear } from './Ear';
+import { KanjiProvider } from './KanjiSheet';
+import { Readiness } from './Readiness';
 import { Exam } from './Exam';
 import { MockCard } from './MockCard';
 import './companion.css';
@@ -19,9 +22,9 @@ import './jlpt.css';
 
 const sections = ['오늘', '진도', '실전'] as const;
 
-export default function JlptView({ questions = false, practice }: { questions?: boolean; practice?: 'daily' | 'retry' }) {
+export default function JlptView({ questions = false, practice, progress }: { progress?: boolean; questions?: boolean; practice?: 'daily' | 'retry' }) {
   const { collectionVersion, goBack, navigate } = useApp();
-  const [section, setSection] = useState<typeof sections[number]>('오늘');
+  const [section, setSection] = useState<typeof sections[number]>(progress ? sections[1] : sections[0]);
   const [settings, setSettings] = useState(false);
   const [hour, setHour] = useState(() => getHomeStreak()?.rolloverHour);
   const [now, setNow] = useState(() => new Date());
@@ -42,6 +45,7 @@ export default function JlptView({ questions = false, practice }: { questions?: 
   const questionRetry = plan && !plan.questionsPending && (!plan.questions || plan.questions.partial)
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
   return (
+    <KanjiProvider level={plan?.goal.level ?? 'N3'}>
     <div className="jlpt-page tabular">
       <header className="amgi-topbar has-back jlpt-bar">
         <button className="amgi-btn amgi-btn-icon" aria-label="뒤로 가기" onClick={leave}>
@@ -75,10 +79,12 @@ export default function JlptView({ questions = false, practice }: { questions?: 
                 <div className="jlpt-muted" role="status">이 기기의 기록을 복원했어요. 여기서 한 번 더 동기화한 뒤 다른 기기에서도 동기화해 주세요.</div>
               )}
               {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} />}
+              {section === '진도' && <Readiness plan={plan} open={exam => setSection(exam ? sections[2] : sections[0])} />}
               {section === '진도' && <Progress plan={plan} />}
               {section === '진도' && questionRetry}
               {section === '진도' && plan.questions && <QuestionAccuracy plan={plan} />}
               {section === '진도' && <MilestoneHistory history={history} />}
+              {section === '실전' && <Ear level={plan.goal.level} />}
               {section === '실전' && <MockCard plan={plan} />}
               {section === '실전' && questionRetry}
               {section === '실전' && plan.questions && <RetryEntry plan={plan}
@@ -91,5 +97,6 @@ export default function JlptView({ questions = false, practice }: { questions?: 
           )}
       </div>
     </div>
+    </KanjiProvider>
   );
 }
