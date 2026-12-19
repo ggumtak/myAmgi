@@ -43,13 +43,22 @@ describe('JLPT home entry', () => {
   it('is absent while loading, without material, or when explicitly hidden', () => {
     const hidden = { ...plan, daily: { ...plan.daily, showHome: false } };
     for (const value of [undefined, null, hidden]) {
-      vi.mocked(usePlan).mockReturnValue({ plan: value, error: undefined, retry: vi.fn() });
+      vi.mocked(usePlan).mockReturnValue({ plan: value, error: undefined, stale: false, retry: vi.fn() });
       expect(render()).toBe('');
     }
   });
 
+  it('turns a failed read into an inline retry instead of an empty or zero card', () => {
+    const retry = vi.fn();
+    vi.mocked(usePlan).mockReturnValue({ plan: undefined, error: 'failed', stale: false, retry });
+    const html = render();
+    expect(html).toContain('JLPT 학습 기록을 불러오지 못했어요.');
+    expect(html).toContain('다시 시도');
+    expect(html).not.toContain('오늘의 JLPT 시작하기');
+  });
+
   it('shows a single entry with the date, countdown, progress and next activity', () => {
-    vi.mocked(usePlan).mockReturnValue({ plan, error: undefined, retry: vi.fn() });
+    vi.mocked(usePlan).mockReturnValue({ plan, error: undefined, stale: false, retry: vi.fn() });
     const html = render();
     expect(html.match(/오늘의 JLPT 시작하기/g)).toHaveLength(1);
     for (const text of ['JLPT N3', 'D-197', '2027-07-04', '어휘 · 기본 문법', '다음 · N5 어휘', '오늘 남은 양', '핵심 복습</dt><dd>3<']) {
@@ -59,7 +68,7 @@ describe('JLPT home entry', () => {
 
   it('keeps the plan and checklist usable when kanji and questions are unavailable', () => {
     const failed = { ...plan, kanjiError: 'Kanji unavailable' };
-    vi.mocked(usePlan).mockReturnValue({ plan: failed, error: undefined, retry: vi.fn() });
+    vi.mocked(usePlan).mockReturnValue({ plan: failed, error: undefined, stale: false, retry: vi.fn() });
     const home = render();
     expect(home).toContain('어휘 · 기본 문법');
     expect(home).toContain('오늘의 JLPT 시작하기');
@@ -125,7 +134,7 @@ describe('JLPT home entry', () => {
   it('extends the title, started bar, quota and status with the chosen level and deadline', () => {
     for (const [level, start, total, quota] of [['N3', 150, 1050, 30], ['N2', 200, 1400, 40], ['N1', 250, 1750, 50]] as const) {
       const next = targetPlan(level, '2027-02-15');
-      vi.mocked(usePlan).mockReturnValue({ plan: next, error: undefined, retry: vi.fn() });
+      vi.mocked(usePlan).mockReturnValue({ plan: next, error: undefined, stale: false, retry: vi.fn() });
       const html = render();
       expect(html).toContain('JLPT ' + level);
       expect(html).toContain(`aria-valuenow="${start}" aria-valuemax="${total}"`);

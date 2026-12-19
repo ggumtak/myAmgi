@@ -4,6 +4,8 @@ import { useApp } from '../context/AppContext';
 import { IconChevronRight } from '../ui';
 import { usePlan, type Plan } from './usePlan';
 import { prepareToday } from './availability';
+import { InlineRetry } from './InlineRetry';
+import { copy } from '../copy/remaining';
 import './jlpt.css';
 
 const storageKey = 'jlpt.home.summary.v1';
@@ -30,7 +32,7 @@ function lastSummary(id?: string): ReturnType<typeof summary> | undefined {
 
 export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNode }) {
   const { navigate } = useApp();
-  const { id, plan } = usePlan(day, tree);
+  const { id, plan, error, retry } = usePlan(day, tree);
   const previous = useMemo(() => lastSummary(id), [id]);
   const fresh = plan && !plan.reviews.incomplete ? summary(plan) : undefined;
   const item = fresh ?? previous;
@@ -43,7 +45,10 @@ export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNod
     const timer = setTimeout(() => { void prepareToday().catch(() => {}); }, 100);
     return () => clearTimeout(timer);
   }, [id]);
-  if (!item || (plan && !plan.daily.showHome)) return null;
+  // A failed read never implies zero work: show the matching cached summary as stale, or only a retry.
+  if (!item) return error ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
+    <InlineRetry message={copy['jlpt.readFailed']} retry={retry} /></section> : null;
+  if (plan && !plan.daily.showHome) return null;
   const { level, date, countdown, status, due, words, grammar, started, count, next } = item;
   const percent = count ? started * 100 / count : 0;
   return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={status}>
@@ -71,6 +76,7 @@ export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNod
         <div className="amgi-progress-fill" style={{ width: percent + '%' }} />
       </div>
     </div>}
+    {!fresh && error && <InlineRetry message={copy['read.stale']} retry={retry} />}
     <div className="jlpt-next">
       <span className="jlpt-muted">{next ? '다음 · ' + next : '오늘의 학습 순서 확인하기'}</span>
       <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate('#/jlpt')}>

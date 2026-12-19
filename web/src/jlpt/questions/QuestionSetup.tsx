@@ -4,6 +4,7 @@ import { InlineRetry, retryLabel } from '../InlineRetry';
 import { dailyCount, type Path } from './selection';
 import { exams } from '../Exam';
 import { levelsThrough } from '../scope';
+import { optionalDeadline } from '../optionalRead';
 import type { Level } from '../settings';
 import { buildSet, type QuestionData } from './catalog';
 import type { Question } from './parser';
@@ -39,7 +40,7 @@ export function QuickSet({ path, target, day, attempts, data, start }: {
   useEffect(() => {
     const controller = new AbortController();
     setState('loading');
-    void buildSet(data, levelsThrough(target), 'mixed', dailyCount, attempts, controller.signal, path, day)
+    void optionalDeadline(s => buildSet(data, levelsThrough(target), 'mixed', dailyCount, attempts, s, path, day), controller.signal)
       .then(({ selected, excluded }) => {
         if (controller.signal.aborted) return;
         if (!selected.length) setState('empty');

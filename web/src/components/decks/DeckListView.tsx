@@ -5,6 +5,9 @@ import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
 import { invalidatePlan } from '../../jlpt/availability';
 import { HOME_PREF } from '../../jlpt/settings';
+import { InlineRetry } from '../../jlpt/InlineRetry';
+import { optionalDeadline } from '../../jlpt/optionalRead';
+import { copy } from '../../copy/remaining';
 import { useStudyGame } from '../../gameGate';
 import {
   DAILY_GOAL_CARD_PRESETS,
@@ -291,6 +294,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   }, [initialSelectedDeckId]);
 
   const loadGenRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const [statsFailed, setStatsFailed] = useState(false);
   // Always null at mount: reviews do not change collectionVersion, so today's count and the
   // streak must be fetched again whenever the list is shown.
   const statsVersionRef = useRef<number | null>(null);
@@ -314,6 +319,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const loadDecks = useCallback(
     async (mode: DeckLoadMode = 'initial') => {
       const gen = ++loadGenRef.current;
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      const { signal } = controller;
       if (mode === 'initial' && treeRootRef.current === null) setLoading(true);
       if (mode === 'user') setRefreshing(true);
 
@@ -324,10 +333,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         mode === 'user' || statsVersionRef.current !== collectionVersion || rolloverChanged;
 
       try {
+        // The tree has the transport bound. The current deck is optional and bounded on its own.
         const [tree, curId] = await Promise.all([
-          anki.deckTree(),
-          anki
-            .getCurrentDeck()
+          anki.deckTree(undefined, signal),
+          optionalDeadline(s => anki.getCurrentDeck(s), signal)
             .then((d) => anki.toNumber(d.id))
             .catch(() => null),
         ]);
@@ -342,8 +351,12 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         toastedErrorRef.current = null;
 
         setLoading(false);
-        const g = wantStats ? await anki.graphs('', STREAK_FETCH_DAYS).catch(() => null) : null;
+        // Optional statistics start after the tree has had a chance to paint.
+        if (wantStats) await new Promise(resolve => setTimeout(resolve, 0));
+        const g = wantStats && gen === loadGenRef.current
+          ? await optionalDeadline(s => anki.graphs('', STREAK_FETCH_DAYS, s), signal).catch(() => null) : null;
         if (gen !== loadGenRef.current) return;
+        if (wantStats) setStatsFailed(!g);
         let nextAvgMsPerCard = avgMsPerCardRef.current;
         if (wantStats && g) {
           const metrics = computeHomeStreakMetrics(
@@ -389,7 +402,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   useEffect(() => {
     void loadDecks('initial');
-    return () => { loadGenRef.current++; };
+    return () => {
+      loadGenRef.current++;
+      loadAbortRef.current?.abort();
+    };
   }, [loadDecks]);
 
   useStudyRollover(streak?.rolloverHour, () => void loadDecks('quiet'));
@@ -485,6 +501,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   );
   const showJlpt = (!!info && prefs[HOME_PREF] !== false && treeLoaded &&
     treeVersion === collectionVersion && !!streak && totalCardsAll > 0);
+  // Failed statistics hide the JLPT card; keep a way back instead of silently dropping it.
+  const jlptStatsRetry = !!info && prefs[HOME_PREF] !== false && treeLoaded &&
+    treeVersion === collectionVersion && !streak && statsFailed && totalCardsAll > 0;
 
   const handleRowTap = (row: FlatDeckRow) => {
     if (isWide) setSelectedDeckId(row.deckId);
@@ -1092,6 +1111,11 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       {renderGoal()}
       {showJlpt && treeRoot && streak && (
         <JlptCard day={streak.dayKey} tree={treeRoot} />
+      )}
+      {jlptStatsRetry && (
+        <section className="amgi-card jlpt-home" aria-label="오늘의 JLPT">
+          <InlineRetry message={copy['jlpt.readFailed']} retry={() => void loadDecks('quiet')} />
+        </section>
       )}
       {isWide ? (
         <div className="amgi-deck-split">

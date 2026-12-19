@@ -3,6 +3,9 @@ import { graphs } from '../anki/stats';
 import { searchNotes } from '../anki/search';
 import { useApp } from '../context/AppContext';
 import { IconAward, IconCheck, SheetOrDialog } from '../ui';
+import { copy } from '../copy/remaining';
+import { InlineRetry } from './InlineRetry';
+import { optionalDeadline } from './optionalRead';
 import {
   earnedMilestones, longestStudyStreak, milestoneUpdate, practiceAwards, MILESTONE_PREF, type Milestone, type ReviewCounts,
   type CompletedLevel,
@@ -33,7 +36,7 @@ function loadReviews(key: object, goal: Level, signal: AbortSignal, kanjiQuery?:
   if (!result) {
     // Zero asks Anki for all study days, including streaks earned more than a year ago.
     const query = kanjiQuery ? `(${allTypes} or ${kanjiQuery})` : allTypes;
-    result = Promise.all([graphs(query, 0, signal), otherLevels(goal, signal)])
+    result = optionalDeadline(s => Promise.all([graphs(query, 0, s), otherLevels(goal, s)]), signal)
       .then(([data, other]) => ({ counts: data.reviews?.count, other }));
     reviewCache.set(key, result);
     void result.catch(() => reviewCache.delete(key));
@@ -50,21 +53,26 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   const kanjiQuery = plan?.kanji?.query;
   const stats = plan?.kanji?.stats;
   const [loaded, setLoaded] = useState<{ progress: Plan['progress'] } & HistoryData>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!ready || !progress || !goal) return;
     const controller = new AbortController();
     const key = stats ?? progress;
+    setFailed(false);
     void loadReviews(key, goal, controller.signal, kanjiQuery).then(data => {
       if (!controller.signal.aborted) setLoaded({ progress, ...data });
     }).catch(() => {
       // A partial history must never become the first-visit baseline.
-      if (!controller.signal.aborted) setLoaded(undefined);
+      if (controller.signal.aborted) return;
+      setLoaded(undefined);
+      setFailed(true);
     });
     return () => {
       controller.abort();
       reviewCache.delete(key);
     };
-  }, [ready, progress, goal, kanjiQuery, stats]);
+  }, [ready, progress, goal, kanjiQuery, stats, attempt]);
 
   const day = plan?.day;
   const books = plan?.practice?.books;
@@ -83,6 +91,7 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   return {
     history: update?.history ?? milestoneUpdate(prefs[MILESTONE_PREF], []).history,
     celebration: <Celebration update={update} />,
+    retry: failed ? () => setAttempt(n => n + 1) : undefined,
   };
 }
 
@@ -96,13 +105,14 @@ function List({ items }: { items: Milestone[] }) {
   );
 }
 
-export function MilestoneHistory({ history }: { history: Milestone[] }) {
+export function MilestoneHistory({ history, retry }: { history: Milestone[]; retry?: () => void }) {
   return (
     <section className="amgi-card jlpt-card">
       <div className="jlpt-line">
         <h2 className="jlpt-title">달성 기록</h2>
         <strong>{history.length}개</strong>
       </div>
+      {retry && <InlineRetry message={copy['jlpt.historyRetry']} retry={retry} />}
       {history.length ? (
         <>
           <List items={history.slice(0, 3)} />

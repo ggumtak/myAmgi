@@ -108,8 +108,8 @@ export async function setDeckCollapsed(
   );
 }
 
-export async function getCurrentDeck(): Promise<Deck> {
-  return rpc('getCurrentDeck', anki.generic.Empty, anki.decks.Deck, {});
+export async function getCurrentDeck(signal?: AbortSignal): Promise<Deck> {
+  return rpc('getCurrentDeck', anki.generic.Empty, anki.decks.Deck, {}, signal);
 }
 
 /**

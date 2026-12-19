@@ -4,7 +4,46 @@ export function duringRefresh<T>(value: T | undefined, pending: boolean | undefi
   return value ?? (pending && last?.stamp === stamp ? last?.value : undefined);
 }
 
-export type ReadState<T> = { pending: boolean; failed: boolean; value?: T };
+// UI deadline for optional reads, measured from submission including engine queue time.
+export const OPTIONAL_DEADLINE_MS = 2000;
+
+export class DeadlineError extends Error {
+  constructor() {
+    super('optional read deadline');
+    this.name = 'DeadlineError';
+  }
+}
+
+// Settles within the deadline even if `work` ignores its signal. The child signal
+// aborts on the deadline or when the parent aborts. A late result is dropped.
+export function optionalDeadline<T>(work: (signal: AbortSignal) => Promise<T>, parent: AbortSignal): Promise<T> {
+  const controller = new AbortController();
+  const forward = () => controller.abort(parent.reason);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopped = new Promise<never>((_, reject) => {
+    const fail = () => reject(controller.signal.reason);
+    if (parent.aborted) {
+      forward();
+      fail();
+      return;
+    }
+    parent.addEventListener('abort', forward, { once: true });
+    controller.signal.addEventListener('abort', fail, { once: true });
+    timer = setTimeout(() => controller.abort(new DeadlineError()), OPTIONAL_DEADLINE_MS);
+  });
+  const run = controller.signal.aborted ? stopped : Promise.race([work(controller.signal), stopped]);
+  return run.finally(() => {
+    clearTimeout(timer);
+    parent.removeEventListener('abort', forward);
+  });
+}
+
+// `failed` covers every unusable outcome; `reason` tells them apart. A failed
+// refresh keeps the previous value of the same read, marked stale.
+export type ReadState<T> = {
+  pending: boolean; failed: boolean; value?: T; stale?: boolean;
+  reason?: 'timeout' | 'error' | 'empty';
+};
 
 // A snapshot owns one read per feature. Share results across routes, including
 // failures, until the user retries or the collection or study day changes.
@@ -12,6 +51,7 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
   const listeners = new Set<() => void>();
   let state: ReadState<T> = { pending: true, failed: false };
   let started = false;
+  let generation = 0;
   let pending: AbortController | undefined;
 
   function publish(next: ReadState<T>) {
@@ -22,15 +62,21 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
   async function load() {
     if (started) return;
     started = true;
-    if (state.failed) publish({ pending: true, failed: false });
+    const id = ++generation;
+    const previous = state.value;
+    if (state.failed) publish({ pending: true, failed: false, ...(previous !== undefined && { value: previous, stale: true }) });
     const controller = new AbortController();
     pending = controller;
     try {
-      const value = await read(controller.signal);
-      if (controller.signal.aborted) return;
-      publish(value === null ? { pending: false, failed: true } : { pending: false, failed: false, value });
-    } catch {
-      if (!controller.signal.aborted) publish({ pending: false, failed: true });
+      const value = await optionalDeadline(read, controller.signal);
+      if (id !== generation) return;
+      publish(value === null
+        ? { pending: false, failed: true, reason: 'empty' }
+        : { pending: false, failed: false, value });
+    } catch (error) {
+      if (id !== generation) return;
+      publish({ pending: false, failed: true, reason: error instanceof DeadlineError ? 'timeout' : 'error',
+        ...(previous !== undefined && { value: previous, stale: true }) });
     } finally {
       if (pending === controller) pending = undefined;
     }
@@ -43,8 +89,10 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
       return () => { listeners.delete(listener); };
     },
     load,
+    // Supersedes the running read. Its state stays as it was until the next load.
     cancel() {
       if (!pending) return;
+      generation++;
       pending.abort();
       pending = undefined;
       started = false;

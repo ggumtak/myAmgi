@@ -11,6 +11,8 @@ import { Exam } from './Exam';
 import { MockCard } from './MockCard';
 import './companion.css';
 import { InlineRetry } from './InlineRetry';
+import { optionalDeadline } from './optionalRead';
+import { copy } from '../copy/remaining';
 import { completeHistory } from './milestoneLogic';
 import { MilestoneHistory, useMilestones } from './Milestones';
 import { QuestionAccuracy, RetryEntry } from './questions/QuestionAccuracy';
@@ -35,15 +37,15 @@ export default function JlptView({ questions = false, practice, progress }: { pr
     // Direct links have no home statistics. A sync can change the rollover time.
     void Promise.resolve().then(() => {
       controller.signal.throwIfAborted();
-      return getPreferences(controller.signal);
+      return optionalDeadline(s => getPreferences(s), controller.signal);
     }).then(prefs => {
       if (!controller.signal.aborted) setHour(prefs.scheduling?.rollover ?? 4);
     }).catch(() => { if (!controller.signal.aborted) setHour(h => h ?? 4); });
     return () => controller.abort();
   }, [collectionVersion]);
 
-  const { plan, error, retry } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
-  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], (questions || section === '진도') && !!plan && completeHistory(plan));
+  const { plan, error, stale, retry } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
+  const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [], (questions || section === '진도') && !!plan && completeHistory(plan));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
   const questionRetry = plan && !plan.questionsPending && ((!plan.questions && !plan.previewReady) || plan.questions?.partial)
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
@@ -65,6 +67,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
         )}
       </header>
       <div className="jlpt-content jlpt-section">
+        {stale && <InlineRetry message={copy['read.stale']} retry={retry} />}
         {questions ? <QuestionRunner path={practice} plan={plan} hour={hour ?? 4} error={error} retry={retry}
           leave={leave} celebration={celebration} />
           : error ? <ErrorState message={error} onRetry={retry} />
@@ -88,7 +91,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
               {section === '진도' && <Progress plan={plan} />}
               {section === '진도' && questionRetry}
               {section === '진도' && plan.questions && <QuestionAccuracy plan={plan} />}
-              {section === '진도' && <MilestoneHistory history={history} />}
+              {section === '진도' && <MilestoneHistory history={history} retry={retryHistory} />}
               {section === '실전' && <Ear level={plan.goal.level} />}
               {section === '실전' && <MockCard plan={plan} />}
               {section === '실전' && questionRetry}

@@ -11,7 +11,8 @@ import { levelSql } from './counts';
 import { readiness } from './companion';
 import { readRecords, records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
-import { duringRefresh, optionalRead, type ReadState } from './optionalRead';
+import { duringRefresh, optionalDeadline, optionalRead, type ReadState } from './optionalRead';
+import { copy } from '../copy/remaining';
 import { loadQuestions } from './questions/catalog';
 import { checklist, timeline, reviewLabels, type ReviewKind, type Today } from './plan';
 import { questionSlot } from './questions/logic';
@@ -123,17 +124,21 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     if (!day || cache?.key === key) return;
     const controller = new AbortController();
     const { signal } = controller;
+    let id: string | undefined;
+    // Each read gets the optional deadline. A failure keeps the proven identity so a
+    // matching cached summary can stay visible as stale.
     async function refresh() {
-      const source = await identity(day, signal);
+      const source = await optionalDeadline(s => identity(day, s), signal);
       if (signal.aborted) return;
+      id = source?.id;
       if (tree && source) setResult({ key, id: source.id });
-      const data = source && await load(collectionVersion, day, tree, source, signal);
+      const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, s), signal);
       if (signal.aborted) return;
       cache = { key, data, id: source?.id };
       setResult(cache);
     }
     void Promise.resolve().then(() => signal.aborted ? undefined : refresh()).catch(() => {
-      if (!signal.aborted) setResult({ key, error: 'JLPT 학습 기록을 불러오지 못했어요.' });
+      if (!signal.aborted) setResult({ key, id, error: copy['jlpt.readFailed'] });
     });
     return () => controller.abort();
   }, [key, day, tree, collectionVersion, request]);
@@ -156,6 +161,8 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   const update = cache?.key === key ? cache : result?.key === key ? result : undefined;
   if (update?.data !== undefined) previous.current = update;
   const current = tree || update?.data !== undefined ? update : previous.current ?? update;
+  // A failed refresh behind an earlier plan shows that plan as stale with a retry.
+  const stale = !!update?.error && current !== update;
   const data = current?.data;
   const review = useOptional(data?.reviews);
   const reviews = useMemo<Today['reviews']>(() => Object.fromEntries((Object.keys(reviewLabels) as ReviewKind[]).map(kind => {
@@ -232,6 +239,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       ...computed,
     },
     error: current?.error,
+    stale,
     retry: reload,
   };
 }
