@@ -168,7 +168,6 @@
 }
 .jlpt-check.is-done { background: var(--green); border-color: var(--green); color: var(--on-color); }
 .jlpt-done { color: var(--green-text); }
-.jlpt-later { padding-left: 36px; color: var(--text-2); }
 .jlpt-limit {
   display: grid;
   gap: 8px;

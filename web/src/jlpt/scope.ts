@@ -4,10 +4,10 @@ import { LEVELS, type Level } from './settings';
 
 const words = 'JLPT MAX덱 어휘';
 const grammar = 'JLPT MAX덱 문법';
-const questions = 'JLPT MAX덱 어휘문제';
+export const questions = 'JLPT MAX덱 어휘문제';
 const types = [words, grammar, questions];
 const any = (terms: string[]) => '(' + terms.join(' or ') + ')';
-const allTypes = any(types.map(name => `"note:${name}"`));
+export const allTypes = any(types.map(name => `"note:${name}"`));
 
 export type Course = 'words' | 'grammar';
 export interface Group {
@@ -54,5 +54,6 @@ export function courseQuery(target: Level, course: Course) {
 export async function detectMaterial() {
   const names = await getNotetypeNames();
   if (!names.some(type => type.name && types.includes(type.name))) return false;
-  return (await searchNotes(allTypes + ' ' + any(LEVELS.map(levelTerm)))).length > 0;
+  const matching = any([allTypes + ' ' + any(LEVELS.map(levelTerm)), `"note:${questions}" JLPT:N_`]);
+  return (await searchNotes(matching)).length > 0;
 }

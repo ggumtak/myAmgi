@@ -1,0 +1,12 @@
+.jlpt-q-blank {
+  display: inline-block;
+  min-width: 2.5em;
+  text-align: center;
+  border-bottom: 2px solid currentColor;
+}
+.jlpt-q-target, .jlpt-q-emphasis {
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+.jlpt-q-emphasis { text-decoration-style: double; }

@@ -1,4 +1,5 @@
 import * as anki from '../anki';
+import { questionTypes } from '../jlpt/questions/types';
 
 // Synthetic records for a temporary desktop host only.
 async function type(name: string, fields: string[], templates: string[]) {
@@ -7,7 +8,7 @@ async function type(name: string, fields: string[], templates: string[]) {
     fields: fields.map(name => ({ name, config: {} })),
     templates: templates.map((name, i) => ({
       name, config: {
-        qFormat: i === 1 ? '{{Optional}}' : `{{Item}} #${i}`,
+        qFormat: i === 1 ? '{{Optional}}' : `{{${fields[0]}}} #${i}`,
         aFormat: '{{FrontSide}}<hr id=answer>test',
       },
     })),
@@ -19,7 +20,7 @@ export async function seedJlpt() {
   const words = await type('JLPT MAX덱 어휘', ['Item', 'JLPT', 'Optional'],
     ['어휘', '어휘(가나 보조)', '음성', '어휘(한국어→일본어)']);
   const grammar = await type('JLPT MAX덱 문법', ['Item', 'Level', 'IsBasic'], ['Test']);
-  const questions = await type('JLPT MAX덱 어휘문제', ['Item', 'Level'], ['Test']);
+  const questions = await questionType();
   const decks = {
     base: await anki.createSimpleDeck('Test::어휘::N5'),
     extra: await anki.createSimpleDeck('Test::어휘::N5::Extra'),
@@ -45,6 +46,57 @@ export async function seedJlpt() {
   await add(grammar, decks.grammar, ['G1', 'N5', ''], []);
   await add(grammar, decks.grammar4, ['G2', 'N4', '1'], ['N4', 'grammar::basic']);
   await add(grammar, decks.practice, ['P1', 'N3', ''], ['N3', 'grammar::grammar_form']);
-  await add(questions, decks.question, ['P2', 'N3'], ['jlpt::N3', 'question::test']);
+  await add(questions, decks.question, questionFields.map((_, i) => ['P2', 'N3', 'test'][i] ?? ''), ['jlpt::N3', 'question::test']);
   return decks;
+}
+
+const questionFields = ['SortKey', 'JLPT', 'QuestionType', 'QuestionLabel', 'Instruction', 'PromptJP',
+  'PromptKO', 'ChoicesHTML', 'AnswerJP', 'AnswerKO', 'ExplanationHTML', 'AnswerAudio', 'PromptRuby',
+  'PromptKORuby', 'ChoicesRubyHTML', 'AnswerRuby', 'AnswerKORuby', 'ExplanationRubyHTML', 'QuestionV2', 'MediaIntentsV2'];
+
+async function questionType() {
+  const name = 'JLPT MAX덱 어휘문제';
+  const existing = (await anki.getNotetypeNames()).find(t => t.name === name);
+  return existing ? anki.toNumber(existing.id) : type(name, questionFields, ['Test']);
+}
+
+export async function seedQuestions(count = 12) {
+  const notetypeId = await questionType();
+  const deckId = await anki.createSimpleDeck('Synthetic::Moved');
+  const ids: number[] = [];
+  // A moved deck without tags exercises field-only identification. Add one
+  // ambiguous key, one non-choice N5 item and one lower-level choice item.
+  for (let i = 0; i < count + 3; i++) {
+    const labels = ['ア', 'イ', 'ウ', 'エ'];
+    const key = i % 4;
+    const unit = 'TEST-' + (i + 1);
+    const ruby = (s: string) => `<ruby><rb>仮${s}</rb><rt>テスト${s}</rt></ruby>`;
+    const options = (side: 'front' | 'back') => {
+      const back = side === 'back';
+      return `<ol class="_jcd" data-review-shuffle="choices" data-shuffle-unit-id="${unit}" data-shuffle-side="${side}">`
+        + labels.map((label, j) => {
+          const correct = back && (i === count || j === key);
+          return `<li class="_jc7${correct ? ' is-correct' : ''}" data-choice-id="choice-${j}">`
+            + `<span class="_jca"><span class="_jcb">${'①②③④'[j]}</span></span>`
+            + `<span class="_jc8"><span class="_jc9" lang="ja">${back ? ruby(label) : '仮' + label}</span>`
+            + (back ? `<span class="_jcc" lang="ko">보기 ${label}</span>` : '') + '</span></li>';
+        }).join('') + '</ol>';
+    };
+    const noChoices = i === count + 1;
+    const fields: Record<string, string> = {
+      SortKey: unit, JLPT: i > count ? 'N5' : 'N3',
+      QuestionType: noChoices ? 'date_reading' : questionTypes[i % questionTypes.length],
+      Instruction: '표시된 자리에 들어갈 보기를 고르세요.',
+      PromptJP: `テスト ${i + 1} · <span class="_jcg">仮Ａ</span>（<span class="_jc2">　</span>）仮Ｂ`,
+      PromptRuby: `テスト ${i + 1} · ${ruby('Ａ')}（　）仮Ｂ`, PromptKORuby: '연습용 문항 ' + (i + 1),
+      ChoicesHTML: noChoices ? '' : options('front'), ChoicesRubyHTML: noChoices ? '' : options('back'),
+      AnswerRuby: ruby(labels[key]), AnswerKORuby: '정답 예시 ' + labels[key],
+      AnswerAudio: '<audio class="_j1i" preload="none" src="synthetic.wav"></audio>',
+      ExplanationRubyHTML: '<div>보기별 해설</div><ol class="_j1h">' + labels.map((label, j) =>
+        `<li class="_j1e" data-choice-id="choice-${j}">연습용 해설 ${label}</li>`).join('') + '</ol>',
+    };
+    const result = await anki.addNote({ notetypeId, tags: [], fields: questionFields.map(f => fields[f] ?? '\u2063') }, deckId);
+    ids.push(anki.toNumber(result.noteId));
+  }
+  return ids;
 }

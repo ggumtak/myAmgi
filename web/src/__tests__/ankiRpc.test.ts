@@ -11,8 +11,12 @@ import {
   toNumber,
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
-import { getConfigJson, setConfigJson } from '../anki/config';
-import { seedJlpt } from './jlptFixture';
+import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
+import { seedJlpt, seedQuestions } from './jlptFixture';
+import { buildSet, loadQuestions } from '../jlpt/questions/catalog';
+import { grade } from '../jlpt/questions/logic';
+import { allAttempts, readLog, repairLog, storeAttempt } from '../jlpt/questions/storage';
+import type { HostPrefs } from '../host';
 import { detectMaterial } from '../jlpt/scope';
 import { loadToday, loadProgress } from '../jlpt/data';
 import { checklist } from '../jlpt/plan';
@@ -731,6 +735,53 @@ describe('Live desktop host RPC integration', () => {
     const extended = await loadProgress('N1');
     expect(extended.rows[1]).toMatchObject({ label: 'N5 추가', started: 1, remaining: 3 });
     expect(extended.rows.slice(0, 6).map(r => r.started + r.remaining)).toEqual([1, 4, 1, 0, 1, 1]);
+  }, 20000);
+
+  it('grades synthetic vocabulary notes and preserves both devices across a replaced config', async ctx => {
+    if (!proc) return ctx.skip();
+    const ids = await seedQuestions();
+    const data = (await loadQuestions('N3'))!;
+    expect(data.ids).toHaveLength(14);
+    const { selected, excluded } = await buildSet(data, ['N3'], 'mixed', 20, []);
+    expect(excluded).toBe(1);
+    expect(selected.map(q => q.noteId).sort()).toEqual(ids.slice(0, 12).sort());
+    expect((await buildSet(data, ['N5'], 'mixed', 10, [])).selected.map(q => q.noteId)).toEqual([ids.at(-1)]);
+    expect((await buildSet(data, ['N3'], 'usage', 10, [])).selected).toHaveLength(2);
+    const q = selected[0];
+    const [cid] = await search.searchCards('nid:' + q.noteId);
+    const before = await search.getCard(cid);
+    const note = await notes.getNote(q.noteId);
+    const phone: HostPrefs = {};
+    const tablet: HostPrefs = {};
+    const write = (prefs: HostPrefs) => async (patch: HostPrefs) => { Object.assign(prefs, patch); return true; };
+    let dirty = 0;
+    const changed = () => { dirty++; };
+    const day = '2026-12-19';
+    const wrong = grade(q, null, 'practice', day, 321, 1800000000000);
+    const right = { ...grade(q, q.correctId, 'exam', day, 4321, wrong.at), finished: 100 };
+    const second = await readLog(data.log.collection);
+    await storeAttempt(data.log, phone, wrong, write(phone), changed);
+    await storeAttempt(data.log, phone, { ...wrong, reason: '단어 모름' }, write(phone), changed);
+    const prefix = 'myamgi.jlpt.q1.';
+    const [phoneKey] = Object.keys(await configByPrefix(prefix));
+    await storeAttempt(second, tablet, right, write(tablet), changed);
+    expect(Object.keys(await configByPrefix(prefix))).toHaveLength(2);
+    const read = () => readLog(data.log.collection);
+    const both = allAttempts(await read(), {});
+    expect(both).toHaveLength(2);
+    expect(both).toContainEqual({ ...wrong, reason: '단어 모름' });
+    expect(both).toContainEqual(right);
+    // Simulate the tablet's sync snapshot superseding the phone's config.
+    await setConfigJson(phoneKey, []);
+    const overwritten = await read();
+    expect(allAttempts(overwritten, tablet)).toEqual([right]);
+    expect(allAttempts(overwritten, phone)).toHaveLength(2);
+    await repairLog(overwritten, phone, async () => phone, changed);
+    await repairLog(await read(), phone, async () => phone, changed);
+    expect(dirty).toBe(4);
+    expect(allAttempts(await read(), tablet)).toHaveLength(2);
+    expect(await search.getCard(cid)).toEqual(before);
+    expect(await notes.getNote(q.noteId)).toEqual(note);
   }, 20000);
 
   it('surfaces typed AnkiError and HostApiError on invalid requests', async () => {

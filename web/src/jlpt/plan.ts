@@ -1,4 +1,5 @@
 import type { Course, Group } from './scope';
+import type { questionSlot } from './questions/logic';
 import type { DailySettings, Goal } from './settings';
 
 const DAY = 86_400_000;
@@ -77,18 +78,18 @@ function timeWarning(day: Today, words: number, grammar: number, pace: ReturnTyp
 }
 
 export function checklist(day: Today, date: string, goal: Goal, daily: DailySettings, minutes: number,
-  progress: { rows: ProgressRow[]; days: number }) {
+  progress: { rows: ProgressRow[]; days: number }, slot?: ReturnType<typeof questionSlot>) {
   const time = timeline(date, goal.examDate, daily.weeks);
   const pace = forecast(progress.rows, date, time.studyDays, progress.days);
   const words = quota(day.words, daily.words, pace.words.remaining, time);
   const grammar = quota(day.grammar, daily.grammar, pace.grammar.remaining, time);
   const warning = timeWarning(day, words.remaining, grammar.remaining, pace, time.studyDays, daily.minutes);
   const { reviews } = day;
-  const total = 2 + Number(words.active) + Number(grammar.active);
-  const done = [!reviews.due, words.done, grammar.done, minutes > 0].filter(Boolean).length;
+  const total = 2 + Number(words.active) + Number(grammar.active) + Number(!!(slot?.available || slot?.done));
+  const done = [!reviews.due, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;
   const next = reviews.due ? '밀린 복습' : words.target ? '새 단어' : grammar.target ? '기본 문법'
-    : minutes ? null : '독해·청해';
-  return { time, reviews, words, grammar, total, done, next, pace, warning };
+    : slot?.available && !slot.done ? '덱 문제' : minutes ? null : '독해·청해';
+  return { time, reviews, words, grammar, total, done, next, pace, warning, slot };
 }
 
 export const breakdown = {

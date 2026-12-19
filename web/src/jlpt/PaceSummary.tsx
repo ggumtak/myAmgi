@@ -14,6 +14,7 @@ function guidance(plan: Plan) {
   ].filter(Boolean).join(', ');
   const action = reviews.due ? `복습 ${reviews.due.toLocaleString()}장부터 시작해요.`
     : work ? `오늘은 ${work}를 시작해요.`
+    : next === '덱 문제' ? '덱 문제를 15분 동안 풀어 봐요.'
     : next ? '교재로 공부한 시간을 기록해요.' : '오늘 할 일을 마쳤어요.';
   if (time.pause) return `${time.pause}. ${action}`;
   if (pace.status === '측정 필요') return `${MIN_DAYS}일간 공부하면 속도를 알려 드려요. ${action}`;

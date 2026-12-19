@@ -1,0 +1,209 @@
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { studyDayKey } from '../../components/decks/deckListLogic';
+import { useApp } from '../../context/AppContext';
+import { resolveFontScale } from '../../studyPrefs';
+import { EmptyState, ErrorState, LoadingState } from '../../ui';
+import { useToast } from '../../ui/Toast';
+import type { Plan } from '../usePlan';
+import { Feedback, Results } from './Feedback';
+import { QuestionSetup, type QuestionSet } from './QuestionSetup';
+import { clock, grade, shuffle, summarize } from './logic';
+import { storeAttempt } from './storage';
+import { typeLabels, type Attempt, type QuestionType } from './types';
+import './parser.css';
+import './questions.css';
+
+const examLabels: Record<QuestionType, string> = {
+  kanji_reading: '漢字の読み方', orthography: '表記', context_defined: '文脈規定',
+  paraphrase: '言い換え', usage: '用法', word_formation: '語形成',
+};
+
+interface Props {
+  plan: Plan | null | undefined;
+  hour: number;
+  error?: string;
+  retry: () => void;
+  leave: () => void;
+  celebration: ReactNode;
+}
+
+function Timer({ elapsed, seconds }: { elapsed: () => number; seconds: number }) {
+  const [ms, setMs] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setMs(elapsed()), 500);
+    return () => clearInterval(id);
+  }, [elapsed]);
+  return <span role="timer" className="jlpt-muted">{clock(ms)} / 권장 {clock(seconds * 1000)}</span>;
+}
+
+export function QuestionRunner({ plan, hour, error, retry, leave, celebration }: Props) {
+  const { prefs, setPrefs, markLocalActivity } = useApp();
+  const { showToast } = useToast();
+  const [set, setSession] = useState<QuestionSet>();
+  const [answers, setAnswers] = useState<Attempt[]>([]);
+  const [index, setIndex] = useState(0);
+  const [choice, setChoice] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const origin = useRef('');
+  const anchor = useRef<HTMLDivElement>(null);
+  const timing = useRef({ start: 0, total: 0 });
+  const item = set?.items[index];
+  const answer = answers[index];
+  const practice = set?.mode === 'practice';
+  const data = plan?.questions;
+
+  // Count only visible question time. Explanations, saving and setup are outside the timed block.
+  useEffect(() => {
+    if (!set) return;
+    anchor.current?.focus({ preventScroll: true });
+    anchor.current?.scrollIntoView({ block: 'start' });
+    if (!item || answer) return;
+    const time = { start: document.hidden ? 0 : performance.now(), total: 0 };
+    timing.current = time;
+    function visibility() {
+      if (time.start) time.total += performance.now() - time.start;
+      time.start = document.hidden ? 0 : performance.now();
+    }
+    document.addEventListener('visibilitychange', visibility);
+    return () => document.removeEventListener('visibilitychange', visibility);
+  }, [set, item, !!answer]);
+
+  function elapsed() {
+    const { start, total } = timing.current;
+    return total + (start ? performance.now() - start : 0);
+  }
+
+  function start(session: QuestionSet) {
+    if (!data) return;
+    origin.current = data.log.collection;
+    setSession(session);
+    setIndex(0);
+    setAnswers([]);
+    setChoice(undefined);
+  }
+
+  function advance() {
+    setChoice(undefined);
+    setIndex(i => i + 1);
+  }
+
+  async function save(attempt: Attempt) {
+    if (lock.current || !data || !set || origin.current !== data.log.collection) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      const synced = await storeAttempt(data.log, prefs, attempt, setPrefs, markLocalActivity);
+      if (!synced) showToast('이 기기에 저장했어요. 다음에 기록을 불러올 때 다시 동기화를 준비해요.', 'error');
+      setAnswers([...answers.slice(0, index), attempt]);
+      if (!practice) advance();
+    } catch {
+      showToast('풀이 기록을 저장하지 못했어요. 다시 시도해 주세요.', 'error');
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  function submit(id: string | null) {
+    if (!set || !item || answer || busy) return;
+    const at = Math.max(Date.now(), (answers.at(-1)?.at ?? 0) + 1);
+    const attempt = grade(item, id, set.mode, studyDayKey(new Date(), hour), elapsed(), at);
+    if (!practice && index === set.items.length - 1) {
+      attempt.finished = summarize([...answers, attempt]).percent!;
+    }
+    void save(attempt);
+  }
+
+  useEffect(() => {
+    if (!item || busy || !data) return;
+    function keyboard(event: KeyboardEvent) {
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.isComposing
+        || document.querySelector('[role="dialog"]')) return;
+      if (!answer && /^[1-4]$/.test(event.key)) {
+        const next = item?.choices[Number(event.key) - 1];
+        if (!next) return;
+        event.preventDefault();
+        anchor.current?.focus({ preventScroll: true });
+        setChoice(next.id);
+      } else if (event.key === 'Enter') {
+        if (event.target instanceof HTMLElement && event.target.closest('button,a,input,select,summary')) return;
+        event.preventDefault();
+        if (answer) advance();
+        else if (choice) submit(choice);
+      }
+    }
+    window.addEventListener('keydown', keyboard);
+    return () => window.removeEventListener('keydown', keyboard);
+  });
+
+  if (error || (plan && data === undefined)) {
+    return <ErrorState message={error ?? '어휘 문제 기록을 불러오지 못했어요.'} onRetry={retry} />;
+  }
+  if (plan === undefined) return <LoadingState />;
+  if (!data || (set && origin.current !== data.log.collection)) {
+    return <EmptyState title="어휘 문제가 없어요" body="JLPT MAX덱의 객관식 어휘 문제를 확인해 주세요." />;
+  }
+  if (!set) return (
+    <>
+      <QuestionSetup key={plan.goal.level} target={plan.goal.level} attempts={plan.attempts} data={data} start={start} />
+      {celebration}
+    </>
+  );
+  const last = index + 1 === set.items.length;
+  return (
+    <div className="jlpt-section jlpt-q-run" tabIndex={-1} ref={anchor}
+      style={{ '--jlpt-scale': resolveFontScale(prefs) } as CSSProperties}>
+      {!item ? (
+        <>
+          <Results items={set.items} answers={answers} leave={leave}
+            retry={wrong => start({ ...set, mode: 'practice', requested: wrong.length, excluded: 0,
+              items: wrong.map(q => ({ ...q, choices: shuffle(q.choices) })) })} />
+          {celebration}
+        </>
+      ) : (
+        <>
+          <div className="jlpt-card jlpt-q-meta">
+            <div className="jlpt-line">
+              <strong aria-live="polite">{practice ? '연습' : '실전'} · {index + 1} / {set.items.length}</strong>
+              {practice ? <span className="jlpt-muted">{item.level} · {typeLabels[item.type]}</span>
+                : <Timer key={index} elapsed={elapsed} seconds={set.seconds} />}
+            </div>
+            <div className="amgi-progress amgi-progress-sm" aria-hidden="true">
+              <span className="amgi-progress-fill" style={{ width: 100 * (index + 1) / set.items.length + '%' }} />
+            </div>
+            {set.excluded > 0 && <div className="jlpt-muted">확인한 문제 중 제외된 문제 {set.excluded}개</div>}
+            {set.items.length < set.requested && <div className="jlpt-muted">풀 수 있는 {set.items.length}문제로 구성했어요.</div>}
+          </div>
+          {answer ? (
+            <section className="amgi-card jlpt-card">
+              <Feedback item={item} answer={answer} busy={busy}
+                onReason={reason => void save({ ...answer, reason })} />
+              <button className="amgi-btn amgi-btn-blue" type="button" disabled={busy} onClick={advance}>
+                {last ? '결과 보기' : '다음 문제'}
+              </button>
+            </section>
+          ) : (
+            <section className="amgi-card jlpt-card">
+              {practice && item.instruction && <div className="jlpt-muted">{item.instruction}</div>}
+              {!practice && <div className="jlpt-muted" lang="ja">{item.level} · {examLabels[item.type]}</div>}
+              <h2 className="jlpt-q-jp jlpt-q-prompt" lang="ja">{item.prompt}</h2>
+              <div className="jlpt-q-list" role="group" aria-label="보기">
+                {item.choices.map((option, i) => (
+                  <button key={option.id} className="jlpt-q-choice" type="button" aria-pressed={option.id === choice}
+                    disabled={busy} onClick={() => { setChoice(option.id); anchor.current?.focus({ preventScroll: true }); }}>
+                    <span>{i + 1}</span><span lang="ja" className="jlpt-q-jp">{option.front}</span>
+                  </button>
+                ))}
+              </div>
+              <button className="amgi-btn amgi-btn-blue" type="button" onClick={() => choice && submit(choice)}
+                disabled={busy || !choice}>{practice ? '정답 확인' : last ? '제출하고 결과 보기' : '제출하고 다음 문제'}</button>
+              <button className="amgi-btn amgi-btn-secondary" type="button" disabled={busy}
+                onClick={() => submit(null)}>모르겠어요</button>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
