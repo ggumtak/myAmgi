@@ -1,6 +1,13 @@
 import anki from './generated';
-import { getNotetype } from './notetypes';
+import { getNotetype, getNotetypeNames } from './notetypes';
 import { decodeJsonBytes, encodeJsonBytes, rpc } from './rpc';
+
+// Shared-deck notetype ids can exceed 2^53, so they never pass through a JS number or JSON:
+// SQL resolves the notetype by name and the RPC receives the original Long.
+export async function notetypeByName(name: string) {
+  const id = (await getNotetypeNames()).find(t => t.name === name)?.id;
+  return id == null ? undefined : getNotetype(id);
+}
 
 // The note RPC is single-note only. Keep batch queries read-only and bind all values.
 async function rows<T>(sql: string, args: (string | number)[]) {
@@ -11,17 +18,19 @@ async function rows<T>(sql: string, args: (string | number)[]) {
 }
 
 export async function questionSource(name: string) {
-  const [row] = await rows<[number, number]>(
-    'select c.crt, nt.id from col c cross join notetypes nt where nt.name = ?', [name]);
-  return row ? { collection: row[0] + '/' + row[1], mid: row[1] } : null;
+  const [row] = await rows<[number, string]>(
+    'select c.crt, cast(nt.id as text) from col c cross join notetypes nt where nt.name = ?', [name]);
+  return row ? { collection: row[0] + '/' + row[1], name } : null;
 }
 
-export async function questionReader(mid: number) {
-  const names = (await getNotetype(mid)).fields.map(f => f.name);
+export async function questionReader(name: string) {
+  const type = await notetypeByName(name);
+  if (!type) throw new Error('notetype missing: ' + name);
+  const names = type.fields.map(f => f.name);
   return async (ids: number[]) => {
     const notes = await rows<[number, string]>(
-      'select id, flds from notes where mid = ? and id in (' + ids.map(() => '?').join(',') + ')',
-      [mid, ...ids]);
+      'select id, flds from notes where mid = (select id from notetypes where name = ?) and id in (' + ids.map(() => '?').join(',') + ')',
+      [name, ...ids]);
     return new Map(notes.map(([id, raw]) => {
       const values = raw.split('\x1f');
       const fields: Record<string, string> = {};
@@ -32,14 +41,14 @@ export async function questionReader(mid: number) {
 }
 
 // Project only the requested fields. Full vocabulary notes also contain large media fields.
-export async function vocabularyFields(mid: number, ordinal: number, word: number, reading: number) {
+export async function vocabularyFields(name: string, ordinal: number, word: number, reading: number) {
   return rows<[id: number, word: string, reading: string]>(
     `select n.id, field_at_index(n.flds, ?), case when ? < 0 then '' else field_at_index(n.flds, ?) end
      from notes n join cards c on c.nid = n.id
-     where n.mid = ? and c.ord = ? order by n.id`, [word, reading, reading, mid, ordinal]);
+     where n.mid = (select id from notetypes where name = ?) and c.ord = ? order by n.id`, [word, reading, reading, name, ordinal]);
 }
 
-export async function characterCards(mid: number, field: number) {
+export async function characterCards(name: string, field: number) {
   // Anki introduced: includes non-rescheduling previews. Only a real first
   // learning grade (kind 0) counts, including after a preview on a prior day.
   return rows<[id: number, text: string, deckId: number, type: number, queue: number,
@@ -49,5 +58,5 @@ export async function characterCards(mid: number, field: number) {
          (select min(r.id) from revlog r where r.cid = c.id and r.type = 0 and r.ease > 0)
        end
      from notes n join cards c on c.nid = n.id
-     where n.mid = ? order by c.due, c.id`, [field, mid]);
+     where n.mid = (select id from notetypes where name = ?) order by c.due, c.id`, [field, name]);
 }
