@@ -1,5 +1,11 @@
 # myAmgi 인수인계
 
+## Claude가 직접 쓴 코드 (Codex persistent 재검토 대상)
+
+Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 쌓는다. 한도가 풀리면 gpt-6.3-astra persistent로 검토·개선하고, 최적화·안정성 점검을 따로 한 번 더 한다.
+
+- `e5c3a2f` (Claude Fable): `web/src/jlpt/counts.ts`, `dailyExtras.ts`의 templates 행별 조인 제거, `sqlShape.test.ts` 추가. 2.0.84 무한 로딩 원인(실제 자료에서 78초). 실제 자료 복사본으로 홈 81.7초 → 2.0초 확인.
+
 ## 2026-12-20 · 2.0.84와 귀로 익히기·합격 준비도 통합
 
 - `codex/jlpt-ear`의 `72861e2`에 `origin/main`의 `120ec5a`를 파일 단위로 통합했다. 새 파일도 포함해야 한다. 홈 요약 경로를 유지하며 듣기·한자 시트·기억 유지 조회는 해당 화면에서만 시작한다.
