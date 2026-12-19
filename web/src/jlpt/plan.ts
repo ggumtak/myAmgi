@@ -40,27 +40,13 @@ export const reviewLabels = {
 export type ReviewKind = keyof typeof reviewLabels;
 export const coreKinds: ReviewKind[] = ['words', 'basic', 'book'];
 export const optionalKinds: ReviewKind[] = ['audio', 'reverse', 'questions', 'other'];
-export interface ReviewStep {
-  label: string;
-  due: number;
-  deckId?: number;
-  later?: number;
-  tomorrow?: number;
-  finished?: number;
-  blocked?: number;
-  mixed?: boolean;
-  level?: string;
-}
 export interface ReviewRow {
   due: number;
-  steps?: ReviewStep[];
-  target?: {
-    deckId: number; label: string; mixed: boolean; level?: string; due?: number;
-  };
+  steps?: { label: string; due: number; later?: number }[];
+  target?: { deckId: number; label: string; mixed: boolean; level?: string };
   later?: number;
   finished?: number;
   pending?: boolean;
-  failed?: boolean;
   retry?: () => void;
 }
 export interface Today {
@@ -133,7 +119,6 @@ export function reviewPlan(rows: Today['reviews']) {
   const core = coreKinds.map(kind => rows[kind]);
   const due = core.reduce((n, row) => n + (row?.due ?? 0), 0);
   const finished = core.reduce((n, row) => n + (row?.finished ?? 0), 0);
-  const deferred = core.some(row => row?.steps?.some(s => s.blocked || s.later || s.tomorrow));
   const incomplete = core.some(row => row?.pending || row?.retry);
   const grammar = rows.grammar?.due ?? 0;
   const optional = optionalKinds.reduce((n, kind) => n + (rows[kind]?.due ?? 0), 0);
@@ -141,7 +126,7 @@ export function reviewPlan(rows: Today['reviews']) {
   const current = order.find(kind => rows[kind]?.target || rows[kind]?.pending);
   const target = current && rows[current]?.target;
   const label = current && target && (optionalKinds.includes(current) ? '선택 · ' : '') + reviewTitle(target);
-  return { rows, due, finished, deferred, incomplete, grammar, optional, current, target, label };
+  return { rows, due, finished, incomplete, grammar, optional, current, target, label };
 }
 
 export function reviewTitle(target: NonNullable<ReviewRow['target']>) {
@@ -176,7 +161,7 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const grammar = quota(day.grammar, daily.grammar, pace.grammar.remaining, time);
   const kanji = day.kanji && kanjiPlan(day.kanji, daily.kanjiWeekly);
   const reviews = reviewPlan(day.reviews);
-  const stop = reviews.incomplete || pace.status === '지연' ? undefined : stoppingPoint(reviews.due, reviews.finished, daily.minutes,
+  const stop = reviews.incomplete ? undefined : stoppingPoint(reviews.due, reviews.finished, daily.minutes,
     (kanji?.remaining ?? 0) + (kanji?.introduced ?? 0), words.active ? words.limit : 0);
   const estimate = studyTime(reviews.due + reviews.grammar, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
   const total = Number(hasPractice) + Number(!reviews.incomplete) + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)

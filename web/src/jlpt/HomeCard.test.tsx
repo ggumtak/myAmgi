@@ -52,7 +52,7 @@ describe('JLPT home entry', () => {
     vi.mocked(usePlan).mockReturnValue({ plan, error: undefined, retry: vi.fn() });
     const html = render();
     expect(html.match(/오늘의 JLPT 시작하기/g)).toHaveLength(1);
-    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '어휘 · 기본 문법', '다음 · N5 어휘', '오늘 남은 양', '핵심 복습</dt><dd>3<']) {
+    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '오늘 할 일 0 / 2', '다음 · N5 어휘', '오늘 남은 양', '핵심 복습</dt><dd>3<']) {
       expect(html).toContain(text);
     }
   });
@@ -61,7 +61,7 @@ describe('JLPT home entry', () => {
     const failed = { ...plan, kanjiError: 'Kanji unavailable' };
     vi.mocked(usePlan).mockReturnValue({ plan: failed, error: undefined, retry: vi.fn() });
     const home = render();
-    expect(home).toContain('어휘 · 기본 문법');
+    expect(home).toContain('오늘 할 일 0 / 2');
     expect(home).toContain('오늘의 JLPT 시작하기');
     const today = renderToStaticMarkup(<Today plan={failed} />);
     const progress = renderToStaticMarkup(<Progress plan={failed} />);
@@ -70,8 +70,7 @@ describe('JLPT home entry', () => {
     expect(progress).toContain('N3까지의 진도');
     const runner = renderToStaticMarkup(<ToastProvider><QuestionRunner plan={failed} hour={4}
       leave={vi.fn()} retry={vi.fn()} celebration={null} /></ToastProvider>);
-    expect(home).not.toContain('다시 시도');
-    for (const markup of [today, progress, runner]) {
+    for (const markup of [home, today, progress, runner]) {
       expect(markup).toContain('다시 시도');
       expect(markup).not.toContain('문제가 발생했습니다');
     }
@@ -107,19 +106,6 @@ describe('JLPT home entry', () => {
       const html = renderToStaticMarkup(<PaceSummary plan={withKanji}>{null}</PaceSummary>);
       expect(html).toContain(slot ? '잡은 시간에 남은 덱 문제 시간을 더했어요.' : '잡은 시간이에요.');
     }
-  });
-
-  it('never pairs a delayed forecast with advice to stop and never marks untouched levels done', () => {
-    const reviews = { words: { due: 200, steps: [{label:'N5 어휘',due:0,finished:1},
-      {label:'N4 어휘',due:200},{label:'N3 어휘',due:0}],target:{ deckId:3,label:'N4 어휘',due:200,mixed:false } } };
-    const late = targetPlan('N3','2027-02-15',undefined,undefined,reviews);
-    const html = renderToStaticMarkup(<Today plan={late} />);
-    expect(html).toContain('지연');
-    expect(html).toContain('먼저 N4 어휘 200장을 복습해요.');
-    expect(html).not.toContain('여유 있을 때');
-    expect(html).not.toContain('jlpt-stop');
-    expect(html).not.toContain('N3 어휘');
-    expect(html).toContain('완료</strong>N5 어휘');
   });
 
   it('extends the title, started bar, quota and status with the chosen level and deadline', () => {

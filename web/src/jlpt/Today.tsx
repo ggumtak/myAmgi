@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CustomStudySheet } from '../components/decks/CustomStudySheet';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
@@ -6,7 +6,7 @@ import { IconCheck, IconPlay } from '../ui';
 import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
 import { InlineRetry } from './InlineRetry';
-import { coreKinds, optionalKinds, reviewLabels, reviewTitle, type ReviewKind, type ReviewStep } from './plan';
+import { coreKinds, optionalKinds, reviewLabels, reviewTitle, type ReviewKind } from './plan';
 import { focusTypes } from './questions/selection';
 import { typeLabels } from './questions/types';
 import { levelsThrough } from './scope';
@@ -55,26 +55,21 @@ function Reviews({ reviews }: Pick<Plan, 'reviews'>) {
     const name = reviewLabels[kind];
     if (!item || item.pending) return <div key={kind} className="jlpt-muted">{name} …</div>;
     if (item.retry) return <InlineRetry key={kind} message={`${name} 복습을 불러오지 못했어요.`} retry={item.retry} />;
-    const steps: ReviewStep[] = item.steps ?? [{ ...item, label: item.target?.label ?? name }];
+    const steps = kind === 'words' && item.steps ? item.steps : [{ ...item, label: item.target?.label ?? name }];
     return steps.map(step => {
-      const target = (step.deckId ? item.target?.deckId === step.deckId && item.target.label === step.label : item.target?.label === step.label)
-        ? item.target : undefined;
+      const target = item.target?.label === step.label ? item.target : undefined;
       const now = current === kind && !!target;
-      const status = step.due ? step.later === step.due && !step.deckId ? '나중에' : now ? '지금' : '다음'
-        : step.blocked ? '순서 확인' : step.later ? '나중에' : step.tomorrow ? '내일' : step.finished ? '완료' : '';
-      if (!status) return null;
+      const label = kind === 'grammar' ? name : step.label;
+      const status = !step.due ? '완료' : step.later === step.due ? '나중에' : now ? '지금'
+        : coreKinds.includes(kind) ? '다음' : '';
       return (
-        <div className="jlpt-line jlpt-step" key={step.label + step.deckId} aria-current={now ? 'step' : undefined}>
+        <div className="jlpt-line jlpt-step" key={step.label} aria-current={now ? 'step' : undefined}>
           <span>
-            <strong>{status}</strong>{kind === 'grammar' && !item.steps ? name : step.label}{step.due > 0 && ` · ${step.due.toLocaleString()}장`}
-            {!item.steps && kind === 'grammar' && target?.level && ` · ${target.level}부터`}
-            {!!step.later && step.deckId && ` · ${status === '나중에' ? '' : '나중에 '}${step.later.toLocaleString()}장`}
-            {!!step.tomorrow && ` · ${status === '내일' ? '' : '내일 '}${step.tomorrow.toLocaleString()}장`}
-            {!!step.blocked && ` · 새 카드 뒤 ${step.blocked.toLocaleString()}장`}
-            {(step.mixed || target?.mixed) && !!step.due && ' · 다른 복습 포함'}
+            {status && <strong>{status}</strong>}{label}{step.due > 0 && ` · ${step.due.toLocaleString()}장`}
+            {kind === 'grammar' && target?.level && ` · ${target.level}부터`}
+            {!!step.later && step.later < step.due && ` (나중에 ${step.later.toLocaleString()}장)`}
+            {target?.mixed && ' · 다른 복습 포함'}
           </span>
-          {!!step.blocked && !step.due && <button type="button" className="amgi-btn amgi-btn-secondary"
-            onClick={() => navigate(`#/deck-options/${step.deckId}`)}>덱 설정</button>}
           {target && <button type="button" className="amgi-btn amgi-btn-secondary" aria-label={reviewTitle(target) + ' 복습 시작'}
             onClick={() => navigate(studyPath(target.deckId, 'jlpt-review'))}>시작</button>}
         </div>
@@ -86,11 +81,10 @@ function Reviews({ reviews }: Pick<Plan, 'reviews'>) {
     <li className="jlpt-task jlpt-reviews">
       <div className="jlpt-task-name">
         <Check done={!incomplete && !due} />
-        <h3>핵심 복습{due ? ` ${due.toLocaleString()}장${incomplete ? '+' : ''}` : !incomplete && (reviews.deferred ? ' · 지금은 없음' : reviews.finished ? ' · 완료' : ' · 없음')}</h3>
+        <h3>핵심 복습{due ? ` ${due.toLocaleString()}장${incomplete ? '+' : ''}` : !incomplete && ' · 완료'}</h3>
       </div>
       {coreKinds.map(row)}
-      {(rows.grammar?.steps?.length || rows.grammar?.target || rows.grammar?.retry) ?
-        <strong className="jlpt-tier">그다음</strong> : null}
+      <strong className="jlpt-tier">그다음</strong>
       {row('grammar')}
       <details>
         <summary>시간 날 때 (선택){!optionalIncomplete && ` ${reviews.optional.toLocaleString()}장`}</summary>
@@ -108,7 +102,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
   const checkLimit = course?.limited && !course.target?.newCount;
 
   const practice = <Practice key="practice" plan={plan} />;
-  const focus = useMemo(() => focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0], [plan.attempts, plan.goal.level]);
+  const focus = focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0];
   const priority = plan.readiness?.promote;
   function startNext() {
     if (reviews.target) navigate(studyPath(reviews.target.deckId, 'jlpt-review'));
@@ -124,9 +118,6 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
   }
 
   function newTask(title: string, quota: Plan['words']) {
-    if (plan.failedCourses?.has(quota === words ? 'words' : 'grammar') && plan.retryCourses) {
-      return <li className="jlpt-task"><InlineRetry message={title + ' 기록을 불러오지 못했어요.'} retry={plan.retryCourses} /></li>;
-    }
     const { reason, target, limited, introduced, limit, baseline } = quota;
     const detail = reason || (target ? target.label + ' · ' : '') + `${introduced} / ${limit}개`;
     return (
@@ -172,7 +163,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
           </span>
         </div>
         <div className="amgi-progress amgi-progress-sm jlpt-progress" aria-hidden="true">
-          <span className="amgi-progress-fill" style={{ width: 100 * done / Math.max(1, total) + '%' }} />
+          <span className="amgi-progress-fill" style={{ width: 100 * done / total + '%' }} />
         </div>
         <ul className="jlpt-tasks">
           <Reviews reviews={reviews} />

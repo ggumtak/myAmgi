@@ -14,12 +14,12 @@ import type { Plan } from './usePlan';
 import './milestones.css';
 
 // A lower target must not hide earlier completions. Check these only on the JLPT screen.
-async function otherLevels(goal: Level, signal: AbortSignal): Promise<CompletedLevel[]> {
+async function otherLevels(goal: Level): Promise<CompletedLevel[]> {
   const groups = [...groupsFor('N1', 'words'), ...groupsFor('N1', 'grammar')]
     .filter(group => !levelsThrough(goal).includes(group.level));
   const rows = await Promise.all(groups.map(async ({ query, level, course }) => {
-    if ((await searchNotes(query + ' is:new', undefined, signal)).length) return [];
-    const count = new Set(await searchNotes(query, undefined, signal)).size;
+    if ((await searchNotes(query + ' is:new')).length) return [];
+    const count = new Set(await searchNotes(query)).size;
     return count ? [{ level, course, count }] : [];
   }));
   return rows.flat();
@@ -28,12 +28,12 @@ async function otherLevels(goal: Level, signal: AbortSignal): Promise<CompletedL
 interface HistoryData { counts?: ReviewCounts; other?: CompletedLevel[] }
 const reviewCache = new WeakMap<object, Promise<HistoryData>>();
 
-function loadReviews(key: object, goal: Level, signal: AbortSignal, kanjiQuery?: string) {
+function loadReviews(key: object, goal: Level, kanjiQuery?: string) {
   let result = reviewCache.get(key);
   if (!result) {
     // Zero asks Anki for all study days, including streaks earned more than a year ago.
     const query = kanjiQuery ? `(${allTypes} or ${kanjiQuery})` : allTypes;
-    result = Promise.all([graphs(query, 0, signal), otherLevels(goal, signal)])
+    result = Promise.all([graphs(query, 0), otherLevels(goal)])
       .then(([data, other]) => ({ counts: data.reviews?.count, other }));
     reviewCache.set(key, result);
     void result.catch(() => reviewCache.delete(key));
@@ -52,18 +52,14 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   const [loaded, setLoaded] = useState<{ progress: Plan['progress'] } & HistoryData>();
   useEffect(() => {
     if (!ready || !progress || !goal) return;
-    const controller = new AbortController();
-    const key = stats ?? progress;
-    void loadReviews(key, goal, controller.signal, kanjiQuery).then(data => {
-      if (!controller.signal.aborted) setLoaded({ progress, ...data });
+    let active = true;
+    void loadReviews(stats ?? progress, goal, kanjiQuery).then(data => {
+      if (active) setLoaded({ progress, ...data });
     }).catch(() => {
       // A statistics error should not block exam and curriculum achievements.
-      if (!controller.signal.aborted) setLoaded({ progress });
+      if (active) setLoaded({ progress });
     });
-    return () => {
-      controller.abort();
-      reviewCache.delete(key);
-    };
+    return () => { active = false; };
   }, [ready, progress, goal, kanjiQuery, stats]);
 
   const day = plan?.day;
