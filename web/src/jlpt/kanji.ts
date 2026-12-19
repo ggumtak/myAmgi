@@ -1,4 +1,4 @@
-import { WINDOW, type CourseDay, type Today } from './plan';
+import { WINDOW, type CourseDay } from './plan';
 import type { Level } from './settings';
 import { noteText } from './questions/parser';
 
@@ -142,6 +142,5 @@ export type KanjiStats = ReturnType<typeof summarizeKanji>['stats'];
 export interface KanjiDay extends CourseDay, ReturnType<typeof relatedWords> {
   stats: KanjiStats;
   history: ReturnType<typeof studyHistory>['history'];
-  reviews: Today['reviews'];
   query: string;
 }

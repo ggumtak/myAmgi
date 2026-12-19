@@ -5,6 +5,7 @@ import anki, { type AnkiTypes } from '../anki/generated';
 import {
   AnkiError,
   configureAnkiRpc,
+  rpc,
   decodeJsonBytes,
   encodeJsonBytes,
   getAnkiRpcConfig,
@@ -21,7 +22,7 @@ import { grade } from '../jlpt/questions/logic';
 import { allAttempts, readLog, repairLog, storeAttempt } from '../jlpt/questions/storage';
 import type { HostPrefs } from '../host';
 import { detectMaterial } from '../jlpt/scope';
-import { loadToday, loadProgress } from '../jlpt/data';
+import { loadToday, loadProgress, loadReview } from '../jlpt/data';
 import { checklist } from '../jlpt/plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from '../jlpt/settings';
 import { startCustomStudy, studyChoices } from '../components/decks/customStudy';
@@ -682,7 +683,61 @@ describe('Live desktop host RPC integration', () => {
     expect(await getConfigJson(key)).toEqual(goal);
   });
 
-  it('finds only recognition and basic grammar notes by template, level tag or deck', async ctx => {
+  async function verifyReviewQueue(ids: Awaited<ReturnType<typeof seedJlpt>>) {
+    // addNotetype only generates local IDs. Seed a shared-deck ID inside the
+    // disposable database so the int64 itself never travels through JSON.
+    for (const [table, column] of [['fields', 'ntid'], ['templates', 'ntid'], ['notes', 'mid'], ['notetypes', 'id']]) {
+      const sql = `update ${table} set ${column} = (1<<53)+1 where ${column} = (select id from notetypes where name = ?)`;
+      await rpc('runDbCommand', anki.generic.Json, anki.generic.Json, {
+        json: encodeJsonBytes({ kind: 'query', sql, args: ['JLPT MAX덱 어휘'], first_row_only: false }),
+      });
+    }
+    const wordType = await notetypes.getNotetype(Long.fromString('9007199254740993'));
+    expect(wordType.name).toBe('JLPT MAX덱 어휘');
+    const [base, extra, audio, reverse, other, later, grammar, tomorrow, interday] = await Promise.all([
+      'Word:W1 card:어휘', 'Word:W2 card:어휘', 'Word:W1 card:음성', 'Word:W1 "card:어휘(한국어→일본어)"',
+      'Item:P1', 'Word:W3 card:어휘', 'Item:G1', 'Word:W3 card:음성', 'Word:W3 card:4',
+    ].map(async query => search.getCard((await search.searchCards(query))[0])));
+    const now = Math.floor(Date.now() / 1000);
+    const rollover = (await tools.getPreferences()).scheduling?.rollover ?? 4;
+    const boundary = new Date(now * 1000);
+    boundary.setHours(rollover, 0, 0, 0);
+    if (boundary.getTime() <= now * 1000) boundary.setDate(boundary.getDate() + 1);
+    const cutoff = boundary.getTime() / 1000;
+    const waiting = Number(now + 1800 < cutoff);
+    await search.updateCards([
+      ...[base, audio, other, grammar].map(card => ({ ...card, ctype: 2, queue: 2, due: 0, interval: 10 })),
+      { ...extra, ctype: 1, queue: 1, due: now - 1, remainingSteps: 1 },
+      { ...reverse, ctype: 3, queue: 1, due: now - 1, remainingSteps: 1 },
+      { ...later, ctype: 1, queue: waiting ? 1 : 3, due: waiting ? now + 1800 : 1, remainingSteps: 1 },
+      // prop:due=0 also matches an intraday timestamp just past rollover.
+      { ...tomorrow, ctype: 1, queue: 1, due: cutoff + 10, remainingSteps: 1 },
+      { ...interday, ctype: 3, queue: 3, due: 1, remainingSteps: 1 },
+    ]);
+    const words = () => loadReview('N3', 'words');
+    expect(await words()).toMatchObject({
+      due: 2 + waiting, later: waiting, target: { label: 'N5 어휘', mixed: false },
+      steps: [{ due: 2 }, { due: waiting, later: waiting }, { due: 0 }],
+    });
+    expect(await loadReview('N3', 'grammar')).toMatchObject({ due: 1, target: { deckId: ids.grammar } });
+    expect(await loadReview('N3', 'reverse')).toMatchObject({ due: 1, target: { deckId: ids.reverse } });
+    expect(await loadReview('N3', 'other')).toMatchObject({ due: 1, target: { deckId: ids.practice } });
+
+    // A sibling stays out of the normal study queue. Moving it under N5 changes both queues.
+    async function queued(deckId: number) {
+      await decks.getStudyDeck(deckId);
+      return (await scheduler.getQueuedCards(20)).cards.map(({ card }) => toNumber(card!.id)).sort();
+    }
+    expect(await queued(ids.base)).toEqual([base, extra].map(c => toNumber(c.id)).sort());
+    await search.setDeck([audio.id], ids.extra);
+    expect(await words()).toMatchObject({ target: { mixed: true } });
+    expect(await loadReview('N3', 'audio')).toMatchObject({ due: 1, target: { deckId: ids.extra, mixed: true } });
+    expect(await queued(ids.extra)).toEqual([extra, audio].map(c => toNumber(c.id)).sort());
+    expect(await queued(ids.base)).toEqual([base, extra, audio].map(c => toNumber(c.id)).sort());
+    expect(await queued(ids.renamed)).toEqual([]);
+  }
+
+  it('scopes JLPT new items and detects mixed review queues by template, level and deck', async ctx => {
     if (!proc) return ctx.skip();
     expect(await detectMaterial()).toBe(false);
     const ids = await seedJlpt();
@@ -696,7 +751,8 @@ describe('Live desktop host RPC integration', () => {
 
     const base = await decks.getDeck(ids.base);
     await decks.updateDeck({ ...base, normal: { ...base.normal, newLimit: 1 } });
-    const capped = checklist(await read(), '2027-01-01', DEFAULT_GOAL, DEFAULT_DAILY, 0, await loadProgress('N3'));
+    const capped = checklist({ ...await read(), reviews: {} }, '2027-01-01', DEFAULT_GOAL, DEFAULT_DAILY, 0,
+      await loadProgress('N3'));
     expect(capped.words).toMatchObject({ limited: true, recommended: 1 });
     expect((await decks.getDeck(ids.base)).normal?.newLimit).toBe(1);
     await decks.updateDeck(base);
@@ -723,9 +779,11 @@ describe('Live desktop host RPC integration', () => {
     const due = await search.searchCards('"note:JLPT MAX덱 어휘문제" or "deck:Test::어휘::N2"');
     const cards = await Promise.all(due.map(cid => search.getCard(cid)));
     await search.updateCards(cards.map(c => ({ ...c, ctype: 2, queue: 2, due: 0, interval: 21 })));
-    expect((await read()).reviews).toMatchObject({ due: 1, target: { deckId: ids.question } });
+    expect((await loadReview('N3', 'words')).due).toBe(0);
+    expect(await loadReview('N3', 'questions')).toMatchObject({ due: 1, target: { deckId: ids.question } });
     const higher = await loadProgress('N2');
     expect(higher.rows[4].counts.mature).toBe(1);
+    await verifyReviewQueue(ids);
 
     // The live deck tree, not a template's exported deck list, defines the N5 children.
     const type = (await notetypes.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘')!;
@@ -822,7 +880,7 @@ describe('Live desktop host RPC integration', () => {
     await decks.updateDeck({ ...base, normal: { ...base.normal, newLimit: 1 } });
     const before = await read();
     expect(before.stats).toMatchObject({ basic: 3, basicStarted: 0, total: 4, started: 1, remaining: 3, missing: 1 });
-    expect(before.reviews).toMatchObject({ due: 1, target: { deckId: book } });
+    expect(await loadReview('N3', 'book')).toMatchObject({ due: 1, target: { deckId: book } });
     expect(before.target).toMatchObject({ deckId: basic, newCount: 1, uncapped: 3 });
     expect(before.stats.next).toMatchObject({ level: 'N2', total: 5, started: 1, remaining: 4 });
     expect((await read('N2')).stats.total).toBe(5);
@@ -832,7 +890,9 @@ describe('Live desktop host RPC integration', () => {
       await scheduler.answerCard(queued.card!.id!, queued.states!, scheduler.Rating.EASY, 1000);
     }
     await answer();
-    expect(await read()).toMatchObject({ introduced: 0, reviews: { due: 1 }, stats: { basicStarted: 0 } });
+    expect(await read()).toMatchObject({ introduced: 0, stats: { basicStarted: 0 } });
+    expect((await loadReview('N3', 'book')).due).toBe(1);
+    expect((await loadReview('N3', 'basic')).due).toBe(0);
     await decks.emptyFilteredDeck(practice);
     await decks.getStudyDeck(basic);
     await answer();

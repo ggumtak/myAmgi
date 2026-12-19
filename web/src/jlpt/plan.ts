@@ -33,8 +33,24 @@ export interface CourseDay {
   target?: DeckTarget;
   available?: number;
 }
+export const reviewLabels = {
+  words: '어휘', basic: '기초 한자', book: '상용 한자', grammar: '기본 문법',
+  audio: '음성', reverse: '한국어→일본어', questions: '어휘 문제', other: '기타',
+};
+export type ReviewKind = keyof typeof reviewLabels;
+export const coreKinds: ReviewKind[] = ['words', 'basic', 'book'];
+export const optionalKinds: ReviewKind[] = ['audio', 'reverse', 'questions', 'other'];
+export interface ReviewRow {
+  due: number;
+  steps?: { label: string; due: number; later?: number }[];
+  target?: { deckId: number; label: string; mixed: boolean; level?: string };
+  later?: number;
+  finished?: number;
+  pending?: boolean;
+  retry?: () => void;
+}
 export interface Today {
-  reviews: { due: number; target?: DeckTarget };
+  reviews: Partial<Record<ReviewKind, ReviewRow>>;
   kanji?: KanjiDay;
   words: CourseDay;
   grammar: CourseDay;
@@ -92,6 +108,31 @@ function kanjiPlan(day: KanjiDay, weekly: number) {
 // Planning estimates, not observed times. Never feed these back into the quota or Anki.
 export const effort = { reviewSeconds: 15, kanjiMinutes: 2, wordMinutes: 2, grammarMinutes: 10 };
 
+export function stoppingPoint(due: number, finished: number, minutes: number, kanji: number, words: number) {
+  const available = minutes - kanji * effort.kanjiMinutes - words * effort.wordMinutes;
+  const limit = Math.max(0, Math.floor(available * 60 / effort.reviewSeconds));
+  if (!due || due + finished <= limit) return;
+  return { limit, finished, days: limit ? Math.ceil(due / limit) : null };
+}
+
+export function reviewPlan(rows: Today['reviews']) {
+  const core = coreKinds.map(kind => rows[kind]);
+  const due = core.reduce((n, row) => n + (row?.due ?? 0), 0);
+  const finished = core.reduce((n, row) => n + (row?.finished ?? 0), 0);
+  const incomplete = core.some(row => row?.pending || row?.retry);
+  const grammar = rows.grammar?.due ?? 0;
+  const optional = optionalKinds.reduce((n, kind) => n + (rows[kind]?.due ?? 0), 0);
+  const order: ReviewKind[] = [...coreKinds, 'grammar', ...optionalKinds];
+  const current = order.find(kind => rows[kind]?.target || rows[kind]?.pending);
+  const target = current && rows[current]?.target;
+  const label = current && target && (optionalKinds.includes(current) ? '선택 · ' : '') + reviewTitle(target);
+  return { rows, due, finished, incomplete, grammar, optional, current, target, label };
+}
+
+export function reviewTitle(target: NonNullable<ReviewRow['target']>) {
+  return target.label + (target.mixed ? ' · 다른 복습 포함' : '');
+}
+
 function studyTime(due: number, words: number, grammar: number, kanji: ReturnType<typeof kanjiPlan> | undefined,
   pace: ReturnType<typeof forecast>, studyDays: number, minutes: number, slot?: ReturnType<typeof questionSlot>) {
   const reviewMinutes = due * effort.reviewSeconds / 60;
@@ -118,17 +159,17 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const words = quota(day.words, daily.words, pace.words.remaining, time);
   const grammar = quota(day.grammar, daily.grammar, pace.grammar.remaining, time);
   const kanji = day.kanji && kanjiPlan(day.kanji, daily.kanjiWeekly);
-  const reviews = {
-    due: day.reviews.due + (kanji?.reviews.due ?? 0),
-    target: day.reviews.target ?? kanji?.reviews.target,
-  };
-  const estimate = studyTime(reviews.due, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
-  const total = 2 + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
+  const reviews = reviewPlan(day.reviews);
+  const stop = reviews.incomplete ? undefined : stoppingPoint(reviews.due, reviews.finished, daily.minutes,
+    (kanji?.remaining ?? 0) + (kanji?.introduced ?? 0), words.active ? words.limit : 0);
+  const estimate = studyTime(reviews.due + reviews.grammar, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
+  const total = 1 + Number(!reviews.incomplete) + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
     + Number(!!(slot?.available || slot?.done));
-  const done = [!reviews.due, kanji?.done, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;
-  const next = reviews.due ? '오늘 복습' : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법'
+  const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;
+  const next = reviews.current ? (reviews.target ? '오늘 복습' : null)
+    : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법'
     : slot?.available && !slot.done ? '덱 문제' : minutes ? null : '독해·청해';
-  return { time, reviews, kanji, words, grammar, total, done, next, pace, ...estimate, slot };
+  return { time, reviews, stop, kanji, words, grammar, total, done, next, pace, ...estimate, slot };
 }
 
 export const breakdown = {

@@ -3,11 +3,11 @@ import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { host } from '../host';
 import { hasMaterial, planRevision } from './availability';
-import { loadSnapshot } from './data';
+import { loadReview, loadSnapshot } from './data';
 import { loadKanji } from './kanjiData';
 import { optionalRead, type ReadState } from './optionalRead';
 import { loadQuestions } from './questions/catalog';
-import { checklist } from './plan';
+import { checklist, type ReviewKind, type ReviewRow } from './plan';
 import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
 import { bookMinutes, readDaily } from './settings';
@@ -16,7 +16,12 @@ async function load(version: number, day: string, tree?: DeckTreeNode) {
   if (!await hasMaterial(version)) return null;
   const base = await loadSnapshot(tree);
   const kanji = optionalRead(() => loadKanji(version, base.goal.level, day, base.root));
-  return { ...base, kanji, questions: optionalRead(() => loadQuestions(base.goal.level)) };
+  const read = (kind: ReviewKind) => optionalRead(() => loadReview(base.goal.level, kind));
+  const reviews = {
+    words: read('words'), basic: read('basic'), book: read('book'), grammar: read('grammar'),
+    audio: read('audio'), reverse: read('reverse'), questions: read('questions'), other: read('other'),
+  };
+  return { ...base, reviews, kanji, questions: optionalRead(() => loadQuestions(base.goal.level)) };
 }
 
 type Result = Awaited<ReturnType<typeof load>>;
@@ -40,6 +45,11 @@ function useOptional<T>(source?: ReturnType<typeof optionalRead<T>>, idle = fals
 
 const kanjiFailure = '한자 기록을 불러오지 못했어요.';
 
+function useReview(source?: ReturnType<typeof optionalRead<ReviewRow>>): ReviewRow {
+  const row = useOptional(source);
+  return row?.value ?? { due: 0, pending: row?.pending, retry: row?.failed ? source?.retry : undefined };
+}
+
 export function usePlan(day: string, tree?: DeckTreeNode) {
   const { collectionVersion, prefs, info, markLocalActivity } = useApp();
   const key = [collectionVersion, planRevision, day].join('/');
@@ -60,6 +70,12 @@ export function usePlan(day: string, tree?: DeckTreeNode) {
   }, [key, day, tree, collectionVersion, request]);
   const current = result?.key === key ? result : undefined;
   const data = current?.data;
+  const reads = data?.reviews;
+  const reviews = {
+    words: useReview(reads?.words), basic: useReview(reads?.basic), book: useReview(reads?.book),
+    grammar: useReview(reads?.grammar), audio: useReview(reads?.audio), reverse: useReview(reads?.reverse),
+    questions: useReview(reads?.questions), other: useReview(reads?.other),
+  };
   const characters = useOptional(data?.kanji, !!tree);
   const questions = useOptional(data?.questions);
   const pool = questions?.value;
@@ -80,11 +96,11 @@ export function usePlan(day: string, tree?: DeckTreeNode) {
   const minutes = bookMinutes(prefs, day);
   return {
     plan: data && {
-      goal: data.goal, progress: data.progress, today: data.today, day, daily, minutes, attempts,
+      goal: data.goal, progress: data.progress, day, daily, minutes, attempts,
       questions: pool, questionsPending: questions?.pending ?? true, retryQuestions: data.questions.retry,
       kanjiPending: characters?.pending ?? true, kanjiError: characters?.failed ? kanjiFailure : undefined,
       retryKanji: data.kanji.retry,
-      ...checklist({ ...data.today, kanji: characters?.value }, day, data.goal, daily, minutes, data.progress, slot),
+      ...checklist({ ...data.today, reviews, kanji: characters?.value }, day, data.goal, daily, minutes, data.progress, slot),
     },
     error: current?.error,
     retry: () => {

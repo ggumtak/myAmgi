@@ -17,6 +17,12 @@ async function rows<T>(sql: string, args: (string | number)[]) {
   return decodeJsonBytes<T[]>(result.json);
 }
 
+// prop:due=0 can round an intraday timestamp past the next study-day boundary down to zero.
+export async function learningAfterRollover(cutoff: number) {
+  const ids = await rows<[number]>('select id from cards where queue = 1 and due >= ?', [cutoff]);
+  return new Set(ids.map(([id]) => id));
+}
+
 export async function questionSource(name: string) {
   const [row] = await rows<[number, string]>(
     'select c.crt, cast(nt.id as text) from col c cross join notetypes nt where nt.name = ?', [name]);
