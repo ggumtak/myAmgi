@@ -11,8 +11,8 @@ export const ConfigKeyBool = anki.config.ConfigKey.Bool;
 export const ConfigKeyString = anki.config.ConfigKey.String;
 export const NewReviewMix = anki.config.Preferences.Scheduling.NewReviewMix;
 
-export async function getPreferences(): Promise<Preferences> {
-  return rpc('getPreferences', anki.generic.Empty, anki.config.Preferences, {});
+export async function getPreferences(signal?: AbortSignal): Promise<Preferences> {
+  return rpc('getPreferences', anki.generic.Empty, anki.config.Preferences, {}, signal);
 }
 
 export async function setPreferences(

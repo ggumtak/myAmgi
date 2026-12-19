@@ -1,53 +1,61 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import type { DeckTreeNode } from '../anki/decks';
-import { searchCards } from '../anki/search';
-import { loadReview, loadToday } from './data';
-import { groupsFor, reviewGroups } from './scope';
+import { beforeNew, reviewRows, type Bucket } from './reviewQueue';
+import { reviewPlan } from './plan';
+import { optionalRead } from './optionalRead';
 
-vi.mock('../anki/search', () => ({
-  searchNotes: async () => [], searchCards: vi.fn(),
-  getCard: async (id: number) => ({ deckId: id }), buildSearchTerm: () => 'deck:Test',
-}));
-vi.mock('../anki/decks', () => ({ getDeck: async () => ({ name: 'Test' }) }));
-vi.mock('../anki/tools', () => ({ getPreferences: async () => ({}) }));
-vi.mock('../anki/noteFields', () => ({ learningAfterRollover: async () => new Set() }));
-beforeEach(() => vi.resetAllMocks());
+function deck(deckId: number, reviewCount: number, children: DeckTreeNode[] = [], newCount = 0) {
+  return { deckId, name: 'Deck ' + deckId, level: children.length ? 1 : 2, reviewCount, newCount,
+    learnCount: 0, intradayLearning: 0, children } as unknown as DeckTreeNode;
+}
 
-it.each([
-  ['words', ['N5 기본', 'N5 추가', 'N4', 'N3']],
-  ['grammar', ['N5', 'N4', 'N3']],
-] as const)('starts the lowest unfinished group of new %s and skips each completed group', async (course, order) => {
-  const groups = groupsFor('N3', course);
-  const tree = { deckId: 0, children: [] } as unknown as DeckTreeNode;
-  for (let done = 0; done <= order.length; done++) {
-    vi.mocked(searchCards).mockImplementation(async query => {
-      const i = groups.findIndex(group => query.startsWith(group.query + ' is:new'));
-      return i >= done ? [i + 1] : [];
-    });
-    const { target } = (await loadToday('N3', tree))[course];
-    expect(target?.label).toBe(order[done]);
-    expect(target?.deckId).toBe(done < order.length ? done + 1 : undefined);
-  }
+it('uses the prefix the engine offers before the first new card', () => {
+  expect(beforeNew(9,10,0)).toBe(0);
+  expect(beforeNew(10,10,0)).toBe(1);
+  expect(beforeNew(9,10,1)).toBe(9);
+  expect(beforeNew(9,10,2)).toBe(0);
+  expect(beforeNew(9,0,2)).toBe(9);
 });
 
-it.each(['words', 'grammar'] as const)('counts cross-tagged %s once and skips future learning until ready', async kind => {
-  const groups = reviewGroups('N3', kind);
-  const levels = [[1], [1, 2], [3]];
-  let waiting = true;
-  vi.mocked(searchCards).mockImplementation(async query => {
-    if (query.includes('rated:1')) return [1, 4];
-    if (query.endsWith('is:learn prop:due<=0')) return [1];
-    if (query.endsWith(' is:due')) return waiting ? [] : [1];
-    if (query.startsWith('deck:')) return [2, 9];
-    return levels[groups.findIndex(group => query.startsWith(group.query))];
+it('splits pure children before mixed parents, isolates other tiers and skips unavailable cards', () => {
+  const tree = deck(1,18,[deck(2,4),deck(3,3),deck(4,9),deck(5,1)]);
+  const cards: Bucket[] = [
+    [1,'words','N5',1,0,0,0,0], [2,'words','N5',5,0,2,1,0], [3,'words','N5',3,0,0,0,0],
+    [4,'words','N4',9,0,0,0,0], [5,'questions','N5',1,0,0,0,0],
+  ];
+  const read = () => reviewRows(tree,cards,'N3',()=>1);
+  expect(read().words?.steps).toMatchObject([
+    {deckId:2, due:4, later:2, tomorrow:2, mixed:false}, {deckId:3,due:3,mixed:false},
+    {deckId:1,due:18,mixed:true}, {deckId:4,due:9},
+  ]);
+  for (const i of [1,2,0]) {
+    cards[i][7]=cards[i][3];
+    cards[i][3]=0;
+  }
+  expect(reviewPlan(read()).target).toMatchObject({deckId:4,label:'N4 어휘',due:9});
+  expect(read().words?.steps?.some(s=>s.label.includes('N3'))).toBe(false);
+});
+
+it('keeps an unreadable preset local to the row that needs it', () => {
+  const tree = deck(1, 3, [deck(2, 1, [], 3), deck(3, 2)]);
+  const rows = reviewRows(tree, [[2,'words','N5',1,0,0,0,0], [3,'book','',2,0,0,0,0]], 'N3', () => undefined);
+  expect(rows.words?.failed).toBe(true);
+  expect(rows.book?.target?.deckId).toBe(3);
+});
+
+it('cancels pending work on release and never publishes an obsolete result', async () => {
+  let first: AbortSignal | undefined;
+  let finish!: (value: number) => void;
+  const pending = optionalRead(async signal => {
+    if (first) return 2;
+    first = signal;
+    return new Promise<number>(resolve => { finish = resolve; });
   });
-  expect(await loadReview('N3', kind)).toMatchObject({
-    due: 3, later: 1, finished: kind === 'words' ? 1 : 0,
-    steps: [{ due: 1, later: 1 }, { due: 1 }, { due: 1 }], target: { deckId: 2, mixed: true },
-  });
-  waiting = false;
-  expect((await loadReview('N3', kind)).target?.deckId).toBe(1);
-  levels[0] = [];
-  levels[1] = [];
-  expect((await loadReview('N3', kind)).target?.deckId).toBe(3);
+  const old = pending.load();
+  pending.cancel();
+  expect(first?.aborted).toBe(true);
+  await pending.load();
+  finish(1);
+  await old;
+  expect(pending.get().value).toBe(2);
 });

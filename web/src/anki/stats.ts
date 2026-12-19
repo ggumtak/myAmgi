@@ -6,11 +6,11 @@ import type { AnkiTypes } from './generated';
 export type GraphsResponse = AnkiTypes.stats.GraphsResponse;
 export type CardStatsResponse = AnkiTypes.stats.CardStatsResponse;
 
-export async function graphs(search = '', days = 30): Promise<GraphsResponse> {
+export async function graphs(search = '', days = 30, signal?: AbortSignal): Promise<GraphsResponse> {
   return rpc('graphs', anki.stats.GraphsRequest, anki.stats.GraphsResponse, {
     search,
     days,
-  });
+  }, signal);
 }
 
 export async function cardStats(cid: number | Long): Promise<CardStatsResponse> {

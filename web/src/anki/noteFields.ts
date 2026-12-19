@@ -4,34 +4,28 @@ import { decodeJsonBytes, encodeJsonBytes, rpc } from './rpc';
 
 // Shared-deck notetype ids can exceed 2^53, so they never pass through a JS number or JSON:
 // SQL resolves the notetype by name and the RPC receives the original Long.
-export async function notetypeByName(name: string) {
-  const id = (await getNotetypeNames()).find(t => t.name === name)?.id;
-  return id == null ? undefined : getNotetype(id);
+export async function notetypeByName(name: string, signal?: AbortSignal) {
+  const id = (await getNotetypeNames(signal)).find(t => t.name === name)?.id;
+  return id == null ? undefined : getNotetype(id, signal);
 }
 
 // The note RPC is single-note only. Keep batch queries read-only and bind all values.
-async function rows<T>(sql: string, args: (string | number)[]) {
+export async function rows<T>(sql: string, args: (string | number)[], signal?: AbortSignal) {
   const result = await rpc('runDbCommand', anki.generic.Json, anki.generic.Json, {
     json: encodeJsonBytes({ kind: 'query', sql, args, first_row_only: false }),
-  });
+  }, signal);
   return decodeJsonBytes<T[]>(result.json);
 }
 
-// prop:due=0 can round an intraday timestamp past the next study-day boundary down to zero.
-export async function learningAfterRollover(cutoff: number) {
-  const ids = await rows<[number]>('select id from cards where queue = 1 and due >= ?', [cutoff]);
-  return new Set(ids.map(([id]) => id));
-}
-
-export async function collectionStamp() {
-  const [[stamp]] = await rows<[string]>('select cast(crt as text) from col', []);
+export async function collectionStamp(signal?: AbortSignal) {
+  const [[stamp]] = await rows<[string]>('select cast(crt as text) from col', [], signal);
   return stamp;
 }
 
-export async function questionSource(name: string) {
-  const [row] = await rows<[number, string]>(
-    'select c.crt, cast(nt.id as text) from col c cross join notetypes nt where nt.name = ?', [name]);
-  return row ? { collection: row[0] + '/' + row[1], name } : null;
+export async function questionSource(name: string, signal?: AbortSignal) {
+  const [row] = await rows<[string]>(
+    "select c.crt||'/'||nt.id from col c cross join notetypes nt where nt.name = ?", [name], signal);
+  return row ? { collection: row[0], name } : null;
 }
 
 // Return only index fields until the runner requests a batch. Anki note IDs
@@ -41,28 +35,28 @@ function safeNoteId(raw: string) {
   return Number(raw);
 }
 
-export async function questionIndex(name: string, fields: readonly string[]) {
-  const type = await notetypeByName(name);
+export async function questionIndex(name: string, fields: readonly string[], signal?: AbortSignal) {
+  const type = await notetypeByName(name, signal);
   if (!type) return [];
   const ords = fields.map(field => type.fields.findIndex(f => f.name === field));
   const columns = ords.map(i => i < 0 ? "''" : 'field_at_index(flds, ?)');
   const found = await rows<[string, string, ...string[]]>(
     'select cast(id as text), tags, ' + columns.join(', ') +
-    ' from notes where mid = (select id from notetypes where name = ?)', [...ords.filter(i => i >= 0), name]);
+    ' from notes where mid = (select id from notetypes where name = ?)', [...ords.filter(i => i >= 0), name], signal);
   return found.flatMap(([raw, tags, ...values]) => {
     const id = safeNoteId(raw);
     return id ? [{ id, tags, fields: Object.fromEntries(fields.map((f, i) => [f, values[i] ?? ''])) }] : [];
   });
 }
 
-export async function questionReader(name: string) {
-  const type = await notetypeByName(name);
+export async function questionReader(name: string, signal?: AbortSignal) {
+  const type = await notetypeByName(name, signal);
   if (!type) throw new Error('notetype missing: ' + name);
   const names = type.fields.map(f => f.name);
   return async (ids: number[]) => {
     const notes = await rows<[string, string]>(
       'select cast(id as text), flds from notes where mid = (select id from notetypes where name = ?) and id in (' + ids.map(() => '?').join(',') + ')',
-      [name, ...ids]);
+      [name, ...ids], signal);
     return new Map(notes.flatMap(([key, raw]) => {
       const id = safeNoteId(key);
       if (!id) return [];
@@ -75,14 +69,14 @@ export async function questionReader(name: string) {
 }
 
 // Project only the requested fields. Full vocabulary notes also contain large media fields.
-export async function vocabularyFields(name: string, ordinal: number, word: number, reading: number) {
+export async function vocabularyFields(name: string, ordinal: number, word: number, reading: number, signal?: AbortSignal) {
   return rows<[id: number, word: string, reading: string]>(
     `select n.id, field_at_index(n.flds, ?), case when ? < 0 then '' else field_at_index(n.flds, ?) end
      from notes n join cards c on c.nid = n.id
-     where n.mid = (select id from notetypes where name = ?) and c.ord = ? order by n.id`, [word, reading, reading, name, ordinal]);
+     where n.mid = (select id from notetypes where name = ?) and c.ord = ? order by n.id`, [word, reading, reading, name, ordinal], signal);
 }
 
-export async function characterCards(name: string, field: number) {
+export async function characterCards(name: string, field: number, signal?: AbortSignal) {
   // Anki introduced: includes non-rescheduling previews. Only a real first
   // learning grade (kind 0) counts, including after a preview on a prior day.
   return rows<[id: number, text: string, deckId: number, type: number, queue: number,
@@ -92,5 +86,5 @@ export async function characterCards(name: string, field: number) {
          (select min(r.id) from revlog r where r.cid = c.id and r.type = 0 and r.ease > 0)
        end
      from notes n join cards c on c.nid = n.id
-     where n.mid = (select id from notetypes where name = ?) order by c.due, c.id`, [field, name]);
+     where n.mid = (select id from notetypes where name = ?) order by c.due, c.id`, [field, name], signal);
 }

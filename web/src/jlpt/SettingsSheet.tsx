@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { SheetOrDialog, Switch, useToast } from '../ui';
 import { sittingSize } from './plan';
-import { dailyFields, dailyPatch, LEVELS, saveGoal, type DailySettings, type Goal, type Level } from './settings';
+import { dailyFields, dailyPatch, LEVELS, saveGoal, type DailySettings, type Goal } from './settings';
 
 interface Props {
   goal: Goal;
@@ -13,6 +13,7 @@ interface Props {
 export function SettingsSheet({ goal, daily, close }: Props) {
   const { bumpCollection, setPrefs } = useApp();
   const { showToast } = useToast();
+  const [level, setLevel] = useState(goal.level);
   const [showHome, setShowHome] = useState(daily.showHome);
   const [weekly, setWeekly] = useState(daily.kanjiWeekly);
   const [saving, setSaving] = useState(false);
@@ -28,7 +29,7 @@ export function SettingsSheet({ goal, daily, close }: Props) {
     try {
       if (Object.keys(patch).length && !await setPrefs(patch)) return;
       const changed = await saveGoal(goal, {
-        level: fields.get('level') as Level, examDate: String(fields.get('examDate')),
+        level, examDate: String(fields.get('examDate')),
       });
       if (changed) bumpCollection();
       close();
@@ -44,13 +45,19 @@ export function SettingsSheet({ goal, daily, close }: Props) {
       footer={<button type="submit" form="jlpt-settings" className="amgi-btn amgi-btn-primary" disabled={saving}>
         {saving ? '저장 중…' : '저장'}
       </button>}>
-      <form className="jlpt-section jlpt-form" id="jlpt-settings" onSubmit={save}>
-        <div className="jlpt-fields jlpt-goal-fields">
-          <label>목표 등급
-            <select className="amgi-select" name="level" defaultValue={goal.level}>
-              {LEVELS.map(level => <option key={level}>{level}</option>)}
-            </select>
-          </label>
+      <form className="jlpt-section jlpt-form" id="jlpt-settings" onSubmit={save}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
+        }}>
+        <div className="jlpt-section">
+          <div>
+            <div>목표 등급</div>
+            <div className="amgi-seg amgi-seg-block" role="group" aria-label="목표 등급">
+              {LEVELS.map(value => <button key={value} type="button" aria-pressed={value === level}
+                onClick={() => setLevel(value)}>{value}</button>)}
+            </div>
+            {goal.level !== level && <strong role="status">{goal.level} → {level} · 저장하면 목표가 바뀌어요.</strong>}
+          </div>
           <label>목표일 (시험일)
             <input className="amgi-input" name="examDate" type="date" required defaultValue={goal.examDate}
               min="0001-01-01" max="9999-12-31" />
