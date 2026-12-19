@@ -15,6 +15,10 @@ Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 �
 - `e74e564` M1-7 롤백 준비 (Claude Opus 5.5, M1-7, 아래 M1 게이트 수정 뒤 다시 만듦): 로컬 브랜치 `m1-rollback` = `1ee64a803141daf8bc42b115a74223df3c88e6b1`(부모 `ae60eed` = 최종 후보에서 이 기록 커밋만 뺀 것, 푸시 안 함. 처음 만든 `2e16fa0`은 게이트 수정 전 후보 기준이라 지우고 다시 만듦). 절차: 후보에서 `git switch -c m1-rollback` → `git restore --source=m1-known-good-2.0.85 --staged --worktree -- web` → 확인 → 커밋. `git diff m1-known-good-2.0.85 m1-rollback -- web`는 비어 있음(883개 파일 동일), web 밖은 후보 문서 그대로(main에 따로 바뀐 것 없음). 준비부터 커밋까지 24초(타입 검사, web 49파일 709건, 빌드 포함. 첫 준비는 32초). 후보가 기기에서 멈추면 이 커밋을 그대로 내보내고, 스쿼시 병합 뒤라면 같은 restore를 배포된 기준에서 다시 한다. 홈 덱 목록과 오늘의 JLPT 지연 배치는 확인함: 홈(`tree` 있음)은 복습 수와 요약만 읽고 한자·문제·교재·모의고사는 JLPT 화면에서만 읽음, `prepareToday`는 100ms 뒤. 상태: Codex persistent 재검토 대기.
 - `ae60eed` (Claude Opus 5.5, M1): 첫 실제 자료 게이트(5쌍)가 한 번 실패. warm 4번째 쌍의 `questions-daily` 단계에서 `searchNotes` 하나가 402ms(기준 400ms, 다른 쌍 최대 286ms). 엔진이 읽기를 차례로 처리해서 문제 세트 준비, 계획 읽기, 달성 기록(전체 기간 `graphs` + 상위 등급 `searchNotes`)이 한꺼번에 줄을 선 것으로 봄(추정. 경합 하네스에서 단일 호출 시간 대부분이 대기 시간이었음). 축하는 설정 화면과 결과 화면에서만 보이므로 `QuestionRunner`가 `onIdle`로 그 화면일 때만 알리고, `JlptView`는 문제 화면에서 그때만 `useMilestones`를 켠다. 진도 화면은 그대로. 위험: 결과 화면에 들어설 때마다 달성 기록을 다시 읽음(풀이 중이 아니라 한가할 때), 빠른 세트 준비가 실패하거나 비어 있으면 그 화면에서는 달성 기록을 읽지 않음(축하도 보이지 않음). 확인: web 54파일 740건, 빌드, 실제 자료 게이트 재실행 PASS(400ms 초과 없음, 그 외 RPC 최대 314ms). 상태: Codex persistent 재검토 대기.
 
+- `2c096a2` (Claude Opus 5.5, M1 검토): `AppContext` 시작 시 info·prefs 반영을 sync.status와 분리. 위험: 자동 동기화 판단 순서. 확인: 테스트 740, 실제 자료 게이트 5쌍 통과. Codex persistent 재검토 대기.
+- `e42c500` (Claude Opus 5.5, M1 문구): 네온 문구 3개 반영. Codex persistent 재검토 대기.
+- M1 검토 반영 커밋 (Claude Opus 5.5, "느린 새로고침에도 같은 날 홈 통계 유지"): `DeckListView` graphs 실패 시 같은 학습일 값 유지, `OPTIONAL_DEADLINE_MS` 8000, `READ_TIMEOUT_MS` 30000, 시간 초과 한국어 메시지, 설정 복구 실패 시 `prefsReady=false`. 위험: 폰 실측 없음(기한 완화 근거는 검토 의견), 홈 유지 로직 단위 테스트 없음. 확인: 테스트 740, 빌드. Codex persistent 재검토 대기.
+
 ## 2026-12-20 · 2.0.84와 귀로 익히기·합격 준비도 통합
 
 - `codex/jlpt-ear`의 `72861e2`에 `origin/main`의 `120ec5a`를 파일 단위로 통합했다. 새 파일도 포함해야 한다. 홈 요약 경로를 유지하며 듣기·한자 시트·기억 유지 조회는 해당 화면에서만 시작한다.
