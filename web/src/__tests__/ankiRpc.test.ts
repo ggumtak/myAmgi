@@ -13,7 +13,8 @@ import {
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
-import { questionReader } from '../anki/noteFields';
+import { questionReader, wordRows } from '../anki/noteFields';
+import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
 import { readRetention } from '../jlpt/readinessLogic';
 import { seedEar, seedGrammar, seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
@@ -1041,6 +1042,79 @@ describe('Live desktop host RPC integration', () => {
     expect(n4).toHaveLength(9);
     expect(result.rows.words?.steps?.find(s=>s.deckId===ids.renamed)?.due).toBe(n4.length);
   },20000);
+
+  it('preserves linked results and undo on projected reads', async ctx => {
+    if (!proc) return ctx.skip();
+    const query = async <T,>(sql: string, args: (string | number)[] = []) => decodeJsonBytes<T[]>((await rpc(
+      'runDbCommand', anki.generic.Json, anki.generic.Json,
+      { json: encodeJsonBytes({ kind: 'query', sql, args, first_row_only: false }) })).json);
+    const g = (n: number) => String.fromCodePoint(0x5000 + n);
+    const levels = ['N5', 'N4', 'N3'] as const;
+
+    // Megabyte template config, as in shared decks. Projected reads must not depend on it.
+    const wordType = (await notetypes.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘')!;
+    const original = await notetypes.getNotetype(wordType.id!);
+    const large = anki.notetypes.Notetype.decode(anki.notetypes.Notetype.encode(original).finish());
+    large.templates[0].config!.qFormat += '<!--' + 'x'.repeat(2_000_000) + '-->';
+    await notetypes.updateNotetype(large);
+
+    // Revlog priority: any graded entry sets `last`; only learning or a failed review sets `priority`.
+    const ear = (await search.searchCards('deck:Synthetic::Ear card:어휘 -is:new')).map(String);
+    const [a, b] = (await query<[string]>(
+      `select cast(c.id as text) from cards c where c.id in (${ear.map(() => '?').join(',')})
+       and not exists (select 1 from revlog r where r.cid = c.id) order by c.id limit 2`, ear))
+      .map(([id]) => id);
+    expect(b).toBeDefined();
+    const t = Date.now() - 1_000_000;
+    for (const [cid, id, type, ease] of [[a, t, 1, 1], [a, t + 1, 1, 3], [b, t + 2, 0, 3], [b, t + 3, 2, 1], [b, t + 4, 4, 0]] as const) {
+      await query('insert into revlog(id,cid,usn,ease,ivl,lastIvl,factor,time,type) values (?,?,-1,?,1,1,2500,1000,?)',
+        [id, cid, ease, type]);
+    }
+    const [noteA, noteB] = await Promise.all([a, b].map(async cid => (await query<[string]>(
+      'select cast(nid as text) from cards where id = ?', [cid]))[0][0]));
+
+    // Raw SQL clears undo, so add notes afterwards: their undo entry must survive the reads.
+    // Both gloss sources, a multi-glyph front that must not match, and a missing-details word.
+    const basic = (await notetypes.getNotetypeNames()).find(t => t.name === 'JLPT 기초한자')!.id!;
+    const book = (await notetypes.getNotetypeNames()).find(t => t.name === 'Japanese 일본어 상용한자 무작정 따라하기')!.id!;
+    const deck = await decks.createSimpleDeck('Synthetic::Projected');
+    await notes.addNote({ notetypeId: basic, fields: [g(16), 'B1', '', '90'], tags: [] }, deck);
+    await notes.addNote({ notetypeId: basic, fields: [g(16) + g(17), 'BX', '', '91'], tags: [] }, deck);
+    await notes.addNote({ notetypeId: book, fields: ['90', g(16), 'M2', '', ''], tags: [] }, deck);
+
+    const n2 = '"note:JLPT MAX덱 어휘" card:어휘 is:new (tag:jlpt::N2 or deck:*::N2)';
+    const pending = await Promise.all((await search.searchCards(n2)).map(id => search.getCard(id)));
+    expect(pending.length).toBeGreaterThan(0);
+
+    const before = await scheduler.undoStatus();
+    try {
+      const recent = await wordRows('JLPT MAX덱 어휘', '어휘', levels, 'recent');
+      expect(recent.find(r => r.id === noteA)).toMatchObject({ started: true, last: t + 1, priority: t });
+      expect(recent.find(r => r.id === noteB)).toMatchObject({ started: true, last: t + 3, priority: t + 2 });
+      expect(new Set(recent.map(r => r.id)).size).toBe(recent.length);
+
+      const linked = (await linkedWords('N3', g(1))).flatMap(([, list]) => list);
+      expect(linked.map(w => w.word)).toEqual([g(0) + g(1)]);
+      expect(linked[0].started).toBe(true);
+      expect(await gloss(g(16))).toBe('B1 · M2');
+      expect(await gloss(g(17))).toBe('');
+
+      // A pending new N2 word keeps the level open. Once every card has started, its notes count.
+      expect(await otherLevels('N3', new AbortController().signal)).toEqual([]);
+      const read = await scheduler.undoStatus();
+      expect(read.undo).not.toBe('');
+      expect([read.undo, read.redo]).toEqual([before.undo, before.redo]);
+      await search.updateCards(pending.map(c => ({ ...c, ctype: 2, queue: 2, due: 0, interval: 5 })));
+      const n2Notes = await query<[number]>(`select count(distinct n.id) from notes n
+        where n.mid = (select id from notetypes where name = ?) and field_at_index(n.flds, 1) = 'N2'`, ['JLPT MAX덱 어휘']);
+      expect(await otherLevels('N3', new AbortController().signal))
+        .toEqual([{ level: 'N2', course: 'words', count: n2Notes[0][0] }]);
+      expect(n2Notes[0][0]).toBe(3);
+    } finally {
+      await search.updateCards(pending);
+      await notetypes.updateNotetype(original);
+    }
+  }, 30000);
 
   it('surfaces typed AnkiError and HostApiError on invalid requests', async () => {
     if (!proc) return;

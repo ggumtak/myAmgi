@@ -5,6 +5,8 @@
 Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 쌓는다. 한도가 풀리면 gpt-6.3-astra persistent로 검토·개선하고, 최적화·안정성 점검을 따로 한 번 더 한다.
 
 - `e5c3a2f` (Claude Fable): `web/src/jlpt/counts.ts`, `dailyExtras.ts`의 templates 행별 조인 제거, `sqlShape.test.ts` 추가. 2.0.84 무한 로딩 원인(실제 자료에서 78초). 실제 자료 복사본으로 홈 81.7초 → 2.0초 확인.
+- `58e939d` (Claude Opus 5.5, M1-1 통합): `origin/main` `c9a1f0f`(2.0.84를 되돌린 `7fbdd53`뿐)을 `-s ours`로 합침. 트리 변화 0(`git diff HEAD~1 HEAD` 빈 결과). 롤백 기준 `m1-known-good-2.0.85` = `c9a1f0f`(로컬 ref). 위험: main에 새 커밋이 생기면 다시 합쳐야 함. 확인: `git diff 7fbdd53 origin/main`·`git diff b8caa77 origin/main` 빈 결과, web 53파일 732건 통과. 상태: Codex persistent 재검토 대기.
+- "M1-2 SQL 형태 검사 확장" 커밋 (Claude Opus 5.5, M1-2): `sqlShape.test.ts`에 따옴표·별칭·공백 정규화 검사와 거부/허용 예시, `ankiRpc.test.ts`에 `preserves linked results and undo on projected reads`(2MB 템플릿 설정, 세부 정보 없는 단어, 두 훈음 출처, revlog 우선순위, 다른 등급 달성 수, 읽기 후 실행 취소 유지), `Milestones.tsx`의 `otherLevels` export만 추가. 실제 자료 복사본에서 네 조회 모두 RPC 최대 139ms라 쿼리는 바꾸지 않음(수치는 비공개 `m1-notes.md`). 위험: 정규식 검사는 SQL 파서가 아니라 새 우회 형태를 놓칠 수 있음. 확인: web 53파일 734건(엔진 23건 실행), `tsc -b`. 상태: Codex persistent 재검토 대기.
 
 ## 2026-12-20 · 2.0.84와 귀로 익히기·합격 준비도 통합
 

@@ -14,7 +14,7 @@ import type { Plan } from './usePlan';
 import './milestones.css';
 
 // A lower target must not hide earlier completions. Check these only on the JLPT screen.
-async function otherLevels(goal: Level, signal: AbortSignal): Promise<CompletedLevel[]> {
+export async function otherLevels(goal: Level, signal: AbortSignal): Promise<CompletedLevel[]> {
   const groups = [...groupsFor('N1', 'words'), ...groupsFor('N1', 'grammar')]
     .filter(group => !levelsThrough(goal).includes(group.level));
   const rows = await Promise.all(groups.map(async ({ query, level, course }) => {
