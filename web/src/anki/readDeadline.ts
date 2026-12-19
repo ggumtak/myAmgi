@@ -1,11 +1,12 @@
 // Transport bound for audited, side-effect-free reads only. Writes, answers,
 // history operations, sync, import, export and recovery never pass through here.
 // The engine keeps running a timed-out request; this only frees the caller.
-export const READ_TIMEOUT_MS = 10_000;
+// Long enough to outlast a startup auto-sync holding the engine lock on a phone.
+export const READ_TIMEOUT_MS = 30_000;
 
 export class ReadTimeoutError extends Error {
   constructor() {
-    super('read timed out');
+    super('응답이 늦어 불러오지 못했어요.');
     this.name = 'ReadTimeoutError';
   }
 }

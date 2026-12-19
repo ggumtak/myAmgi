@@ -413,7 +413,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setPrefsReady(true);
           }
         } catch {
-          // Host unreachable: keep the optimistic state until the next successful write
+          // Host unreachable: keep the optimistic state until the next successful write.
+          // Never leave hydration undecided: screens gated on it would wait forever.
+          setPrefsReady(ready => ready ?? false);
         }
         return false;
       }

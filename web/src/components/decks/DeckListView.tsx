@@ -370,9 +370,15 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           setAvgMsPerCard(nextAvgMsPerCard);
         } else if (wantStats) {
           statsVersionRef.current = null;
-          setHomeStreak(null);
-          nextAvgMsPerCard = null;
-          setAvgMsPerCard(null);
+          // A slow or failed refresh keeps the same study day's numbers on screen
+          // (the retry card offers a fresh read); only a new day clears them.
+          const hour = lastRolloverHourRef.current;
+          const sameDay = hour != null && lastStudyDayKeyRef.current === studyDayKey(new Date(), hour);
+          if (!sameDay) {
+            setHomeStreak(null);
+            nextAvgMsPerCard = null;
+            setAvgMsPerCard(null);
+          }
         }
 
         deckListCache = {

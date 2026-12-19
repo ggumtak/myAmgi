@@ -5,7 +5,10 @@ export function duringRefresh<T>(value: T | undefined, pending: boolean | undefi
 }
 
 // UI deadline for optional reads, measured from submission including engine queue time.
-export const OPTIONAL_DEADLINE_MS = 2000;
+// Generous on purpose: a phone under engine contention is several times slower
+// than the desktop gate, and a missed deadline turns slow-but-working into a
+// retry button. This only exists to bound genuine hangs.
+export const OPTIONAL_DEADLINE_MS = 8000;
 
 export class DeadlineError extends Error {
   constructor() {
