@@ -45,7 +45,9 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   }, [collectionVersion]);
 
   const { plan, error, stale, retry, retryClock } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
-  const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [], (questions || section === '진도') && !!plan && completeHistory(plan));
+  const [runnerIdle, setRunnerIdle] = useState(false);
+  const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
+    (questions ? runnerIdle : section === '진도') && !!plan && completeHistory(plan));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
   const questionRetry = plan && !plan.questionsPending && ((!plan.questions && !plan.previewReady) || plan.questions?.partial)
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
@@ -70,7 +72,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
         {stale && <InlineRetry message={copy['read.stale']} retry={retry} />}
         {retryClock && <InlineRetry message={copy['jlpt.clockSaveFailed']} retry={retryClock} />}
         {questions ? <QuestionRunner path={practice} plan={plan} hour={hour ?? 4} error={error} retry={retry}
-          leave={leave} celebration={celebration} />
+          leave={leave} celebration={celebration} onIdle={setRunnerIdle} />
           : error ? <ErrorState message={error} onRetry={retry} />
           : plan === undefined ? <LoadingState />
           : !plan ? <EmptyState title="JLPT 자료가 없어요" body="등급별 JLPT MAX덱을 추가하면 학습을 시작할 수 있어요." />

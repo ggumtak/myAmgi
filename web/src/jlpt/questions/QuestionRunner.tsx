@@ -30,6 +30,8 @@ interface Props {
   retry: () => void;
   leave: () => void;
   celebration: ReactNode;
+  /** True while the setup or results screen shows, where the celebration can appear. */
+  onIdle?: (idle: boolean) => void;
 }
 
 function Timer({ elapsed, seconds }: { elapsed: () => number; seconds: number }) {
@@ -41,7 +43,7 @@ function Timer({ elapsed, seconds }: { elapsed: () => number; seconds: number })
   return <span role="timer" className="jlpt-muted">{clock(ms)} / 권장 {clock(seconds * 1000)}</span>;
 }
 
-export function QuestionRunner({ path, plan, hour, error, retry, leave, celebration }: Props) {
+export function QuestionRunner({ path, plan, hour, error, retry, leave, celebration, onIdle }: Props) {
   const { prefs, setPrefs, markLocalActivity } = useApp();
   const { showToast } = useToast();
   const [set, setSession] = useState<QuestionSet>();
@@ -72,6 +74,9 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   }
   const answer = answers[index];
   const practice = set?.mode === 'practice';
+  // The milestone history read waits for these screens so it does not queue behind set preparation or answers.
+  const idle = set ? !item : !path;
+  useEffect(() => { onIdle?.(idle); }, [idle, onIdle]);
   const sessionData = useRef(plan?.questions);
   const data = plan?.questions ?? (set ? sessionData.current : undefined);
   const visible = !!data && !!plan && (!set || origin.current === data.log.collection);
