@@ -1,14 +1,15 @@
 import { host } from '../host';
 import { useToast } from '../ui/Toast';
 import type { Level } from './settings';
+import { passMarks } from './companion';
 
 // Answer time excludes instructions. Timed blocks and scoring sections differ.
 export const exams: Record<Level, { pass: number; minutes: [number, number] | [number, number, number] }> = {
-  N5: { pass: 80, minutes: [20, 40, 30] },
-  N4: { pass: 90, minutes: [25, 55, 35] },
-  N3: { pass: 95, minutes: [30, 70, 40] },
-  N2: { pass: 90, minutes: [105, 50] },
-  N1: { pass: 100, minutes: [110, 55] },
+  N5: { pass: passMarks.N5, minutes: [20, 40, 30] },
+  N4: { pass: passMarks.N4, minutes: [25, 55, 35] },
+  N3: { pass: passMarks.N3, minutes: [30, 70, 40] },
+  N2: { pass: passMarks.N2, minutes: [105, 50] },
+  N1: { pass: passMarks.N1, minutes: [110, 55] },
 };
 
 interface ExamProps {
@@ -71,10 +72,6 @@ export function Exam({ level, today, examDate, onStart }: ExamProps) {
             <strong>{minutes[index]}분</strong>
           </div>
         ))}
-      </section>
-      <section className="amgi-card jlpt-card">
-        <h2 className="jlpt-title">모의고사 결과</h2>
-        <div className="jlpt-muted">모의고사 기록은 앞으로 추가될 예정이에요.</div>
       </section>
     </div>
   );

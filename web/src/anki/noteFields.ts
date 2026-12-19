@@ -17,6 +17,11 @@ async function rows<T>(sql: string, args: (string | number)[]) {
   return decodeJsonBytes<T[]>(result.json);
 }
 
+export async function collectionStamp() {
+  const [[stamp]] = await rows<[string]>('select cast(crt as text) from col', []);
+  return stamp;
+}
+
 export async function questionSource(name: string) {
   const [row] = await rows<[number, string]>(
     'select c.crt, cast(nt.id as text) from col c cross join notetypes nt where nt.name = ?', [name]);

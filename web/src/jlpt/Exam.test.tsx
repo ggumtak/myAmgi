@@ -17,7 +17,6 @@ describe('JLPT exam information', () => {
     expect(text).toContain('언어지식, 독해, 청해에서 각각 60점 중 19점 이상');
     expect(text).toContain('내 안정권 목표총점 130점 이상 · 각 영역 40점 이상');
     expect(text).toContain('문자·어휘30분문법·독해70분청해40분');
-    expect(text).toContain('모의고사 기록은 앞으로 추가될 예정이에요.');
   });
 
   it('changes the scoring sections and time blocks independently when switching levels', () => {

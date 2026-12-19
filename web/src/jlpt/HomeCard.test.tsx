@@ -30,6 +30,7 @@ function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate, kanji?: Kanj
   const daily = kanji ? { ...DEFAULT_DAILY, minutes: 30 } : DEFAULT_DAILY;
   return {
     today, day, daily, goal, minutes: 0, progress, attempts: [], questions: undefined,
+    practice: undefined, mock: undefined, readiness: undefined, retryPractice: undefined, retryMock: undefined,
     kanjiPending: false, kanjiError: undefined, retryKanji: vi.fn(), questionsPending: false, retryQuestions: vi.fn(),
     ...checklist({ ...today, kanji }, day, goal, daily, 0, progress, slot),
   };

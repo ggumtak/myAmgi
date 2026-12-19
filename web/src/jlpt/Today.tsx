@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CustomStudySheet } from '../components/decks/CustomStudySheet';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
@@ -7,7 +7,8 @@ import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
 import { InlineRetry } from './InlineRetry';
 import { clock } from './questions/logic';
-import { bookPatch } from './settings';
+import { Practice } from './Practice';
+import { MockCard } from './MockCard';
 import type { Plan } from './usePlan';
 
 function Check({ done }: { done: boolean }) {
@@ -42,49 +43,27 @@ function Task({ title, done, detail, deckId, reviewsOnly, optional, children }: 
   );
 }
 
-function BookCheck({ day, minutes }: { day: string; minutes: number }) {
-  const { prefs, setPrefs } = useApp();
-  const [busy, setBusy] = useState(false);
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const value = minutes ? 0 : Number(new FormData(event.currentTarget).get('minutes'));
-    setBusy(true);
-    await setPrefs(bookPatch(prefs, day, value));
-    setBusy(false);
-  }
-  return (
-    <Task title="독해·청해" done={minutes > 0} detail={minutes ? `교재 학습 ${minutes}분 · 이 기기` : '교재로 공부한 시간을 이 기기에 기록해요'}>
-      <form className="jlpt-line jlpt-book" onSubmit={save}>
-        {!minutes && (
-          <label>
-            <input className="amgi-input" type="number" id="jlpt-book-minutes" name="minutes" inputMode="numeric"
-              aria-label="독해·청해 공부 시간 (분)" min="1" max="1440" required />
-            분
-          </label>
-        )}
-        <button type="submit" className="amgi-btn amgi-btn-secondary" disabled={busy}>
-          {minutes ? '완료 취소' : '완료 표시'}
-        </button>
-      </form>
-    </Task>
-  );
-}
-
 export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: ReactNode }) {
   const { navigate } = useApp();
   const [customDeck, setCustomDeck] = useState<number>();
-  const { day, daily, minutes, reviews, kanji, words, grammar, done, total, time, next } = plan;
+  const { daily, reviews, kanji, words, grammar, done, total, time, next } = plan;
   const course = next === '새 한자' ? kanji : next === '새 단어' ? words : next === '기본 문법' ? grammar : undefined;
   const checkLimit = course?.limited && !course.target?.newCount;
 
+  const practice = <Practice key="practice" plan={plan} />;
+  const priority = plan.readiness?.promote;
+  const review = plan.readiness?.review;
   function startNext() {
     if (reviews.target) navigate(studyPath(reviews.target.deckId, 'jlpt-review'));
     else if (course?.target) {
       if (checkLimit) setCustomDeck(course.target.deckId);
       else navigate(studyPath(course.target.deckId, 'jlpt'));
     } else if (next === '덱 문제') navigate('#/jlpt/questions');
-    else document.getElementById('jlpt-book-minutes')?.focus();
+    else {
+      const row = document.getElementById('jlpt-practice');
+      row?.scrollIntoView({ block: 'center' });
+      row?.querySelector<HTMLButtonElement>('.jlpt-launch:enabled')?.focus();
+    }
   }
 
   function newTask(title: string, quota: Plan['words']) {
@@ -118,12 +97,13 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
           <button type="button" className="amgi-btn amgi-btn-blue" onClick={startNext}>
             <IconPlay size={18} />
             {next === '덱 문제' ? '덱 문제 시작하기'
-              : next === '독해·청해' ? '독해·청해 시간 기록하기' : checkLimit ? next + ' 한도 확인하기'
+              : next === '독해·청해' ? '독해·청해 연습하기' : checkLimit ? next + ' 한도 확인하기'
               : kanji?.target && next === '새 한자' ? `${kanji.target.label} 한자 시작하기`
               : course && 'recommended' in course ? `${course.target?.label} ${next} ${course.recommended}개 시작하기` : '오늘 복습부터 시작하기'}
           </button>
         )}
       </PaceSummary>
+      <MockCard plan={plan} compact />
       <section className="amgi-card" aria-label="오늘의 학습">
         <div className="jlpt-line">
           <h2 className="jlpt-title">오늘 할 일 {done} / {total}</h2>
@@ -137,6 +117,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
         <ul className="jlpt-tasks">
           <Task title="오늘 복습" done={!reviews.due} deckId={reviews.target?.deckId} reviewsOnly
             detail={reviews.due ? `${reviews.target?.label}부터 · ${reviews.due.toLocaleString()}장` : '지금 복습할 카드가 없어요'} />
+          {review && practice}
           {plan.kanjiError && (
             <li className="jlpt-task"><InlineRetry message={plan.kanjiError} retry={plan.retryKanji} /></li>
           )}
@@ -170,6 +151,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
           )}
           {newTask('새 단어', words)}
           {newTask('기본 문법', grammar)}
+          {priority && !review && practice}
           {questionRetry && <li className="jlpt-task">{questionRetry}</li>}
           {plan.slot && (
             <li className="jlpt-task jlpt-line">
@@ -189,7 +171,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
               ) : <span className="jlpt-muted">남은 문제가 없어요.</span>}
             </li>
           )}
-          <BookCheck day={day} minutes={minutes} key={day} />
+          {!priority && practice}
         </ul>
         <div className="jlpt-muted jlpt-note">
           오늘 복습에서는 새 카드 차례가 되면 멈춰요. 새 학습에서는 덱의 순서와 한도에 따라 복습도 함께 나올 수 있어요.

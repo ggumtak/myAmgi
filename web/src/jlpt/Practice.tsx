@@ -1,0 +1,244 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { useApp } from '../context/AppContext';
+import { host } from '../host';
+import { SheetOrDialog } from '../ui';
+import { bookPace, elapsed, reasons, safeLink, skills, units, validPair, type Book, type Skill, type Timer } from './companion';
+import { activeTimer, timerPatch } from './companionStorage';
+import { InlineRetry, retryLabel } from './InlineRetry';
+import { writerId } from './questions/storage';
+import type { Plan } from './usePlan';
+
+type Practice = NonNullable<Plan['practice']>;
+const audioKey = 'jlpt.audioLink.v1';
+const target = 12;
+const unitName = (b: Book) => b.current + units[b.unit];
+
+function BookSetup({ book, skill, deadline, practice, close }: {
+  book?: Book; skill: Skill; deadline: string; practice: Practice; close: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const data = new FormData(e.currentTarget);
+    const current = Number(data.get('current'));
+    const total = Number(data.get('total'));
+    const title = String(data.get('title')).trim();
+    const link = String(data.get('link')).trim();
+    if (!title || current > total || (link && !safeLink(link))) return setError('제목, 현재 위치와 웹 주소를 확인해 주세요.');
+    setBusy(true);
+    try {
+      await practice.save({ book: {
+        id: book?.id ?? writerId(), at: Date.now(), skill, title, current, total,
+        unit: Number(data.get('unit')), deadline: String(data.get('deadline')), link,
+      } });
+      close();
+    } catch { setError('저장하지 못했어요. 다시 시도해 주세요.'); }
+    finally { setBusy(false); }
+  }
+  return (
+    <SheetOrDialog open title={skills[skill] + ' 교재 설정'} onClose={close} dismissible={!busy}
+      footer={<button className="amgi-btn amgi-btn-primary" type="submit" form="jlpt-book" disabled={busy}>저장</button>}>
+      <form className="jlpt-section jlpt-form jlpt-companion" id="jlpt-book" onSubmit={save}>
+        <label>교재 제목<input name="title" className="amgi-input" maxLength={100} required defaultValue={book?.title} /></label>
+        <div className="jlpt-fields jlpt-numbers">
+          <label>단위<select name="unit" className="amgi-select" defaultValue={book?.unit}>
+            {units.map((u, i) => <option key={u} value={i}>{u}</option>)}
+          </select></label>
+          <label>이번 위치<input type="number" inputMode="numeric" name="current" required min={book?.current ?? 1}
+            max="9999" className="amgi-input" defaultValue={book?.current ?? 1} /></label>
+          <label>전체<input type="number" inputMode="numeric" name="total" required min="1" max="9999"
+            className="amgi-input" defaultValue={book?.total} /></label>
+        </div>
+        <label>완료 목표일<input name="deadline" className="amgi-input" type="date" required defaultValue={book?.deadline ?? deadline} /></label>
+        <label>교재·음원 주소 (선택)<input name="link" type="url" placeholder="https://" maxLength={1024}
+          className="amgi-input" defaultValue={book?.link} /></label>
+        {error && <div role="status">{error}</div>}
+      </form>
+    </SheetOrDialog>
+  );
+}
+
+function Clock({ timer }: { timer: Timer }) {
+  const { prefs } = useApp();
+  const [now, setNow] = useState(Date.now);
+  const mono = prefs.theme === 'eink';
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const id = window.setInterval(tick, mono ? 60000 : 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', tick); };
+  }, [mono]);
+  const { seconds } = elapsed(timer, now);
+  const overtime = seconds >= target * 60;
+  return (
+    <div className="jlpt-clock">
+      <div className="jlpt-line">
+        <strong role="timer">{Math.floor(seconds / 60)}{mono ? '분' : ':' + String(seconds % 60).padStart(2, '0')}</strong>
+        <span>{overtime ? '목표를 넘겨 공부 중이에요' : `목표 ${target}분`}</span>
+      </div>
+      <div className="amgi-progress amgi-progress-sm" aria-hidden="true">
+        <div className="amgi-progress-fill" style={{ width: Math.min(100, 100 * seconds / (target * 60)) + '%' }} />
+      </div>
+    </div>
+  );
+}
+
+function SessionSheet({ plan, practice, timer, book, close }: {
+  plan: Plan; practice: Practice; timer: Timer; book?: Book; close: () => void;
+}) {
+  const { prefs, setPrefs } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [selected, select] = useState<number[]>([]);
+  const [link, setLink] = useState(book?.link ?? String(prefs[audioKey] ?? ''));
+  const [edit, setEdit] = useState(!link);
+  const listening = timer.skill === 'listening';
+  const { minutes, capped } = elapsed(timer, Date.now());
+  const advance = book && book.current === timer.unit && book.current <= book.total;
+  async function perform(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try { await action(); }
+    catch { setError('처리하지 못했어요. 다시 시도해 주세요.'); }
+    finally { setBusy(false); }
+  }
+  async function update(next?: Timer) {
+    if (!await setPrefs(timerPatch(practice.stamp, next))) throw new Error('Timer write failed');
+    if (!next) close();
+  }
+  async function open() {
+    if (!safeLink(link)) return setError('웹 주소를 확인해 주세요.');
+    if (book && link !== book.link) await practice.save({ book: { ...book, at: Date.now(), link } });
+    if (!book && !await setPrefs({ [audioKey]: link })) throw new Error('Link write failed');
+    setEdit(false);
+    await host.platformOpenExternal(link);
+  }
+  function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    const correct = data.get('correct') ? Number(data.get('correct')) : undefined;
+    const total = data.get('total') ? Number(data.get('total')) : undefined;
+    if ((correct !== undefined || total !== undefined) && !validPair(correct, total)) {
+      return setError('정답 수와 전체 문제 수를 함께 확인해 주세요.');
+    }
+    void perform(async () => {
+      const at = Date.now();
+      await practice.save({
+        session: { id: writerId(), at, day: plan.day, minutes: Number(data.get('minutes')),
+          skill: timer.skill, book: book?.id, correct, total, reasons: selected },
+        book: advance && data.has('advance') ? { ...book, current: book.current + 1, at } : undefined,
+      });
+      close();
+    });
+  }
+  return (
+    <SheetOrDialog open title={skills[timer.skill] + (timer.end ? ' 기록' : ' 연습')} onClose={close} dismissible={!busy}
+      footer={timer.end
+        ? <button className="amgi-btn amgi-btn-primary" form="jlpt-finish" type="submit" disabled={busy}>기록 저장</button>
+        : <button className="amgi-btn amgi-btn-primary" type="button" disabled={busy}
+          onClick={() => perform(() => update({ ...timer, end: Date.now() }))}>마치고 시간 입력</button>}>
+      <div className="jlpt-section jlpt-companion">
+        {book && <strong>{book.title} · {timer.unit}{units[book.unit]}</strong>}
+        {!timer.end ? (
+          <>
+            {(listening || book?.link) && (
+              <>
+                {edit && <label>웹 주소<input type="url" className="amgi-input" placeholder="https://" maxLength={1024}
+                  value={link} onChange={e => setLink(e.target.value)} /></label>}
+                <div className="jlpt-line">
+                  <button type="button" className="amgi-btn amgi-btn-blue" disabled={busy || !link}
+                    onClick={() => perform(open)}>{listening ? '음원 열기' : '교재 열기'}</button>
+                  {!edit && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => setEdit(true)}>주소 수정</button>}
+                </div>
+              </>
+            )}
+            <Clock timer={timer} />
+          </>
+        ) : (
+          <form id="jlpt-finish" className="jlpt-section jlpt-form" onSubmit={save}>
+            {capped && <strong>90분이 지나서 90분까지만 채웠어요. 실제 시간을 확인해 주세요.</strong>}
+            <label>공부한 시간 (분)<input className="amgi-input" type="number" inputMode="numeric" required min="1" max="1440"
+              name="minutes" defaultValue={minutes} /></label>
+            <div className="jlpt-fields jlpt-numbers">
+              <label>정답 (선택)<input className="amgi-input" type="number" inputMode="numeric" name="correct" min="0" max="999" /></label>
+              <label>전체 (선택)<input className="amgi-input" type="number" inputMode="numeric" name="total" min="1" max="999" /></label>
+            </div>
+            <strong>어려웠던 점 (최대 2개)</strong>
+            <div className="jlpt-chips">
+              {reasons.slice(0, listening ? 5 : 4).map((reason, i) => (
+                <button type="button" key={i} aria-pressed={selected.includes(i)}
+                  className={'amgi-btn ' + (selected.includes(i) ? 'amgi-btn-blue' : 'amgi-btn-secondary')}
+                  disabled={!selected.includes(i) && selected.length === 2}
+                  onClick={() => select(selected.includes(i) ? selected.filter(n => n !== i) : [...selected, i])}>{reason}</button>
+              ))}
+            </div>
+            {advance && <label><input name="advance" type="checkbox" /> +1{units[book.unit]} 완료</label>}
+          </form>
+        )}
+        <button className="amgi-btn amgi-btn-secondary" type="button" disabled={busy}
+          onClick={() => perform(() => update())}>기록 없이 종료</button>
+        {error && <div role="status">{error}</div>}
+      </div>
+    </SheetOrDialog>
+  );
+}
+
+export function Practice({ plan }: { plan: Plan }) {
+  const { prefs, setPrefs } = useApp();
+  const { practice } = plan;
+  const [editing, setEditing] = useState<{ skill: Skill; book?: Book }>();
+  const [show, setShow] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState<Timer>();
+  const [choice, choose] = useState<Partial<Record<Skill, string>>>({});
+  const timer = practice && activeTimer(practice.stamp, prefs);
+  async function start(t: Timer) {
+    if (!practice || pending) return;
+    setPending(true);
+    const ok = await setPrefs(timerPatch(practice.stamp, t));
+    setPending(false);
+    setFailed(ok ? undefined : t);
+    setShow(ok);
+  }
+  return (
+    <li id="jlpt-practice" className="jlpt-task jlpt-section" tabIndex={-1}>
+      <div className="jlpt-line"><h3>독해·청해</h3>{plan.minutes > 0 && <strong className="jlpt-done">오늘 {plan.minutes}분 · 완료</strong>}</div>
+      {plan.retryPractice && <InlineRetry message="교재 기록을 불러오지 못했어요." retry={plan.retryPractice} />}
+      {practice && <>
+        {practice.unsynced && <InlineRetry message="기기에 저장했어요. 동기화 준비를 다시 시도해 주세요." retry={practice.retry} />}
+        {failed && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => start(failed)}>{retryLabel}</button>}
+        {(Object.keys(skills) as Skill[]).map(skill => {
+          const books = practice.books.filter(b => b.skill === skill && b.current <= b.total).reverse().slice(0, 2);
+          const book = books.find(b => b.id === choice[skill]) ?? books[0];
+          const running = timer?.skill === skill;
+          return (
+            <div className="jlpt-section" key={skill}>
+              <button className="amgi-btn jlpt-launch" disabled={pending || (!!timer && !running)} type="button"
+                onClick={() => running ? setShow(true) : start({ skill, start: Date.now(), book: book?.id, unit: book?.current })}>
+                <strong>{skills[skill]} {running ? (timer.end ? '기록 이어 쓰기' : '계속하기') : '시작'}</strong>
+                {!running && <span>{book && `${book.title} ${unitName(book)} · `}{target}분</span>}
+              </button>
+              {book && <div className="jlpt-muted">오늘 {bookPace(book, plan.day)}{units[book.unit]} · {book.deadline}까지</div>}
+              <div className="jlpt-chips">
+                {books.length === 2 && <select className="amgi-select" value={book.id} aria-label={skills[skill] + ' 교재'}
+                  onChange={e => choose({ ...choice, [skill]: e.target.value })}>
+                  {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
+                </select>}
+                {book && <button type="button" className="amgi-btn amgi-btn-secondary"
+                  onClick={() => setEditing({ skill, book })}>교재 수정</button>}
+                {books.length < 2 && <button type="button" className="amgi-btn amgi-btn-secondary"
+                  onClick={() => setEditing({ skill })}>{skills[skill]} 교재 추가</button>}
+              </div>
+            </div>
+          );
+        })}
+        {editing && <BookSetup {...editing} deadline={plan.time.deadline} practice={practice} close={() => setEditing(undefined)} />}
+        {timer && show && <SessionSheet plan={plan} practice={practice} timer={timer}
+          book={practice.books.find(b => b.id === timer.book)} close={() => setShow(false)} />}
+      </>}
+    </li>
+  );
+}

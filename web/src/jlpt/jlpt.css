@@ -207,10 +207,7 @@
   color: var(--orange-text);
 }
 .jlpt-limit.is-optional { color: var(--text-2); }
-.jlpt-book { justify-content: flex-end; margin-top: 12px; }
-.jlpt-book label { display: flex; align-items: center; gap: 8px; }
-.jlpt-book input { width: 6em; }
-.jlpt-book input, .jlpt-form input, .jlpt-form select { min-width: 0; font-size: inherit; }
+.jlpt-form input, .jlpt-form select { min-width: 0; font-size: inherit; }
 .jlpt-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .jlpt-fields label {
   display: grid;
