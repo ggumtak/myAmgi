@@ -1,0 +1,237 @@
+/* Shared by the entry and the three JLPT sections. */
+.jlpt-home, .jlpt-page {
+  font-size: .9375rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jlpt-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.jlpt-line > * { min-width: 0; }
+.jlpt-title { font-size: 1.25rem; font-weight: 900; }
+.jlpt-muted { color: var(--text-2); font-size: .875rem; }
+.jlpt-day {
+  display: inline-block;
+  padding: 4px 10px;
+  background: var(--blue-soft);
+  border-radius: var(--radius-pill);
+  color: var(--blue-text);
+  font-weight: 900;
+}
+.jlpt-home .amgi-btn, .jlpt-content .amgi-btn:not(.amgi-btn-icon) {
+  white-space: normal;
+  font-size: .9375rem;
+  padding: 8px 16px;
+  max-width: 100%;
+}
+.jlpt-summary {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+.jlpt-summary-goal { justify-content: flex-start; gap: 4px 8px; }
+.jlpt-summary-goal strong { color: var(--blue-text); }
+.jlpt-summary svg { flex: none; }
+.jlpt-summary-top { gap: 6px; }
+.jlpt-status {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  background: var(--surface-2);
+  font-size: .875rem;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.jlpt-status[data-pace="순조로움"] { background: var(--green-soft); color: var(--green-text); }
+.jlpt-status[data-pace="주의"] { background: var(--orange-soft); color: var(--orange-text); }
+.jlpt-status[data-pace="지연"] { background: var(--red-text); color: var(--surface); }
+.jlpt-summary[data-pace="주의"] { border-color: var(--orange); }
+.jlpt-summary[data-pace="지연"] { border-color: var(--red); }
+.jlpt-guidance, .jlpt-budget {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  font-weight: 700;
+  background: var(--surface-2);
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.jlpt-today[data-pace="순조로움"] .jlpt-guidance { background: var(--green-soft); }
+.jlpt-today[data-pace="주의"] .jlpt-guidance, .jlpt-budget { background: var(--orange-soft); }
+.jlpt-today[data-pace="지연"] .jlpt-guidance {
+  background: var(--red-soft);
+  font-weight: 900;
+  font-size: 1rem;
+}
+.jlpt-budget { display: grid; gap: 4px; }
+.jlpt-budget small { font-weight: 500; font-size: .875rem; }
+.jlpt-work, .jlpt-vocab, .jlpt-next { display: grid; gap: 6px; min-width: 0; }
+.jlpt-vocab { --progress-color: var(--blue); font-size: .875rem; }
+.jlpt-next { text-align: center; }
+.jlpt-next:empty { display: none; }
+.jlpt-amounts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  margin: 0;
+  padding-block: 10px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  text-align: center;
+  row-gap: 8px;
+}
+.jlpt-amounts div + div { border-left: var(--outline) solid var(--line); }
+.jlpt-amounts dt { color: var(--text-2); font-size: min(.9375rem, 6vw); font-weight: 700; }
+.jlpt-amounts dd { margin: 0; font-size: min(1.75rem, 9vw); font-weight: 900; line-height: 1.2; }
+.jlpt-amounts dd span { font-size: min(1rem, 6vw); margin-left: 2px; }
+.jlpt-amounts div:first-child dd { color: var(--blue-text); }
+.jlpt-adjustment {
+  color: var(--text-2);
+  font-size: .875rem;
+  margin: 8px 0 0 36px;
+  word-break: keep-all;
+}
+
+@media (min-width: 840px) {
+  .jlpt-home {
+    grid-template-columns: 1fr 1.15fr minmax(190px, .8fr);
+    padding: 16px;
+    gap: 12px 16px;
+  }
+  .jlpt-home .jlpt-work { grid-area: 1 / 2 / 3 / 3; }
+  .jlpt-home .jlpt-vocab { grid-area: 2 / 1; }
+  .jlpt-home .jlpt-next { grid-area: 1 / 3 / 3 / 4; }
+}
+
+.jlpt-page {
+  flex: 1 0 auto;
+  background: var(--surface-2);
+}
+.jlpt-bar {
+  height: auto;
+  min-height: calc(var(--topbar-h) + var(--safe-top));
+  gap: 4px;
+}
+.jlpt-heading { flex: 1; gap: 4px; padding-block: 4px; }
+.jlpt-heading > * { white-space: nowrap; }
+.jlpt-section, .jlpt-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.jlpt-card { gap: 12px; }
+.jlpt-content {
+  margin: 0 auto;
+  width: min(100%, 720px);
+  padding: 16px var(--gutter) calc(32px + var(--safe-bottom));
+}
+.jlpt-content .amgi-seg > button {
+  flex: 1;
+  min-height: var(--target-min);
+  font-size: .9375rem;
+  padding-inline: 4px;
+}
+.jlpt-content .amgi-seg > button[aria-pressed="true"] {
+  outline: var(--outline) solid var(--blue);
+  outline-offset: -2px;
+}
+.jlpt-content .amgi-seg > button:focus-visible {
+  outline: var(--outline) solid var(--text);
+  outline-offset: 1px;
+}
+.jlpt-note {
+  padding-top: 12px;
+  border-top: var(--outline) solid var(--line);
+}
+
+.jlpt-progress { margin-top: 12px; }
+.jlpt-progress .amgi-progress-fill { display: block; }
+.jlpt-tasks { list-style: none; padding: 0; margin: 4px 0 0; }
+.jlpt-task { padding-block: 16px; }
+.jlpt-task + .jlpt-task { border-top: var(--outline) solid var(--line); }
+.jlpt-task h3 { font-size: 1.0625rem; margin-bottom: 4px; }
+.jlpt-task-name { display: flex; align-items: center; gap: 12px; }
+.jlpt-task-name + * { margin-left: auto; }
+.jlpt-check {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: var(--outline) solid var(--line-strong);
+  border-radius: 50%;
+}
+.jlpt-check.is-done { background: var(--green); border-color: var(--green); color: var(--on-color); }
+.jlpt-done { color: var(--green-text); }
+.jlpt-later { padding-left: 36px; color: var(--text-2); }
+.jlpt-limit {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--orange-text);
+}
+.jlpt-book { justify-content: flex-end; margin-top: 12px; }
+.jlpt-book label { display: flex; align-items: center; gap: 8px; }
+.jlpt-book input { width: 6em; }
+.jlpt-book input, .jlpt-form input, .jlpt-form select { min-width: 0; font-size: inherit; }
+.jlpt-fields { display: flex; flex-wrap: wrap; gap: 12px; }
+.jlpt-fields label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: space-between;
+  min-width: 0;
+  flex: 1 1 9rem;
+  gap: 4px;
+  font-weight: 800;
+  word-break: keep-all;
+}
+.jlpt-goal-fields label:first-child { flex-basis: 6rem; }
+.jlpt-goal-fields label:last-child { flex-basis: 12rem; }
+
+.jlpt-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: right;
+}
+.jlpt-table caption { text-align: left; }
+.jlpt-table th:first-child { width: 40%; text-align: left; }
+.jlpt-table thead { color: var(--text-2); font-size: .875rem; }
+.jlpt-table th, .jlpt-table td { padding: 0; overflow-wrap: anywhere; }
+.jlpt-table td:not([colspan]) { font-size: min(.9375rem, 7vw); }
+.jlpt-table thead th { padding-block: 12px; }
+.jlpt-table tr { border-bottom: var(--outline) solid var(--line); }
+.jlpt-table tfoot tr { border: 0; }
+.jlpt-table tfoot :is(th, td) { padding-top: 12px; font-weight: 900; }
+.jlpt-level { position: relative; }
+.jlpt-level button {
+  display: flex;
+  align-items: center;
+  min-height: var(--target-min);
+  gap: 4px;
+  background: none;
+  border: 0;
+  color: var(--blue-text);
+  padding: 4px 0;
+  font-weight: 800;
+  text-align: left;
+  cursor: pointer;
+}
+.jlpt-level button::after { content: ''; position: absolute; inset: 0; }
+.jlpt-level svg { flex: none; }
+.jlpt-level [aria-expanded="true"] svg { transform: rotate(180deg); }
+.jlpt-detail {
+  display: grid;
+  gap: 8px;
+  color: var(--text-2);
+  margin: 0;
+  padding: 12px 4px;
+  text-align: left;
+  font-size: .875rem;
+}
+.jlpt-detail dd { margin: 0; font-weight: 800; }

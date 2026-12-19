@@ -1,0 +1,95 @@
+import { getConfigJson, setConfigJson } from '../anki/config';
+import type { HostPrefs } from '../host';
+
+export const LEVELS = ['N5', 'N4', 'N3', 'N2', 'N1'] as const;
+export type Level = typeof LEVELS[number];
+export interface Goal {
+  level: Level;
+  examDate: string;
+}
+export interface DailySettings {
+  words: number;
+  grammar: number;
+  minutes: number;
+  weeks: number;
+  showHome: boolean;
+}
+
+const GOAL_KEY = 'myamgi.jlpt.v1';
+export const HOME_PREF = 'jlpt.showHome';
+const BOOK_PREF = 'jlpt.bookMinutes.v1';
+export const DEFAULT_GOAL: Goal = { level: 'N3', examDate: '2027-07-04' };
+export const DEFAULT_DAILY: DailySettings = {
+  words: 16, grammar: 2, minutes: 120, weeks: 4, showHome: true,
+};
+
+export function validDate(date: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))
+    && new Date(date).toISOString().slice(0, 10) === date;
+}
+
+export async function readGoal(): Promise<Goal> {
+  const stored = await getConfigJson(GOAL_KEY);
+  if (!stored || typeof stored !== 'object') return DEFAULT_GOAL;
+  const level = 'level' in stored && LEVELS.find(l => l === stored.level);
+  const date = 'examDate' in stored && stored.examDate;
+  return {
+    level: level || DEFAULT_GOAL.level,
+    examDate: typeof date === 'string' && validDate(date) ? date : DEFAULT_GOAL.examDate,
+  };
+}
+
+// AnkiWeb synchronizes collection configuration as a whole. The last writer wins.
+export async function saveGoal(previous: Goal, next: Goal): Promise<boolean> {
+  const { level, examDate } = next;
+  if (level === previous.level && examDate === previous.examDate) return false;
+  if (!LEVELS.includes(level) || !validDate(examDate)) throw new Error('목표 등급과 시험일을 확인해 주세요.');
+  await setConfigJson(GOAL_KEY, { level, examDate });
+  return true;
+}
+
+export const dailyFields = [
+  { key: 'words', label: '하루 최소 새 단어 (개)', min: 0, max: 9999 },
+  { key: 'grammar', label: '하루 최소 기본 문법 (개)', min: 0, max: 9999 },
+  { key: 'minutes', label: '하루 공부 시간 (분)', min: 1, max: 1440 },
+  { key: 'weeks', label: '시험 전 복습 기간 (주)', min: 0, max: 52 },
+] as const;
+
+export function readDaily(prefs: HostPrefs): DailySettings {
+  const daily = { ...DEFAULT_DAILY, showHome: prefs[HOME_PREF] !== false };
+  for (const { key, min, max } of dailyFields) {
+    const value = prefs['jlpt.' + key];
+    if (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max) {
+      daily[key] = value;
+    }
+  }
+  return daily;
+}
+
+export function dailyPatch(before: DailySettings, after: DailySettings): HostPrefs {
+  const patch: HostPrefs = {};
+  for (const { key } of dailyFields) {
+    if (before[key] !== after[key]) patch['jlpt.' + key] = after[key];
+  }
+  if (before.showHome !== after.showHome) patch[HOME_PREF] = after.showHome;
+  return patch;
+}
+
+// Keep dated book checks separate from preferences and from future question attempts.
+function bookLog(prefs: HostPrefs): Record<string, unknown> {
+  const log = prefs[BOOK_PREF];
+  return log && typeof log === 'object' && !Array.isArray(log) ? log as Record<string, unknown> : {};
+}
+
+export function bookMinutes(prefs: HostPrefs, day: string): number {
+  const minutes = bookLog(prefs)[day];
+  return typeof minutes === 'number' && Number.isInteger(minutes) && minutes > 0 && minutes <= 1440
+    ? minutes : 0;
+}
+
+export function bookPatch(prefs: HostPrefs, day: string, minutes: number): HostPrefs {
+  const log = { ...bookLog(prefs) };
+  if (!minutes) delete log[day];
+  else log[day] = minutes;
+  return { [BOOK_PREF]: log };
+}

@@ -3,6 +3,8 @@ import React from 'react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp, useAppSync, type PrefTheme } from '../../context/AppContext';
+import { useMaterial } from '../../jlpt/availability';
+import { HOME_PREF } from '../../jlpt/settings';
 import { useStudyGame } from '../../gameGate';
 import {
   host,
@@ -144,12 +146,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     prefTheme,
     resolvedTheme,
     bumpCollection,
+    collectionVersion,
     navigate,
     registerBackHandler,
   } = useApp();
   const game = useStudyGame();
   const { syncStatus, updateProgress } = useAppSync();
   const { page, openUpdate } = parseSettingsSubPath(subPath);
+  const hasJlpt = useMaterial(collectionVersion, page === 'study');
   const fromStudy = isSettingsFromStudy(subPath);
   const { showToast } = useToast();
 
@@ -1041,6 +1045,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
         <>
           <StudyReminderSettings />
           <SectionCard title="학습 화면">
+            {hasJlpt && switchRow(
+              'pref-jlpt-home', '학습 홈에 오늘의 JLPT 표시', prefs[HOME_PREF] !== false,
+              (next) => void setPref(HOME_PREF, next)
+            )}
             {switchRow(
               'pref-study-twobutton',
               '2버튼 학습',

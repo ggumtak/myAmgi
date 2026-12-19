@@ -11,6 +11,12 @@ import {
   toNumber,
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
+import { getConfigJson, setConfigJson } from '../anki/config';
+import { seedJlpt } from './jlptFixture';
+import { detectMaterial } from '../jlpt/scope';
+import { loadToday, loadProgress } from '../jlpt/data';
+import { checklist } from '../jlpt/plan';
+import { DEFAULT_DAILY, DEFAULT_GOAL } from '../jlpt/settings';
 import { startCustomStudy, studyChoices } from '../components/decks/customStudy';
 import * as scheduler from '../anki/scheduler';
 import * as notes from '../anki/notes';
@@ -659,6 +665,73 @@ describe('Live desktop host RPC integration', () => {
     expect(after.interval).toBe(before.interval);
     expect(toNumber(after.deckId)).toBe(id);
   });
+
+  it('round trips a JLPT goal in a fresh collection', async (ctx) => {
+    if (!proc) return ctx.skip();
+    const key = 'myamgi.jlpt.v1';
+    expect(await getConfigJson(key)).toBeNull();
+    const goal = { level: 'N2', examDate: '2028-07-02' };
+    await setConfigJson(key, goal);
+    expect(await getConfigJson(key)).toEqual(goal);
+  });
+
+  it('finds only recognition and basic grammar notes by template, level tag or deck', async ctx => {
+    if (!proc) return ctx.skip();
+    expect(await detectMaterial()).toBe(false);
+    const ids = await seedJlpt();
+    expect(await detectMaterial()).toBe(true);
+    const read = async () => loadToday('N3', await decks.deckTree());
+    const first = await read();
+    expect(first.words.target).toMatchObject({ deckId: ids.base, label: 'N5 기본' });
+    expect(first.words.target?.uncapped).toBe(2);
+    expect(first.grammar.target?.deckId).toBe(ids.grammar);
+    expect((await loadProgress('N2')).rows.map(r => r.remaining)).toEqual([1, 1, 1, 0, 1, 1, 1, 0, 0]);
+
+    const base = await decks.getDeck(ids.base);
+    await decks.updateDeck({ ...base, normal: { ...base.normal, newLimit: 1 } });
+    const capped = checklist(await read(), '2027-01-01', DEFAULT_GOAL, DEFAULT_DAILY, 0, await loadProgress('N3'));
+    expect(capped.words).toMatchObject({ limited: true, recommended: 1 });
+    expect((await decks.getDeck(ids.base)).normal?.newLimit).toBe(1);
+    await decks.updateDeck(base);
+
+    async function introduce(deckId: number) {
+      await decks.getStudyDeck(deckId);
+      const card = (await scheduler.getQueuedCards(1)).cards[0];
+      await scheduler.answerCard(card.card!.id!, card.states!, scheduler.Rating.EASY, 1000);
+    }
+    await introduce(ids.audio);
+    expect((await read()).words.introduced).toBe(0);
+    await introduce(ids.base);
+    await introduce(ids.grammar);
+    const next = await read();
+    expect(next.words).toMatchObject({ introduced: 1, target: { deckId: ids.extra, label: 'N5 추가' } });
+    expect(next.grammar).toMatchObject({ introduced: 1, target: { deckId: ids.grammar4 } });
+    const progress = await loadProgress('N3');
+    expect(progress.days).toBe(1);
+    expect(progress.rows.map(r => r.started)).toEqual([1, 0, 0, 0, 1, 0, 0]);
+    expect(progress.rows.map(r => r.introduced)).toEqual([1, 0, 0, 0, 1, 0, 0]);
+    await introduce(ids.extra);
+    expect((await read()).words.target?.deckId).toBe(ids.renamed);
+
+    const due = await search.searchCards('"note:JLPT MAX덱 어휘문제" or "deck:Test::어휘::N2"');
+    const cards = await Promise.all(due.map(cid => search.getCard(cid)));
+    await search.updateCards(cards.map(c => ({ ...c, ctype: 2, queue: 2, due: 0, interval: 21 })));
+    expect((await read()).reviews).toMatchObject({ due: 1, target: { deckId: ids.question } });
+    const higher = await loadProgress('N2');
+    expect(higher.rows[4].counts.mature).toBe(1);
+
+    // The live deck tree, not a template's exported deck list, defines the N5 children.
+    const type = (await notetypes.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘')!;
+    for (const child of ['A', 'B', 'C']) {
+      const id = await decks.createSimpleDeck('Test::어휘::N5::' + child);
+      await notes.addNote({ notetypeId: type.id!, fields: ['X' + child, '', ''], tags: [] }, id);
+    }
+    const top = await decks.createSimpleDeck('Test::어휘::N1');
+    await notes.addNote({ notetypeId: type.id!, fields: ['X5', '', ''], tags: [] }, top);
+    const extended = await loadProgress('N1');
+    expect(extended.rows[1]).toMatchObject({ label: 'N5 추가', started: 1, remaining: 3 });
+    expect(extended.rows.slice(0, 6).map(r => r.started + r.remaining)).toEqual([1, 4, 1, 0, 1, 1]);
+  }, 20000);
 
   it('surfaces typed AnkiError and HostApiError on invalid requests', async () => {
     if (!proc) return;

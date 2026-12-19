@@ -1,0 +1,148 @@
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { CustomStudySheet } from '../components/decks/CustomStudySheet';
+import { studyPath } from '../components/study/studyPath';
+import { useApp } from '../context/AppContext';
+import { IconCheck, IconPlay } from '../ui';
+import { PaceSummary } from './PaceSummary';
+import { bookPatch } from './settings';
+import type { Plan } from './usePlan';
+
+function Check({ done }: { done: boolean }) {
+  return (
+    <span className={`jlpt-check${done ? ' is-done' : ''}`} aria-hidden="true">
+      {done && <IconCheck size={16} />}
+    </span>
+  );
+}
+
+function Task({ title, done, detail, deckId, reviewsOnly, children }: {
+  title: string; done: boolean; detail: string; deckId?: number; reviewsOnly?: boolean; children?: ReactNode;
+}) {
+  const { navigate } = useApp();
+  return (
+    <li className="jlpt-task">
+      <div className="jlpt-line">
+        <div className="jlpt-task-name">
+          <Check done={done} />
+          <div>
+            <h3>{title}</h3>
+            <div className="jlpt-muted">{detail}</div>
+          </div>
+        </div>
+        {done ? <strong className="jlpt-done">완료</strong> : deckId && (
+          <button className="amgi-btn amgi-btn-secondary" type="button" aria-label={title + ' 시작'}
+            onClick={() => navigate(studyPath(deckId, reviewsOnly ? 'jlpt-review' : 'jlpt'))}>시작</button>
+        )}
+      </div>
+      {children}
+    </li>
+  );
+}
+
+function BookCheck({ day, minutes }: { day: string; minutes: number }) {
+  const { prefs, setPrefs } = useApp();
+  const [busy, setBusy] = useState(false);
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const value = minutes ? 0 : Number(new FormData(event.currentTarget).get('minutes'));
+    setBusy(true);
+    await setPrefs(bookPatch(prefs, day, value));
+    setBusy(false);
+  }
+  return (
+    <Task title="독해·청해" done={minutes > 0} detail={minutes ? `교재 학습 ${minutes}분 · 이 기기` : '교재로 공부한 시간을 이 기기에 기록해요'}>
+      <form className="jlpt-line jlpt-book" onSubmit={save}>
+        {!minutes && (
+          <label>
+            <input className="amgi-input" type="number" id="jlpt-book-minutes" name="minutes" inputMode="numeric"
+              aria-label="독해·청해 공부 시간 (분)" min="1" max="1440" required />
+            분
+          </label>
+        )}
+        <button type="submit" className="amgi-btn amgi-btn-secondary" disabled={busy}>
+          {minutes ? '완료 취소' : '완료 표시'}
+        </button>
+      </form>
+    </Task>
+  );
+}
+
+export function Today({ plan }: { plan: Plan }) {
+  const { navigate } = useApp();
+  const [customDeck, setCustomDeck] = useState<number>();
+  const { day, daily, minutes, reviews, words, grammar, done, total, time, next } = plan;
+  const course = next === '새 단어' ? words : next === '기본 문법' ? grammar : undefined;
+  const checkLimit = course?.limited && !course.target?.newCount;
+
+  function startNext() {
+    if (reviews.target) navigate(studyPath(reviews.target.deckId, 'jlpt-review'));
+    else if (course?.target) {
+      if (checkLimit) setCustomDeck(course.target.deckId);
+      else navigate(studyPath(course.target.deckId, 'jlpt'));
+    } else document.getElementById('jlpt-book-minutes')?.focus();
+  }
+
+  function newTask(title: string, quota: Plan['words']) {
+    const { reason, target, limited, introduced, limit, baseline } = quota;
+    const detail = reason || (target ? target.label + ' · ' : '') + `${introduced} / ${limit}개`;
+    return (
+      <Task title={title} done={quota.done} detail={detail}
+        deckId={limited && !target?.newCount ? undefined : target?.deckId}>
+        {!reason && limit !== baseline && (
+          <div className="jlpt-adjustment">
+            {limit > baseline
+              ? `남은 ${time.studyDays}일에 나누면 오늘은 ${limit}개예요. 평소 최소량은 ${baseline}개예요.`
+              : `하루 최소량은 ${baseline}개예요. 오늘은 마지막 ${limit}개만 보면 돼요.`}
+          </div>
+        )}
+        {limited && target && (
+          <div className="jlpt-limit">
+            <div>오늘 이 덱의 한도로는 새 카드를 {target.newCount}장 더 볼 수 있어요.</div>
+            <button className="amgi-btn amgi-btn-secondary" type="button"
+              onClick={() => setCustomDeck(target.deckId)}>오늘 새 카드 늘리기</button>
+          </div>
+        )}
+      </Task>
+    );
+  }
+
+  return (
+    <>
+      <PaceSummary plan={plan}>
+        {next && (
+          <button type="button" className="amgi-btn amgi-btn-blue" onClick={startNext}>
+            <IconPlay size={18} />
+            {next === '독해·청해' ? '독해·청해 시간 기록하기' : checkLimit ? next + ' 한도 확인하기'
+              : course ? `${course.target?.label} ${next} ${course.recommended}개 시작하기` : '밀린 복습부터 시작하기'}
+          </button>
+        )}
+      </PaceSummary>
+      <section className="amgi-card" aria-label="오늘의 학습">
+        <div className="jlpt-line">
+          <h2 className="jlpt-title">오늘 할 일 {done} / {total}</h2>
+          <span className="jlpt-muted">하루 목표 {daily.minutes}분</span>
+        </div>
+        <div className="amgi-progress amgi-progress-sm jlpt-progress" aria-hidden="true">
+          <span className="amgi-progress-fill" style={{ width: 100 * done / total + '%' }} />
+        </div>
+        <ul className="jlpt-tasks">
+          <Task title="밀린 복습" done={!reviews.due} deckId={reviews.target?.deckId} reviewsOnly
+            detail={reviews.due ? `${reviews.target?.label}부터 · ${reviews.due.toLocaleString()}장` : '지금 복습할 카드가 없어요'} />
+          {newTask('새 단어', words)}
+          {newTask('기본 문법', grammar)}
+          <li className="jlpt-task jlpt-later" aria-disabled="true">
+            <h3>실전 문제</h3>
+            <div className="jlpt-muted">다음 업데이트에서 풀 수 있어요.</div>
+          </li>
+          <BookCheck day={day} minutes={minutes} key={day} />
+        </ul>
+        <div className="jlpt-muted jlpt-note">
+          밀린 복습 중에는 새 카드 차례가 되면 멈춰요. 새 단어와 문법은 덱의 순서와 한도에 따라 복습도 함께 나올 수 있어요.
+        </div>
+        {customDeck !== undefined && <CustomStudySheet deckId={customDeck} reviewerMode="jlpt"
+          onClose={() => setCustomDeck(undefined)} />}
+      </section>
+    </>
+  );
+}

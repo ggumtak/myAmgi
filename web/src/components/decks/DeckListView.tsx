@@ -3,6 +3,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
+import { invalidatePlan, useMaterial } from '../../jlpt/availability';
+import { HOME_PREF } from '../../jlpt/settings';
 import { useStudyGame } from '../../gameGate';
 import {
   DAILY_GOAL_CARD_PRESETS,
@@ -51,6 +53,8 @@ import { type FlatDeckRow, flattenDeckTree } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
 import './decks.css';
+
+const JlptCard = React.lazy(() => import('../../jlpt/HomeCard'));
 
 export interface DeckListViewProps {
   initialSelectedDeckId?: number;
@@ -149,6 +153,7 @@ function childIndentPx(depth: number): number {
 
 export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckId, onShowStreak }) => {
   const {
+    info,
     prefs,
     setPref,
     setPrefs,
@@ -175,6 +180,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const [treeVersion, setTreeVersion] = useState<number>(
     () => deckListCache?.collectionVersion ?? -1
   );
+  const [treeLoaded, setTreeLoaded] = useState(false);
   const [currentDeckId, setCurrentDeckId] = useState<number | null>(
     () => deckListCache?.currentDeckId ?? null
   );
@@ -313,8 +319,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           wantStats ? anki.graphs('', STREAK_FETCH_DAYS).catch(() => null) : Promise.resolve(null),
         ]);
         if (gen !== loadGenRef.current) return;
+        if (mode !== 'initial') invalidatePlan();
         setTreeRoot(tree);
         setTreeVersion(collectionVersion);
+        setTreeLoaded(true);
         const resolvedCurId = curId !== null ? curId : currentDeckIdRef.current;
         if (curId !== null) setCurrentDeckId(curId);
         setError(null);
@@ -459,6 +467,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     () => topLevelNodes.reduce((sum, n) => sum + (n.totalIncludingChildren ?? 0), 0),
     [topLevelNodes]
   );
+  const showJlpt = useMaterial(collectionVersion, !!info && prefs[HOME_PREF] !== false && treeLoaded &&
+    treeVersion === collectionVersion && !!streak && totalCardsAll > 0);
 
   const handleRowTap = (row: FlatDeckRow) => {
     if (isWide) setSelectedDeckId(row.deckId);
@@ -1064,6 +1074,11 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       )}
 
       {renderGoal()}
+      {showJlpt && treeRoot && streak && (
+        <React.Suspense fallback={null}>
+          <JlptCard day={streak.dayKey} tree={treeRoot} />
+        </React.Suspense>
+      )}
       {isWide ? (
         <div className="amgi-deck-split">
           <div className="amgi-deck-split-left">{renderDeckSection()}</div>

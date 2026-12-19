@@ -1,0 +1,160 @@
+import type { Course, Group } from './scope';
+import type { DailySettings, Goal } from './settings';
+
+const DAY = 86_400_000;
+export const WINDOW = 14;
+export const MIN_DAYS = 7;
+const daysBetween = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / DAY;
+const offsetDate = (date: string, days: number) =>
+  new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10);
+
+export function timeline(today: string, examDate: string, weeks: number) {
+  const days = daysBetween(today, examDate);
+  const deadline = offsetDate(examDate, -7 * weeks);
+  return {
+    deadline,
+    studyDays: Math.max(0, daysBetween(today, deadline)),
+    dDay: days === 0 ? 'D-Day' : days > 0 ? 'D-' + days : 'D+' + -days,
+    pause: days < 0 ? '시험일이 지났어요' : days === 0 ? '오늘은 시험일이에요'
+      : today >= deadline ? '복습 기간이에요' : '',
+  };
+}
+
+export interface DeckTarget {
+  deckId: number;
+  label: string;
+  newCount: number;
+  uncapped: number;
+}
+export interface CourseDay {
+  introduced: number;
+  target?: DeckTarget;
+  available?: number;
+}
+export interface Today {
+  reviews: { due: number; target?: DeckTarget };
+  words: CourseDay;
+  grammar: CourseDay;
+}
+
+type Timeline = ReturnType<typeof timeline>;
+
+function quota(day: CourseDay, baseline: number, unseen: number, time: Timeline) {
+  const { introduced, target } = day;
+  // Reconstruct the morning's workload so introducing a card doesn't move today's goal.
+  const morning = unseen + introduced;
+  const limit = time.studyDays
+    ? Math.min(morning, Math.max(baseline, Math.ceil(morning / time.studyDays)))
+    : 0;
+  const remaining = Math.max(0, limit - introduced);
+  const active = limit > 0 && (target !== undefined || remaining === 0);
+  const done = active && !remaining;
+  const limited = !!target && active && Math.min(remaining, target.uncapped) > target.newCount;
+  return {
+    active, done, limited, remaining, introduced, limit, baseline,
+    recommended: target ? Math.min(remaining, target.newCount, day.available ?? target.uncapped) : 0,
+    target: active && !done ? target : undefined,
+    reason: time.pause || (!active ? '새로 볼 카드가 없어요' : ''),
+  };
+}
+
+// Planning estimates, not observed times. Never feed these back into the quota or Anki.
+export const effort = { reviewSeconds: 15, wordMinutes: 2, grammarMinutes: 10 };
+
+function timeWarning(day: Today, words: number, grammar: number, pace: ReturnType<typeof forecast>,
+  studyDays: number, minutes: number) {
+  if (!studyDays || (!words && !grammar)) return null;
+  const reviewMinutes = day.reviews.due * effort.reviewSeconds / 60;
+  const needed = reviewMinutes + words * effort.wordMinutes + grammar * effort.grammarMinutes;
+  if (needed <= minutes * 1.2) return null;
+  const available = Math.max(0, minutes - reviewMinutes) * studyDays;
+  const w = pace.words.remaining;
+  const g = pace.grammar.remaining;
+  const cost = w * effort.wordMinutes + g * effort.grammarMinutes;
+  // Project the remaining mix of both courses, with the same review load each day.
+  const gap = cost ? Math.ceil((w + g) * Math.max(0, cost - available) / cost) : 0;
+  return { needed: Math.ceil(needed), gap };
+}
+
+export function checklist(day: Today, date: string, goal: Goal, daily: DailySettings, minutes: number,
+  progress: { rows: ProgressRow[]; days: number }) {
+  const time = timeline(date, goal.examDate, daily.weeks);
+  const pace = forecast(progress.rows, date, time.studyDays, progress.days);
+  const words = quota(day.words, daily.words, pace.words.remaining, time);
+  const grammar = quota(day.grammar, daily.grammar, pace.grammar.remaining, time);
+  const warning = timeWarning(day, words.remaining, grammar.remaining, pace, time.studyDays, daily.minutes);
+  const { reviews } = day;
+  const total = 2 + Number(words.active) + Number(grammar.active);
+  const done = [!reviews.due, words.done, grammar.done, minutes > 0].filter(Boolean).length;
+  const next = reviews.due ? '밀린 복습' : words.target ? '새 단어' : grammar.target ? '기본 문법'
+    : minutes ? null : '독해·청해';
+  return { time, reviews, words, grammar, total, done, next, pace, warning };
+}
+
+export const breakdown = {
+  unseen: '처음 보는 카드', learning: '학습 중', review: '복습 중', mature: '장기 기억', suspended: '정지된 카드',
+};
+export type State = keyof typeof breakdown;
+export type NoteSets = Record<Exclude<State, 'review'> | 'introduced', Set<number>>;
+export interface ProgressRow extends Pick<Group, 'label' | 'course'> {
+  started: number;
+  remaining: number;
+  introduced: number;
+  counts: Record<State, number>;
+}
+
+export function countRows(groups: (Group & { ids: number[] })[], sets: NoteSets): ProgressRow[] {
+  const seen = new Set<number>();
+  return groups.map(({ label, course, ids }) => {
+    const counts = { unseen: 0, learning: 0, review: 0, mature: 0, suspended: 0 };
+    let started = 0;
+    let remaining = 0;
+    let introduced = 0;
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (sets.unseen.has(id)) remaining++;
+      else started++;
+      if (sets.introduced.has(id)) introduced++;
+      // Suspension hides the underlying state in the breakdown only.
+      if (sets.suspended.has(id)) counts.suspended++;
+      else if (sets.unseen.has(id)) counts.unseen++;
+      else if (sets.learning.has(id)) counts.learning++;
+      else if (sets.mature.has(id)) counts.mature++;
+      else counts.review++;
+    }
+    return { label, course, started, remaining, introduced, counts };
+  });
+}
+
+export function totals(rows: ProgressRow[], course: Course) {
+  const selected = rows.filter(row => row.course === course);
+  const sum = (field: 'started' | 'remaining' | 'introduced') =>
+    selected.reduce((n, row) => n + row[field], 0);
+  return { started: sum('started'), remaining: sum('remaining'), introduced: sum('introduced') };
+}
+
+export function forecast(rows: ProgressRow[], today: string, studyDays: number, recordedDays: number) {
+  const measured = recordedDays >= MIN_DAYS;
+  const pace = (course: Course) => {
+    const { started, remaining, introduced } = totals(rows, course);
+    const required = studyDays ? remaining / studyDays : null;
+    const actual = introduced / WINDOW;
+    const days = !remaining ? 0 : introduced ? Math.ceil(remaining * WINDOW / introduced) : Infinity;
+    const ratio = remaining ? introduced * studyDays / (remaining * WINDOW) : 1;
+    const gap = Math.max(0, remaining - Math.floor(introduced * studyDays / WINDOW));
+    return { started, remaining, required, actual, days, ratio, gap };
+  };
+  const words = pace('words');
+  const grammar = pace('grammar');
+  // A surplus of words cannot compensate for unfinished grammar, or vice versa.
+  const days = Math.max(words.days, grammar.days);
+  const ratio = Math.min(words.ratio, grammar.ratio);
+  const complete = rows.some(r => r.started > 0) && days === 0;
+  const empty = !complete && !days;
+  const status = complete ? '순조로움' : empty ? '측정 필요' : !studyDays ? '지연'
+    : !measured ? '측정 필요' : ratio >= 1 ? '순조로움' : ratio >= 0.8 ? '주의' : '지연';
+  const estimate = complete ? '완료' : empty || !measured ? '측정 중'
+    : !Number.isFinite(days) ? '새 학습 기록 부족' : offsetDate(today, days);
+  return { status, estimate, words, grammar, measured, gap: words.gap + grammar.gap } as const;
+}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { SheetOrDialog } from '../../ui';
 import { resetSessionProgress } from '../study/sessionProgress';
+import { studyPath, type ReviewerMode } from '../study/studyPath';
 import { startCustomStudy, studyChoices, type StudyMode } from './customStudy';
 
 const scopes = ['오늘 복습할 카드', '새 카드', '복습 카드', '전체 카드'];
@@ -9,10 +10,11 @@ type Props = {
   deckId: number;
   onClose: () => void;
   onExpanded?: () => Promise<void>;
+  reviewerMode?: ReviewerMode;
 };
 
 /** The deck menu, overview and end of review share the same choices and launch logic. */
-export function CustomStudySheet({ deckId, onClose, onExpanded }: Props) {
+export function CustomStudySheet({ deckId, onClose, onExpanded, reviewerMode }: Props) {
   const { navigate, markLocalActivity, bumpCollection } = useApp();
   const [options, setOptions] = useState<Awaited<ReturnType<typeof studyChoices>>>();
   const data = options?.choices;
@@ -71,7 +73,7 @@ export function CustomStudySheet({ deckId, onClose, onExpanded }: Props) {
         await onExpanded();
       } else {
         resetSessionProgress(target);
-        navigate(`#/study/${target}`);
+        navigate(studyPath(target, reviewerMode));
       }
       bumpCollection();
       onClose();
@@ -139,7 +141,7 @@ export function CustomStudySheet({ deckId, onClose, onExpanded }: Props) {
         <button type="button" className="amgi-btn amgi-btn-primary amgi-btn-block"
           style={{ marginBottom: 12 }} disabled={busy} onClick={() => {
             onClose();
-            navigate(`#/study/${resume.deckId}`);
+            navigate(studyPath(resume.deckId, reviewerMode));
           }}>
           진행 중인 맞춤 학습 이어서 풀기
         </button>
