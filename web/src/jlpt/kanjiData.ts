@@ -14,9 +14,9 @@ const sources = [
     required: ['Unit', 'Meaning', 'Kanji Theme', 'Stroke'], label: '상용' },
 ] as const;
 
-async function buildIndex(level: Level) {
+async function buildIndex(level: Level, signal?: AbortSignal) {
   async function model(name: string) {
-    const type = await notetypeByName(name);
+    const type = await notetypeByName(name, signal);
     if (!type) return;
     return { fields: type.fields.map(f => f.name), templates: type.templates.map(t => t.name) };
   }
@@ -34,9 +34,9 @@ async function buildIndex(level: Level) {
   if (!wordType || template < 0 || word < 0) return { valid, query, index: vocabularyIndex([], new Set()) };
   const next = LEVELS[LEVELS.indexOf(level) + 1];
   const [rows, ids, extra] = await Promise.all([
-    vocabularyFields(words, template, word, wordType.fields.indexOf('Reading')),
-    searchNotes(courseQuery(level, 'words')),
-    next ? searchNotes(curriculum.words + ' ' + levelTerm(next)) : [],
+    vocabularyFields(words, template, word, wordType.fields.indexOf('Reading'), signal),
+    searchNotes(courseQuery(level, 'words'), undefined, signal),
+    next ? searchNotes(curriculum.words + ' ' + levelTerm(next), undefined, signal) : [],
   ]);
   const following = extra.length ? { level: next, ids: new Set(extra) } : undefined;
   return { valid, query, index: vocabularyIndex(rows, new Set(ids), following) };
@@ -44,18 +44,19 @@ async function buildIndex(level: Level) {
 
 // Ratings invalidate the day snapshot. The text index survives those refreshes
 // until an edit, sync, undo or goal change updates the collection revision.
-let cached: { version: number; level: Level; index: ReturnType<typeof buildIndex> } | undefined;
-function getIndex(version: number, level: Level) {
-  if (cached?.version !== version || cached.level !== level) {
-    const index = buildIndex(level);
-    cached = { version, level, index };
-    void index.catch(() => { if (cached?.index === index) cached = undefined; });
+let cached: { pending?: AbortSignal; version: number; level: Level; index: ReturnType<typeof buildIndex> } | undefined;
+function getIndex(version: number, level: Level, signal?: AbortSignal) {
+  if (cached?.version !== version || cached.level !== level || cached.pending?.aborted) {
+    const index = buildIndex(level, signal);
+    cached = { version, level, index, pending: signal };
+    void index.then(() => { if (cached?.index === index) cached.pending = undefined; },
+      () => { if (cached?.index === index) cached = undefined; });
   }
   return cached.index;
 }
 
-export async function loadKanji(version: number, level: Level, day: string, tree: DeckTreeNode): Promise<KanjiDay | null> {
-  const indexRequest = getIndex(version, level);
+export async function loadKanji(version: number, level: Level, day: string, tree: DeckTreeNode, signal?: AbortSignal): Promise<KanjiDay | null> {
+  const indexRequest = getIndex(version, level, signal);
   const found = await indexRequest;
   if (!found) {
     if (cached?.index === indexRequest) cached = undefined;
@@ -63,8 +64,8 @@ export async function loadKanji(version: number, level: Level, day: string, tree
   }
   const { valid, query, index } = found;
   const [groups, prefs] = await Promise.all([
-    Promise.all(valid.map(s => characterCards(s.name, s.ordinal))),
-    getPreferences(),
+    Promise.all(valid.map(s => characterCards(s.name, s.ordinal, signal))),
+    getPreferences(signal),
   ]);
   const hour = prefs.scheduling?.rollover ?? 4;
   const cards: Character[] = [];
@@ -75,12 +76,15 @@ export async function loadKanji(version: number, level: Level, day: string, tree
     for (const [, text, deckId, type, queue, originalDeck, first] of rows) {
       const chars = glyphs(text);
       if (chars.length !== 1) continue;
-      cards.push({ glyph: chars[0], source, started: type !== 0, firstAt: first ?? undefined,
+      cards.push({ glyph: chars[0], source, suspended: queue === -1, started: type !== 0, firstAt: first ?? undefined,
         firstDay: first ? studyDayKey(new Date(first), hour) : undefined });
       // Respect active custom study sessions, suspension and burial.
       if (originalDeck || queue < 0) continue;
       if (type === 0 && queue === 0) {
-        target ??= deckTarget(tree, deckId, label);
+        if (!target || (!target.newCount && target.deckId !== deckId)) {
+          const candidate = deckTarget(tree, deckId, label);
+          if (!target || candidate.newCount) { target = candidate; available = 0; }
+        }
         if (target.deckId === deckId) available++;
       }
     }
@@ -88,8 +92,8 @@ export async function loadKanji(version: number, level: Level, day: string, tree
   if (!cards.length) return null;
   const { stats, learnedToday, history } = summarizeKanji(cards, index, day);
   const [studied, upcoming] = learnedToday.size ? await Promise.all([
-    searchNotes(curriculum.words + ' -is:new'),
-    searchNotes(curriculum.words + ' ' + levelTerm(level) + ' is:new -is:suspended -is:buried -deck:filtered'),
+    searchNotes(curriculum.words + ' -is:new', undefined, signal),
+    searchNotes(curriculum.words + ' ' + levelTerm(level) + ' is:new -is:suspended -is:buried -deck:filtered', undefined, signal),
   ]) : [[], []];
   return {
     query, stats, target, available, introduced: history.counts[0], history,

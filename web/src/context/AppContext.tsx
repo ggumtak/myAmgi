@@ -44,6 +44,14 @@ export interface AppContextValue {
   resolvedTheme: ResolvedTheme;
   setPref: (key: string, value: unknown) => Promise<void>;
   setPrefs: (patch: Record<string, unknown>) => Promise<boolean>;
+  /** True after host prefs loaded or were written successfully, false when the first load failed. */
+  prefsHydrated: boolean | undefined;
+  /**
+   * Read-modify-write through the same serialized queue as `setPrefs`. `make` sees the newest
+   * prefs after earlier queued writes; an empty patch writes nothing. Resolves false without
+   * writing until prefs are hydrated, and false on a failed write (no toast, no retry).
+   */
+  patchPrefsFromLatest: (make: (prefs: HostPrefs) => HostPrefs) => Promise<boolean>;
   /** Fetches `sync.status`, stores it and returns it. Rejects on failure. */
   refreshSyncStatus: () => Promise<SyncStatus>;
   startBackgroundSync: (
@@ -113,7 +121,7 @@ const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
  * undo history) and not an editor with unsaved text.
  */
 function isResumeSyncScreen(hash: string): boolean {
-  return /^(#\/?|#\/decks|#\/deck\/\d+)?$/.test(hash);
+  return /^(#\/?|#\/decks|#\/deck\/\d+|#\/jlpt(?:\?.*)?)?$/.test(hash);
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -250,6 +258,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const ankiPageSubscribersRef = useRef<Set<(ev: AnkiPageEvent) => void>>(new Set());
   const prefsRef = useRef<HostPrefs>({});
   prefsRef.current = prefs;
+  const prefsReadyRef = useRef<boolean | undefined>(undefined);
+  prefsReadyRef.current = prefsReady;
   const syncStatusRef = useRef<SyncStatus | null>(null);
   syncStatusRef.current = syncStatus;
 
@@ -403,13 +413,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setPrefsReady(true);
           }
         } catch {
-          // Host unreachable: keep the optimistic state until the next successful write
+          // Host unreachable: keep the optimistic state until the next successful write.
+          // Never leave hydration undecided: screens gated on it would wait forever.
+          setPrefsReady(ready => ready ?? false);
         }
         return false;
       }
     },
     [showToast, writePrefs]
   );
+
+  // Runs inside the write queue, so it must not call writePrefs (that would wait on itself).
+  // It applies only its own keys locally: a full-prefs response could drop an optimistic
+  // setPrefs value whose write is queued behind this one.
+  const patchPrefsFromLatest = useCallback((make: (prefs: HostPrefs) => HostPrefs) => {
+    const run = prefsWriteTail.current.then(async () => {
+      if (prefsReadyRef.current !== true) return false;
+      const patch = make(prefsRef.current);
+      if (!Object.keys(patch).length) return true;
+      if (Object.keys(patch).some(isGamePref)) return false;
+      await host.prefsSet(patch);
+      prefsRef.current = { ...prefsRef.current, ...patch };
+      setPrefsState(prev => ({ ...prev, ...patch }));
+      return true;
+    });
+    prefsWriteTail.current = run.then(() => undefined, () => undefined);
+    return run.catch(() => false);
+  }, []);
 
   const setPref = useCallback(
     async (key: string, value: unknown) => {
@@ -890,15 +920,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }, delay);
     };
 
-    Promise.all([
+    // Hydrate info and prefs without waiting for sync status: screens that
+    // wait for prefs (JLPT plan, home summary) must never hang behind sync.
+    const hydrated = Promise.all([
       host.info(controller.signal).catch(() => null),
       host.prefsGet(controller.signal).catch(error => {
         if (!cancelled && error instanceof HostApiError && error.detail === 'prefs-damaged')
           showToast(error.message, 'error');
         return null;
       }),
-      host.syncStatus(controller.signal).catch(() => null),
-    ]).then(([loadedInfo, loadedPrefs, loadedSync]) => {
+    ]).then(([loadedInfo, loadedPrefs]) => {
       if (cancelled) return;
       if (loadedInfo) setInfo(loadedInfo);
       if (!loadedPrefs) setPrefsReady(ready => ready ?? false);
@@ -907,6 +938,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setPrefsReady(true);
         prefsRef.current = loadedPrefs;
       }
+    });
+    Promise.all([
+      hydrated,
+      host.syncStatus(controller.signal).catch(() => null),
+    ]).then(([, loadedSync]) => {
+      if (cancelled) return;
       if (loadedSync) {
         applySyncStatus(loadedSync);
         maybeStartupAutoSync(loadedSync, prefsRef.current);
@@ -1093,6 +1130,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resolvedTheme,
       setPref,
       setPrefs,
+      prefsHydrated: prefsReady,
+      patchPrefsFromLatest,
       refreshSyncStatus,
       startBackgroundSync,
       startMediaSync,
@@ -1124,6 +1163,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resolvedTheme,
       setPref,
       setPrefs,
+      prefsReady,
+      patchPrefsFromLatest,
       refreshSyncStatus,
       startBackgroundSync,
       startMediaSync,

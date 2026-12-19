@@ -1,0 +1,94 @@
+import type { HostPrefs } from '../host';
+import { LEVELS, validDate, type DailySettings, type Goal, type Level } from './settings';
+import type { Plan } from './usePlan';
+
+// Host-backed copies of display state that used to live only in origin-bound localStorage.
+// A changed loopback port is a new origin, so these survive it. Both are validated on read.
+export const CLOCK_PREF = 'jlpt.goalClock.v1';
+export const SUMMARY_PREF = 'jlpt.home.summary.v1';
+const MAX_CLOCKS = 32;
+const MAX_LABEL = 64;
+
+type ClockEntry = { stamp: string; level: Level; examDate: string; at: number };
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+const exactKeys = (value: Record<string, unknown>, keys: string[]) =>
+  Object.keys(value).length === keys.length && keys.every(k => k in value);
+const validStamp = (stamp: unknown): stamp is string => typeof stamp === 'string' && /^(0|[1-9]\d{0,18})$/.test(stamp);
+const validAt = (at: unknown, now: number): at is number =>
+  typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= now;
+const sameTriple = (a: ClockEntry, stamp: string, goal: Goal) =>
+  a.stamp === stamp && a.level === goal.level && a.examDate === goal.examDate;
+
+function clockEntries(prefs: HostPrefs, now: number): ClockEntry[] {
+  const stored = prefs[CLOCK_PREF];
+  if (!isObject(stored) || !Array.isArray(stored.entries)) return [];
+  const kept: ClockEntry[] = [];
+  for (const entry of stored.entries) {
+    if (!isObject(entry) || !exactKeys(entry, ['stamp', 'level', 'examDate', 'at'])) continue;
+    const { stamp, level, examDate, at } = entry;
+    if (!validStamp(stamp) || !LEVELS.includes(level as Level) || typeof examDate !== 'string'
+      || !validDate(examDate) || !validAt(at, now)) continue;
+    const valid = { stamp, level: level as Level, examDate, at };
+    if (!kept.some(k => sameTriple(k, stamp, valid))) kept.push(valid);
+  }
+  return kept;
+}
+
+export function readClock(prefs: HostPrefs, stamp: string, goal: Goal, now: number): number | undefined {
+  return clockEntries(prefs, now).find(e => sameTriple(e, stamp, goal))?.at;
+}
+
+/** Empty when the triple already has a clock: an existing observation is never reset. */
+export function clockPatch(prefs: HostPrefs, stamp: string, goal: Goal, at: number): HostPrefs {
+  if (!validStamp(stamp) || !validDate(goal.examDate) || !validAt(at, Date.now())) return {};
+  const entries = clockEntries(prefs, Number.MAX_SAFE_INTEGER);
+  if (entries.some(e => sameTriple(e, stamp, goal))) return {};
+  const newest = [...entries].sort((a, b) => b.at - a.at).slice(0, MAX_CLOCKS - 1);
+  const next = entries.filter(e => newest.includes(e));
+  next.push({ stamp, level: goal.level, examDate: goal.examDate, at });
+  return { [CLOCK_PREF]: { entries: next } };
+}
+
+export function summary(plan: Plan) {
+  const { goal, pace, time, reviews, words, grammar } = plan;
+  return {
+    level: goal.level, date: goal.examDate, countdown: time.dDay, status: pace.status,
+    due: reviews.due, words: words.remaining, grammar: grammar.remaining,
+    started: pace.words.started, count: pace.words.started + pace.words.remaining,
+    next: reviews.label || '',
+  };
+}
+export type Summary = ReturnType<typeof summary>;
+const summaryKeys: (keyof Summary)[] = ['level', 'date', 'countdown', 'status', 'due', 'words', 'grammar', 'started', 'count', 'next'];
+
+export function validSummary(value: unknown): value is Summary {
+  if (!isObject(value) || !exactKeys(value, summaryKeys)) return false;
+  const s = value as Summary;
+  return LEVELS.includes(s.level) && typeof s.date === 'string' && validDate(s.date)
+    && [s.countdown, s.status, s.next].every(x => typeof x === 'string' && x.length <= MAX_LABEL)
+    && [s.due, s.words, s.grammar, s.started, s.count].every(x => Number.isSafeInteger(x) && x >= 0)
+    && s.started <= s.count;
+}
+
+export function readSummary(prefs: HostPrefs, id: string): Summary | undefined {
+  const stored = prefs[SUMMARY_PREF];
+  if (!isObject(stored) || !exactKeys(stored, ['id', 'summary']) || stored.id !== id) return;
+  return validSummary(stored.summary) ? stored.summary : undefined;
+}
+
+export function summaryPatch(id: string, value: Summary): HostPrefs {
+  return { [SUMMARY_PREF]: { id, summary: value } };
+}
+
+/** Daily quotas change the remaining amounts, so they belong to the cache identity. */
+export function summaryId(planId: string | undefined, daily: DailySettings) {
+  return planId && [planId, daily.kanjiWeekly, daily.words, daily.grammar, daily.minutes, daily.weeks].join('/');
+}
+
+/** Patch for a complete fresh summary against the newest prefs; empty when already stored. */
+export function summaryWrite(latest: HostPrefs, id: string, value: Summary): HostPrefs {
+  const stored = readSummary(latest, id);
+  return stored && summaryKeys.every(k => stored[k] === value[k]) ? {} : summaryPatch(id, value);
+}

@@ -1,11 +1,13 @@
 import { getConfigJson, setConfigJson } from '../anki/config';
 import type { HostPrefs } from '../host';
+import { readClock } from './homePrefs';
 
 export const LEVELS = ['N5', 'N4', 'N3', 'N2', 'N1'] as const;
 export type Level = typeof LEVELS[number];
 export interface Goal {
   level: Level;
   examDate: string;
+  savedAt?: number;
 }
 export interface DailySettings {
   kanjiWeekly: number;
@@ -21,7 +23,7 @@ export const HOME_PREF = 'jlpt.showHome';
 const BOOK_PREF = 'jlpt.bookMinutes.v1';
 export const DEFAULT_GOAL: Goal = { level: 'N3', examDate: '2027-07-04' };
 export const DEFAULT_DAILY: DailySettings = {
-  kanjiWeekly: 105, words: 16, grammar: 2, minutes: 120, weeks: 4, showHome: true,
+  kanjiWeekly: 105, words: 16, grammar: 2, minutes: 210, weeks: 4, showHome: true,
 };
 
 export function validDate(date: string) {
@@ -29,15 +31,41 @@ export function validDate(date: string) {
     && new Date(date).toISOString().slice(0, 10) === date;
 }
 
-export async function readGoal(): Promise<Goal> {
-  const stored = await getConfigJson(GOAL_KEY);
+export async function readGoal(signal?: AbortSignal): Promise<Goal> {
+  const stored = await getConfigJson(GOAL_KEY, signal);
   if (!stored || typeof stored !== 'object') return DEFAULT_GOAL;
   const level = 'level' in stored && LEVELS.find(l => l === stored.level);
   const date = 'examDate' in stored && stored.examDate;
   return {
     level: level || DEFAULT_GOAL.level,
+    ...('savedAt' in stored && typeof stored.savedAt === 'number' && Number.isSafeInteger(stored.savedAt)
+      && stored.savedAt > 0 && stored.savedAt <= Date.now() + 86400000 ? { savedAt: stored.savedAt } : {}),
     examDate: typeof date === 'string' && validDate(date) ? date : DEFAULT_GOAL.examDate,
   };
+}
+
+// Legacy goals have no savedAt. Their measurement start is the first observation of the
+// (collection, level, date) triple: the host copy first because it survives a port change,
+// then this origin's legacy key, then now. Callers persist a non-host result once.
+const firstSeen = new Map<string, number>();
+export function goalClock(stamp: string, goal: Goal, prefs?: HostPrefs, now = Date.now()) {
+  if (goal.savedAt) return { at: goal.savedAt, hosted: true };
+  const key = ['jlpt.goalClock', stamp, goal.level, goal.examDate].join('/');
+  const hosted = prefs && readClock(prefs, stamp, goal, now);
+  if (hosted) {
+    firstSeen.set(key, hosted);
+    return { at: hosted, hosted: true };
+  }
+  const cached = firstSeen.get(key);
+  if (cached) return { at: cached, hosted: false };
+  let at = now;
+  try {
+    const saved = Number(localStorage.getItem(key));
+    if (Number.isSafeInteger(saved) && saved > 0 && saved <= now) at = saved;
+    else localStorage.setItem(key, String(at));
+  } catch { /* Memory fallback when WebView storage is unavailable. */ }
+  firstSeen.set(key, at);
+  return { at, hosted: false };
 }
 
 // AnkiWeb synchronizes collection configuration as a whole. The last writer wins.
@@ -45,8 +73,14 @@ export async function saveGoal(previous: Goal, next: Goal): Promise<boolean> {
   const { level, examDate } = next;
   if (level === previous.level && examDate === previous.examDate) return false;
   if (!LEVELS.includes(level) || !validDate(examDate)) throw new Error('목표 등급과 시험일을 확인해 주세요.');
-  await setConfigJson(GOAL_KEY, { level, examDate });
+  await setConfigJson(GOAL_KEY, { level, examDate, savedAt: Date.now() });
   return true;
+}
+
+export async function saveSettings(goal: Goal, next: Goal, patch: HostPrefs,
+  bump: () => void, write: (patch: HostPrefs) => Promise<boolean>) {
+  if (await saveGoal(goal, next)) bump();
+  return !Object.keys(patch).length || await write(patch);
 }
 
 export const dailyFields = [

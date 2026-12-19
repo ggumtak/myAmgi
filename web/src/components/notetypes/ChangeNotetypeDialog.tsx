@@ -13,7 +13,7 @@ export interface ChangeNotetypeDialogProps {
   onClose: () => void;
   /** Notes to convert; they must all use `oldNotetypeId`. */
   noteIds: number[];
-  oldNotetypeId: number;
+  oldNotetypeId: string;
   /** Shown above the mapping (e.g. that pending edits will be saved first). */
   notice?: string;
   /** Runs right before the change is applied (e.g. to save pending editor edits). */
@@ -38,7 +38,7 @@ export function ChangeNotetypeDialog({
 }: ChangeNotetypeDialogProps) {
   const { showToast } = useToast();
   const [names, setNames] = useState<anki.NotetypeNameId[]>([]);
-  const [targetId, setTargetId] = useState(0);
+  const [targetId, setTargetId] = useState('');
   const [info, setInfo] = useState<anki.ChangeNotetypeInfo | null>(null);
   const [infoError, setInfoError] = useState<string | null>(null);
   const [loadingInfo, setLoadingInfo] = useState(false);
@@ -47,7 +47,7 @@ export function ChangeNotetypeDialog({
   const [busy, setBusy] = useState(false);
   const infoSeqRef = useRef(0);
 
-  const loadInfo = async (nextTarget: number) => {
+  const loadInfo = async (nextTarget: string) => {
     const seq = ++infoSeqRef.current;
     setTargetId(nextTarget);
     // Never keep the previous target's maps while (or after failing) loading the new one.
@@ -58,7 +58,7 @@ export function ChangeNotetypeDialog({
     if (!nextTarget) return;
     setLoadingInfo(true);
     try {
-      const res = await anki.getChangeNotetypeInfo(oldNotetypeId, nextTarget);
+      const res = await anki.getChangeNotetypeInfo(anki.notetypeLong(oldNotetypeId), anki.notetypeLong(nextTarget));
       if (seq !== infoSeqRef.current) return;
       setInfo(res);
       setFieldMap(normaliseMap(res.input?.newFields, res.newFieldNames.length));
@@ -85,8 +85,8 @@ export function ChangeNotetypeDialog({
       .then((list) => {
         if (cancelled) return;
         setNames(list);
-        const other = list.find((n) => anki.toNumber(n.id) !== oldNotetypeId);
-        void loadInfo(other ? anki.toNumber(other.id) : oldNotetypeId);
+        const other = list.find((n) => anki.notetypeKey(n.id) !== oldNotetypeId);
+        void loadInfo(other ? anki.notetypeKey(other.id) : oldNotetypeId);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -169,10 +169,10 @@ export function ChangeNotetypeDialog({
             className="amgi-select"
             value={targetId}
             disabled={busy}
-            onChange={(e) => void loadInfo(Number(e.target.value))}
+            onChange={(e) => void loadInfo(e.target.value)}
           >
             {names.map((n) => {
-              const id = anki.toNumber(n.id);
+              const id = anki.notetypeKey(n.id);
               return (
                 <option key={id} value={id}>
                   {n.name}

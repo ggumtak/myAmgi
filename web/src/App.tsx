@@ -31,7 +31,7 @@ import {
   useMinWidth,
 } from './ui';
 import { StreakDetails } from './components/study/StreakDetails';
-import { invalidatePlan } from './jlpt/availability';
+import { invalidatePlan, useTodayView } from './jlpt/availability';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
 import { AddActionSheet } from './components/decks/AddActionSheet';
@@ -55,7 +55,10 @@ async function loadStudyView() {
   return { default: StudyView };
 }
 const LazyStudyView = lazy(loadStudyView);
-const JlptView = lazy(() => import('./jlpt/JlptView'));
+function JlptView(props: React.ComponentProps<typeof import('./jlpt/JlptView').default>) {
+  const View = useTodayView();
+  return <View {...props} />;
+}
 function StudyView(props: StudyViewProps) {
   useEffect(invalidatePlan, []);
   const [entry] = useState(() => prefetchedStudy ?? LazyStudyView);
@@ -110,12 +113,12 @@ type ParsedRoute =
   | { kind: 'decks' }
   | { kind: 'deck'; deckId: number }
   | { kind: 'study'; deckId: number; mode: ReviewerMode }
-  | { kind: 'jlpt'; questions?: boolean; practice?: 'daily' | 'retry' }
+  | { kind: 'jlpt'; progress?: boolean; questions?: boolean; practice?: 'daily' | 'retry' }
   | { kind: 'browse'; query?: string }
   | { kind: 'noteNew'; deckId?: number }
   | { kind: 'noteEdit'; noteId: number }
   | { kind: 'notetypes' }
-  | { kind: 'notetypeEdit'; notetypeId: number }
+  | { kind: 'notetypeEdit'; notetypeId: string }
   | { kind: 'stats' }
   | { kind: 'extension' }
   | { kind: 'deckOptions'; deckId: number }
@@ -136,7 +139,7 @@ function parseHashRoute(rawHash: string): ParsedRoute {
   if (pathname === '/decks') {
     return { kind: 'decks' };
   }
-  if (pathname === '/jlpt') return { kind: 'jlpt' };
+  if (pathname === '/jlpt') return { kind: 'jlpt', progress: params.get('tab') === 'progress' };
   if (pathname === '/jlpt/questions') {
     const practice = params.get('set');
     return { kind: 'jlpt', questions: true, practice: practice === 'daily' || practice === 'retry' ? practice : undefined };
@@ -174,7 +177,7 @@ function parseHashRoute(rawHash: string): ParsedRoute {
 
   const ntMatch = /^\/notetype\/(\d+)\/?$/.exec(pathname);
   if (ntMatch) {
-    return { kind: 'notetypeEdit', notetypeId: Number(ntMatch[1]) };
+    return { kind: 'notetypeEdit', notetypeId: ntMatch[1] };
   }
 
   if (pathname === '/stats' || pathname.startsWith('/stats/')) {
@@ -908,7 +911,7 @@ function AppShell() {
       case 'study':
         return <StudyView key={`${route.deckId}/${route.mode}`} deckId={route.deckId} reviewerMode={route.mode} />;
       case 'jlpt':
-        return <JlptView questions={route.questions} practice={route.practice} />;
+        return <JlptView progress={route.progress} questions={route.questions} practice={route.practice} />;
       case 'browse':
         return <BrowserView initialQuery={route.query} />;
       case 'noteNew':

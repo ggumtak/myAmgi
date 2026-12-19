@@ -20,7 +20,8 @@ describe('target kanji and vocabulary links', () => {
     expect(glyphs(raw)).toEqual([a, e]);
     expect(glyphs('\uf900\u8c48')).toEqual(['\u8c48']);
     expect(glyphs('&#x20000;\u2063')).toEqual([String.fromCodePoint(0x20000)]);
-    expect(glyphs('<span>' + a)).toEqual([]);
+    expect(glyphs('<span>' + a)).toEqual([a]);
+    expect(glyphs('<div>' + a + '<wbr><track><area>' + e + '</div>')).toEqual([a, e]);
   });
 
   it('unions the basic set and scoped words, removes missing cards and counts a start in either source', () => {
@@ -147,10 +148,19 @@ describe('rolling kanji plan', () => {
     expect(summarizeKanji(cards.slice(0, 17), index, day).history.carried).toBe(0);
   });
 
+  it('reserves a planned sitting once, plus the quiz and grammar, after kanji loads', () => {
+    const slot = { ms: 0, available: true, done: false, correct: 0, percent: 0, count: 0 };
+    const input = { ...base, kanji: work([75]), reviews: { book: { due: 1100 }, grammar: { due: 20 } } };
+    const compute = (pending: boolean) =>
+      checklist(input, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, progress, slot, false, true, pending);
+    expect(compute(true).stop).toBeUndefined();
+    expect(compute(false).stop?.limit).toBe((210 - 60 - 32 - 15 - 5) * 4);
+  });
+
   it('estimates remaining study, including the unfinished question slot and no assumed book time', () => {
     const input = { ...base, kanji: data, reviews: { book: { due: 80 } } };
     const slot = { ms: 4 * 60000, available: true, done: false, correct: 0, percent: 0, count: 1 };
-    const result = checklist(input, day, DEFAULT_GOAL, DEFAULT_DAILY, 30, progress, slot);
+    const result = checklist(input, day, DEFAULT_GOAL, { ...DEFAULT_DAILY, minutes: 120 }, 30, progress, slot);
     expect(result.needed).toBe(123);
     expect(result.warning?.needed).toBe(123);
     expect(result.kanji?.block).toBe(30);

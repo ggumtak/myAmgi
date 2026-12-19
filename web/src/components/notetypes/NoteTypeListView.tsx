@@ -18,7 +18,7 @@ import {
 import './notetypes.css';
 
 interface NoteTypeSummary {
-  id: number;
+  id: string;
   name: string;
   useCount: number;
 }
@@ -66,7 +66,7 @@ export const NoteTypeListView: React.FC = () => {
   const [stockKind, setStockKind] = useState<anki.StockNotetypeKind>(
     anki.StockNotetypeKind.KIND_BASIC
   );
-  const [cloneSourceId, setCloneSourceId] = useState<number>(0);
+  const [cloneSourceId, setCloneSourceId] = useState('');
   const [newName, setNewName] = useState('');
 
   // Row action menu & rename/delete modals
@@ -84,7 +84,7 @@ export const NoteTypeListView: React.FC = () => {
       const counts = await anki.getNotetypeNamesAndCounts();
       setItems(
         counts.map((entry) => ({
-          id: anki.toNumber(entry.id),
+          id: anki.notetypeKey(entry.id),
           name: entry.name || '이름 없음',
           useCount: entry.useCount ?? 0,
         }))
@@ -105,7 +105,7 @@ export const NoteTypeListView: React.FC = () => {
   const handleOpenAddModal = () => {
     setCreateSource('stock');
     setStockKind(anki.StockNotetypeKind.KIND_BASIC);
-    setCloneSourceId(items[0]?.id ?? 0);
+    setCloneSourceId(items[0]?.id ?? '');
     setNewName('새 노트 유형');
     setAddModalOpen(true);
   };
@@ -115,7 +115,7 @@ export const NoteTypeListView: React.FC = () => {
     if (!trimmed || busy) return;
     setBusy(true);
     try {
-      let createdId = 0;
+      let createdId = '';
       if (createSource === 'stock') {
         const legacyJson = await anki.getStockNotetypeLegacy<Record<string, unknown>>(
           stockKind
@@ -128,7 +128,7 @@ export const NoteTypeListView: React.FC = () => {
           skipChecks: false,
         });
       } else {
-        const src = await anki.getNotetype(cloneSourceId);
+        const src = await anki.getNotetype(anki.notetypeLong(cloneSourceId));
         const cloned: AnkiTypes.notetypes.Notetype.$Properties = {
           id: 0,
           name: trimmed,
@@ -145,13 +145,13 @@ export const NoteTypeListView: React.FC = () => {
           })),
         };
         const res = await anki.addNotetype(cloned);
-        createdId = anki.toNumber(res.id);
+        createdId = anki.notetypeKey(res.id);
       }
 
       setAddModalOpen(false);
       bumpCollection();
       showToast(`"${trimmed}" 노트 유형을 만들었습니다.`, 'success');
-      if (createdId > 0) {
+      if (createdId) {
         navigate(`#/notetype/${createdId}`);
       }
     } catch (err) {
@@ -168,7 +168,7 @@ export const NoteTypeListView: React.FC = () => {
     if (busy) return;
     setBusy(true);
     try {
-      const src = await anki.getNotetype(item.id);
+      const src = await anki.getNotetype(anki.notetypeLong(item.id));
       const cloneName = `${item.name} 복사본`;
       const cloned: AnkiTypes.notetypes.Notetype.$Properties = {
         id: 0,
@@ -203,7 +203,7 @@ export const NoteTypeListView: React.FC = () => {
     if (!renameTarget || !trimmed || busy) return;
     setBusy(true);
     try {
-      const nt = await anki.getNotetype(renameTarget.id);
+      const nt = await anki.getNotetype(anki.notetypeLong(renameTarget.id));
       await anki.updateNotetype({
         id: nt.id,
         name: trimmed,
@@ -241,7 +241,7 @@ export const NoteTypeListView: React.FC = () => {
     if (!deleteTarget || busy) return;
     setBusy(true);
     try {
-      await anki.removeNotetype(deleteTarget.id);
+      await anki.removeNotetype(anki.notetypeLong(deleteTarget.id));
       setDeleteTarget(null);
       bumpCollection();
       showToast('노트 유형을 삭제했습니다.', 'success');
@@ -447,7 +447,7 @@ export const NoteTypeListView: React.FC = () => {
                 className="amgi-select"
                 value={cloneSourceId}
                 onChange={(e) => {
-                  const id = Number(e.target.value);
+                  const id = e.target.value;
                   setCloneSourceId(id);
                   const found = items.find((it) => it.id === id);
                   if (found) setNewName(`${found.name} 복사본`);

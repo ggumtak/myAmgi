@@ -206,7 +206,7 @@ export const NoteEditorView: React.FC<{
 
   const applyStickyFromNotetype = useCallback(
     (nt: anki.Notetype) => {
-      const ntId = anki.toNumber(nt.id);
+      const ntId = anki.notetypeKey(nt.id);
       const nextPins: Record<number, boolean> = {};
       (nt.fields ?? []).forEach((f, idx) => {
         const ord = f.ord?.val ?? idx;
@@ -241,10 +241,7 @@ export const NoteEditorView: React.FC<{
           typeof prefs['editor.lastDeckId'] === 'number'
             ? (prefs['editor.lastDeckId'] as number)
             : 0;
-        const prefNt =
-          typeof prefs['editor.lastNotetypeId'] === 'number'
-            ? (prefs['editor.lastNotetypeId'] as number)
-            : 0;
+        const prefNt = anki.notetypeKey(prefs['editor.lastNotetypeId']);
         const addingDefaultsToCurrentDeck =
           ankiPrefs?.editing?.addingDefaultsToCurrentDeck !== false;
 
@@ -256,9 +253,9 @@ export const NoteEditorView: React.FC<{
           availableDeckIds: deckList.map((d) => anki.toNumber(d.id)),
         });
         const targetNt =
-          prefNt && ntNames.some((n) => anki.toNumber(n.id) === prefNt)
-            ? prefNt
-            : anki.toNumber(defaults.notetypeId);
+          prefNt && ntNames.some((n) => anki.notetypeKey(n.id) === prefNt)
+            ? anki.notetypeLong(prefNt)
+            : defaults.notetypeId;
 
         const [loadedNt, blankNote] = await Promise.all([
           anki.getNotetype(targetNt),
@@ -472,12 +469,12 @@ export const NoteEditorView: React.FC<{
     }
   };
 
-  const handleSwitchNotetypeInAddMode = async (ntid: number) => {
+  const handleSwitchNotetypeInAddMode = async (ntid: string) => {
     if (!isAddMode) return;
     try {
       const [loadedNt, blank] = await Promise.all([
-        anki.getNotetype(ntid),
-        anki.newNote(ntid),
+        anki.getNotetype(anki.notetypeLong(ntid)),
+        anki.newNote(anki.notetypeLong(ntid)),
       ]);
       setNotetype(loadedNt);
       setNote(blank);
@@ -506,7 +503,7 @@ export const NoteEditorView: React.FC<{
       setPinnedFields((prev) => ({ ...prev, [idx]: nextVal }));
       const nt = notetypeRef.current;
       if (nt) {
-        const ntId = anki.toNumber(nt.id);
+        const ntId = anki.notetypeKey(nt.id);
         const ord = nt.fields?.[idx]?.ord?.val ?? idx;
         void setPref(`editor.sticky.${ntId}.${ord}`, nextVal).catch(() => undefined);
       }
@@ -978,13 +975,13 @@ export const NoteEditorView: React.FC<{
                 <select
                   id="note-type-select"
                   className="amgi-select"
-                  value={anki.toNumber(notetype.id)}
+                  value={anki.notetypeKey(notetype.id)}
                   onChange={(e) =>
-                    void handleSwitchNotetypeInAddMode(Number(e.target.value))
+                    void handleSwitchNotetypeInAddMode(e.target.value)
                   }
                 >
                   {notetypeList.map((nt) => {
-                    const id = anki.toNumber(nt.id);
+                    const id = anki.notetypeKey(nt.id);
                     return (
                       <option key={id} value={id}>
                         {nt.name}
@@ -1510,7 +1507,7 @@ export const NoteEditorView: React.FC<{
           open={changeNtOpen}
           onClose={() => setChangeNtOpen(false)}
           noteIds={[anki.toNumber(note.id)]}
-          oldNotetypeId={anki.toNumber(notetype.id)}
+          oldNotetypeId={anki.notetypeKey(notetype.id)}
           notice={dirty ? '저장하지 않은 수정 내용은 노트 유형을 바꾸기 전에 먼저 저장됩니다.' : undefined}
           beforeChange={saveBeforeNotetypeChange}
           onChanged={() => {

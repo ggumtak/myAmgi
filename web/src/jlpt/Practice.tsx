@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { host } from '../host';
 import { SheetOrDialog } from '../ui';
-import { bookPace, elapsed, reasons, safeLink, skills, units, validPair, type Book, type Skill, type Timer } from './companion';
+import { activeBooks, bookPace, elapsed, reasons, safeLink, skills, units, validPair, type Book, type Skill, type Timer } from './companion';
 import { activeTimer, timerPatch } from './companionStorage';
 import { InlineRetry, retryLabel } from './InlineRetry';
 import { writerId } from './questions/storage';
@@ -40,13 +40,20 @@ function BookSetup({ book, skill, deadline, practice, close }: {
   return (
     <SheetOrDialog open title={skills[skill] + ' 교재 설정'} onClose={close} dismissible={!busy}
       footer={<button className="amgi-btn amgi-btn-primary" type="submit" form="jlpt-book" disabled={busy}>저장</button>}>
+      {book && <button type="button" className="amgi-btn amgi-btn-secondary" disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try { await practice.save({ book: { ...book, archived: true, at: Date.now() } }); close(); }
+          catch { setError('저장하지 못했어요. 다시 시도해 주세요.'); }
+          finally { setBusy(false); }
+        }}>교재 보관</button>}
       <form className="jlpt-section jlpt-form jlpt-companion" id="jlpt-book" onSubmit={save}>
         <label>교재 제목<input name="title" className="amgi-input" maxLength={100} required defaultValue={book?.title} /></label>
         <div className="jlpt-fields jlpt-numbers">
           <label>단위<select name="unit" className="amgi-select" defaultValue={book?.unit}>
             {units.map((u, i) => <option key={u} value={i}>{u}</option>)}
           </select></label>
-          <label>현재 위치<input type="number" inputMode="numeric" name="current" required min={book?.current ?? 1}
+          <label>현재 위치<input type="number" inputMode="numeric" name="current" required min={1}
             max="9999" className="amgi-input" defaultValue={book?.current ?? 1} /></label>
           <label>전체<input type="number" inputMode="numeric" name="total" required min="1" max="9999"
             className="amgi-input" defaultValue={book?.total} /></label>
@@ -92,7 +99,7 @@ function SessionSheet({ plan, practice, timer, book, close }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [selected, select] = useState<number[]>([]);
-  const [link, setLink] = useState(book?.link ?? String(prefs[audioKey] ?? ''));
+  const [link, setLink] = useState(book?.link || String(prefs[audioKey] ?? ''));
   const [edit, setEdit] = useState(!link);
   const listening = timer.skill === 'listening';
   const { minutes, capped } = elapsed(timer, Date.now());
@@ -211,7 +218,7 @@ export function Practice({ plan }: { plan: Plan }) {
         {practice.unsynced && <InlineRetry message="이 기기에 저장했어요. 동기화를 다시 시도해 주세요." retry={practice.retry} />}
         {failed && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => start(failed)}>{retryLabel}</button>}
         {(Object.keys(skills) as Skill[]).map(skill => {
-          const books = practice.books.filter(b => b.skill === skill && b.current <= b.total).reverse().slice(0, 2);
+          const books = activeBooks(practice.books, skill);
           const book = books.find(b => b.id === choice[skill]) ?? books[0];
           const running = timer?.skill === skill;
           return (

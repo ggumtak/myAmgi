@@ -4,6 +4,7 @@ import { InlineRetry, retryLabel } from '../InlineRetry';
 import { dailyCount, type Path } from './selection';
 import { exams } from '../Exam';
 import { levelsThrough } from '../scope';
+import { optionalDeadline } from '../optionalRead';
 import type { Level } from '../settings';
 import { buildSet, type QuestionData } from './catalog';
 import type { Question } from './parser';
@@ -31,7 +32,7 @@ function pacing(level: Level, type: QuestionType | 'mixed') {
 }
 
 export function QuickSet({ path, target, day, attempts, data, start }: {
-  path: Exclude<Path, 'custom'>; target: Level; day: string; attempts: Attempt[]; data: QuestionData;
+  path: Exclude<Path, 'custom' | 'exam'>; target: Level; day: string; attempts: Attempt[]; data: QuestionData;
   start: (set: QuestionSet) => void;
 }) {
   const [attempt, retry] = useState(0);
@@ -39,7 +40,7 @@ export function QuickSet({ path, target, day, attempts, data, start }: {
   useEffect(() => {
     const controller = new AbortController();
     setState('loading');
-    void buildSet(data, levelsThrough(target), 'mixed', dailyCount, attempts, controller.signal, path, day)
+    void optionalDeadline(s => buildSet(data, levelsThrough(target), 'mixed', dailyCount, attempts, s, path, day), controller.signal)
       .then(({ selected, excluded }) => {
         if (controller.signal.aborted) return;
         if (!selected.length) setState('empty');
@@ -75,7 +76,7 @@ export function QuestionSetup({ target, attempts, data, start }: {
     setMessage(undefined);
     try {
       const { selected, excluded } = await buildSet(data, level === 'all' ? levels : [level], type, count,
-        attempts, controller.signal);
+        attempts, controller.signal, mode === 'exam' ? 'exam' : 'custom');
       if (controller.signal.aborted) return;
       if (!selected.length) {
         setMessage({ text: '이 조건에서는 새로 풀 문제나 다시 볼 오답이 없어요. 등급이나 유형을 바꿔 보세요.'

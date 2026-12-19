@@ -14,7 +14,7 @@ it('shares a failed question RPC across routes and retries just that read on dem
   const other = vi.fn(async () => 'ready');
   const kanji = optionalRead(other);
   await Promise.all([kanji.load(), questions.load()]);
-  expect(questions.get()).toEqual({ pending: false, failed: true });
+  expect(questions.get()).toEqual({ pending: false, failed: true, reason: 'error' });
   expect(kanji.get().value).toBe('ready');
   await questions.load();
   expect(source).toHaveBeenCalledTimes(1);
@@ -26,4 +26,75 @@ it('shares a failed question RPC across routes and retries just that read on dem
   expect(questions.get().value?.ids).toEqual([1]);
   expect(source).toHaveBeenCalledTimes(2);
   expect(other).toHaveBeenCalledOnce();
+});
+
+it('settles at two seconds and ignores a late generation', async () => {
+  vi.useFakeTimers();
+  try {
+    const { OPTIONAL_DEADLINE_MS, optionalDeadline, DeadlineError } = await import('./optionalRead');
+    // The loader ignores its signal and answers late. Each call resolves to its own generation.
+    const resolvers: ((value: string | null) => void)[] = [];
+    const rejecters: ((error: Error) => void)[] = [];
+    const read = optionalRead(() => new Promise<string | null>((resolve, reject) => {
+      resolvers.push(resolve);
+      rejecters.push(reject);
+    }));
+    const seen: ReturnType<typeof read.get>[] = [];
+    read.subscribe(() => seen.push(read.get()));
+
+    void read.load();
+    await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS - 1);
+    expect(read.get()).toEqual({ pending: true, failed: false });
+    await vi.advanceTimersByTimeAsync(1);
+    // No spinner after the deadline: a failed state with an inline retry.
+    expect(read.get()).toEqual({ pending: false, failed: true, reason: 'timeout' });
+    resolvers[0]('late');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read.get().value).toBeUndefined();
+
+    void read.retry();
+    expect(read.get()).toEqual({ pending: true, failed: false });
+    resolvers[1]('fresh');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read.get()).toEqual({ pending: false, failed: false, value: 'fresh' });
+
+    // A failed refresh keeps the previous value of the same read, marked stale.
+    void read.refresh();
+    rejecters[2](new Error('engine'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read.get()).toEqual({ pending: false, failed: true, reason: 'error', value: 'fresh', stale: true });
+    void read.retry();
+    expect(read.get()).toEqual({ pending: true, failed: false, value: 'fresh', stale: true });
+    resolvers[3](null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read.get()).toEqual({ pending: false, failed: true, reason: 'empty' });
+
+    // Cancel supersedes: the cancelled result is dropped and the next load starts a new read.
+    void read.retry();
+    const before = seen.length;
+    read.cancel();
+    resolvers[4]('cancelled');
+    await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS * 2);
+    expect(seen.length).toBe(before);
+    void read.load();
+    expect(resolvers).toHaveLength(6);
+    resolvers[5]('again');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read.get().value).toBe('again');
+    expect(vi.getTimerCount()).toBe(0);
+
+    // The parent abort settles at once even when the work ignores it.
+    const parent = new AbortController();
+    const pending = optionalDeadline(() => new Promise(() => {}), parent.signal);
+    parent.abort(new Error('left'));
+    await expect(pending).rejects.toThrow('left');
+    await expect(optionalDeadline(() => new Promise(() => {}), parent.signal)).rejects.toThrow('left');
+    const late = optionalDeadline(() => new Promise(() => {}), new AbortController().signal);
+    const check = expect(late).rejects.toBeInstanceOf(DeadlineError);
+    await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS);
+    await check;
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

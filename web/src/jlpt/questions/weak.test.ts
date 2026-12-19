@@ -97,13 +97,18 @@ describe('practice pools', () => {
     const misses = blocks.map(b => attempt(b.ids[0], false, b.ids[0], b.type));
     expect(ordered(blocks, misses, 'retry', day).flatMap(b => b.ids)).toHaveLength(10);
     expect(ordered(blocks, misses, 'daily', '2026-12-18')).toEqual([]);
-    expect(ordered(blocks, misses, 'daily', day)[0]).toBe(passage);
+    expect(ordered(blocks, misses, 'daily', day)).toEqual([passage]);
+    expect(ordered([{ ...passage, ids: [1, 2, 3] }], [], 'exam', day)).toEqual([]);
   });
   it('reserves one fifth consistently and unlocks it after the open pool runs out', () => {
     const make = () => Array.from({ length: 20 }, (_, i) => block(i + 1));
     const pool = reserve(make());
     const held = pool.filter(b => b.reserved);
     expect(held).toHaveLength(4);
+    const miss = attempt(held[0].ids[0]);
+    expect(ordered(pool, [miss], 'retry', day)).toEqual([held[0]]);
+    expect(ordered(pool, [], 'custom', day)).toHaveLength(16);
+    expect(ordered(pool, [], 'exam', day)).toHaveLength(20);
     expect(reserve(make().reverse()).reverse()).toEqual(pool);
     expect(ordered(pool, [], 'daily', day)).toHaveLength(16);
     const covered = pool.filter(b => !b.reserved).map(b => attempt(b.ids[0], true));

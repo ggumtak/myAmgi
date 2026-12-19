@@ -1,3 +1,5 @@
+import { withReadTimeout } from './anki/readDeadline';
+
 export class HostApiError extends Error {
   readonly status: number;
   readonly fn: string;
@@ -268,7 +270,21 @@ function postHost<TReq extends object | undefined, TRes>(
   return sendHost<TReq, TRes>(fn, args, signal);
 }
 
-export async function sendHost<TReq extends object | undefined, TRes>(
+// Audited host reads that get the transport timeout. Writes, sync, transfer,
+// import, export, backup and recovery keep their existing semantics.
+const AUDITED_HOST_READS = new Set(['info', 'prefs.get']);
+
+export function sendHost<TReq extends object | undefined, TRes>(
+  fn: string,
+  args?: TReq,
+  signal?: AbortSignal
+): Promise<TRes> {
+  return AUDITED_HOST_READS.has(fn)
+    ? withReadTimeout(signal, s => fetchHost<TReq, TRes>(fn, args, s))
+    : fetchHost<TReq, TRes>(fn, args, signal);
+}
+
+async function fetchHost<TReq extends object | undefined, TRes>(
   fn: string,
   args?: TReq,
   signal?: AbortSignal

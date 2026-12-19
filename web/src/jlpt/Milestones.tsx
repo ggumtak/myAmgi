@@ -3,6 +3,9 @@ import { graphs } from '../anki/stats';
 import { searchNotes } from '../anki/search';
 import { useApp } from '../context/AppContext';
 import { IconAward, IconCheck, SheetOrDialog } from '../ui';
+import { copy } from '../copy/remaining';
+import { InlineRetry } from './InlineRetry';
+import { optionalDeadline } from './optionalRead';
 import {
   earnedMilestones, longestStudyStreak, milestoneUpdate, practiceAwards, MILESTONE_PREF, type Milestone, type ReviewCounts,
   type CompletedLevel,
@@ -14,12 +17,12 @@ import type { Plan } from './usePlan';
 import './milestones.css';
 
 // A lower target must not hide earlier completions. Check these only on the JLPT screen.
-async function otherLevels(goal: Level): Promise<CompletedLevel[]> {
+export async function otherLevels(goal: Level, signal: AbortSignal): Promise<CompletedLevel[]> {
   const groups = [...groupsFor('N1', 'words'), ...groupsFor('N1', 'grammar')]
     .filter(group => !levelsThrough(goal).includes(group.level));
   const rows = await Promise.all(groups.map(async ({ query, level, course }) => {
-    if ((await searchNotes(query + ' is:new')).length) return [];
-    const count = new Set(await searchNotes(query)).size;
+    if ((await searchNotes(query + ' is:new -is:suspended', undefined, signal)).length) return [];
+    const count = new Set(await searchNotes(query + ' -is:new', undefined, signal)).size;
     return count ? [{ level, course, count }] : [];
   }));
   return rows.flat();
@@ -28,12 +31,12 @@ async function otherLevels(goal: Level): Promise<CompletedLevel[]> {
 interface HistoryData { counts?: ReviewCounts; other?: CompletedLevel[] }
 const reviewCache = new WeakMap<object, Promise<HistoryData>>();
 
-function loadReviews(key: object, goal: Level, kanjiQuery?: string) {
+export function loadReviews(key: object, goal: Level, signal: AbortSignal, kanjiQuery?: string) {
   let result = reviewCache.get(key);
   if (!result) {
     // Zero asks Anki for all study days, including streaks earned more than a year ago.
     const query = kanjiQuery ? `(${allTypes} or ${kanjiQuery})` : allTypes;
-    result = Promise.all([graphs(query, 0), otherLevels(goal)])
+    result = optionalDeadline(s => Promise.all([graphs(query, 0, s), otherLevels(goal, s)]), signal)
       .then(([data, other]) => ({ counts: data.reviews?.count, other }));
     reviewCache.set(key, result);
     void result.catch(() => reviewCache.delete(key));
@@ -43,6 +46,22 @@ function loadReviews(key: object, goal: Level, kanjiQuery?: string) {
 
 type Update = ReturnType<typeof milestoneUpdate>;
 
+/** Null unless the review history for exactly this progress loaded completely. Null awards and stores nothing. */
+export function historyUpdate({ progress, goal, day, loaded, attempts, prefs, stats, books, sessions, mocks }: {
+  progress: Plan['progress']; goal: Level; day: string; loaded?: { progress: Plan['progress'] } & HistoryData;
+  attempts: readonly Attempt[]; prefs: Record<string, unknown>; stats?: NonNullable<Plan['kanji']>['stats'];
+  books?: NonNullable<Plan['practice']>['books']; sessions?: NonNullable<Plan['practice']>['sessions'];
+  mocks?: NonNullable<Plan['mock']>['mocks'];
+}): Update | null {
+  if (loaded?.progress !== progress) return null;
+  const activity = [...attempts, ...sessions ?? [], ...mocks ?? []];
+  const longest = longestStudyStreak(day, loaded.counts, activity, prefs);
+  return milestoneUpdate(prefs[MILESTONE_PREF], [
+    ...practiceAwards({ books: books ?? [], sessions: sessions ?? [], mocks: mocks ?? [] }),
+    ...earnedMilestones(progress.rows, goal, longest, attempts, loaded.other, stats),
+  ]);
+}
+
 export function useMilestones(plan: Plan | null | undefined, attempts: readonly Attempt[], ready: boolean) {
   const { prefs, info } = useApp();
   const progress = plan?.progress;
@@ -50,35 +69,39 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   const kanjiQuery = plan?.kanji?.query;
   const stats = plan?.kanji?.stats;
   const [loaded, setLoaded] = useState<{ progress: Plan['progress'] } & HistoryData>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!ready || !progress || !goal) return;
-    let active = true;
-    void loadReviews(stats ?? progress, goal, kanjiQuery).then(data => {
-      if (active) setLoaded({ progress, ...data });
+    const controller = new AbortController();
+    const key = stats ?? progress;
+    setFailed(false);
+    void loadReviews(key, goal, controller.signal, kanjiQuery).then(data => {
+      if (!controller.signal.aborted) setLoaded({ progress, ...data });
     }).catch(() => {
-      // A statistics error should not block exam and curriculum achievements.
-      if (active) setLoaded({ progress });
+      // A partial history must never become the first-visit baseline.
+      if (controller.signal.aborted) return;
+      setLoaded(undefined);
+      setFailed(true);
     });
-    return () => { active = false; };
-  }, [ready, progress, goal, kanjiQuery, stats]);
+    return () => {
+      controller.abort();
+      reviewCache.delete(key);
+    };
+  }, [ready, progress, goal, kanjiQuery, stats, attempt]);
 
   const day = plan?.day;
   const books = plan?.practice?.books;
   const sessions = plan?.practice?.sessions;
   const mocks = plan?.mock?.mocks;
-  const update = useMemo(() => {
-    if (!ready || !info || !progress || !goal || !day || loaded?.progress !== progress) return null;
-    const activity = [...attempts, ...sessions ?? [], ...mocks ?? []];
-    const longest = longestStudyStreak(day, loaded.counts, activity, prefs);
-    return milestoneUpdate(prefs[MILESTONE_PREF], [
-      ...practiceAwards({ books: books ?? [], sessions: sessions ?? [], mocks: mocks ?? [] }),
-      ...earnedMilestones(progress.rows, goal, longest, attempts, loaded.other, stats),
-    ]);
-  }, [ready, info, progress, goal, day, loaded, attempts, prefs, stats, books, sessions, mocks]);
+  const update = useMemo(() => !ready || !info || !progress || !goal || !day ? null : historyUpdate({
+    progress, goal, day, loaded, attempts, prefs, stats, books, sessions, mocks,
+  }), [ready, info, progress, goal, day, loaded, attempts, prefs, stats, books, sessions, mocks]);
 
   return {
     history: update?.history ?? milestoneUpdate(prefs[MILESTONE_PREF], []).history,
     celebration: <Celebration update={update} />,
+    retry: failed ? () => setAttempt(n => n + 1) : undefined,
   };
 }
 
@@ -92,13 +115,14 @@ function List({ items }: { items: Milestone[] }) {
   );
 }
 
-export function MilestoneHistory({ history }: { history: Milestone[] }) {
+export function MilestoneHistory({ history, retry }: { history: Milestone[]; retry?: () => void }) {
   return (
     <section className="amgi-card jlpt-card">
       <div className="jlpt-line">
         <h2 className="jlpt-title">달성 기록</h2>
         <strong>{history.length}개</strong>
       </div>
+      {retry && <InlineRetry message={copy['jlpt.historyRetry']} retry={retry} />}
       {history.length ? (
         <>
           <List items={history.slice(0, 3)} />

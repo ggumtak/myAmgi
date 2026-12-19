@@ -57,12 +57,11 @@ export function Exam({ level, today, examDate, onStart }: ExamProps) {
         <div>{level === 'N4' || level === 'N5'
           ? '언어지식·독해는 120점 중 38점 이상, 청해는 60점 중 19점 이상이어야 해요.'
           : '언어지식, 독해, 청해에서 각각 60점 중 19점 이상을 받아야 해요.'}</div>
-        {level === 'N3' && (
-          <div>
-            <strong>내 안정권 목표</strong>
-            <div>총점 130점 이상 · 각 영역 40점 이상</div>
-          </div>
-        )}
+        <div>
+          <strong>내 안정권 목표</strong>
+          <div>{level === 'N4' || level === 'N5' ? '총점 130점 이상 · 언어지식·독해 80점 이상 · 청해 40점 이상'
+            : '총점 130점 이상 · 각 영역 40점 이상'}</div>
+        </div>
       </section>
       <section className="amgi-card jlpt-card">
         <h2 className="jlpt-title">과목별 풀이 시간</h2>

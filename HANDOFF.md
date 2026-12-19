@@ -1,5 +1,44 @@
 # myAmgi 인수인계
 
+## Claude가 직접 쓴 코드 (Codex persistent 재검토 대상)
+
+Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 쌓는다. 한도가 풀리면 gpt-6.3-astra persistent로 검토·개선하고, 최적화·안정성 점검을 따로 한 번 더 한다.
+
+- `e5c3a2f` (Claude Fable): `web/src/jlpt/counts.ts`, `dailyExtras.ts`의 templates 행별 조인 제거, `sqlShape.test.ts` 추가. 2.0.84 무한 로딩 원인(실제 자료에서 78초). 실제 자료 복사본으로 홈 81.7초 → 2.0초 확인.
+- `58e939d` (Claude Opus 5.5, M1-1 통합): `origin/main` `c9a1f0f`(2.0.84를 되돌린 `7fbdd53`뿐)을 `-s ours`로 합침. 트리 변화 0(`git diff HEAD~1 HEAD` 빈 결과). 롤백 기준 `m1-known-good-2.0.85` = `c9a1f0f`(로컬 ref). 위험: main에 새 커밋이 생기면 다시 합쳐야 함. 확인: `git diff 7fbdd53 origin/main`·`git diff b8caa77 origin/main` 빈 결과, web 53파일 732건 통과. 상태: Codex persistent 재검토 대기.
+- `f9bce01` (Claude Opus 5.5, M1-2): `sqlShape.test.ts`에 따옴표·별칭·공백 정규화 검사와 거부/허용 예시, `ankiRpc.test.ts`에 `preserves linked results and undo on projected reads`(2MB 템플릿 설정, 세부 정보 없는 단어, 두 훈음 출처, revlog 우선순위, 다른 등급 달성 수, 읽기 후 실행 취소 유지), `Milestones.tsx`의 `otherLevels` export만 추가. 실제 자료 복사본에서 네 조회 모두 RPC 최대 139ms라 쿼리는 바꾸지 않음(수치는 비공개 `m1-notes.md`). 위험: 정규식 검사는 SQL 파서가 아니라 새 우회 형태를 놓칠 수 있음. 확인: web 53파일 734건(엔진 23건 실행), `tsc -b`. 상태: Codex persistent 재검토 대기.
+- `abd5ab4` (Claude Opus 5.5, M1-3): 새 `web/src/anki/readDeadline.ts`의 `withReadTimeout`(10초, 본문까지, 호출자 취소 전달, 타이머·리스너 정리). `rpc.ts`는 명시 목록(시간·덱 트리/현재 덱·통계·환경설정·설정 읽기·검색·메타데이터)과 `rows()`의 SELECT 표시만, `host.ts`는 `info`·`prefs.get`만 적용. 그 밖의 호출은 기존과 같음. 위험: 10초 뒤 실패로 바뀐 읽기를 호출하는 화면의 오류 처리(엔진 작업 자체는 계속됨). 확인: `readDeadline.test.ts`, web 54파일 735건, `tsc -b`. 상태: Codex persistent 재검토 대기.
+- `4edc002` (Claude Opus 5.5, M1-4): `optionalRead.ts`에 `optionalDeadline`(2초, 로더가 신호를 무시해도 정리, 부모 취소 전달)과 세대 번호, 실패 사유(`timeout`/`error`/`empty`), 같은 읽기의 이전 값 유지(stale) 추가. `usePlan`의 identity/load, Milestones 기록, `JlptView` 학습일 경계, `QuickSet`, 홈 덱 목록(트리·현재 덱 신호, 현재 덱 2초 별도, 통계는 트리 뒤 2초)에 적용. 실패 시 `InlineRetry`(홈 JLPT 카드, 통계 실패로 카드가 숨을 때, 진도 달성 기록, JLPT 화면 stale 안내). 새 `web/src/copy/remaining.ts`에 M1 문구 초안 ID. 실제 자료 복사본에서 해당 읽기 모두 260ms 이하. 위험: 엔진이 바쁜 순간에는 2초 실패가 보일 수 있음(재시도 버튼만, 자동 재시도 없음), `Readiness`·`QuestionRunner`는 `optionalRead`를 통해서만 적용. 확인: `optionalRead.test.ts`·`HomeCard.test.tsx` 추가 사례, web 54파일 737건, 빌드. 상태: Codex persistent 재검토 대기.
+- `85ae76b` (Claude Opus 5.5, M1-5, 코드 변경 없음): 데스크톱 호스트를 `--seed` 합성 자료 폴더 하나로 두 포트에서 차례로 띄워 확인. 다른 포트의 화면은 첫 포트에서 쓴 localStorage를 못 읽음(출처가 다름), 호스트 prefs는 그대로 남음, 첫 포트로 돌아오면 그 포트의 localStorage는 남아 있음. 즉 포트가 바뀌면 localStorage에만 있던 측정 시작일과 홈 요약은 잃는다. 이것이 M1-6의 이유. 위험: 없음(기록만). 확인: 임시 합성 폴더는 끝나고 삭제, 띄운 프로세스 모두 종료. 상태: Codex persistent 재검토 대기.
+- `448d0ca` (Claude Opus 5.5, M1-6): 새 `web/src/jlpt/homePrefs.ts`(`readClock`/`clockPatch`/`readSummary`/`summaryPatch`, 검증·32개 한도·필드 고정). `AppContext`에 `prefsHydrated`와 `patchPrefsFromLatest`(기존 쓰기 대기열 안에서 최신 설정으로 패치 계산, 같으면 안 씀, 토스트·자동 재시도 없음). `goalClock` 우선순위: 컬렉션 savedAt → 호스트 `jlpt.goalClock.v1` → 같은 출처 옛 localStorage → 첫 관찰. 호스트에 없던 관찰은 한 번만 저장, 실패 시 메모리 값 유지 + JLPT 화면 `jlpt.clockSaveFailed` 재시도. `usePlan`은 설정 로드(성공/실패)를 기다린 뒤 identity 실행. 홈 요약은 호스트 `jlpt.home.summary.v1`(식별자 = 기존 identity + 하루 목표 5개), 완전한 새 결과만 쓰고 localStorage 요약은 더 쓰지 않음(롤백용으로 남김, 같은 identity일 때만 읽음). Milestones 판정을 `historyUpdate`로 분리. 저장 목표·한자 속도 계산은 그대로. 위험: identity가 시작 시 `info`/`prefs.get`/`sync.status` 묶음을 기다림(홈 카드는 원래 `info`를 기다렸음), 옛 요약은 하루 목표가 바뀐 뒤에도 같은 identity면 첫 새 결과 전까지 보일 수 있음(표시 전용). 확인: `settings.test.ts` "keeps first observation across ports without saving a goal", `HomeCard.test.tsx` "shows matching host summary and retries without overwriting good data", `milestones.test.tsx` "partial history cannot award or persist", web 54파일 740건, 빌드. 상태: Codex persistent 재검토 대기.
+- `de965ec` (Claude Opus 5.5, M1): CHANGELOG에 2.0.86 후보 항목. 위험: 문구는 네온 다듬기 전 초안. 상태: Codex persistent 재검토 대기.
+- `e74e564` M1-7 롤백 준비 (Claude Opus 5.5, M1-7, 아래 M1 게이트 수정 뒤 다시 만듦): 로컬 브랜치 `m1-rollback` = `1ee64a803141daf8bc42b115a74223df3c88e6b1`(부모 `ae60eed` = 최종 후보에서 이 기록 커밋만 뺀 것, 푸시 안 함. 처음 만든 `2e16fa0`은 게이트 수정 전 후보 기준이라 지우고 다시 만듦). 절차: 후보에서 `git switch -c m1-rollback` → `git restore --source=m1-known-good-2.0.85 --staged --worktree -- web` → 확인 → 커밋. `git diff m1-known-good-2.0.85 m1-rollback -- web`는 비어 있음(883개 파일 동일), web 밖은 후보 문서 그대로(main에 따로 바뀐 것 없음). 준비부터 커밋까지 24초(타입 검사, web 49파일 709건, 빌드 포함. 첫 준비는 32초). 후보가 기기에서 멈추면 이 커밋을 그대로 내보내고, 스쿼시 병합 뒤라면 같은 restore를 배포된 기준에서 다시 한다. 홈 덱 목록과 오늘의 JLPT 지연 배치는 확인함: 홈(`tree` 있음)은 복습 수와 요약만 읽고 한자·문제·교재·모의고사는 JLPT 화면에서만 읽음, `prepareToday`는 100ms 뒤. 상태: Codex persistent 재검토 대기.
+- `ae60eed` (Claude Opus 5.5, M1): 첫 실제 자료 게이트(5쌍)가 한 번 실패. warm 4번째 쌍의 `questions-daily` 단계에서 `searchNotes` 하나가 402ms(기준 400ms, 다른 쌍 최대 286ms). 엔진이 읽기를 차례로 처리해서 문제 세트 준비, 계획 읽기, 달성 기록(전체 기간 `graphs` + 상위 등급 `searchNotes`)이 한꺼번에 줄을 선 것으로 봄(추정. 경합 하네스에서 단일 호출 시간 대부분이 대기 시간이었음). 축하는 설정 화면과 결과 화면에서만 보이므로 `QuestionRunner`가 `onIdle`로 그 화면일 때만 알리고, `JlptView`는 문제 화면에서 그때만 `useMilestones`를 켠다. 진도 화면은 그대로. 위험: 결과 화면에 들어설 때마다 달성 기록을 다시 읽음(풀이 중이 아니라 한가할 때), 빠른 세트 준비가 실패하거나 비어 있으면 그 화면에서는 달성 기록을 읽지 않음(축하도 보이지 않음). 확인: web 54파일 740건, 빌드, 실제 자료 게이트 재실행 PASS(400ms 초과 없음, 그 외 RPC 최대 314ms). 상태: Codex persistent 재검토 대기.
+
+- `2c096a2` (Claude Opus 5.5, M1 검토): `AppContext` 시작 시 info·prefs 반영을 sync.status와 분리. 위험: 자동 동기화 판단 순서. 확인: 테스트 740, 실제 자료 게이트 5쌍 통과. Codex persistent 재검토 대기.
+- `e42c500` (Claude Opus 5.5, M1 문구): 네온 문구 3개 반영. Codex persistent 재검토 대기.
+- M1 검토 반영 커밋 (Claude Opus 5.5, "느린 새로고침에도 같은 날 홈 통계 유지"): `DeckListView` graphs 실패 시 같은 학습일 값 유지, `OPTIONAL_DEADLINE_MS` 8000, `READ_TIMEOUT_MS` 30000, 시간 초과 한국어 메시지, 설정 복구 실패 시 `prefsReady=false`. 위험: 폰 실측 없음(기한 완화 근거는 검토 의견), 홈 유지 로직 단위 테스트 없음. 확인: 테스트 740, 빌드. Codex persistent 재검토 대기.
+
+## 2026-12-20 · 2.0.84와 귀로 익히기·합격 준비도 통합
+
+- `codex/jlpt-ear`의 `72861e2`에 `origin/main`의 `120ec5a`를 파일 단위로 통합했다. 새 파일도 포함해야 한다. 홈 요약 경로를 유지하며 듣기·한자 시트·기억 유지 조회는 해당 화면에서만 시작한다.
+- 기존 목표는 컬렉션·등급·시험일별 최초 확인 시각을 기기에만 보관한다. 목표 변경 시에만 `myamgi.jlpt.v1.savedAt`을 밀리초로 기록한다. 7일 측정 뒤 최대 14일의 새 학습만 반영한다. 210분은 미설정 기본값이다. 목표와 기존 기기 설정을 덮어쓰지 않는다.
+- 문제 저장과 복구는 같은 쓰기 큐에서 기기 기록을 다시 읽는다. 맞춤 연습은 미응시 예비 문제를 제외한다. 실전은 사용 가능하고 오늘 세트는 기존처럼 해당 유형·등급의 일반 문제가 소진된 뒤 사용한다. 교재 진도 수정·보관은 최근 수정 우선이다.
+- 검증은 web에서 `npm test -- --configLoader native` 52개 파일 731개 통과(합성 데스크톱 엔진 22개 포함), `npm run build -- --configLoader native` 성공(청크 크기 경고). 합성 N2의 오늘·진도·설정은 `.proof/n2-*.png`, 문구는 `.proof/n2-copy.json`이다. 실기기와 실제 AnkiWeb 왕복은 미확인이다.
+- 노트 유형 번호는 RPC에 Long, 경로·설정에는 10진수 문자열로 전달한다. 다음 APK에서 실패한 화면 버전 재적용 방지, 적용 잠금, 기기 이전 시 JLPT 설정 포함을 검토한다.
+
+## 2026-12-19 · JLPT 5·6차 귀로 익히기·한자 연결·합격 준비도 (통합 전 기록)
+
+- `codex/jlpt-ear`는 `b8caa77` 기준이다. web과 문서만 수정했다. 커밋·배포 전이다. 듣기와 한자 시트는 일정·진도·시간 집계를 변경하지 않는다. 모의고사에 독해 시간 준수 확인을 추가했다. 예전 기록은 미확인으로 남는다.
+- web에서 `npm test -- --configLoader native` 719개 중 717개 통과, HomeCard 테스트 두 건은 모의 모듈의 useOptional 누락으로 실패했다. 모의 모듈을 수정한 뒤 해당 파일 6개 모두 통과했다. 실제 엔진 RPC 21개 통과. `npm run build -- --configLoader native` 통과(청크 크기 경고), 테스트 수정 뒤 TypeScript 재확인 통과.
+- 합성 자료와 무음 WAV로 재생 요청·자동 이동·종료, 320px/175%, 흑백, 통계 연결을 확인했다. 실제 소유자 녹음·기기·AnkiWeb 동기화는 미확인이다. 문구 검토는 `.proof/ear-copy.json`, 화면은 `.proof/ear-*.png`에 있다.
+
+## 2026-12-20 · JLPT 복습과 화면 속도 (검토 대기)
+
+- `codex/jlpt-fast` · 화면 전용. `counts.ts`의 읽기 쿼리는 실행 취소 보존을 위해 바깥쪽 SELECT를 유지한다. `reviewQueue.ts`가 학습일·덱 한도·새 카드 순서를 반영하고 `ReviewEnd.tsx`가 종료 시 다시 읽는다. 목표는 설정에서 저장할 때만 쓴다.
+- JDK 21과 설치된 데스크톱 호스트로 web에서 `node proof/fast.mjs after` 실행. 합성 카드 약 4.2만 장에서 홈 179→122ms, JLPT 카드 746→305ms, 오늘 323→17ms, 홈 복귀 29→22ms. JLPT 호출은 홈·오늘·복귀 순으로 89/12/2→6/7/0건. `.proof/fast-*.json`과 화면 4장, 문구는 `docs/JLPT_FAST_COPY.md` 참고.
+- `npm test -- --configLoader native` 710/711 통과(엔진 21건 포함). 취소 신호를 받는 설정 테스트의 인자 기대값을 수정하고 해당 파일 4/4 통과. `npm run build -- --configLoader native` 통과, 청크 크기 경고. 실제 N5 덱 구성, Android WebView 속도·전력, 기기 간 목표 동기화는 미확인이다. 커밋·배포 전이다.
+
 ## 2026-12-19 · JLPT 약점 집중 (검토 대기)
 
 - `codex/jlpt-weak`는 `da30507`에서 시작했다. 오늘은 자동 연습, 실전은 맞춤 풀이와 오답 재도전, 진도는 9유형별 최근 첫 답을 보여 준다. 학습량·복습 순서와 v1 저장 형식은 그대로다. 지문은 예비 문제 선정과 다시 풀기에서도 나누지 않는다.

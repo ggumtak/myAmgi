@@ -1,19 +1,83 @@
+import { useEffect, useMemo } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { IconChevronRight } from '../ui';
-import { PaceSummary } from './PaceSummary';
 import { usePlan } from './usePlan';
+import { prepareToday } from './availability';
+import { InlineRetry } from './InlineRetry';
+import { copy } from '../copy/remaining';
+import { readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF, validSummary, type Summary } from './homePrefs';
+import { readDaily } from './settings';
 import './jlpt.css';
 
+// Same-origin cache from 2.0.85 and earlier. Read once for an exact identity match, never written,
+// and kept for rollback. Host prefs hold the summary from now on.
+function legacySummary(id?: string): Summary | undefined {
+  if (!id || typeof window === 'undefined') return;
+  try {
+    const cached = JSON.parse(localStorage.getItem(SUMMARY_PREF) ?? 'null');
+    if (cached?.id === id && validSummary(cached.summary)) return cached.summary;
+  } catch { /* Storage may be unavailable in a WebView. */ }
+}
+
 export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNode }) {
-  const { navigate } = useApp();
-  const { plan } = usePlan(day, tree);
-  if (!plan || !plan.daily.showHome) return null;
-  return (
-    <PaceSummary plan={plan} home>
+  const { navigate, prefs, prefsHydrated, patchPrefsFromLatest } = useApp();
+  const { id, plan, error, retry } = usePlan(day, tree);
+  const daily = readDaily(prefs);
+  const cacheId = summaryId(id, daily);
+  const hosted = prefs[SUMMARY_PREF];
+  const previous = useMemo(() => cacheId ? readSummary({ [SUMMARY_PREF]: hosted }, cacheId) ?? legacySummary(id) : undefined,
+    [cacheId, hosted, id]);
+  const fresh = plan && !plan.reviews.incomplete ? summary(plan) : undefined;
+  const complete = fresh && !plan?.failedCourses ? fresh : undefined;
+  const item = fresh ?? previous;
+  useEffect(() => {
+    if (!cacheId || !complete || prefsHydrated !== true) return;
+    void patchPrefsFromLatest(latest => summaryWrite(latest, cacheId, complete));
+  }, [cacheId, prefsHydrated, complete?.due, complete?.words, complete?.grammar, complete?.started, complete?.count,
+    complete?.next, complete?.status, complete?.countdown]);
+  useEffect(() => {
+    if (!id) return;
+    const timer = setTimeout(() => { void prepareToday().catch(() => {}); }, 100);
+    return () => clearTimeout(timer);
+  }, [id]);
+  if (!daily.showHome || (plan && !plan.daily.showHome)) return null;
+  // A failed read never implies zero work: show the matching cached summary as stale, or only a retry.
+  if (!item) return error ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
+    <InlineRetry message={copy['jlpt.readFailed']} retry={retry} /></section> : null;
+  const { level, date, countdown, status, due, words, grammar, started, count, next } = item;
+  const percent = count ? started * 100 / count : 0;
+  return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={status}>
+    <div className="jlpt-line jlpt-summary-top">
+      <div className="jlpt-line jlpt-summary-goal">
+        <h2 className="jlpt-title">JLPT {level}</h2><strong>{countdown}</strong>
+        <time className="jlpt-muted" dateTime={date}>{date}</time>
+      </div>
+      <strong className="jlpt-status" data-pace={status}>{status}</strong>
+    </div>
+    <div className="jlpt-work">
+      <div className="jlpt-line"><strong>오늘 남은 양</strong>
+        <span className="jlpt-muted">어휘 · 기본 문법</span></div>
+      <dl className="jlpt-amounts">
+        <div><dt>핵심 복습</dt><dd>{due.toLocaleString()}<span>장</span></dd></div>
+        <div><dt>새 단어</dt><dd>{words.toLocaleString()}<span>개</span></dd></div>
+        <div><dt>문법</dt><dd>{grammar.toLocaleString()}<span>개</span></dd></div>
+      </dl>
+    </div>
+    {count > 0 && <div className="jlpt-vocab">
+      <div className="jlpt-line"><strong>{level}까지 어휘 시작</strong>
+        <span>{started.toLocaleString()} / {count.toLocaleString()}개 · {Math.floor(percent)}%</span></div>
+      <div className="amgi-progress amgi-progress-sm" role="progressbar" aria-label={level + '까지 어휘 시작'}
+        aria-valuemin={0} aria-valuenow={started} aria-valuemax={count}>
+        <div className="amgi-progress-fill" style={{ width: percent + '%' }} />
+      </div>
+    </div>}
+    {!fresh && error && <InlineRetry message={copy['read.stale']} retry={retry} />}
+    <div className="jlpt-next">
+      <span className="jlpt-muted">{next ? '다음 · ' + next : '오늘의 학습 순서 확인하기'}</span>
       <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate('#/jlpt')}>
         오늘의 JLPT 시작하기 <IconChevronRight size={18} />
       </button>
-    </PaceSummary>
-  );
+    </div>
+  </section>;
 }

@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import { cachedRetention } from './Readiness';
+import { weekly, weakest } from './readinessLogic';
 import { SheetOrDialog } from '../ui';
 import { result, scale, sections, validMock, type Mock } from './companion';
 import { InlineRetry } from './InlineRetry';
@@ -28,7 +30,7 @@ function Entry({ plan, close }: { plan: Plan; close: () => void }) {
     const data = new FormData(e.currentTarget);
     const mock: Mock = {
       id: writerId(), at: Date.now(), day: String(data.get('day')), level,
-      timed: data.has('timed'), retake: data.has('retake'),
+      timed: data.has('timed'), retake: data.has('retake'), readingOnTime: data.has('readingOnTime') || undefined,
       sections: sections(level).map((_, i) => ({
         correct: Number(data.get('correct' + i)), total: Number(data.get('total' + i)),
         score: data.get('score' + i) ? Number(data.get('score' + i)) : undefined,
@@ -56,6 +58,7 @@ function Entry({ plan, close }: { plan: Plan; close: () => void }) {
           <label><input type="checkbox" name="timed" defaultChecked /> 시간 제한</label>
           <label><input type="checkbox" name="retake" /> 다시 푼 시험</label>
         </div>
+        <label><input type="checkbox" name="readingOnTime" /> 독해를 시간 안에 끝냈어요</label>
         <div className="jlpt-muted">교재에 환산 점수가 있으면 적어 주세요. 모든 영역을 채워야 합격선 충족 여부를 알 수 있어요.</div>
         {sections(level).map((label, i) => (
           <div key={level + i}>
@@ -77,9 +80,10 @@ function Entry({ plan, close }: { plan: Plan; close: () => void }) {
 export function MockCard({ plan, compact = false }: { plan: Plan; compact?: boolean }) {
   const [editing, setEditing] = useState(false);
   const { mock, readiness: r, goal } = plan;
+  const focus = weekly(plan, cachedRetention(plan));
   if (!r || !mock) return plan.retryMock
     ? <InlineRetry message="모의고사 기록을 불러오지 못했어요." retry={plan.retryMock} /> : null;
-  const { latest, last, previous, review, promote } = r;
+  const { latest, last, previous, review } = r;
   const names = sections(goal.level);
   const weak = last && names[last.weakest];
   const before = previous && result(previous);
@@ -89,10 +93,12 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
         <strong className={compact ? '' : 'jlpt-title'}>실전 준비도 · {goal.level}</strong>
         {last ? <span>원점수 평균 {pct(last.mean)} · {weak} {last.weak ? '보완' : '최저'}</span> : <span>아직 반영할 기록 없음</span>}
       </div>
-      {compact && promote && <div className="jlpt-muted">
-        {review && (r.weekly ? '이번 주 모의고사를 마쳤어요. ' : '이번 주엔 새 모의고사 한 회를 시간 재고 풀어 봐요. ')}
-        오늘은 {weak ?? '독해·청해'}에 15~20분 먼저 써 보세요.
-      </div>}
+      {compact && !plan.reviews.incomplete && (
+        <div className="jlpt-muted">
+          {focus === 'mock' && '이번 주엔 새 모의고사 한 회를 시간 재고 풀어 봐요.'}
+          {focus === 'section' && `오늘은 ${weakest(plan)}부터 15분 해 봐요.`}
+        </div>
+      )}
       {!compact && (
         <>
           <div className="jlpt-muted">시간을 재고 처음 푼 시험만 반영해요. 원점수는 영역별 정답률의 평균이에요.</div>
@@ -111,19 +117,21 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
           <strong>시험 전 점검</strong>
           {r.checks.map(c => (
             <div key={c.due} className="jlpt-line">
-              <span>{c.due.slice(5)} · {c.target} {c.percent}% 이상{c.triple && ' 3회 연속 · 영역별 70% 이상'}</span>
-              <strong>{c.met ? '달성' : c.missed ? '기한 내 미달성' : '예정'}</strong>
+              <span>{c.due.slice(5)} · {c.target} {c.percent}% 이상{c.triple && ' 3회 연속 · 영역별 70% 이상 · 독해 시간 준수'}</span>
+              {r.checks.length === 4 && c === r.checks[0] && <small>첫 모의고사 뒤에 공부 계획을 다시 살펴봐요.</small>}
+              <strong>{c.met ? '달성' : c.unknown ? '독해 시간 미기록' : c.missed ? '기한 내 미달성' : '예정'}</strong>
             </div>
           ))}
           <div className="jlpt-muted">안정권 목표 · 환산 130점 이상, 영역별 40점 이상{names.length === 2 && ' (언어지식·독해 80점 이상)'}</div>
         </>
       )}
-      {(!compact || review) && <button className="amgi-btn amgi-btn-blue" type="button" onClick={() => setEditing(true)}>모의고사 기록하기</button>}
+      {(!compact || review || focus === 'mock') && <button className="amgi-btn amgi-btn-blue" type="button" onClick={() => setEditing(true)}>모의고사 기록하기</button>}
       {mock.unsynced && <InlineRetry message="이 기기에 저장했어요. 동기화를 다시 시도해 주세요." retry={mock.retry} />}
-      {!compact && mock.mocks.slice(-10).reverse().map((m, i) => (
+      {!compact && [...mock.mocks].sort((a, b) => b.day.localeCompare(a.day) || b.at - a.at).slice(0, 10).map((m, i) => (
         <details key={m.id} open={i === 0}>
           <summary>{m.day} · {m.level} · {m.timed ? '시간 제한' : '시간 자유'} · {m.retake ? '재응시' : '첫 응시'}</summary>
           <Score mock={m} />
+          {m.readingOnTime && <div className="jlpt-muted">독해 시간 준수</div>}
           {m.sections.map((s, j) => <div className="jlpt-line jlpt-muted" key={j}>
             <span>{sections(m.level)[j]}</span>
             <span>{s.correct}/{s.total} · {pct(s.correct * 100 / s.total)}

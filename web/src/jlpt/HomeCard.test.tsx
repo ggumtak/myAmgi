@@ -1,3 +1,4 @@
+import { copy } from '../copy/remaining';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { DeckTreeNode } from '../anki/decks';
@@ -13,9 +14,13 @@ import { checklist, type ProgressRow, type Today as DayData } from './plan';
 import { levelsThrough } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL, type Level } from './settings';
 import { usePlan } from './usePlan';
+import { readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF } from './homePrefs';
+import { readDaily } from './settings';
 
-vi.mock('../context/AppContext', () => ({ useApp: () => ({ navigate: vi.fn() }) }));
-vi.mock('./usePlan', () => ({ usePlan: vi.fn() }));
+const app = vi.hoisted(() => ({ prefs: {} as Record<string, unknown> }));
+vi.mock('../context/AppContext', () => ({ useApp: () => ({ navigate: vi.fn(), prefs: app.prefs,
+  prefsHydrated: true, patchPrefsFromLatest: vi.fn() }) }));
+vi.mock(import('./usePlan'), async original => ({ ...await original(), usePlan: vi.fn() }));
 
 const day = '2026-12-19';
 const today = { reviews: { words: { due: 3, target: { deckId: 1, label: 'N5 어휘', mixed: false } },
@@ -43,25 +48,72 @@ describe('JLPT home entry', () => {
   it('is absent while loading, without material, or when explicitly hidden', () => {
     const hidden = { ...plan, daily: { ...plan.daily, showHome: false } };
     for (const value of [undefined, null, hidden]) {
-      vi.mocked(usePlan).mockReturnValue({ plan: value, error: undefined, retry: vi.fn() });
+      vi.mocked(usePlan).mockReturnValue({ plan: value, error: undefined, stale: false, retry: vi.fn() });
       expect(render()).toBe('');
     }
   });
 
+  it('turns a failed read into an inline retry instead of an empty or zero card', () => {
+    const retry = vi.fn();
+    vi.mocked(usePlan).mockReturnValue({ plan: undefined, error: 'failed', stale: false, retry });
+    const html = render();
+    expect(html).toContain('JLPT 학습 기록을 불러오지 못했어요.');
+    expect(html).toContain('다시 시도');
+    expect(html).not.toContain('오늘의 JLPT 시작하기');
+  });
+
+  it('shows matching host summary and retries without overwriting good data', () => {
+    const planId = '1700000000/' + day + '/1/N3/2027-07-04/5/-1';
+    const id = summaryId(planId, readDaily({}))!;
+    const good = summary(plan);
+    const stored = { [SUMMARY_PREF]: { id, summary: good } };
+    const show = (prefs: Record<string, unknown>, state: Partial<ReturnType<typeof usePlan>> = {}) => {
+      app.prefs = prefs;
+      vi.mocked(usePlan).mockReturnValue({ id: planId, plan: undefined, error: undefined, stale: false, retry: vi.fn(), ...state });
+      return render();
+    };
+    try {
+      // A matching host summary paints before the plan, also on a new origin with empty localStorage.
+      expect(show(stored)).toContain('핵심 복습</dt><dd>3<');
+      // A failed refresh keeps the good summary visible as stale with a retry, and writes nothing.
+      const failed = show(stored, { error: 'failed' });
+      expect(failed).toContain(copy['read.stale']);
+      expect(failed).toContain('다시 시도');
+      expect(failed).toContain('핵심 복습</dt><dd>3<');
+      // Changed day, goal or daily settings are a miss: the identity differs.
+      for (const other of [planId.replace(day, '2026-12-20'), planId.replace('N3', 'N2'), planId.replace('2027-07-04', '2027-12-05')]) {
+        expect(readSummary(stored, summaryId(other, readDaily({}))!)).toBeUndefined();
+      }
+      expect(show({ ...stored, 'jlpt.words': 20 })).toBe('');
+      // Hidden Home shows nothing even with a cached summary.
+      expect(show({ ...stored, 'jlpt.showHome': false })).toBe('');
+      // Invalid or extended stored summaries are rejected as stale data.
+      for (const bad of [{ ...good, started: good.count + 1 }, { ...good, due: -1 }, { ...good, note: 'x' }, { ...good, level: 'N6' }]) {
+        expect(show({ [SUMMARY_PREF]: { id, summary: bad } })).toBe('');
+      }
+      // The write is skipped when the newest prefs already hold this result, so it cannot loop.
+      expect(summaryWrite(stored, id, good)).toEqual({});
+      expect(summaryWrite({}, id, good)).toEqual(stored);
+      expect(summaryWrite(stored, id, { ...good, due: 4 })).toEqual({ [SUMMARY_PREF]: { id, summary: { ...good, due: 4 } } });
+    } finally {
+      app.prefs = {};
+    }
+  });
+
   it('shows a single entry with the date, countdown, progress and next activity', () => {
-    vi.mocked(usePlan).mockReturnValue({ plan, error: undefined, retry: vi.fn() });
+    vi.mocked(usePlan).mockReturnValue({ plan, error: undefined, stale: false, retry: vi.fn() });
     const html = render();
     expect(html.match(/오늘의 JLPT 시작하기/g)).toHaveLength(1);
-    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '오늘 할 일 0 / 2', '다음 · N5 어휘', '오늘 남은 양', '핵심 복습</dt><dd>3<']) {
+    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '어휘 · 기본 문법', '다음 · N5 어휘', '오늘 남은 양', '핵심 복습</dt><dd>3<']) {
       expect(html).toContain(text);
     }
   });
 
   it('keeps the plan and checklist usable when kanji and questions are unavailable', () => {
     const failed = { ...plan, kanjiError: 'Kanji unavailable' };
-    vi.mocked(usePlan).mockReturnValue({ plan: failed, error: undefined, retry: vi.fn() });
+    vi.mocked(usePlan).mockReturnValue({ plan: failed, error: undefined, stale: false, retry: vi.fn() });
     const home = render();
-    expect(home).toContain('오늘 할 일 0 / 2');
+    expect(home).toContain('어휘 · 기본 문법');
     expect(home).toContain('오늘의 JLPT 시작하기');
     const today = renderToStaticMarkup(<Today plan={failed} />);
     const progress = renderToStaticMarkup(<Progress plan={failed} />);
@@ -70,7 +122,8 @@ describe('JLPT home entry', () => {
     expect(progress).toContain('N3까지의 진도');
     const runner = renderToStaticMarkup(<ToastProvider><QuestionRunner plan={failed} hour={4}
       leave={vi.fn()} retry={vi.fn()} celebration={null} /></ToastProvider>);
-    for (const markup of [home, today, progress, runner]) {
+    expect(home).not.toContain('다시 시도');
+    for (const markup of [today, progress, runner]) {
       expect(markup).toContain('다시 시도');
       expect(markup).not.toContain('문제가 발생했습니다');
     }
@@ -108,10 +161,23 @@ describe('JLPT home entry', () => {
     }
   });
 
+  it('never pairs a delayed forecast with advice to stop and never marks untouched levels done', () => {
+    const reviews = { words: { due: 200, steps: [{label:'N5 어휘',due:0,finished:1},
+      {label:'N4 어휘',due:200},{label:'N3 어휘',due:0}],target:{ deckId:3,label:'N4 어휘',due:200,mixed:false } } };
+    const late = targetPlan('N3','2027-02-15',undefined,undefined,reviews);
+    const html = renderToStaticMarkup(<Today plan={late} />);
+    expect(html).toContain('지연');
+    expect(html).toContain('먼저 N4 어휘 200장을 복습해요.');
+    expect(html).not.toContain('여유 있을 때');
+    expect(html).not.toContain('jlpt-stop');
+    expect(html).not.toContain('N3 어휘');
+    expect(html).toContain('완료</strong>N5 어휘');
+  });
+
   it('extends the title, started bar, quota and status with the chosen level and deadline', () => {
     for (const [level, start, total, quota] of [['N3', 150, 1050, 30], ['N2', 200, 1400, 40], ['N1', 250, 1750, 50]] as const) {
       const next = targetPlan(level, '2027-02-15');
-      vi.mocked(usePlan).mockReturnValue({ plan: next, error: undefined, retry: vi.fn() });
+      vi.mocked(usePlan).mockReturnValue({ plan: next, error: undefined, stale: false, retry: vi.fn() });
       const html = render();
       expect(html).toContain('JLPT ' + level);
       expect(html).toContain(`aria-valuenow="${start}" aria-valuemax="${total}"`);

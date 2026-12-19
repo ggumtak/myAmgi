@@ -23,7 +23,9 @@ describe('JLPT exam information', () => {
     const n4 = renderExam('N4');
     expect(n4).toContain('언어지식·독해는 120점 중 38점 이상');
     expect(n4).toContain('문자·어휘25분문법·독해55분청해35분');
-    expect(n4).not.toContain('내 안정권 목표');
+    expect(n4).toContain('언어지식·독해 80점 이상 · 청해 40점 이상');
+    expect(renderExam('N1')).toContain('총점 130점 이상 · 각 영역 40점 이상');
+    expect(renderExam('N5')).toContain('청해 40점 이상');
     const n2 = renderExam('N2');
     expect(n2).toContain('총점 180점 중 90점 이상');
     expect(n2).toContain('언어지식·독해105분청해50분');

@@ -32,7 +32,7 @@ function fixtureNoteId({ noteId }: anki.AddNoteResponse) {
 }
 
 function wordType() {
-  return type('JLPT MAX덱 어휘', ['Word', 'JLPT', 'Optional', 'Reading'],
+  return type('JLPT MAX덱 어휘', ['Word', 'JLPT', 'Optional', 'Reading', 'Meaning', 'WordAudioFile', 'ExamplesRendered', 'KanjiDetails'],
     ['어휘', '어휘(가나 보조)', '음성', '어휘(한국어→일본어)']);
 }
 
@@ -71,7 +71,8 @@ export async function seedJlpt() {
     reverse: await anki.createSimpleDeck('Test::Reverse'),
   };
   async function add(notetypeId: Long, deckId: number, fields: string[], tags: string[]) {
-    await anki.addNote({ notetypeId, fields: notetypeId === grammar ? [...fields, '', '', '', '', '', ''] : fields, tags }, deckId);
+    await anki.addNote({ notetypeId, fields: notetypeId === grammar ? [...fields, '', '', '', '', '', '']
+      : notetypeId === words ? [...fields, '', '', '', ''] : fields, tags }, deckId);
   }
   await add(words, decks.base, ['W1', 'N5', '', ''], ['jlpt::N5']);
   await add(words, decks.extra, ['W2', '', '', ''], []);
@@ -108,10 +109,36 @@ export async function seedKanji() {
   for (const [i, value] of words.entries()) {
     const level = ['N3', 'N3', 'N4', 'N3', 'N2'][i];
     const result = await anki.addNote({ notetypeId: vocabulary,
-      fields: [value, level, '', 'R' + i], tags: ['jlpt::' + level] }, w);
+      fields: [value, level, '', 'R' + i, '', '', '', ''], tags: ['jlpt::' + level] }, w);
     ids.push(fixtureNoteId(result));
   }
   return { basic: a, book: b, vocabulary: w, ids, glyphs };
+}
+
+export function exampleHtml(glyph: string) {
+  return '<section><section class="test audio-scope"><div lang="ja"><ruby><rb>' + glyph +
+    '</rb><rt>テスト</rt></ruby> ABC.</div><div lang="ja" class="_jba">PITCH</div>' +
+    '<audio src="test-sentence.wav"></audio><div class="_j4h">문장 예시</div></section></section>';
+}
+
+export async function seedEar() {
+  const notetypeId = await wordType();
+  const deck = await anki.createSimpleDeck('Synthetic::Ear');
+  const glyph = String.fromCodePoint(0x5000);
+  const ids: number[] = [];
+  for (let i = 0; i < 13; i++) {
+    const word = glyph + (i === 1 ? String.fromCodePoint(0x5001) : 'あ'.repeat(i));
+    const fields = [word, i === 12 ? 'N2' : 'N3', '', 'てすと' + 'あ'.repeat(i), '연습 예시 ' + i,
+      '<audio src="test-word.wav"></audio>', exampleHtml(glyph),
+      i === 1 ? '' : '<article data-kanji-character="' + glyph + '"></article>'];
+    const added = await anki.addNote({ notetypeId, tags: ['jlpt::' + fields[1]], fields }, deck);
+    ids.push(fixtureNoteId(added));
+  }
+  const cids = await anki.searchCards('deck:Synthetic::Ear card:어휘');
+  const cards = await Promise.all(cids.map(id => anki.getCard(id)));
+  await anki.updateCards(cards.filter(c => c.noteId?.toString() !== String(ids[11]))
+    .map(c => ({ ...c, ctype: 2, queue: 2, interval: 10, due: 3 })));
+  return { glyph, ids };
 }
 
 const questionFields = ['SortKey', 'JLPT', 'QuestionType', 'QuestionLabel', 'Instruction', 'PromptJP',
