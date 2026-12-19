@@ -1,9 +1,15 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
-import { MilestoneHistory, MilestoneSheet } from './Milestones';
+import { describe, expect, it, vi } from 'vitest';
+import { graphs } from '../anki/stats';
+import { searchNotes } from '../anki/search';
+import { historyUpdate, loadReviews, MilestoneHistory, MilestoneSheet } from './Milestones';
+import { OPTIONAL_DEADLINE_MS } from './optionalRead';
 import { earnedMilestones, longestStudyStreak, milestoneUpdate } from './milestoneLogic';
 import { bookPatch } from './settings';
 import type { ProgressRow } from './plan';
+
+vi.mock('../anki/stats', () => ({ graphs: vi.fn() }));
+vi.mock('../anki/search', () => ({ searchNotes: vi.fn() }));
 
 const row = (label: string, started: number, remaining: number, course: ProgressRow['course'] = 'words'): ProgressRow => ({
   label, course, started, remaining, introduced: 0,
@@ -99,5 +105,35 @@ describe('JLPT milestones', () => {
     const newRecord = milestoneUpdate(intro.history, earnedMilestones([], 'N3', 7, []));
     expect(newRecord.first).toBe(false);
     expect(newRecord.fresh.map(m => m.id)).toEqual(['streak7']);
+  });
+
+  it('partial history cannot award or persist', async () => {
+    const progress = { rows: [row('N5', 50, 0), row('N4', 300, 0)], days: 10 };
+    const base = { progress, goal: 'N3' as const, day: '2026-12-19', attempts: [], prefs: {} };
+    // Failed or mismatched history yields no update, so nothing is celebrated or written.
+    expect(historyUpdate({ ...base, loaded: undefined })).toBeNull();
+    expect(historyUpdate({ ...base, loaded: { progress: { ...progress }, counts: undefined, other: [] } })).toBeNull();
+    const complete = historyUpdate({ ...base, loaded: { progress, counts: undefined, other: [] } });
+    expect(complete?.fresh.map(m => m.id)).toContain('wordsN5');
+
+    vi.useFakeTimers();
+    try {
+      // One slow level search fails the whole history at the deadline. No partial counts resolve.
+      vi.mocked(graphs).mockResolvedValue({ reviews: { count: {} } } as never);
+      vi.mocked(searchNotes).mockImplementation(query => String(query).includes('N1')
+        ? new Promise(() => {}) : Promise.resolve([] as never));
+      const key = {};
+      const slow = loadReviews(key, 'N3', new AbortController().signal);
+      const check = expect(slow).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS);
+      await check;
+      // Retry reads again instead of reusing the failed promise.
+      vi.mocked(searchNotes).mockResolvedValue([] as never);
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(loadReviews(key, 'N3', new AbortController().signal)).resolves.toEqual({ counts: {}, other: [] });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

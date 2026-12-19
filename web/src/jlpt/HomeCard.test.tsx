@@ -13,8 +13,12 @@ import { checklist, type ProgressRow, type Today as DayData } from './plan';
 import { levelsThrough } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL, type Level } from './settings';
 import { usePlan } from './usePlan';
+import { readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF } from './homePrefs';
+import { readDaily } from './settings';
 
-vi.mock('../context/AppContext', () => ({ useApp: () => ({ navigate: vi.fn() }) }));
+const app = vi.hoisted(() => ({ prefs: {} as Record<string, unknown> }));
+vi.mock('../context/AppContext', () => ({ useApp: () => ({ navigate: vi.fn(), prefs: app.prefs,
+  prefsHydrated: true, patchPrefsFromLatest: vi.fn() }) }));
 vi.mock(import('./usePlan'), async original => ({ ...await original(), usePlan: vi.fn() }));
 
 const day = '2026-12-19';
@@ -55,6 +59,44 @@ describe('JLPT home entry', () => {
     expect(html).toContain('JLPT 학습 기록을 불러오지 못했어요.');
     expect(html).toContain('다시 시도');
     expect(html).not.toContain('오늘의 JLPT 시작하기');
+  });
+
+  it('shows matching host summary and retries without overwriting good data', () => {
+    const planId = '1700000000/' + day + '/1/N3/2027-07-04/5/-1';
+    const id = summaryId(planId, readDaily({}))!;
+    const good = summary(plan);
+    const stored = { [SUMMARY_PREF]: { id, summary: good } };
+    const show = (prefs: Record<string, unknown>, state: Partial<ReturnType<typeof usePlan>> = {}) => {
+      app.prefs = prefs;
+      vi.mocked(usePlan).mockReturnValue({ id: planId, plan: undefined, error: undefined, stale: false, retry: vi.fn(), ...state });
+      return render();
+    };
+    try {
+      // A matching host summary paints before the plan, also on a new origin with empty localStorage.
+      expect(show(stored)).toContain('핵심 복습</dt><dd>3<');
+      // A failed refresh keeps the good summary visible as stale with a retry, and writes nothing.
+      const failed = show(stored, { error: 'failed' });
+      expect(failed).toContain('최근에 확인한 기록이에요.');
+      expect(failed).toContain('다시 시도');
+      expect(failed).toContain('핵심 복습</dt><dd>3<');
+      // Changed day, goal or daily settings are a miss: the identity differs.
+      for (const other of [planId.replace(day, '2026-12-20'), planId.replace('N3', 'N2'), planId.replace('2027-07-04', '2027-12-05')]) {
+        expect(readSummary(stored, summaryId(other, readDaily({}))!)).toBeUndefined();
+      }
+      expect(show({ ...stored, 'jlpt.words': 20 })).toBe('');
+      // Hidden Home shows nothing even with a cached summary.
+      expect(show({ ...stored, 'jlpt.showHome': false })).toBe('');
+      // Invalid or extended stored summaries are rejected as stale data.
+      for (const bad of [{ ...good, started: good.count + 1 }, { ...good, due: -1 }, { ...good, note: 'x' }, { ...good, level: 'N6' }]) {
+        expect(show({ [SUMMARY_PREF]: { id, summary: bad } })).toBe('');
+      }
+      // The write is skipped when the newest prefs already hold this result, so it cannot loop.
+      expect(summaryWrite(stored, id, good)).toEqual({});
+      expect(summaryWrite({}, id, good)).toEqual(stored);
+      expect(summaryWrite(stored, id, { ...good, due: 4 })).toEqual({ [SUMMARY_PREF]: { id, summary: { ...good, due: 4 } } });
+    } finally {
+      app.prefs = {};
+    }
   });
 
   it('shows a single entry with the date, countdown, progress and next activity', () => {

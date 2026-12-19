@@ -44,6 +44,14 @@ export interface AppContextValue {
   resolvedTheme: ResolvedTheme;
   setPref: (key: string, value: unknown) => Promise<void>;
   setPrefs: (patch: Record<string, unknown>) => Promise<boolean>;
+  /** True after host prefs loaded or were written successfully, false when the first load failed. */
+  prefsHydrated: boolean | undefined;
+  /**
+   * Read-modify-write through the same serialized queue as `setPrefs`. `make` sees the newest
+   * prefs after earlier queued writes; an empty patch writes nothing. Resolves false without
+   * writing until prefs are hydrated, and false on a failed write (no toast, no retry).
+   */
+  patchPrefsFromLatest: (make: (prefs: HostPrefs) => HostPrefs) => Promise<boolean>;
   /** Fetches `sync.status`, stores it and returns it. Rejects on failure. */
   refreshSyncStatus: () => Promise<SyncStatus>;
   startBackgroundSync: (
@@ -250,6 +258,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const ankiPageSubscribersRef = useRef<Set<(ev: AnkiPageEvent) => void>>(new Set());
   const prefsRef = useRef<HostPrefs>({});
   prefsRef.current = prefs;
+  const prefsReadyRef = useRef<boolean | undefined>(undefined);
+  prefsReadyRef.current = prefsReady;
   const syncStatusRef = useRef<SyncStatus | null>(null);
   syncStatusRef.current = syncStatus;
 
@@ -410,6 +420,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [showToast, writePrefs]
   );
+
+  // Runs inside the write queue, so it must not call writePrefs (that would wait on itself).
+  // It applies only its own keys locally: a full-prefs response could drop an optimistic
+  // setPrefs value whose write is queued behind this one.
+  const patchPrefsFromLatest = useCallback((make: (prefs: HostPrefs) => HostPrefs) => {
+    const run = prefsWriteTail.current.then(async () => {
+      if (prefsReadyRef.current !== true) return false;
+      const patch = make(prefsRef.current);
+      if (!Object.keys(patch).length) return true;
+      if (Object.keys(patch).some(isGamePref)) return false;
+      await host.prefsSet(patch);
+      prefsRef.current = { ...prefsRef.current, ...patch };
+      setPrefsState(prev => ({ ...prev, ...patch }));
+      return true;
+    });
+    prefsWriteTail.current = run.then(() => undefined, () => undefined);
+    return run.catch(() => false);
+  }, []);
 
   const setPref = useCallback(
     async (key: string, value: unknown) => {
@@ -1093,6 +1121,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resolvedTheme,
       setPref,
       setPrefs,
+      prefsHydrated: prefsReady,
+      patchPrefsFromLatest,
       refreshSyncStatus,
       startBackgroundSync,
       startMediaSync,
@@ -1124,6 +1154,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resolvedTheme,
       setPref,
       setPrefs,
+      prefsReady,
+      patchPrefsFromLatest,
       refreshSyncStatus,
       startBackgroundSync,
       startMediaSync,

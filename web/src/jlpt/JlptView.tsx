@@ -44,7 +44,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
     return () => controller.abort();
   }, [collectionVersion]);
 
-  const { plan, error, stale, retry } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
+  const { plan, error, stale, retry, retryClock } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [], (questions || section === '진도') && !!plan && completeHistory(plan));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
   const questionRetry = plan && !plan.questionsPending && ((!plan.questions && !plan.previewReady) || plan.questions?.partial)
@@ -68,6 +68,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
       </header>
       <div className="jlpt-content jlpt-section">
         {stale && <InlineRetry message={copy['read.stale']} retry={retry} />}
+        {retryClock && <InlineRetry message={copy['jlpt.clockSaveFailed']} retry={retryClock} />}
         {questions ? <QuestionRunner path={practice} plan={plan} hour={hour ?? 4} error={error} retry={retry}
           leave={leave} celebration={celebration} />
           : error ? <ErrorState message={error} onRetry={retry} />

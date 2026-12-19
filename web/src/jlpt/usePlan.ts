@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
-import { host } from '../host';
+import { host, type HostPrefs } from '../host';
+import { clockPatch } from './homePrefs';
 import { invalidatePlan, planRevision } from './availability';
 import { loadSnapshot, readReviews } from './data';
 import { rows } from '../anki/noteFields';
@@ -19,7 +20,7 @@ import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
 import { bookMinutes, readDaily, readGoal, goalClock } from './settings';
 
-async function identity(day: string, signal: AbortSignal) {
+async function identity(day: string, signal: AbortSignal, prefs?: HostPrefs) {
   const [goal, [source]] = await Promise.all([readGoal(signal), rows<[string, string]>(
     `select cast(crt as text),mod||'/'||usn from col where exists(
       select 1 from notetypes nt join notes n on n.mid=nt.id join cards c on c.nid=n.id join decks d on d.id=c.did
@@ -27,8 +28,24 @@ async function identity(day: string, signal: AbortSignal) {
         (select ord from fields where ntid=n.mid and name='JLPT')) glob 'N[1-5]')))`,
     [words,grammar,questionType,questionType],signal)]);
   if (!source) return null;
-  const dated = { ...goal, savedAt: goalClock(source[0], goal) };
-  return { stamp: source[0], goal: dated, id: [source[0], day, dated.savedAt, goal.level, goal.examDate, source[1]].join('/') };
+  const clock = goalClock(source[0], goal, prefs);
+  const dated = { ...goal, savedAt: clock.at };
+  return { stamp: source[0], goal: dated, unsaved: clock.hosted ? undefined : { stamp: source[0], goal, at: clock.at },
+    id: [source[0], day, dated.savedAt, goal.level, goal.examDate, source[1]].join('/') };
+}
+
+// A first observation is written to host prefs once per triple. A failed write keeps the
+// in-memory clock and waits for an explicit retry.
+const savingClocks = new Set<string>();
+type UnsavedClock = NonNullable<Awaited<ReturnType<typeof identity>>>['unsaved'];
+function saveClock(clock: NonNullable<UnsavedClock>, patch: (make: (prefs: HostPrefs) => HostPrefs) => Promise<boolean>) {
+  const key = [clock.stamp, clock.goal.level, clock.goal.examDate].join('/');
+  if (savingClocks.has(key)) return Promise.resolve(true);
+  savingClocks.add(key);
+  return patch(prefs => clockPatch(prefs, clock.stamp, clock.goal, clock.at)).then(ok => {
+    if (!ok) savingClocks.delete(key);
+    return ok;
+  });
 }
 
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
@@ -115,22 +132,28 @@ function usePreviousRead<T>(value: T | undefined, pending?: boolean, id?: string
 }
 
 export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
-  const { collectionVersion, prefs, info, markLocalActivity } = useApp();
+  const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, patchPrefsFromLatest } = useApp();
+  const latestPrefs = useRef(prefs);
+  latestPrefs.current = prefs;
+  const [clockFailed, setClockFailed] = useState<NonNullable<UnsavedClock>>();
   const key = [collectionVersion, planRevision, day].join('/');
   const [request, retry] = useState(0);
   const [result, setResult] = useState<State>();
   const previous = useRef<State | undefined>(undefined);
   useEffect(() => {
-    if (!day || cache?.key === key) return;
+    // The goal clock reads host prefs, so wait until they loaded or failed to load.
+    if (!day || cache?.key === key || prefsHydrated === undefined) return;
     const controller = new AbortController();
     const { signal } = controller;
     let id: string | undefined;
     // Each read gets the optional deadline. A failure keeps the proven identity so a
     // matching cached summary can stay visible as stale.
     async function refresh() {
-      const source = await optionalDeadline(s => identity(day, s), signal);
+      const source = await optionalDeadline(s => identity(day, s, prefsHydrated ? latestPrefs.current : undefined), signal);
       if (signal.aborted) return;
       id = source?.id;
+      const unsaved = source?.unsaved;
+      if (unsaved && prefsHydrated) void saveClock(unsaved, patchPrefsFromLatest).then(ok => { if (!ok) setClockFailed(unsaved); });
       if (tree && source) setResult({ key, id: source.id });
       const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, s), signal);
       if (signal.aborted) return;
@@ -141,7 +164,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       if (!signal.aborted) setResult({ key, id, error: copy['jlpt.readFailed'] });
     });
     return () => controller.abort();
-  }, [key, day, tree, collectionVersion, request]);
+  }, [key, day, tree, collectionVersion, request, prefsHydrated]);
   useEffect(() => {
     if (tree || section === '문제') return;
     const refresh = () => {
@@ -241,6 +264,10 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     error: current?.error,
     stale,
     retry: reload,
+    ...(clockFailed && { retryClock: () => {
+      setClockFailed(undefined);
+      void saveClock(clockFailed, patchPrefsFromLatest).then(ok => { if (!ok) setClockFailed(clockFailed); });
+    } }),
   };
 }
 

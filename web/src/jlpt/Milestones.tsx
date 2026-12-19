@@ -31,7 +31,7 @@ export async function otherLevels(goal: Level, signal: AbortSignal): Promise<Com
 interface HistoryData { counts?: ReviewCounts; other?: CompletedLevel[] }
 const reviewCache = new WeakMap<object, Promise<HistoryData>>();
 
-function loadReviews(key: object, goal: Level, signal: AbortSignal, kanjiQuery?: string) {
+export function loadReviews(key: object, goal: Level, signal: AbortSignal, kanjiQuery?: string) {
   let result = reviewCache.get(key);
   if (!result) {
     // Zero asks Anki for all study days, including streaks earned more than a year ago.
@@ -45,6 +45,22 @@ function loadReviews(key: object, goal: Level, signal: AbortSignal, kanjiQuery?:
 }
 
 type Update = ReturnType<typeof milestoneUpdate>;
+
+/** Null unless the review history for exactly this progress loaded completely. Null awards and stores nothing. */
+export function historyUpdate({ progress, goal, day, loaded, attempts, prefs, stats, books, sessions, mocks }: {
+  progress: Plan['progress']; goal: Level; day: string; loaded?: { progress: Plan['progress'] } & HistoryData;
+  attempts: readonly Attempt[]; prefs: Record<string, unknown>; stats?: NonNullable<Plan['kanji']>['stats'];
+  books?: NonNullable<Plan['practice']>['books']; sessions?: NonNullable<Plan['practice']>['sessions'];
+  mocks?: NonNullable<Plan['mock']>['mocks'];
+}): Update | null {
+  if (loaded?.progress !== progress) return null;
+  const activity = [...attempts, ...sessions ?? [], ...mocks ?? []];
+  const longest = longestStudyStreak(day, loaded.counts, activity, prefs);
+  return milestoneUpdate(prefs[MILESTONE_PREF], [
+    ...practiceAwards({ books: books ?? [], sessions: sessions ?? [], mocks: mocks ?? [] }),
+    ...earnedMilestones(progress.rows, goal, longest, attempts, loaded.other, stats),
+  ]);
+}
 
 export function useMilestones(plan: Plan | null | undefined, attempts: readonly Attempt[], ready: boolean) {
   const { prefs, info } = useApp();
@@ -78,15 +94,9 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   const books = plan?.practice?.books;
   const sessions = plan?.practice?.sessions;
   const mocks = plan?.mock?.mocks;
-  const update = useMemo(() => {
-    if (!ready || !info || !progress || !goal || !day || loaded?.progress !== progress) return null;
-    const activity = [...attempts, ...sessions ?? [], ...mocks ?? []];
-    const longest = longestStudyStreak(day, loaded.counts, activity, prefs);
-    return milestoneUpdate(prefs[MILESTONE_PREF], [
-      ...practiceAwards({ books: books ?? [], sessions: sessions ?? [], mocks: mocks ?? [] }),
-      ...earnedMilestones(progress.rows, goal, longest, attempts, loaded.other, stats),
-    ]);
-  }, [ready, info, progress, goal, day, loaded, attempts, prefs, stats, books, sessions, mocks]);
+  const update = useMemo(() => !ready || !info || !progress || !goal || !day ? null : historyUpdate({
+    progress, goal, day, loaded, attempts, prefs, stats, books, sessions, mocks,
+  }), [ready, info, progress, goal, day, loaded, attempts, prefs, stats, books, sessions, mocks]);
 
   return {
     history: update?.history ?? milestoneUpdate(prefs[MILESTONE_PREF], []).history,

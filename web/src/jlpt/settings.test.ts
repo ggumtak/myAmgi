@@ -3,6 +3,7 @@ import { getConfigJson, setConfigJson } from '../anki/config';
 import {
   goalClock, bookMinutes, bookPatch, dailyPatch, DEFAULT_DAILY, DEFAULT_GOAL, readDaily, readGoal, saveGoal, saveSettings,
 } from './settings';
+import { clockPatch, CLOCK_PREF, readClock } from './homePrefs';
 
 vi.mock('../anki/config', () => ({ getConfigJson: vi.fn(), setConfigJson: vi.fn() }));
 
@@ -28,11 +29,70 @@ describe('JLPT settings', () => {
     vi.mocked(getConfigJson).mockResolvedValue(vi.mocked(setConfigJson).mock.calls[0][1]);
     const { signal } = new AbortController();
     expect(await readGoal(signal)).toMatchObject({ ...goal, savedAt: expect.any(Number) });
-    expect(goalClock('a', goal, 100)).toBe(100);
-    expect(goalClock('a', goal, 200)).toBe(100);
-    expect(goalClock('a', { ...goal, savedAt: 300 })).toBe(300);
+    expect(goalClock('1', goal, undefined, 100).at).toBe(100);
+    expect(goalClock('1', goal, undefined, 200).at).toBe(100);
+    expect(goalClock('1', { ...goal, savedAt: 300 }).at).toBe(300);
     expect(readDaily({ 'jlpt.minutes': 120 }).minutes).toBe(120);
     expect(getConfigJson).toHaveBeenLastCalledWith('myamgi.jlpt.v1', signal);
+  });
+
+  it('keeps first observation across ports without saving a goal', () => {
+    const goal = { level: 'N2', examDate: '2027-07-04' } as const;
+    const stamp = '1700000000';
+    const now = Date.now() - 60_000;
+    const legacyKey = ['jlpt.goalClock', stamp, goal.level, goal.examDate].join('/');
+    const unrelated = { 'jlpt.minutes': 120, 'theme': 'dark' };
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      clear: () => store.clear(),
+    });
+    try {
+      // Origin A: legacy local observation is imported once into host prefs.
+      localStorage.setItem(legacyKey, String(now - 5000));
+      const first = goalClock(stamp, goal, unrelated, now);
+      expect(first).toEqual({ at: now - 5000, hosted: false });
+      const patch = clockPatch(unrelated, stamp, goal, first.at);
+      const prefs = { ...unrelated, ...patch };
+      expect(readClock(prefs, stamp, goal, now)).toBe(now - 5000);
+      expect(clockPatch(prefs, stamp, goal, now)).toEqual({});
+      // Origin B: empty localStorage, fresh memory. The host copy wins over a new observation.
+      localStorage.clear();
+      const other = { ...goal, examDate: '2027-12-05' };
+      expect(goalClock(stamp, goal, prefs, now + 1000)).toEqual({ at: now - 5000, hosted: true });
+      expect(localStorage.getItem(legacyKey)).toBeNull();
+      // A collection savedAt still takes precedence, and a new triple starts at its own first observation.
+      expect(goalClock(stamp, { ...goal, savedAt: 42 }, prefs).at).toBe(42);
+      expect(goalClock(stamp, other, prefs, now + 2000)).toEqual({ at: now + 2000, hosted: false });
+      // A failed host write leaves the in-memory clock stable for the session.
+      expect(goalClock(stamp, other, prefs, now + 9000).at).toBe(now + 2000);
+      // Corrupt, future, duplicate and extra-field entries are ignored, never repaired by a reset.
+      const corrupt = { [CLOCK_PREF]: { entries: [
+        { stamp, level: 'N2', examDate: '2027-07-04', at: now + 1 },
+        { stamp: '01', level: 'N2', examDate: '2027-07-04', at: 5 },
+        { stamp, level: 'N6', examDate: '2027-07-04', at: 5 },
+        { stamp, level: 'N2', examDate: '2027-02-30', at: 5 },
+        { stamp, level: 'N2', examDate: '2027-07-04', at: 7, extra: 1 },
+        { stamp, level: 'N2', examDate: '2027-07-04', at: 1.5 },
+        { stamp, level: 'N2', examDate: '2027-07-04', at: 9 },
+        { stamp, level: 'N2', examDate: '2027-07-04', at: 10 },
+      ] } };
+      expect(readClock(corrupt, stamp, goal, now)).toBe(9);
+      expect(clockPatch(corrupt, stamp, goal, now)).toEqual({});
+      expect(readClock({ [CLOCK_PREF]: 'bad' }, stamp, goal, now)).toBeUndefined();
+      // Bounded to 32 triples: the newest observations stay and the active triple is never evicted.
+      const many = { [CLOCK_PREF]: { entries: Array.from({ length: 40 }, (_, i) =>
+        ({ stamp: String(i + 1), level: 'N3', examDate: '2027-07-04', at: 1000 + i })) } };
+      const bounded = clockPatch(many, stamp, goal, 50) as { [CLOCK_PREF]: { entries: { stamp: string; at: number }[] } };
+      expect(bounded[CLOCK_PREF].entries).toHaveLength(32);
+      expect(bounded[CLOCK_PREF].entries.at(-1)).toMatchObject({ stamp, at: 50 });
+      expect(Math.min(...bounded[CLOCK_PREF].entries.slice(0, -1).map(e => e.at))).toBe(1009);
+      expect(Object.keys(patch)).toEqual([CLOCK_PREF]);
+      expect(setConfigJson).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('rejects invalid dates and never repairs bad or unavailable configuration by writing it', async () => {

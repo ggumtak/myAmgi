@@ -2,53 +2,49 @@ import { useEffect, useMemo } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { IconChevronRight } from '../ui';
-import { usePlan, type Plan } from './usePlan';
+import { usePlan } from './usePlan';
 import { prepareToday } from './availability';
 import { InlineRetry } from './InlineRetry';
 import { copy } from '../copy/remaining';
+import { readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF, validSummary, type Summary } from './homePrefs';
+import { readDaily } from './settings';
 import './jlpt.css';
 
-const storageKey = 'jlpt.home.summary.v1';
-function summary(plan: Plan) {
-  const { goal, pace, time, reviews, words, grammar } = plan;
-  return {
-    level: goal.level, date: goal.examDate, countdown: time.dDay, status: pace.status,
-    due: reviews.due, words: words.remaining, grammar: grammar.remaining,
-    started: pace.words.started, count: pace.words.started + pace.words.remaining,
-    next: reviews.label || '',
-  };
-}
-
-function lastSummary(id?: string): ReturnType<typeof summary> | undefined {
+// Same-origin cache from 2.0.85 and earlier. Read once for an exact identity match, never written,
+// and kept for rollback. Host prefs hold the summary from now on.
+function legacySummary(id?: string): Summary | undefined {
   if (!id || typeof window === 'undefined') return;
   try {
-    const cached = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
-    if (cached?.id !== id) return;
-    const s = cached.summary;
-    if ([s.level,s.date,s.countdown,s.status,s.next].every(x => typeof x === 'string') &&
-      [s.due,s.words,s.grammar,s.started,s.count].every(x => Number.isSafeInteger(x) && x >= 0)) return s;
+    const cached = JSON.parse(localStorage.getItem(SUMMARY_PREF) ?? 'null');
+    if (cached?.id === id && validSummary(cached.summary)) return cached.summary;
   } catch { /* Storage may be unavailable in a WebView. */ }
 }
 
 export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNode }) {
-  const { navigate } = useApp();
+  const { navigate, prefs, prefsHydrated, patchPrefsFromLatest } = useApp();
   const { id, plan, error, retry } = usePlan(day, tree);
-  const previous = useMemo(() => lastSummary(id), [id]);
+  const daily = readDaily(prefs);
+  const cacheId = summaryId(id, daily);
+  const hosted = prefs[SUMMARY_PREF];
+  const previous = useMemo(() => cacheId ? readSummary({ [SUMMARY_PREF]: hosted }, cacheId) ?? legacySummary(id) : undefined,
+    [cacheId, hosted, id]);
   const fresh = plan && !plan.reviews.incomplete ? summary(plan) : undefined;
+  const complete = fresh && !plan?.failedCourses ? fresh : undefined;
   const item = fresh ?? previous;
   useEffect(() => {
-    if (!id || !fresh || plan?.failedCourses) return;
-    try { localStorage.setItem(storageKey, JSON.stringify({ id, summary: fresh })); } catch { /* optional */ }
-  }, [id, fresh?.due, fresh?.words, fresh?.grammar, fresh?.started, fresh?.count, fresh?.next, fresh?.status]);
+    if (!cacheId || !complete || prefsHydrated !== true) return;
+    void patchPrefsFromLatest(latest => summaryWrite(latest, cacheId, complete));
+  }, [cacheId, prefsHydrated, complete?.due, complete?.words, complete?.grammar, complete?.started, complete?.count,
+    complete?.next, complete?.status, complete?.countdown]);
   useEffect(() => {
     if (!id) return;
     const timer = setTimeout(() => { void prepareToday().catch(() => {}); }, 100);
     return () => clearTimeout(timer);
   }, [id]);
+  if (!daily.showHome || (plan && !plan.daily.showHome)) return null;
   // A failed read never implies zero work: show the matching cached summary as stale, or only a retry.
   if (!item) return error ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
     <InlineRetry message={copy['jlpt.readFailed']} retry={retry} /></section> : null;
-  if (plan && !plan.daily.showHome) return null;
   const { level, date, countdown, status, due, words, grammar, started, count, next } = item;
   const percent = count ? started * 100 / count : 0;
   return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={status}>

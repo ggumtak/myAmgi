@@ -1,5 +1,6 @@
 import { getConfigJson, setConfigJson } from '../anki/config';
 import type { HostPrefs } from '../host';
+import { readClock } from './homePrefs';
 
 export const LEVELS = ['N5', 'N4', 'N3', 'N2', 'N1'] as const;
 export type Level = typeof LEVELS[number];
@@ -43,13 +44,20 @@ export async function readGoal(signal?: AbortSignal): Promise<Goal> {
   };
 }
 
-// Legacy goals get a device-local observation time without writing collection config.
+// Legacy goals have no savedAt. Their measurement start is the first observation of the
+// (collection, level, date) triple: the host copy first because it survives a port change,
+// then this origin's legacy key, then now. Callers persist a non-host result once.
 const firstSeen = new Map<string, number>();
-export function goalClock(stamp: string, goal: Goal, now = Date.now()) {
-  if (goal.savedAt) return goal.savedAt;
+export function goalClock(stamp: string, goal: Goal, prefs?: HostPrefs, now = Date.now()) {
+  if (goal.savedAt) return { at: goal.savedAt, hosted: true };
   const key = ['jlpt.goalClock', stamp, goal.level, goal.examDate].join('/');
+  const hosted = prefs && readClock(prefs, stamp, goal, now);
+  if (hosted) {
+    firstSeen.set(key, hosted);
+    return { at: hosted, hosted: true };
+  }
   const cached = firstSeen.get(key);
-  if (cached) return cached;
+  if (cached) return { at: cached, hosted: false };
   let at = now;
   try {
     const saved = Number(localStorage.getItem(key));
@@ -57,7 +65,7 @@ export function goalClock(stamp: string, goal: Goal, now = Date.now()) {
     else localStorage.setItem(key, String(at));
   } catch { /* Memory fallback when WebView storage is unavailable. */ }
   firstSeen.set(key, at);
-  return at;
+  return { at, hosted: false };
 }
 
 // AnkiWeb synchronizes collection configuration as a whole. The last writer wins.
