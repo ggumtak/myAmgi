@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { exams } from '../Exam';
+import { retryLabel } from '../InlineRetry';
 import { levelsThrough } from '../scope';
 import type { Level } from '../settings';
 import { buildSet, type QuestionData } from './catalog';
@@ -20,7 +21,7 @@ function pacing(level: Level) {
   const combined = exams[level].minutes.length === 2;
   const budget = combined ? Math.floor(minutes / 5) : minutes;
   const count = level === 'N3' ? 35 : level === 'N5' ? 20 : 25;
-  const block = combined ? `언어지식·독해 ${minutes}분 중 어휘에 ${budget}분` : `문자·어휘 ${minutes}분`;
+  const block = combined ? `언어지식·독해 ${minutes}분 중 어휘 ${budget}분` : `문자·어휘 ${minutes}분`;
   return { seconds: Math.round(budget * 60 / count), block, count };
 }
 
@@ -32,7 +33,7 @@ export function QuestionSetup({ target, attempts, data, start }: {
   const [type, setType] = useState<QuestionType | 'mixed'>('mixed');
   const [count, setCount] = useState(10);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<{ text: string; failed?: boolean }>();
   const operation = useRef<AbortController | null>(null);
   const levels = levelsThrough(target);
   const basis = level === 'all' ? target : level;
@@ -44,17 +45,17 @@ export function QuestionSetup({ target, attempts, data, start }: {
     const controller = new AbortController();
     operation.current = controller;
     setBusy(true);
-    setMessage('');
+    setMessage(undefined);
     try {
       const { selected, excluded } = await buildSet(data, level === 'all' ? levels : [level], type, count,
         attempts, controller.signal);
       if (controller.signal.aborted) return;
       if (!selected.length) {
-        setMessage('이 조건에서 새로 풀거나 다시 볼 오답이 없어요. 등급이나 유형을 바꿔 보세요.'
-          + (excluded ? ' 제외된 문제 ' + excluded + '개' : ''));
+        setMessage({ text: '이 조건에서는 새로 풀 문제나 다시 볼 오답이 없어요. 등급이나 유형을 바꿔 보세요.'
+          + (excluded ? ' 제외된 문제가 ' + excluded + '개 있어요.' : '') });
       } else start({ items: selected, mode, excluded, requested: count, seconds: pace.seconds });
     } catch {
-      if (!controller.signal.aborted) setMessage('문제를 불러오지 못했어요. 다시 시도해 주세요.');
+      if (!controller.signal.aborted) setMessage({ text: '문제를 불러오지 못했어요. 다시 시도해 주세요.', failed: true });
     } finally {
       setBusy(false);
     }
@@ -74,14 +75,14 @@ export function QuestionSetup({ target, attempts, data, start }: {
       <div className="jlpt-q-selects">
         <label>등급
           <select className="amgi-input" value={level} disabled={busy}
-            onChange={e => { setLevel(e.target.value as typeof level); setMessage(''); }}>
+            onChange={e => { setLevel(e.target.value as typeof level); setMessage(undefined); }}>
             {[...levels].reverse().map(l => <option key={l}>{l}</option>)}
             {levels.length > 1 && <option value="all">N5~{target} 전체</option>}
           </select>
         </label>
         <label>유형
           <select className="amgi-input" value={type} disabled={busy}
-            onChange={e => { setType(e.target.value as typeof type); setMessage(''); }}>
+            onChange={e => { setType(e.target.value as typeof type); setMessage(undefined); }}>
             <option value="mixed">섞어서</option>
             {questionTypes.map(t => <option key={t} value={t}>{typeLabels[t]}</option>)}
           </select>
@@ -99,10 +100,10 @@ export function QuestionSetup({ target, attempts, data, start }: {
           <div className="jlpt-muted">{basis} {pace.block}을 {pace.count}문제에 나눠 본 연습 기준이에요. 시간이 지나도 계속 풀 수 있어요.</div>
         </div>
       )}
-      <div className="jlpt-muted">처음 보는 문제부터 풀고, 다음으로 아직 맞히지 못한 문제를 풀어요. 도중에 나가도 제출한 답은 남아요.</div>
-      {message && <div role="status">{message}</div>}
+      <div className="jlpt-muted">처음 보는 문제부터 풀고, 그다음에 아직 못 맞힌 문제를 봐요. 중간에 나가도 제출한 답은 남아요.</div>
+      {message && <div role="status">{message.text}</div>}
       <button type="button" className="amgi-btn amgi-btn-blue" onClick={begin} disabled={busy}>
-        {busy ? '문제 준비 중…' : (mode === 'exam' ? '실전' : '연습') + ' 시작하기'}
+        {busy ? '문제 준비 중…' : message?.failed ? retryLabel : (mode === 'exam' ? '실전' : '연습') + ' 시작하기'}
       </button>
     </section>
   );

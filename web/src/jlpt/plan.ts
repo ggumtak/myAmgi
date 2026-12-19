@@ -126,7 +126,7 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const total = 2 + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
     + Number(!!(slot?.available || slot?.done));
   const done = [!reviews.due, kanji?.done, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;
-  const next = reviews.due ? '밀린 복습' : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법'
+  const next = reviews.due ? '오늘 복습' : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법'
     : slot?.available && !slot.done ? '덱 문제' : minutes ? null : '독해·청해';
   return { time, reviews, kanji, words, grammar, total, done, next, pace, ...estimate, slot };
 }

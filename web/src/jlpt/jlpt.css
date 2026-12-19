@@ -28,6 +28,8 @@
   padding: 8px 16px;
   max-width: 100%;
 }
+.jlpt-home .jlpt-retry { justify-content: center; }
+.jlpt-home .jlpt-retry .amgi-btn { padding: 4px; font-size: min(.875rem, 4vw); }
 .jlpt-summary {
   flex: none;
   display: grid;

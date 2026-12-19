@@ -55,8 +55,12 @@ function getIndex(version: number, level: Level) {
 }
 
 export async function loadKanji(version: number, level: Level, day: string, tree: DeckTreeNode): Promise<KanjiDay | null> {
-  const found = await getIndex(version, level);
-  if (!found) return null;
+  const indexRequest = getIndex(version, level);
+  const found = await indexRequest;
+  if (!found) {
+    if (cached?.index === indexRequest) cached = undefined;
+    return null;
+  }
   const { valid, query, index } = found;
   const [groups, dueIds, prefs] = await Promise.all([
     Promise.all(valid.map(s => characterCards(s.name, s.ordinal))),

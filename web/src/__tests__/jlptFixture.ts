@@ -1,8 +1,14 @@
+import Long from 'long';
 import * as anki from '../anki';
 import { questionTypes } from '../jlpt/questions/types';
 
-// Synthetic records for a temporary desktop host only.
+// Keep the engine's original int64 even in synthetic collections.
 async function type(name: string, fields: string[], templates: string[]) {
+  const existing = (await anki.getNotetypeNames()).find(t => t.name === name);
+  if (existing) {
+    if (!Long.isLong(existing.id)) throw new Error('Expected a Long notetype id');
+    return existing.id;
+  }
   const result = await anki.addNotetype({
     name, config: { kind: anki.NotetypeKind.KIND_NORMAL },
     fields: fields.map(name => ({ name, config: {} })),
@@ -13,7 +19,15 @@ async function type(name: string, fields: string[], templates: string[]) {
       },
     })),
   });
-  return anki.toNumber(result.id);
+  if (!Long.isLong(result.id)) throw new Error('Expected a Long notetype id');
+  return result.id;
+}
+
+function fixtureNoteId({ noteId }: anki.AddNoteResponse) {
+  if (!Long.isLong(noteId) || noteId.isNegative() || noteId.greaterThan(Number.MAX_SAFE_INTEGER)) {
+    throw new Error('Expected a safe synthetic note id');
+  }
+  return noteId.toNumber();
 }
 
 function wordType() {
@@ -37,7 +51,7 @@ export async function seedJlpt() {
     audio: await anki.createSimpleDeck('Test::Audio'),
     reverse: await anki.createSimpleDeck('Test::Reverse'),
   };
-  async function add(notetypeId: number, deckId: number, fields: string[], tags: string[]) {
+  async function add(notetypeId: Long, deckId: number, fields: string[], tags: string[]) {
     await anki.addNote({ notetypeId, fields, tags }, deckId);
   }
   await add(words, decks.base, ['W1', 'N5', '', ''], ['jlpt::N5']);
@@ -55,8 +69,7 @@ export async function seedJlpt() {
 }
 
 export async function seedKanji() {
-  const existing = (await anki.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘');
-  const vocabulary = existing ? anki.toNumber(existing.id) : await wordType();
+  const vocabulary = await wordType();
   const basic = await type('JLPT 기초한자', ['Front', 'Back', 'Stroke', 'Sort'], ['Test']);
   const book = await type('Japanese 일본어 상용한자 무작정 따라하기',
     ['Unit', 'Expression', 'Meaning', 'Kanji Theme', 'Stroke'], ['Test']);
@@ -77,7 +90,7 @@ export async function seedKanji() {
     const level = ['N3', 'N3', 'N4', 'N3', 'N2'][i];
     const result = await anki.addNote({ notetypeId: vocabulary,
       fields: [value, level, '', 'R' + i], tags: ['jlpt::' + level] }, w);
-    ids.push(anki.toNumber(result.noteId));
+    ids.push(fixtureNoteId(result));
   }
   return { basic: a, book: b, vocabulary: w, ids, glyphs };
 }
@@ -86,10 +99,8 @@ const questionFields = ['SortKey', 'JLPT', 'QuestionType', 'QuestionLabel', 'Ins
   'PromptKO', 'ChoicesHTML', 'AnswerJP', 'AnswerKO', 'ExplanationHTML', 'AnswerAudio', 'PromptRuby',
   'PromptKORuby', 'ChoicesRubyHTML', 'AnswerRuby', 'AnswerKORuby', 'ExplanationRubyHTML', 'QuestionV2', 'MediaIntentsV2'];
 
-async function questionType() {
-  const name = 'JLPT MAX덱 어휘문제';
-  const existing = (await anki.getNotetypeNames()).find(t => t.name === name);
-  return existing ? anki.toNumber(existing.id) : type(name, questionFields, ['Test']);
+function questionType() {
+  return type('JLPT MAX덱 어휘문제', questionFields, ['Test']);
 }
 
 export async function seedQuestions(count = 12) {
@@ -128,7 +139,7 @@ export async function seedQuestions(count = 12) {
         `<li class="_j1e" data-choice-id="choice-${j}">연습용 해설 ${label}</li>`).join('') + '</ol>',
     };
     const result = await anki.addNote({ notetypeId, tags: [], fields: questionFields.map(f => fields[f] ?? '\u2063') }, deckId);
-    ids.push(anki.toNumber(result.noteId));
+    ids.push(fixtureNoteId(result));
   }
   return ids;
 }

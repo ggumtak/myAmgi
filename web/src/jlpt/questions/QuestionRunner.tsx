@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { studyDayKey } from '../../components/decks/deckListLogic';
 import { useApp } from '../../context/AppContext';
 import { resolveFontScale } from '../../studyPrefs';
-import { EmptyState, ErrorState, LoadingState } from '../../ui';
+import { EmptyState, LoadingState } from '../../ui';
+import { InlineRetry } from '../InlineRetry';
 import { useToast } from '../../ui/Toast';
 import type { Plan } from '../usePlan';
 import { Feedback, Results } from './Feedback';
@@ -94,7 +95,7 @@ export function QuestionRunner({ plan, hour, error, retry, leave, celebration }:
     setBusy(true);
     try {
       const synced = await storeAttempt(data.log, prefs, attempt, setPrefs, markLocalActivity);
-      if (!synced) showToast('이 기기에 저장했어요. 다음에 기록을 불러올 때 다시 동기화를 준비해요.', 'error');
+      if (!synced) showToast('이 기기에 먼저 저장했어요. 다음에 기록을 불러올 때 동기화를 다시 준비해요.', 'error');
       setAnswers([...answers.slice(0, index), attempt]);
       if (!practice) advance();
     } catch {
@@ -137,10 +138,10 @@ export function QuestionRunner({ plan, hour, error, retry, leave, celebration }:
     return () => window.removeEventListener('keydown', keyboard);
   });
 
-  if (error || (plan && data === undefined)) {
-    return <ErrorState message={error ?? '어휘 문제 기록을 불러오지 못했어요.'} onRetry={retry} />;
+  if (error || (plan && !plan.questionsPending && data === undefined)) {
+    return <InlineRetry message={error ?? '어휘 문제 기록을 불러오지 못했어요.'} retry={plan?.retryQuestions ?? retry} />;
   }
-  if (plan === undefined) return <LoadingState />;
+  if (plan === undefined || plan?.questionsPending) return <LoadingState />;
   if (!data || (set && origin.current !== data.log.collection)) {
     return <EmptyState title="어휘 문제가 없어요" body="JLPT MAX덱의 객관식 어휘 문제를 확인해 주세요." />;
   }
@@ -172,8 +173,8 @@ export function QuestionRunner({ plan, hour, error, retry, leave, celebration }:
             <div className="amgi-progress amgi-progress-sm" aria-hidden="true">
               <span className="amgi-progress-fill" style={{ width: 100 * (index + 1) / set.items.length + '%' }} />
             </div>
-            {set.excluded > 0 && <div className="jlpt-muted">확인한 문제 중 제외된 문제 {set.excluded}개</div>}
-            {set.items.length < set.requested && <div className="jlpt-muted">풀 수 있는 {set.items.length}문제로 구성했어요.</div>}
+            {set.excluded > 0 && <div className="jlpt-muted">확인한 문제 중 {set.excluded}개는 제외됐어요.</div>}
+            {set.items.length < set.requested && <div className="jlpt-muted">풀 수 있는 {set.items.length}문제로 준비했어요.</div>}
           </div>
           {answer ? (
             <section className="amgi-card jlpt-card">

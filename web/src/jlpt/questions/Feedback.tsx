@@ -18,10 +18,10 @@ function Recording({ file }: { file: string }) {
     try {
       await audio.play();
     } catch {
-      if (playing.current === audio) showToast('녹음을 재생할 수 없어요. 덱 미디어를 확인해 주세요.', 'error');
+      if (playing.current === audio) showToast('음성을 재생할 수 없어요. 덱 미디어를 확인해 주세요.', 'error');
     }
   }
-  return <button type="button" className="amgi-btn amgi-btn-secondary" onClick={play}>정답 녹음 듣기</button>;
+  return <button type="button" className="amgi-btn amgi-btn-secondary" onClick={play}>정답 음성 듣기</button>;
 }
 
 export function Feedback({ item, answer, onReason, busy }: {

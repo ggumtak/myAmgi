@@ -5,6 +5,7 @@ import { useApp } from '../context/AppContext';
 import { IconCheck, IconPlay } from '../ui';
 import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
+import { InlineRetry } from './InlineRetry';
 import { clock } from './questions/logic';
 import { bookPatch } from './settings';
 import type { Plan } from './usePlan';
@@ -70,7 +71,7 @@ function BookCheck({ day, minutes }: { day: string; minutes: number }) {
   );
 }
 
-export function Today({ plan }: { plan: Plan }) {
+export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: ReactNode }) {
   const { navigate } = useApp();
   const [customDeck, setCustomDeck] = useState<number>();
   const { day, daily, minutes, reviews, kanji, words, grammar, done, total, time, next } = plan;
@@ -95,13 +96,13 @@ export function Today({ plan }: { plan: Plan }) {
         {!reason && limit !== baseline && (
           <div className="jlpt-adjustment">
             {limit > baseline
-              ? `남은 ${time.studyDays}일에 나누면 오늘은 ${limit}개예요. 평소 최소량은 ${baseline}개예요.`
+              ? `남은 ${time.studyDays}일 동안 나누면 오늘은 ${limit}개예요. 평소 최소량은 ${baseline}개예요.`
               : `하루 최소량은 ${baseline}개예요. 오늘은 마지막 ${limit}개만 보면 돼요.`}
           </div>
         )}
         {limited && target && (
           <div className="jlpt-limit">
-            <div>오늘 이 덱의 한도로는 새 카드를 {target.newCount}장 더 볼 수 있어요.</div>
+            <div>이 덱의 오늘 한도로 새 카드를 {target.newCount}장 더 볼 수 있어요.</div>
             <button className="amgi-btn amgi-btn-secondary" type="button"
               onClick={() => setCustomDeck(target.deckId)}>오늘 새 카드 늘리기</button>
           </div>
@@ -119,7 +120,7 @@ export function Today({ plan }: { plan: Plan }) {
             {next === '덱 문제' ? '덱 문제 시작하기'
               : next === '독해·청해' ? '독해·청해 시간 기록하기' : checkLimit ? next + ' 한도 확인하기'
               : kanji?.target && next === '새 한자' ? `${kanji.target.label} 한자 시작하기`
-              : course && 'recommended' in course ? `${course.target?.label} ${next} ${course.recommended}개 시작하기` : '밀린 복습부터 시작하기'}
+              : course && 'recommended' in course ? `${course.target?.label} ${next} ${course.recommended}개 시작하기` : '오늘 복습부터 시작하기'}
           </button>
         )}
       </PaceSummary>
@@ -134,8 +135,11 @@ export function Today({ plan }: { plan: Plan }) {
           <span className="amgi-progress-fill" style={{ width: 100 * done / total + '%' }} />
         </div>
         <ul className="jlpt-tasks">
-          <Task title="밀린 복습" done={!reviews.due} deckId={reviews.target?.deckId} reviewsOnly
+          <Task title="오늘 복습" done={!reviews.due} deckId={reviews.target?.deckId} reviewsOnly
             detail={reviews.due ? `${reviews.target?.label}부터 · ${reviews.due.toLocaleString()}장` : '지금 복습할 카드가 없어요'} />
+          {plan.kanjiError && (
+            <li className="jlpt-task"><InlineRetry message={plan.kanjiError} retry={plan.retryKanji} /></li>
+          )}
           {kanji && (
             <Task title="새 한자" done={kanji.done} optional={kanji.done && (!!kanji.target || !!kanji.stats.bookRemaining)}
               detail={<>
@@ -145,9 +149,9 @@ export function Today({ plan }: { plan: Plan }) {
               </>}
               deckId={kanji.target?.newCount ? kanji.target.deckId : undefined}>
               {!kanji.target && (!kanji.done || kanji.stats.bookRemaining > 0) && (
-                <div className="jlpt-adjustment">지금 열 수 있는 새 한자 카드가 없어요.</div>
+                <div className="jlpt-adjustment">지금 볼 수 있는 새 한자 카드가 없어요.</div>
               )}
-              {kanji.nudge && <div className="jlpt-adjustment">오늘은 한자 {kanji.block}자로 이어가요.</div>}
+              {kanji.nudge && <div className="jlpt-adjustment">오늘은 한자 {kanji.block}자를 이어서 공부해 봐요.</div>}
               {kanji.history.carried > 0 && (
                 <div className="jlpt-adjustment">학습일이 바뀌기 전에 이어서 공부한 {kanji.history.carried}자도 포함했어요.</div>
               )}
@@ -155,7 +159,7 @@ export function Today({ plan }: { plan: Plan }) {
                 <div className={`jlpt-limit${kanji.done ? ' is-optional' : ''}`}>
                   {!kanji.done && (
                     <div>오늘 이 덱에서 새 카드를 {kanji.target.newCount}장 더 볼 수 있어요.
-                      {kanji.extra > 0 && ` 남은 분량에 맞추려면 한도를 ${kanji.extra}장 늘릴 수 있어요.`}</div>
+                      {kanji.extra > 0 && ` 남은 분량을 다 보려면 한도를 ${kanji.extra}장 늘리면 돼요.`}</div>
                   )}
                   <button className="amgi-btn amgi-btn-secondary" type="button"
                     onClick={() => setCustomDeck(kanji.target!.deckId)}>오늘 새 카드 늘리기</button>
@@ -166,6 +170,7 @@ export function Today({ plan }: { plan: Plan }) {
           )}
           {newTask('새 단어', words)}
           {newTask('기본 문법', grammar)}
+          {questionRetry && <li className="jlpt-task">{questionRetry}</li>}
           {plan.slot && (
             <li className="jlpt-task jlpt-line">
               <div className="jlpt-task-name">
@@ -187,8 +192,8 @@ export function Today({ plan }: { plan: Plan }) {
           <BookCheck day={day} minutes={minutes} key={day} />
         </ul>
         <div className="jlpt-muted jlpt-note">
-          밀린 복습 중에는 새 카드 차례가 되면 멈춰요. 새 학습은 덱의 순서와 한도에 따라 복습도 함께 나올 수 있어요.
-          {kanji && ' 한자 분량은 두 덱에서 처음 공부한 카드 수예요. 진도는 같은 글자를 한 번만 세요.'}
+          오늘 복습에서는 새 카드 차례가 되면 멈춰요. 새 학습에서는 덱의 순서와 한도에 따라 복습도 함께 나올 수 있어요.
+          {kanji && ' 한자 분량은 두 덱에서 처음 공부한 카드 수예요. 진도에서는 같은 글자를 한 번만 세요.'}
         </div>
         {customDeck !== undefined && <CustomStudySheet deckId={customDeck} reviewerMode="jlpt"
           onClose={() => setCustomDeck(undefined)} />}

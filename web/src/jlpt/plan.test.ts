@@ -47,7 +47,7 @@ describe('JLPT daily plan', () => {
     expect(plan.words).toMatchObject({ remaining: 11, limited: true, done: false });
     expect(plan.grammar).toMatchObject({ remaining: 0, limited: false, done: true });
     const review = checklist({ ...sample, reviews: { due: 3, target } }, day, DEFAULT_GOAL, DEFAULT_DAILY, 10, history());
-    expect(review).toMatchObject({ next: '밀린 복습', done: 2 });
+    expect(review).toMatchObject({ next: '오늘 복습', done: 2 });
     const last = { ...sample, words: { introduced: 5, target: { ...target, uncapped: 10 } } };
     expect(checklist(last, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, history()).words.limited).toBe(false);
     expect(checklist(sample, day, DEFAULT_GOAL, { ...DEFAULT_DAILY, words: 15 }, 0, history()).words.limited).toBe(false);
@@ -72,7 +72,7 @@ describe('JLPT daily plan', () => {
     const fresh = { introduced: 0, target };
     const plan = checklist({ reviews: { due: 4, target }, words: fresh, grammar: fresh }, date,
       { ...DEFAULT_GOAL, examDate: '2027-02-28' }, DEFAULT_DAILY, 0, history(480, 60));
-    expect(plan.next).toBe('밀린 복습');
+    expect(plan.next).toBe('오늘 복습');
     expect(plan.words.limit).toBe(words);
     expect(plan.grammar.limit).toBe(grammar);
   });
