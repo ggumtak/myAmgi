@@ -1,4 +1,5 @@
 import type { Course, Group } from './scope';
+import type { KanjiDay } from './kanji';
 import type { questionSlot } from './questions/logic';
 import type { DailySettings, Goal } from './settings';
 
@@ -34,6 +35,7 @@ export interface CourseDay {
 }
 export interface Today {
   reviews: { due: number; target?: DeckTarget };
+  kanji?: KanjiDay;
   words: CourseDay;
   grammar: CourseDay;
 }
@@ -59,22 +61,54 @@ function quota(day: CourseDay, baseline: number, unseen: number, time: Timeline)
   };
 }
 
-// Planning estimates, not observed times. Never feed these back into the quota or Anki.
-export const effort = { reviewSeconds: 15, wordMinutes: 2, grammarMinutes: 10 };
+export const sittingSize = (weekly: number) => Math.ceil(weekly * 2 / 7);
 
-function timeWarning(day: Today, words: number, grammar: number, pace: ReturnType<typeof forecast>,
-  studyDays: number, minutes: number) {
-  if (!studyDays || (!words && !grammar)) return null;
-  const reviewMinutes = day.reviews.due * effort.reviewSeconds / 60;
-  const needed = reviewMinutes + words * effort.wordMinutes + grammar * effort.grammarMinutes;
-  if (needed <= minutes * 1.2) return null;
+function kanjiPlan(day: KanjiDay, weekly: number) {
+  const { counts, carried, oldest } = day.history;
+  const block = sittingSize(weekly);
+  const studied = day.introduced + carried;
+  const week = counts.reduce((sum, count) => sum + count, 0);
+  // A seven-day slice of an every-other-day rhythm alternates between three
+  // and four sittings. On the day after study, allow the three-sitting side.
+  const expected = Math.min(3, Math.ceil(oldest / 2));
+  const onPace = week >= weekly || (counts[1] > 0 && week >= expected * block);
+  // A scope or a deck can end mid-sitting. Only the end of both sources
+  // can shorten the available work, never the exam date or a daily limit.
+  const stock = day.stats.basic - day.stats.basicStarted + day.stats.bookRemaining;
+  const done = studied >= block || onPace || (studied > 0 && !stock);
+  const { target } = day;
+  const active = !!target || done;
+  const left = Math.min(stock, Math.max(0, block - studied));
+  const inDeck = Math.min(left, day.available ?? target?.uncapped ?? 0);
+  const extra = target ? Math.max(0, inDeck - target.newCount) : 0;
+  const nudge = !!target && stock >= block && oldest >= 3 && !counts.slice(0, 3).some(Boolean);
+  return {
+    ...day, block, studied, week, weekly, onPace, done, active, nudge, extra,
+    limited: !!target && (!target.newCount || (extra > 0 && (!done || studied > 0))),
+    remaining: target && !done ? left : 0,
+  };
+}
+
+// Planning estimates, not observed times. Never feed these back into the quota or Anki.
+export const effort = { reviewSeconds: 15, kanjiMinutes: 2, wordMinutes: 2, grammarMinutes: 10 };
+
+function studyTime(due: number, words: number, grammar: number, kanji: ReturnType<typeof kanjiPlan> | undefined,
+  pace: ReturnType<typeof forecast>, studyDays: number, minutes: number, slot?: ReturnType<typeof questionSlot>) {
+  const reviewMinutes = due * effort.reviewSeconds / 60;
+  const daily = reviewMinutes + words * effort.wordMinutes + grammar * effort.grammarMinutes;
+  if (kanji) {
+    const questions = slot?.available ? Math.max(0, 15 - slot.ms / 60_000) : 0;
+    const needed = Math.ceil(daily + kanji.remaining * effort.kanjiMinutes + questions);
+    return { needed, warning: needed > minutes ? { needed, gap: null } : null };
+  }
+  if (!studyDays || (!words && !grammar) || daily <= minutes * 1.2) return { warning: null };
   const available = Math.max(0, minutes - reviewMinutes) * studyDays;
   const w = pace.words.remaining;
   const g = pace.grammar.remaining;
   const cost = w * effort.wordMinutes + g * effort.grammarMinutes;
   // Project the remaining mix of both courses, with the same review load each day.
   const gap = cost ? Math.ceil((w + g) * Math.max(0, cost - available) / cost) : 0;
-  return { needed: Math.ceil(needed), gap };
+  return { warning: { needed: Math.ceil(daily), gap } };
 }
 
 export function checklist(day: Today, date: string, goal: Goal, daily: DailySettings, minutes: number,
@@ -83,13 +117,18 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const pace = forecast(progress.rows, date, time.studyDays, progress.days);
   const words = quota(day.words, daily.words, pace.words.remaining, time);
   const grammar = quota(day.grammar, daily.grammar, pace.grammar.remaining, time);
-  const warning = timeWarning(day, words.remaining, grammar.remaining, pace, time.studyDays, daily.minutes);
-  const { reviews } = day;
-  const total = 2 + Number(words.active) + Number(grammar.active) + Number(!!(slot?.available || slot?.done));
-  const done = [!reviews.due, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;
-  const next = reviews.due ? '밀린 복습' : words.target ? '새 단어' : grammar.target ? '기본 문법'
+  const kanji = day.kanji && kanjiPlan(day.kanji, daily.kanjiWeekly);
+  const reviews = {
+    due: day.reviews.due + (kanji?.reviews.due ?? 0),
+    target: day.reviews.target ?? kanji?.reviews.target,
+  };
+  const estimate = studyTime(reviews.due, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
+  const total = 2 + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
+    + Number(!!(slot?.available || slot?.done));
+  const done = [!reviews.due, kanji?.done, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;
+  const next = reviews.due ? '밀린 복습' : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법'
     : slot?.available && !slot.done ? '덱 문제' : minutes ? null : '독해·청해';
-  return { time, reviews, words, grammar, total, done, next, pace, warning, slot };
+  return { time, reviews, kanji, words, grammar, total, done, next, pace, ...estimate, slot };
 }
 
 export const breakdown = {

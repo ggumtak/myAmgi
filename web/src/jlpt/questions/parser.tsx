@@ -89,6 +89,20 @@ function has(node: Element, name: string) {
   return node.attrs.class?.split(/\s+/).includes(name) ?? false;
 }
 
+// Keep visible editor text only, without rendering any markup or ruby annotations.
+export function noteText(raw: string): string {
+  function text(nodes: Element['children']): string {
+    return nodes.map(node => {
+      if (typeof node === 'string') return node;
+      if ('hidden' in node.attrs) return '';
+      return ['div', 'p', 'font', 'span', 'ruby', 'rb', 'b', 'strong', 'i', 'em', 'u', 's', 'strike'].includes(node.tag)
+        ? text(node.children) : '';
+    }).join('');
+  }
+  const value = raw.includes('<') ? text(parse(raw)) : decode(raw);
+  return value.replace(/\[[^\]]*\]/g, '').trim();
+}
+
 // Everything except these tags and marker classes stays outside React's element props.
 function render(nodes: Element['children'], mode: 'front' | 'back' | 'ko' | 'full' = 'full'): ReactNode {
   const out: ReactNode[] = [];

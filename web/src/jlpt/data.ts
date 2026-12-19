@@ -21,11 +21,14 @@ function availableNew(deck: DeckTreeNode): number {
   return deck.children.reduce((sum, child) => sum + availableNew(child as DeckTreeNode), deck.newUncapped);
 }
 
-// Resolve at most one real card per start button, including after a deck rename.
-async function targetFor(tree: DeckTreeNode, cardId: number, label: string): Promise<DeckTarget> {
-  const deckId = toNumber((await getCard(cardId)).deckId);
+export function deckTarget(tree: DeckTreeNode, deckId: number, label: string): DeckTarget {
   const deck = findDeck(tree, deckId);
   return { deckId, label, newCount: deck?.newCount ?? 0, uncapped: deck ? availableNew(deck) : 0 };
+}
+
+// Resolve at most one real card per start button, including after a deck rename.
+async function targetFor(tree: DeckTreeNode, cardId: number, label: string) {
+  return deckTarget(tree, toNumber((await getCard(cardId)).deckId), label);
 }
 
 export async function loadToday(level: Level, tree: DeckTreeNode): Promise<Today> {
@@ -72,5 +75,5 @@ export async function loadSnapshot(tree?: DeckTreeNode) {
   const [today, progress, questions] = await Promise.all([
     loadToday(goal.level, root), loadProgress(goal.level), loadQuestions(goal.level).catch(() => undefined),
   ]);
-  return { goal, today, progress, questions };
+  return { goal, today, progress, questions, root };
 }

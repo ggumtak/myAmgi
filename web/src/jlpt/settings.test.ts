@@ -32,10 +32,12 @@ describe('JLPT settings', () => {
   });
 
   it('keeps all editable daily defaults local, including hiding and restoring home', () => {
-    expect(readDaily({})).toEqual({ words: 16, grammar: 2, weeks: 4, minutes: 120, showHome: true });
-    const next = { words: 0, grammar: 3, weeks: 0, minutes: 160, showHome: false };
+    expect(readDaily({})).toEqual({ kanjiWeekly: 105, words: 16, grammar: 2, weeks: 4, minutes: 120, showHome: true });
+    const next = { kanjiWeekly: 140, words: 0, grammar: 3, weeks: 0, minutes: 160, showHome: false };
     const patch = dailyPatch(DEFAULT_DAILY, next);
     expect(readDaily(patch)).toEqual(next);
+    expect(patch['jlpt.kanjiWeekly']).toBe(140);
+    expect(readDaily({ 'jlpt.kanjiWeekly': 0 }).kanjiWeekly).toBe(105);
     expect(readDaily({ ...patch, 'jlpt.showHome': true }).showHome).toBe(true);
     expect(readDaily({ 'jlpt.words': 1.5, 'jlpt.grammar': -1, 'jlpt.minutes': 0, 'jlpt.weeks': '3' }))
       .toEqual(DEFAULT_DAILY);

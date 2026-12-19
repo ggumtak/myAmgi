@@ -28,11 +28,12 @@ async function otherLevels(goal: Level): Promise<CompletedLevel[]> {
 interface HistoryData { counts?: ReviewCounts; other?: CompletedLevel[] }
 const reviewCache = new WeakMap<Plan['progress'], Promise<HistoryData>>();
 
-function loadReviews(progress: Plan['progress'], goal: Level) {
+function loadReviews(progress: Plan['progress'], goal: Level, kanjiQuery?: string) {
   let result = reviewCache.get(progress);
   if (!result) {
     // Zero asks Anki for all study days, including streaks earned more than a year ago.
-    result = Promise.all([graphs(allTypes, 0), otherLevels(goal)])
+    const query = kanjiQuery ? `(${allTypes} or ${kanjiQuery})` : allTypes;
+    result = Promise.all([graphs(query, 0), otherLevels(goal)])
       .then(([data, other]) => ({ counts: data.reviews?.count, other }));
     reviewCache.set(progress, result);
     void result.catch(() => reviewCache.delete(progress));
@@ -46,25 +47,27 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   const { prefs, info } = useApp();
   const progress = plan?.progress;
   const goal = plan?.goal.level;
+  const kanjiQuery = plan?.kanji?.query;
+  const stats = plan?.kanji?.stats;
   const [loaded, setLoaded] = useState<{ progress: Plan['progress'] } & HistoryData>();
   useEffect(() => {
-    if (!progress || !goal) return;
+    if (!ready || !progress || !goal) return;
     let active = true;
-    void loadReviews(progress, goal).then(data => {
+    void loadReviews(progress, goal, kanjiQuery).then(data => {
       if (active) setLoaded({ progress, ...data });
     }).catch(() => {
       // A statistics error should not block exam and curriculum achievements.
       if (active) setLoaded({ progress });
     });
     return () => { active = false; };
-  }, [progress, goal]);
+  }, [ready, progress, goal, kanjiQuery]);
 
   const day = plan?.day;
   const update = useMemo(() => {
     if (!ready || !info || !progress || !goal || !day || loaded?.progress !== progress) return null;
     const longest = longestStudyStreak(day, loaded.counts, attempts, prefs);
-    return milestoneUpdate(prefs[MILESTONE_PREF], earnedMilestones(progress.rows, goal, longest, attempts, loaded.other));
-  }, [ready, info, progress, goal, day, loaded, attempts, prefs]);
+    return milestoneUpdate(prefs[MILESTONE_PREF], earnedMilestones(progress.rows, goal, longest, attempts, loaded.other, stats));
+  }, [ready, info, progress, goal, day, loaded, attempts, prefs, stats]);
 
   return {
     history: update?.history ?? milestoneUpdate(prefs[MILESTONE_PREF], []).history,
@@ -99,7 +102,7 @@ export function MilestoneHistory({ history }: { history: Milestone[] }) {
             </details>
           )}
         </>
-      ) : <div className="jlpt-muted">단어·문법 완주, 연속 학습과 실전 기록이 여기에 모여요.</div>}
+      ) : <div className="jlpt-muted">한자·단어·문법, 연속 학습과 실전 기록이 여기에 모여요.</div>}
     </section>
   );
 }

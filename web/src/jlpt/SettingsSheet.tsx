@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { SheetOrDialog, Switch, useToast } from '../ui';
+import { sittingSize } from './plan';
 import { dailyFields, dailyPatch, LEVELS, saveGoal, type DailySettings, type Goal, type Level } from './settings';
 
 interface Props {
@@ -13,6 +14,7 @@ export function SettingsSheet({ goal, daily, close }: Props) {
   const { bumpCollection, setPrefs } = useApp();
   const { showToast } = useToast();
   const [showHome, setShowHome] = useState(daily.showHome);
+  const [weekly, setWeekly] = useState(daily.kanjiWeekly);
   const [saving, setSaving] = useState(false);
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -56,16 +58,20 @@ export function SettingsSheet({ goal, daily, close }: Props) {
         </div>
         <div className="jlpt-muted">등급과 목표일은 AnkiWeb으로 동기화해요. 두 기기에서 바꾸면 마지막 설정이 남아요.</div>
         <h3 className="jlpt-title">이 기기에서만</h3>
-        <div className="jlpt-muted">남은 분량을 복습 기간 전까지 나눠서 매일 다시 계산해요. 하루 최소량보다 많을 수 있어요.</div>
+        <div className="jlpt-muted">단어와 문법은 복습 기간 전까지 남은 양을 매일 다시 나눠요. 한자는 복습 기간에도 계속해요.</div>
         <div className="jlpt-fields">
           {dailyFields.map(({ label, key, min, max }) => (
             <label key={key}>{label}
               <input className="amgi-input" name={key} type="number" inputMode="numeric" required
-                min={min} max={max} defaultValue={daily[key]} />
+                min={min} max={max} defaultValue={daily[key]}
+                onChange={key === 'kanjiWeekly' ? e => setWeekly(e.currentTarget.valueAsNumber) : undefined} />
+              {key === 'kanjiWeekly' && weekly > 0 && weekly <= max && (
+                <span className="jlpt-muted" aria-live="polite">이틀에 한 번 {sittingSize(weekly)}자씩</span>
+              )}
             </label>
           ))}
         </div>
-        <div className="jlpt-muted">최소량을 0으로 두면 필요한 분량만 추천해요. 복습 기간에는 새 학습을 쉬고 덱 한도는 그대로 둬요.</div>
+        <div className="jlpt-muted">단어·문법 최소량이 0이면 필요한 양만 추천해요. 덱 한도는 바뀌지 않아요.</div>
         <div className="jlpt-line">
           <label htmlFor="jlpt-show-home">학습 홈에 오늘의 JLPT 표시</label>
           <Switch id="jlpt-show-home" checked={showHome} onChange={setShowHome} />

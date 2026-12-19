@@ -2,7 +2,7 @@ import { getNotetypeNames } from '../anki/notetypes';
 import { searchNotes } from '../anki/search';
 import { LEVELS, type Level } from './settings';
 
-const words = 'JLPT MAX덱 어휘';
+export const words = 'JLPT MAX덱 어휘';
 const grammar = 'JLPT MAX덱 문법';
 export const questions = 'JLPT MAX덱 어휘문제';
 const types = [words, grammar, questions];
@@ -22,7 +22,7 @@ export function levelsThrough(level: Level) {
 }
 
 // A renamed deck can still carry a level tag. Grammar also uses bare N-level tags.
-function levelTerm(level: Level) {
+export function levelTerm(level: Level) {
   return any([`tag:jlpt::${level}`, `tag:${level}`, `deck:*::${level}`, `deck:${level}`]);
 }
 

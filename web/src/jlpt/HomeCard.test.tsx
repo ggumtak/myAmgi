@@ -22,6 +22,7 @@ function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate) {
   const progress = { rows, days: 10 };
   return {
     today, day, daily: DEFAULT_DAILY, goal, minutes: 0, progress, attempts: [], questions: null,
+    kanjiPending: false, kanjiError: undefined,
     ...checklist(today, day, goal, DEFAULT_DAILY, 0, progress),
   };
 }

@@ -7,8 +7,9 @@ function monthDay(date: string) {
 }
 
 function guidance(plan: Plan) {
-  const { goal, time, reviews, words, grammar, pace, next } = plan;
+  const { goal, time, reviews, kanji, words, grammar, pace, next } = plan;
   const work = [
+    kanji?.remaining ? `한자 ${kanji.remaining.toLocaleString()}자` : null,
     words.target && `단어 ${words.remaining.toLocaleString()}개`,
     grammar.target && `문법 ${grammar.remaining.toLocaleString()}개`,
   ].filter(Boolean).join(', ');
@@ -27,12 +28,21 @@ function guidance(plan: Plan) {
 function Budget({ plan }: { plan: Plan }) {
   const { warning, daily, goal } = plan;
   if (!warning) return null;
+  if (plan.kanji) return (
+    <div className="jlpt-budget">
+      <strong>남은 학습은 약 {warning.needed}분으로 하루 목표 {daily.minutes}분을 넘어요.</strong>
+      <div>독해·청해 시간은 별도로 정해 주세요.</div>
+      <small>복습 {effort.reviewSeconds}초, 한자 {effort.kanjiMinutes}분, 단어 {effort.wordMinutes}분, 문법 {effort.grammarMinutes}분씩
+        {plan.slot?.available && !plan.slot.done ? '에 남은 덱 문제 시간을 더했어요.' : '으로 추정해요.'}</small>
+    </div>
+  );
   return (
     <div className="jlpt-budget">
       <strong>남은 분량은 약 {warning.needed.toLocaleString()}분으로 하루 목표 {daily.minutes}분을 넘어요.</strong>
       <div>하루 {daily.minutes}분씩 공부하면 {monthDay(goal.examDate)}에 {warning.gap
         ? `약 ${warning.gap.toLocaleString()}개가 남을 수 있어요.` : '남는 분량은 없을 것으로 보여요.'}</div>
-      <small>매일 같은 복습량에 복습 {effort.reviewSeconds}초, 단어 {effort.wordMinutes}분, 문법 {effort.grammarMinutes}분씩으로 추정해요.</small>
+      <small>매일 같은 복습량에 복습 {effort.reviewSeconds}초,
+        단어 {effort.wordMinutes}분, 문법 {effort.grammarMinutes}분씩으로 추정해요.</small>
     </div>
   );
 }
@@ -71,10 +81,16 @@ export function PaceSummary({ plan, home = false, children }: {
             <span className="jlpt-muted">오늘 할 일 {done} / {total}</span>
           </div>
         )}
-        <dl className="jlpt-amounts">
+        <dl className={plan.kanji ? 'jlpt-amounts has-kanji' : 'jlpt-amounts'}>
           <div><dt>복습</dt><dd>{reviews.due.toLocaleString()}<span>장</span></dd></div>
           <div><dt>새 단어</dt><dd>{words.remaining.toLocaleString()}<span>개</span></dd></div>
           <div><dt>문법</dt><dd>{grammar.remaining.toLocaleString()}<span>개</span></dd></div>
+          {plan.kanji && (
+            <div><dt>한자</dt>
+              {plan.kanji.done && plan.kanji.target ? <dd className="jlpt-optional">선택</dd>
+                : <dd>{plan.kanji.remaining.toLocaleString()}<span>자</span></dd>}
+            </div>
+          )}
         </dl>
       </div>
       {count > 0 && (

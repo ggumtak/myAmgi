@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { host } from '../host';
 import { hasMaterial, planRevision } from './availability';
 import { loadSnapshot } from './data';
+import { loadKanji } from './kanjiData';
 import { checklist } from './plan';
 import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
@@ -16,6 +17,41 @@ async function load(version: number, tree?: DeckTreeNode) {
 
 type Result = Awaited<ReturnType<typeof load>>;
 let cache: { key: string; promise: Promise<Result> } | undefined;
+
+const kanjiCache = new WeakMap<NonNullable<Result>, ReturnType<typeof loadKanji>>();
+
+// Start only after the base snapshot has rendered. Home and the JLPT screen
+// share the same in-flight read and discard stale study days together.
+function useKanji(data: Result | undefined, version: number, day: string, home: boolean) {
+  const [result, setResult] = useState<{
+    data: NonNullable<Result>; value?: Awaited<ReturnType<typeof loadKanji>>; error?: string;
+  }>();
+  useEffect(() => {
+    if (!data) return;
+    let active = true;
+    function read(snapshot: NonNullable<Result>) {
+      let request = kanjiCache.get(snapshot);
+      if (!request) {
+        request = loadKanji(version, snapshot.goal.level, day, snapshot.root);
+        kanjiCache.set(snapshot, request);
+      }
+      void request.then(value => {
+        if (active) setResult({ data: snapshot, value });
+      }).catch(() => {
+        kanjiCache.delete(snapshot);
+        if (active) setResult({ data: snapshot, error: '한자 기록을 불러오지 못했어요.' });
+      });
+    }
+    const idle = home && typeof window.requestIdleCallback === 'function'
+      ? window.requestIdleCallback(() => read(data), { timeout: 1000 }) : undefined;
+    if (idle === undefined) read(data);
+    return () => {
+      active = false;
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+    };
+  }, [data, version, day, home]);
+  return data && result?.data === data ? result : undefined;
+}
 
 export function usePlan(day: string, tree?: DeckTreeNode) {
   const { collectionVersion, prefs, info, markLocalActivity } = useApp();
@@ -37,6 +73,7 @@ export function usePlan(day: string, tree?: DeckTreeNode) {
   }, [key, day, tree, collectionVersion, request]);
   const current = result?.key === key ? result : undefined;
   const data = current?.data;
+  const characters = useKanji(data, collectionVersion, day, !!tree);
   const log = data?.questions?.log;
   const journal = prefs[journalKey];
   const attempts = useMemo(() => log ? allAttempts(log, { [journalKey]: journal }) : [], [log, journal]);
@@ -55,8 +92,9 @@ export function usePlan(day: string, tree?: DeckTreeNode) {
   const minutes = bookMinutes(prefs, day);
   return {
     plan: data && {
-      ...data, day, daily, minutes, attempts,
-      ...checklist(data.today, day, data.goal, daily, minutes, data.progress, slot),
+      goal: data.goal, questions: data.questions, progress: data.progress, today: data.today,
+      day, daily, minutes, attempts, kanjiPending: !characters, kanjiError: characters?.error,
+      ...checklist({ ...data.today, kanji: characters?.value ?? undefined }, day, data.goal, daily, minutes, data.progress, slot),
     },
     error: current?.error,
     retry: () => {

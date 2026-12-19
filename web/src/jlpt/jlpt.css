@@ -90,6 +90,36 @@
 .jlpt-amounts dd { margin: 0; font-size: min(1.75rem, 9vw); font-weight: 900; line-height: 1.2; }
 .jlpt-amounts dd span { font-size: min(1rem, 6vw); margin-left: 2px; }
 .jlpt-amounts div:first-child dd { color: var(--blue-text); }
+.jlpt-amounts.has-kanji { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, .85fr); }
+.jlpt-amounts.has-kanji div:last-child dd { font-size: min(1.45rem, 7vw); }
+.jlpt-amounts.has-kanji dt { font-size: min(.9375rem, 4.5vw); }
+.jlpt-related { margin: 8px 0 0 36px; }
+.jlpt-optional { margin-left: 8px; font-size: .875rem; color: var(--green-text); }
+.jlpt-amounts.has-kanji div:last-child dd.jlpt-optional { font-size: min(1.125rem, 5vw); margin: 0; }
+.jlpt-next-kanji summary, .jlpt-related summary {
+  color: var(--blue-text);
+  font-weight: 800;
+  cursor: pointer;
+  padding-block: 10px;
+  min-height: var(--target-min);
+}
+.jlpt-related dl { margin: 0 0 8px; }
+.jlpt-related dl > div {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding-block: 8px;
+  border-top: var(--outline) solid var(--line);
+}
+.jlpt-related dt { font-size: 1.375rem; font-weight: 900; }
+.jlpt-related dd { min-width: 0; margin: 0; }
+.jlpt-related dd > div { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+.jlpt-related dd span { color: var(--text-2); }
+@media (max-width: 360px) {
+  .jlpt-related { margin-left: 0; }
+  .jlpt-amounts.has-kanji { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .jlpt-amounts.has-kanji div:nth-child(3) { border-left: 0; }
+}
 .jlpt-adjustment {
   color: var(--text-2);
   font-size: .875rem;
@@ -174,11 +204,12 @@
   margin-top: 12px;
   color: var(--orange-text);
 }
+.jlpt-limit.is-optional { color: var(--text-2); }
 .jlpt-book { justify-content: flex-end; margin-top: 12px; }
 .jlpt-book label { display: flex; align-items: center; gap: 8px; }
 .jlpt-book input { width: 6em; }
 .jlpt-book input, .jlpt-form input, .jlpt-form select { min-width: 0; font-size: inherit; }
-.jlpt-fields { display: flex; flex-wrap: wrap; gap: 12px; }
+.jlpt-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .jlpt-fields label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

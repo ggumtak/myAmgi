@@ -4,6 +4,7 @@ import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
 import { IconCheck, IconPlay } from '../ui';
 import { PaceSummary } from './PaceSummary';
+import { RelatedWords } from './KanjiView';
 import { clock } from './questions/logic';
 import { bookPatch } from './settings';
 import type { Plan } from './usePlan';
@@ -16,8 +17,8 @@ function Check({ done }: { done: boolean }) {
   );
 }
 
-function Task({ title, done, detail, deckId, reviewsOnly, children }: {
-  title: string; done: boolean; detail: string; deckId?: number; reviewsOnly?: boolean; children?: ReactNode;
+function Task({ title, done, detail, deckId, reviewsOnly, optional, children }: {
+  title: string; done: boolean; detail: ReactNode; optional?: boolean; deckId?: number; reviewsOnly?: boolean; children?: ReactNode;
 }) {
   const { navigate } = useApp();
   return (
@@ -26,11 +27,11 @@ function Task({ title, done, detail, deckId, reviewsOnly, children }: {
         <div className="jlpt-task-name">
           <Check done={done} />
           <div>
-            <h3>{title}</h3>
+            <h3>{title}{optional && <span className="jlpt-optional">선택</span>}</h3>
             <div className="jlpt-muted">{detail}</div>
           </div>
         </div>
-        {done ? <strong className="jlpt-done">완료</strong> : deckId && (
+        {done && !optional ? <strong className="jlpt-done">완료</strong> : deckId && (
           <button className="amgi-btn amgi-btn-secondary" type="button" aria-label={title + ' 시작'}
             onClick={() => navigate(studyPath(deckId, reviewsOnly ? 'jlpt-review' : 'jlpt'))}>시작</button>
         )}
@@ -72,8 +73,8 @@ function BookCheck({ day, minutes }: { day: string; minutes: number }) {
 export function Today({ plan }: { plan: Plan }) {
   const { navigate } = useApp();
   const [customDeck, setCustomDeck] = useState<number>();
-  const { day, daily, minutes, reviews, words, grammar, done, total, time, next } = plan;
-  const course = next === '새 단어' ? words : next === '기본 문법' ? grammar : undefined;
+  const { day, daily, minutes, reviews, kanji, words, grammar, done, total, time, next } = plan;
+  const course = next === '새 한자' ? kanji : next === '새 단어' ? words : next === '기본 문법' ? grammar : undefined;
   const checkLimit = course?.limited && !course.target?.newCount;
 
   function startNext() {
@@ -117,14 +118,17 @@ export function Today({ plan }: { plan: Plan }) {
             <IconPlay size={18} />
             {next === '덱 문제' ? '덱 문제 시작하기'
               : next === '독해·청해' ? '독해·청해 시간 기록하기' : checkLimit ? next + ' 한도 확인하기'
-              : course ? `${course.target?.label} ${next} ${course.recommended}개 시작하기` : '밀린 복습부터 시작하기'}
+              : kanji?.target && next === '새 한자' ? `${kanji.target.label} 한자 시작하기`
+              : course && 'recommended' in course ? `${course.target?.label} ${next} ${course.recommended}개 시작하기` : '밀린 복습부터 시작하기'}
           </button>
         )}
       </PaceSummary>
       <section className="amgi-card" aria-label="오늘의 학습">
         <div className="jlpt-line">
           <h2 className="jlpt-title">오늘 할 일 {done} / {total}</h2>
-          <span className="jlpt-muted">하루 목표 {daily.minutes}분</span>
+          <span className="jlpt-muted">
+            {plan.needed !== undefined && `남은 학습 약 ${plan.needed}분 · `}하루 목표 {daily.minutes}분
+          </span>
         </div>
         <div className="amgi-progress amgi-progress-sm jlpt-progress" aria-hidden="true">
           <span className="amgi-progress-fill" style={{ width: 100 * done / total + '%' }} />
@@ -132,6 +136,34 @@ export function Today({ plan }: { plan: Plan }) {
         <ul className="jlpt-tasks">
           <Task title="밀린 복습" done={!reviews.due} deckId={reviews.target?.deckId} reviewsOnly
             detail={reviews.due ? `${reviews.target?.label}부터 · ${reviews.due.toLocaleString()}장` : '지금 복습할 카드가 없어요'} />
+          {kanji && (
+            <Task title="새 한자" done={kanji.done} optional={kanji.done && (!!kanji.target || !!kanji.stats.bookRemaining)}
+              detail={<>
+                {kanji.target && <span>{kanji.target.label} · </span>}
+                이번 분량 {kanji.studied} / {kanji.block}자
+                <div>최근 7일 {kanji.week.toLocaleString()} / {kanji.weekly.toLocaleString()}자</div>
+              </>}
+              deckId={kanji.target?.newCount ? kanji.target.deckId : undefined}>
+              {!kanji.target && (!kanji.done || kanji.stats.bookRemaining > 0) && (
+                <div className="jlpt-adjustment">지금 열 수 있는 새 한자 카드가 없어요.</div>
+              )}
+              {kanji.nudge && <div className="jlpt-adjustment">오늘은 한자 {kanji.block}자로 이어가요.</div>}
+              {kanji.history.carried > 0 && (
+                <div className="jlpt-adjustment">학습일이 바뀌기 전에 이어서 공부한 {kanji.history.carried}자도 포함했어요.</div>
+              )}
+              {kanji.limited && kanji.target && (
+                <div className={`jlpt-limit${kanji.done ? ' is-optional' : ''}`}>
+                  {!kanji.done && (
+                    <div>오늘 이 덱에서 새 카드를 {kanji.target.newCount}장 더 볼 수 있어요.
+                      {kanji.extra > 0 && ` 남은 분량에 맞추려면 한도를 ${kanji.extra}장 늘릴 수 있어요.`}</div>
+                  )}
+                  <button className="amgi-btn amgi-btn-secondary" type="button"
+                    onClick={() => setCustomDeck(kanji.target!.deckId)}>오늘 새 카드 늘리기</button>
+                </div>
+              )}
+              <RelatedWords plan={plan} />
+            </Task>
+          )}
           {newTask('새 단어', words)}
           {newTask('기본 문법', grammar)}
           {plan.slot && (
@@ -155,7 +187,8 @@ export function Today({ plan }: { plan: Plan }) {
           <BookCheck day={day} minutes={minutes} key={day} />
         </ul>
         <div className="jlpt-muted jlpt-note">
-          밀린 복습 중에는 새 카드 차례가 되면 멈춰요. 새 단어와 문법은 덱의 순서와 한도에 따라 복습도 함께 나올 수 있어요.
+          밀린 복습 중에는 새 카드 차례가 되면 멈춰요. 새 학습은 덱의 순서와 한도에 따라 복습도 함께 나올 수 있어요.
+          {kanji && ' 한자 분량은 두 덱에서 처음 공부한 카드 수예요. 진도는 같은 글자를 한 번만 세요.'}
         </div>
         {customDeck !== undefined && <CustomStudySheet deckId={customDeck} reviewerMode="jlpt"
           onClose={() => setCustomDeck(undefined)} />}

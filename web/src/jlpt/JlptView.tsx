@@ -33,7 +33,7 @@ export default function JlptView({ questions = false }: { questions?: boolean })
   }, [collectionVersion]);
 
   const { plan, error, retry } = usePlan(hour === undefined ? '' : studyDayKey(now, hour));
-  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], plan?.questions !== undefined);
+  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], plan?.questions !== undefined && !plan.kanjiPending);
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
   return (
     <div className="jlpt-page tabular">
@@ -65,13 +65,14 @@ export default function JlptView({ questions = false }: { questions?: boolean })
                     onClick={() => setSection(name)}>{name}</button>
                 ))}
               </div>
-              {section === '오늘' && <Today plan={plan} />}
+              {section === '오늘' && (plan.kanjiPending ? <LoadingState /> : <Today plan={plan} />)}
               {section === '진도' && <Progress plan={plan} />}
               {section === '진도' && plan.questions && <QuestionAccuracy plan={plan} />}
               {section === '진도' && <MilestoneHistory history={history} />}
               {section === '실전' && <Exam level={plan.goal.level} today={plan.day} examDate={plan.goal.examDate}
                 onStart={plan.questions?.ids.length ? () => navigate('#/jlpt/questions') : undefined} />}
               {plan.questions === undefined && <ErrorState message="어휘 문제 기록을 불러오지 못했어요." onRetry={retry} />}
+              {plan.kanjiError && <ErrorState message={plan.kanjiError} onRetry={retry} />}
               {celebration}
               {settings && <SettingsSheet goal={plan.goal} daily={plan.daily} close={() => setSettings(false)} />}
             </>

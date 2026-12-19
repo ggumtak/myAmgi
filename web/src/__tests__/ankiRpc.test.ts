@@ -12,7 +12,9 @@ import {
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
-import { seedJlpt, seedQuestions } from './jlptFixture';
+import { seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
+import { studyDayKey } from '../components/decks/deckListLogic';
+import { loadKanji } from '../jlpt/kanjiData';
 import { buildSet, loadQuestions } from '../jlpt/questions/catalog';
 import { grade } from '../jlpt/questions/logic';
 import { allAttempts, readLog, repairLog, storeAttempt } from '../jlpt/questions/storage';
@@ -728,10 +730,10 @@ describe('Live desktop host RPC integration', () => {
     const type = (await notetypes.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘')!;
     for (const child of ['A', 'B', 'C']) {
       const id = await decks.createSimpleDeck('Test::어휘::N5::' + child);
-      await notes.addNote({ notetypeId: type.id!, fields: ['X' + child, '', ''], tags: [] }, id);
+      await notes.addNote({ notetypeId: type.id!, fields: ['X' + child, '', '', ''], tags: [] }, id);
     }
     const top = await decks.createSimpleDeck('Test::어휘::N1');
-    await notes.addNote({ notetypeId: type.id!, fields: ['X5', '', ''], tags: [] }, top);
+    await notes.addNote({ notetypeId: type.id!, fields: ['X5', '', '', ''], tags: [] }, top);
     const extended = await loadProgress('N1');
     expect(extended.rows[1]).toMatchObject({ label: 'N5 추가', started: 1, remaining: 3 });
     expect(extended.rows.slice(0, 6).map(r => r.started + r.remaining)).toEqual([1, 4, 1, 0, 1, 1]);
@@ -782,6 +784,57 @@ describe('Live desktop host RPC integration', () => {
     expect(allAttempts(await read(), tablet)).toHaveLength(2);
     expect(await search.getCard(cid)).toEqual(before);
     expect(await notes.getNote(q.noteId)).toEqual(note);
+  }, 20000);
+
+  it('reads kanji and recognition words across moved decks, honoring limits, previews, learning and undo', async ctx => {
+    if (!proc) return ctx.skip();
+    const day = studyDayKey(new Date(), (await tools.getPreferences()).scheduling?.rollover ?? 4);
+    expect(await loadKanji(0, 'N3', day, await decks.deckTree())).toBeNull();
+    const { basic, book, ids, glyphs } = await seedKanji();
+    const read = async (level: 'N3' | 'N2' = 'N3') => (await loadKanji(1, level, day, await decks.deckTree()))!;
+    const [seen] = await search.searchCards('nid:' + ids[2] + ' card:어휘');
+    const [audio] = await search.searchCards('nid:' + ids[0] + ' card:3');
+    const bookIds = (await search.searchCards('deck:Synthetic::B')).sort((a, b) => a - b);
+    const cards = await Promise.all([seen, audio, bookIds[0]].map(id => search.getCard(id)));
+    await search.updateCards(cards.map(c => ({ ...c, ctype: 2, queue: 2, interval: 8, due: 0 })));
+    const base = await decks.getDeck(basic);
+    await decks.updateDeck({ ...base, normal: { ...base.normal, newLimit: 1 } });
+    const before = await read();
+    expect(before.stats).toMatchObject({ basic: 3, basicStarted: 0, total: 4, started: 1, remaining: 3, missing: 1 });
+    expect(before.reviews).toMatchObject({ due: 1, target: { deckId: book } });
+    expect(before.target).toMatchObject({ deckId: basic, newCount: 1, uncapped: 3 });
+    expect(before.stats.next).toMatchObject({ level: 'N2', total: 5, started: 1, remaining: 4 });
+    expect((await read('N2')).stats.total).toBe(5);
+    const practice = await startCustomStudy(basic, 'practice', 3);
+    async function answer() {
+      const [queued] = (await scheduler.getQueuedCards(1)).cards;
+      await scheduler.answerCard(queued.card!.id!, queued.states!, scheduler.Rating.EASY, 1000);
+    }
+    await answer();
+    expect(await read()).toMatchObject({ introduced: 0, reviews: { due: 1 }, stats: { basicStarted: 0 } });
+    await decks.emptyFilteredDeck(practice);
+    await decks.getStudyDeck(basic);
+    await answer();
+    const after = await read();
+    expect(after).toMatchObject({ introduced: 1, upcoming: 3, target: { deckId: basic, newCount: 0 },
+      history: { counts: [1, 0, 0, 0, 0, 0, 0] }, stats: { basicStarted: 1, started: 1, recent: 0 } });
+    expect(after.related[0].glyph).toBe(glyphs[0]);
+    expect(after.related[0].words.map(w => w.reading)).toEqual(['R2', 'R0']);
+    expect((await decks.getDeck(basic)).normal?.newLimit).toBe(1);
+    await scheduler.undo();
+    expect(await read()).toMatchObject({ introduced: 0, stats: { basicStarted: 0, started: 1 } });
+    const basicIds = await search.searchCards('deck:Synthetic::A');
+    await scheduler.buryOrSuspendCards(basicIds.slice(0, 2), [], scheduler.BuryOrSuspendMode.SUSPEND);
+    await scheduler.buryOrSuspendCards(basicIds.slice(2), [], scheduler.BuryOrSuspendMode.BURY_USER);
+    expect((await read()).target?.deckId).toBe(book);
+    expect((await read()).stats.remaining).toBe(3);
+    const word = await notes.getNote(ids[3]);
+    word.fields[0] = `<p><font color="red">${glyphs[4]}</font>${glyphs[3]}</p>`;
+    await notes.updateNotes([word]);
+    const changed = await loadKanji(2, 'N3', day, await decks.deckTree());
+    expect(changed?.stats).toMatchObject({ total: 5, started: 1, remaining: 4, missing: 0 });
+    await scheduler.undo();
+    expect((await loadKanji(3, 'N3', day, await decks.deckTree()))?.stats).toEqual(before.stats);
   }, 20000);
 
   it('surfaces typed AnkiError and HostApiError on invalid requests', async () => {
