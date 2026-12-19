@@ -13,8 +13,13 @@ const basic = `(instr(lower(n.tags),' grammar::basic ') or
   field_at_index(n.flds,(select ord from fields where ntid=n.mid and name='IsBasic'))='1' or
   (d.name like '%'||char(31)||'문법'||char(31)||'N_'||'%' and d.name not like '%종합%문법%'
    and not instr(lower(n.tags),' grammar::')))`;
+// Shared-deck templates carry megabytes of HTML and CSS in their config blob.
+// Joining the table per card reads those overflow pages for every row (over a
+// minute on a 40k-card collection, with the engine lock held), so copy the
+// three small columns once.
+export const templateNames = 'tpl as materialized (select ntid,ord,name from templates)';
 const join = `join notes n on n.id=c.nid join notetypes nt on nt.id=n.mid
-  join decks d on d.id=c.did left join templates t on t.ntid=n.mid and t.ord=c.ord`;
+  join decks d on d.id=c.did left join tpl t on t.ntid=n.mid and t.ord=c.ord`;
 
 // The engine treats commands without a leading SELECT as writes and clears
 // undo history. Keep the outer SELECT even when using a read-only CTE.
@@ -22,7 +27,7 @@ const join = `join notes n on n.id=c.nid join notetypes nt on nt.id=n.mid
 // totals so the UI can disclose unavoidable mixed queues.
 export function readBuckets(clock: Clock, signal?: AbortSignal) {
   const now = Math.floor(Date.now()/1000);
-  return rows<Bucket>(`select * from (with rated as materialized (
+  return rows<Bucket>(`select * from (with ${templateNames}, rated as materialized (
     select cid from revlog where id>=? and ease>0 and type in (0,1,2)
     group by cid having min(type)>0 or exists(select 1 from revlog old where old.cid=revlog.cid and old.id<? and old.ease>0)
   ), classified as materialized (
@@ -57,7 +62,7 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
   target: (root: DeckTreeNode, did: number, label: string) => NonNullable<CourseDay['target']>, signal?: AbortSignal, savedAt = 0) {
   const since = new Date(clock.start);
   since.setDate(since.getDate() - WINDOW + 1);
-  const read = (wordType: string, grammarType: string) => rows<Totals>(`select * from (with recent as materialized (
+  const read = (wordType: string, grammarType: string) => rows<Totals>(`select * from (with ${templateNames}, recent as materialized (
     select cid,min(id) as first, group_concat(distinct cast((?-id)/86400000 as integer)) as days,
       min(type)=0 and not exists(select 1 from revlog old where old.cid=revlog.cid and old.id<? and old.ease>0) as introduced
     from revlog where id>=? and ease>0 and type in (0,1,2) group by cid
