@@ -1,3 +1,4 @@
+import { copy } from '../copy/remaining';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { DeckTreeNode } from '../anki/decks';
@@ -76,7 +77,7 @@ describe('JLPT home entry', () => {
       expect(show(stored)).toContain('핵심 복습</dt><dd>3<');
       // A failed refresh keeps the good summary visible as stale with a retry, and writes nothing.
       const failed = show(stored, { error: 'failed' });
-      expect(failed).toContain('최근에 확인한 기록이에요.');
+      expect(failed).toContain(copy['read.stale']);
       expect(failed).toContain('다시 시도');
       expect(failed).toContain('핵심 복습</dt><dd>3<');
       // Changed day, goal or daily settings are a miss: the identity differs.
