@@ -1,4 +1,5 @@
 import * as $protobuf from 'protobufjs';
+import { withReadTimeout } from './readDeadline';
 
 /**
  * Typed error raised when `/_anki/<method>` returns a non-2xx HTTP status
@@ -48,7 +49,27 @@ export function getAnkiRpcConfig(): {
   return { baseUrl: rpcBaseUrl, headers: { ...rpcHeaders } };
 }
 
-export async function callRaw(
+// Audited side-effect-free reads that get the transport timeout. Every other
+// method keeps unbounded semantics. `runDbCommand` is never listed: only a
+// caller that proves its statement is a SELECT may pass `read: true`.
+const AUDITED_READS = new Set([
+  'schedTimingToday', 'deckTree', 'getCurrentDeck', 'graphs', 'getPreferences',
+  'getConfigJson', 'getConfigBool', 'getConfigString', 'getAllConfig',
+  'searchCards', 'searchNotes', 'getNotetypeNames', 'getNotetype', 'getDeckNames', 'getDeck',
+]);
+
+export function callRaw(
+  method: string,
+  body: Uint8Array,
+  signal?: AbortSignal,
+  read = false
+): Promise<Uint8Array> {
+  return read || AUDITED_READS.has(method)
+    ? withReadTimeout(signal, s => fetchRaw(method, body, s))
+    : fetchRaw(method, body, signal);
+}
+
+async function fetchRaw(
   method: string,
   body: Uint8Array,
   signal?: AbortSignal
@@ -99,10 +120,11 @@ export async function rpc<TReq extends object, TRes>(
   ReqType: Pick<ProtoMessageCodec<TReq, unknown>, 'encode'>,
   ResType: Pick<ProtoMessageCodec<never, TRes>, 'decode'>,
   reqObj: TReq,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { read?: boolean }
 ): Promise<TRes> {
   const encoded = ReqType.encode(reqObj).finish();
-  const raw = await callRaw(method, encoded, signal);
+  const raw = await callRaw(method, encoded, signal, options?.read);
   return ResType.decode(raw);
 }
 

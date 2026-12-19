@@ -13,7 +13,7 @@ export async function notetypeByName(name: string, signal?: AbortSignal) {
 export async function rows<T>(sql: string, args: (string | number)[], signal?: AbortSignal) {
   const result = await rpc('runDbCommand', anki.generic.Json, anki.generic.Json, {
     json: encodeJsonBytes({ kind: 'query', sql, args, first_row_only: false }),
-  }, signal);
+  }, signal, { read: /^\s*select\b/i.test(sql) });
   return decodeJsonBytes<T[]>(result.json);
 }
 

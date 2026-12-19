@@ -6,7 +6,8 @@ Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 �
 
 - `e5c3a2f` (Claude Fable): `web/src/jlpt/counts.ts`, `dailyExtras.ts`의 templates 행별 조인 제거, `sqlShape.test.ts` 추가. 2.0.84 무한 로딩 원인(실제 자료에서 78초). 실제 자료 복사본으로 홈 81.7초 → 2.0초 확인.
 - `58e939d` (Claude Opus 5.5, M1-1 통합): `origin/main` `c9a1f0f`(2.0.84를 되돌린 `7fbdd53`뿐)을 `-s ours`로 합침. 트리 변화 0(`git diff HEAD~1 HEAD` 빈 결과). 롤백 기준 `m1-known-good-2.0.85` = `c9a1f0f`(로컬 ref). 위험: main에 새 커밋이 생기면 다시 합쳐야 함. 확인: `git diff 7fbdd53 origin/main`·`git diff b8caa77 origin/main` 빈 결과, web 53파일 732건 통과. 상태: Codex persistent 재검토 대기.
-- "M1-2 SQL 형태 검사 확장" 커밋 (Claude Opus 5.5, M1-2): `sqlShape.test.ts`에 따옴표·별칭·공백 정규화 검사와 거부/허용 예시, `ankiRpc.test.ts`에 `preserves linked results and undo on projected reads`(2MB 템플릿 설정, 세부 정보 없는 단어, 두 훈음 출처, revlog 우선순위, 다른 등급 달성 수, 읽기 후 실행 취소 유지), `Milestones.tsx`의 `otherLevels` export만 추가. 실제 자료 복사본에서 네 조회 모두 RPC 최대 139ms라 쿼리는 바꾸지 않음(수치는 비공개 `m1-notes.md`). 위험: 정규식 검사는 SQL 파서가 아니라 새 우회 형태를 놓칠 수 있음. 확인: web 53파일 734건(엔진 23건 실행), `tsc -b`. 상태: Codex persistent 재검토 대기.
+- `f9bce01` (Claude Opus 5.5, M1-2): `sqlShape.test.ts`에 따옴표·별칭·공백 정규화 검사와 거부/허용 예시, `ankiRpc.test.ts`에 `preserves linked results and undo on projected reads`(2MB 템플릿 설정, 세부 정보 없는 단어, 두 훈음 출처, revlog 우선순위, 다른 등급 달성 수, 읽기 후 실행 취소 유지), `Milestones.tsx`의 `otherLevels` export만 추가. 실제 자료 복사본에서 네 조회 모두 RPC 최대 139ms라 쿼리는 바꾸지 않음(수치는 비공개 `m1-notes.md`). 위험: 정규식 검사는 SQL 파서가 아니라 새 우회 형태를 놓칠 수 있음. 확인: web 53파일 734건(엔진 23건 실행), `tsc -b`. 상태: Codex persistent 재검토 대기.
+- "M1-3 읽기 전송 제한" 커밋 (Claude Opus 5.5, M1-3): 새 `web/src/anki/readDeadline.ts`의 `withReadTimeout`(10초, 본문까지, 호출자 취소 전달, 타이머·리스너 정리). `rpc.ts`는 명시 목록(시간·덱 트리/현재 덱·통계·환경설정·설정 읽기·검색·메타데이터)과 `rows()`의 SELECT 표시만, `host.ts`는 `info`·`prefs.get`만 적용. 그 밖의 호출은 기존과 같음. 위험: 10초 뒤 실패로 바뀐 읽기를 호출하는 화면의 오류 처리(엔진 작업 자체는 계속됨). 확인: `readDeadline.test.ts`, web 54파일 735건, `tsc -b`. 상태: Codex persistent 재검토 대기.
 
 ## 2026-12-20 · 2.0.84와 귀로 익히기·합격 준비도 통합
 
