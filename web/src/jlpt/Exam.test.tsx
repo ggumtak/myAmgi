@@ -15,16 +15,16 @@ describe('JLPT exam information', () => {
     const text = renderExam('N3');
     expect(text).toContain('총점 180점 중 95점 이상');
     expect(text).toContain('언어지식, 독해, 청해에서 각각 60점 중 19점 이상');
-    expect(text).toContain('나의 안전 목표총점 130점 이상 · 각 영역 40점 이상');
+    expect(text).toContain('내 안정권 목표총점 130점 이상 · 각 영역 40점 이상');
     expect(text).toContain('문자·어휘30분문법·독해70분청해40분');
-    expect(text).toContain('모의고사 기록은 추후 업데이트');
+    expect(text).toContain('모의고사 기록은 앞으로 추가될 예정이에요.');
   });
 
   it('changes the scoring sections and time blocks independently when switching levels', () => {
     const n4 = renderExam('N4');
     expect(n4).toContain('언어지식·독해는 120점 중 38점 이상');
     expect(n4).toContain('문자·어휘25분문법·독해55분청해35분');
-    expect(n4).not.toContain('나의 안전 목표');
+    expect(n4).not.toContain('내 안정권 목표');
     const n2 = renderExam('N2');
     expect(n2).toContain('총점 180점 중 90점 이상');
     expect(n2).toContain('언어지식·독해105분청해50분');
@@ -36,7 +36,7 @@ describe('JLPT exam information', () => {
     const march = renderExam('N3', '2027-03-01');
     expect(march).toContain('접수 공지 확인');
     expect(march).toContain('4월 초');
-    expect(march).toContain('미확정');
+    expect(march).toContain('아직 정해지지 않았어요.');
     expect(renderExam('N3', '2027-07-05')).not.toContain('접수 공지 확인');
     expect(renderExam('N3', '2027-03-01', '2027-12-05')).not.toContain('접수 공지 확인');
   });

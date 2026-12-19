@@ -82,7 +82,7 @@ export function earnedMilestones(
       }
     }
     if (kanji.basic && kanji.basicStarted === kanji.basic) {
-      earned.push({ id: 'kanji.basic', title: `기초한자 ${kanji.basic}자 완주` });
+      earned.push({ id: 'kanji.basic', title: `기초 한자 ${kanji.basic}자 완주` });
     }
   }
 

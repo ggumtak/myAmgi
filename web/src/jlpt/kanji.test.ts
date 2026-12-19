@@ -93,7 +93,7 @@ describe('rolling kanji plan', () => {
     expect(today).toMatchObject({ total: before.total + 1, next: '새 한자',
       kanji: { weekly: 105, block: 30, remaining: 30, limited: true, extra: 27 } });
     const due = plan({ ...data, reviews: { due: 8, target: data.target } });
-    expect(due).toMatchObject({ reviews: { due: 8, target: data.target }, next: '밀린 복습' });
+    expect(due).toMatchObject({ reviews: { due: 8, target: data.target }, next: '오늘 복습' });
     expect(plan({ ...data, available: 5 }).kanji?.extra).toBe(2);
   });
 

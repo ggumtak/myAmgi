@@ -1,7 +1,9 @@
 import { WINDOW } from './plan';
 import type { Plan } from './usePlan';
+import { InlineRetry } from './InlineRetry';
 
 export function KanjiProgress({ plan }: { plan: Plan }) {
+  if (plan.kanjiError) return <InlineRetry message={plan.kanjiError} retry={plan.retryKanji} />;
   if (!plan.kanji) return null;
   const { stats } = plan.kanji;
   const days = plan.time.studyDays;
@@ -19,7 +21,7 @@ export function KanjiProgress({ plan }: { plan: Plan }) {
         <strong>시작 {stats.started.toLocaleString()}자 · 남음 {stats.remaining.toLocaleString()}자</strong>
       </div>
       {days > 0 && stats.remaining > 0 && (
-        <div className="jlpt-muted">복습 기간 전까지 {plan.goal.level} 범위를 시작하려면 하루 평균 {Math.ceil(stats.remaining / days)}자예요.</div>
+        <div className="jlpt-muted">복습 기간 전까지 {plan.goal.level} 한자를 모두 시작하려면 하루 평균 {Math.ceil(stats.remaining / days)}자예요.</div>
       )}
       <div className="jlpt-line">
         <span>최근 {WINDOW}일 목표 한자</span>
@@ -29,15 +31,15 @@ export function KanjiProgress({ plan }: { plan: Plan }) {
         <details className="jlpt-next-kanji" open={stats.remaining === 0}>
           <summary>다음 목표 · {stats.next.level}까지 한자</summary>
           <strong>시작 {stats.next.started.toLocaleString()}자 · 남음 {stats.next.remaining.toLocaleString()}자</strong>
-          {stats.next.missing > stats.missing && <div className="jlpt-muted">한자 카드 없음 {stats.next.missing.toLocaleString()}자 · 목표에서 제외</div>}
+          {stats.next.missing > stats.missing && <div className="jlpt-muted">한자 카드가 없는 {stats.next.missing.toLocaleString()}자는 목표에서 제외했어요.</div>}
         </details>
       )}
       {stats.bookRemaining > 0 && (
         <div className="jlpt-line"><span>상용한자 덱 새 카드</span><strong>{stats.bookRemaining.toLocaleString()}장</strong></div>
       )}
       <div className="jlpt-muted jlpt-note">
-        기초 한자와 {plan.goal.level}까지의 어휘에 나오는 한자를 합쳐요. 어느 덱에서든 처음 공부한 날 한 번만 세요.
-        {stats.missing > 0 && <div>한자 카드 없음 {stats.missing.toLocaleString()}자 · 목표에서 제외</div>}
+        기초 한자와 {plan.goal.level}까지 어휘에 나오는 한자를 모두 포함해요. 어느 덱에서든 처음 공부한 날 한 번만 세요.
+        {stats.missing > 0 && <div>한자 카드가 없는 {stats.missing.toLocaleString()}자는 목표에서 제외했어요.</div>}
       </div>
     </section>
   );

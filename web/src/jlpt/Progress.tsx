@@ -76,8 +76,7 @@ function Pace({ plan }: { plan: Plan }) {
         );
       })}
       <div className="jlpt-muted jlpt-note">
-        {MIN_DAYS}일 미만 학습하면 측정 필요예요. 어휘와 문법이 모두 필요한 속도에 이르면 순조로움,
-        더 느린 쪽이 필요 속도의 80% 이상이면 주의, 그보다 낮거나 목표일까지 마치지 못하면 지연이에요.
+        공부한 날이 {MIN_DAYS}일보다 적으면 '측정 필요'예요. 어휘와 문법 모두 필요한 속도 이상이면 '순조로움', 더 느린 쪽이 필요 속도의 80% 이상이면 '주의', 그보다 낮거나 목표일까지 마치지 못하면 '지연'이에요.
       </div>
     </section>
   );
@@ -86,8 +85,8 @@ function Pace({ plan }: { plan: Plan }) {
 export function Progress({ plan }: { plan: Plan }) {
   const data = plan.progress;
   if (!data.rows.some(row => row.started + row.remaining)) {
-    return plan.kanji ? <KanjiProgress plan={plan} />
-      : <EmptyState title="아직 학습할 항목이 없어요" body={`${plan.goal.level}까지의 어휘와 기본 문법을 찾지 못했어요.`} />;
+    return plan.kanji || plan.kanjiError ? <KanjiProgress plan={plan} />
+      : <EmptyState title="아직 공부할 내용이 없어요" body={`${plan.goal.level}까지의 어휘와 기본 문법을 찾지 못했어요.`} />;
   }
   return (
     <div className="jlpt-section">

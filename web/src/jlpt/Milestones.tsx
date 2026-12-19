@@ -26,17 +26,17 @@ async function otherLevels(goal: Level): Promise<CompletedLevel[]> {
 }
 
 interface HistoryData { counts?: ReviewCounts; other?: CompletedLevel[] }
-const reviewCache = new WeakMap<Plan['progress'], Promise<HistoryData>>();
+const reviewCache = new WeakMap<object, Promise<HistoryData>>();
 
-function loadReviews(progress: Plan['progress'], goal: Level, kanjiQuery?: string) {
-  let result = reviewCache.get(progress);
+function loadReviews(key: object, goal: Level, kanjiQuery?: string) {
+  let result = reviewCache.get(key);
   if (!result) {
     // Zero asks Anki for all study days, including streaks earned more than a year ago.
     const query = kanjiQuery ? `(${allTypes} or ${kanjiQuery})` : allTypes;
     result = Promise.all([graphs(query, 0), otherLevels(goal)])
       .then(([data, other]) => ({ counts: data.reviews?.count, other }));
-    reviewCache.set(progress, result);
-    void result.catch(() => reviewCache.delete(progress));
+    reviewCache.set(key, result);
+    void result.catch(() => reviewCache.delete(key));
   }
   return result;
 }
@@ -53,14 +53,14 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   useEffect(() => {
     if (!ready || !progress || !goal) return;
     let active = true;
-    void loadReviews(progress, goal, kanjiQuery).then(data => {
+    void loadReviews(stats ?? progress, goal, kanjiQuery).then(data => {
       if (active) setLoaded({ progress, ...data });
     }).catch(() => {
       // A statistics error should not block exam and curriculum achievements.
       if (active) setLoaded({ progress });
     });
     return () => { active = false; };
-  }, [ready, progress, goal, kanjiQuery]);
+  }, [ready, progress, goal, kanjiQuery, stats]);
 
   const day = plan?.day;
   const update = useMemo(() => {

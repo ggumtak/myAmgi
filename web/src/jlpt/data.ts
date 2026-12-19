@@ -6,7 +6,6 @@ import { sumReviewsEntry } from '../components/stats/statsLogic';
 import { countRows, WINDOW, type DeckTarget, type Today } from './plan';
 import { courseQuery, dueQuery, groupsFor, levelsThrough, type Course } from './scope';
 import { readGoal, type Level } from './settings';
-import { loadQuestions } from './questions/catalog';
 
 function findDeck(root: DeckTreeNode, id: number): DeckTreeNode | undefined {
   if (toNumber(root.deckId) === id) return root;
@@ -72,8 +71,6 @@ export async function loadProgress(level: Level) {
 
 export async function loadSnapshot(tree?: DeckTreeNode) {
   const [goal, root] = await Promise.all([readGoal(), tree ?? deckTree()]);
-  const [today, progress, questions] = await Promise.all([
-    loadToday(goal.level, root), loadProgress(goal.level), loadQuestions(goal.level).catch(() => undefined),
-  ]);
-  return { goal, today, progress, questions, root };
+  const [today, progress] = await Promise.all([loadToday(goal.level, root), loadProgress(goal.level)]);
+  return { goal, today, progress, root };
 }

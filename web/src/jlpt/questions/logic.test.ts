@@ -48,7 +48,7 @@ describe('vocabulary sets', () => {
     const plan = (due: number, task?: typeof slot) => checklist({
       reviews: { due }, words: { introduced: 0 }, grammar: { introduced: 0 },
     }, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, { rows: [], days: 0 }, task);
-    expect(plan(1, partial)).toMatchObject({ next: '밀린 복습', total: 3, done: 0 });
+    expect(plan(1, partial)).toMatchObject({ next: '오늘 복습', total: 3, done: 0 });
     expect(plan(0, partial)).toMatchObject({ next: '덱 문제', total: 3, done: 1 });
     expect(plan(0, slot)).toMatchObject({ next: '독해·청해', total: 3, done: 2 });
     const exhausted = questionSlot([right], day, { ids: [10, 11], excluded: new Set([11]) });

@@ -43,8 +43,8 @@ export function Exam({ level, today, examDate, onStart }: ExamProps) {
       )}
       {remind && (
         <section className="amgi-card jlpt-card">
-          <h2 className="jlpt-title">7월 시험 접수를 확인하세요</h2>
-          <div>한국에서는 보통 4월 초에 접수를 시작해요. 2027년 접수일은 2026년 12월 기준으로 미확정이에요.</div>
+          <h2 className="jlpt-title">7월 시험 접수를 확인해 보세요</h2>
+          <div>한국에서는 보통 4월 초에 접수가 시작돼요. 2027년 접수일은 2026년 12월 기준 아직 정해지지 않았어요.</div>
           <button type="button" className="amgi-btn amgi-btn-secondary" onClick={openRegistration}>
             접수 공지 확인
           </button>
@@ -58,7 +58,7 @@ export function Exam({ level, today, examDate, onStart }: ExamProps) {
           : '언어지식, 독해, 청해에서 각각 60점 중 19점 이상을 받아야 해요.'}</div>
         {level === 'N3' && (
           <div>
-            <strong>나의 안전 목표</strong>
+            <strong>내 안정권 목표</strong>
             <div>총점 130점 이상 · 각 영역 40점 이상</div>
           </div>
         )}
@@ -74,7 +74,7 @@ export function Exam({ level, today, examDate, onStart }: ExamProps) {
       </section>
       <section className="amgi-card jlpt-card">
         <h2 className="jlpt-title">모의고사 결과</h2>
-        <div className="jlpt-muted">모의고사 기록은 추후 업데이트에서 추가돼요.</div>
+        <div className="jlpt-muted">모의고사 기록은 앞으로 추가될 예정이에요.</div>
       </section>
     </div>
   );

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import Long from 'long';
 
 import anki, { type AnkiTypes } from '../anki/generated';
@@ -15,6 +15,7 @@ import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
 import { seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { loadKanji } from '../jlpt/kanjiData';
+import { optionalRead } from '../jlpt/optionalRead';
 import { buildSet, loadQuestions } from '../jlpt/questions/catalog';
 import { grade } from '../jlpt/questions/logic';
 import { allAttempts, readLog, repairLog, storeAttempt } from '../jlpt/questions/storage';
@@ -789,8 +790,28 @@ describe('Live desktop host RPC integration', () => {
   it('reads kanji and recognition words across moved decks, honoring limits, previews, learning and undo', async ctx => {
     if (!proc) return ctx.skip();
     const day = studyDayKey(new Date(), (await tools.getPreferences()).scheduling?.rollover ?? 4);
-    expect(await loadKanji(0, 'N3', day, await decks.deckTree())).toBeNull();
+    const kanji = optionalRead(async () => loadKanji(0, 'N3', day, await decks.deckTree()));
+    await kanji.load();
+    expect(kanji.get().failed).toBe(true);
     const { basic, book, ids, glyphs } = await seedKanji();
+    // Simulate a stale lookup after sync. Only the name list is stubbed, so
+    // the 19-digit Long goes to the real getNotetype RPC and fails there.
+    const missing = Long.fromString('3622249862792070151');
+    const names = await notetypes.getNotetypeNames();
+    const lookup = vi.spyOn(notetypes, 'getNotetypeNames').mockResolvedValue(
+      names.map(t => t.name === 'JLPT 기초한자' ? { ...t, id: missing } : t));
+    const get = vi.spyOn(notetypes, 'getNotetype');
+    try {
+      await kanji.retry();
+      expect(get).toHaveBeenCalledWith(missing);
+      expect(kanji.get().failed).toBe(true);
+      expect((await loadToday('N3', await decks.deckTree())).words).toBeDefined();
+    } finally {
+      lookup.mockRestore();
+      get.mockRestore();
+    }
+    await kanji.retry();
+    expect(kanji.get().value?.stats.basic).toBe(3);
     const read = async (level: 'N3' | 'N2' = 'N3') => (await loadKanji(1, level, day, await decks.deckTree()))!;
     const [seen] = await search.searchCards('nid:' + ids[2] + ' card:어휘');
     const [audio] = await search.searchCards('nid:' + ids[0] + ' card:3');

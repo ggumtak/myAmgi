@@ -5,6 +5,7 @@ import { useStudyRollover } from '../components/stats/useStudyRollover';
 import { useApp } from '../context/AppContext';
 import { EmptyState, ErrorState, getHomeStreak, IconArrowLeft, IconSettings, LoadingState } from '../ui';
 import { Exam } from './Exam';
+import { InlineRetry } from './InlineRetry';
 import { MilestoneHistory, useMilestones } from './Milestones';
 import { QuestionAccuracy } from './questions/QuestionAccuracy';
 import { QuestionRunner } from './questions/QuestionRunner';
@@ -33,8 +34,10 @@ export default function JlptView({ questions = false }: { questions?: boolean })
   }, [collectionVersion]);
 
   const { plan, error, retry } = usePlan(hour === undefined ? '' : studyDayKey(now, hour));
-  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], plan?.questions !== undefined && !plan.kanjiPending);
+  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], !!plan && !plan.questionsPending && !plan.kanjiPending);
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
+  const questionRetry = plan && !plan.questionsPending && !plan.questions
+    ? <InlineRetry message="어휘 문제 기록을 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
   return (
     <div className="jlpt-page tabular">
       <header className="amgi-topbar has-back jlpt-bar">
@@ -65,14 +68,13 @@ export default function JlptView({ questions = false }: { questions?: boolean })
                     onClick={() => setSection(name)}>{name}</button>
                 ))}
               </div>
-              {section === '오늘' && (plan.kanjiPending ? <LoadingState /> : <Today plan={plan} />)}
+              {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} />}
               {section === '진도' && <Progress plan={plan} />}
-              {section === '진도' && plan.questions && <QuestionAccuracy plan={plan} />}
+              {section === '진도' && (plan.questions ? <QuestionAccuracy plan={plan} /> : questionRetry)}
               {section === '진도' && <MilestoneHistory history={history} />}
+              {section === '실전' && questionRetry}
               {section === '실전' && <Exam level={plan.goal.level} today={plan.day} examDate={plan.goal.examDate}
                 onStart={plan.questions?.ids.length ? () => navigate('#/jlpt/questions') : undefined} />}
-              {plan.questions === undefined && <ErrorState message="어휘 문제 기록을 불러오지 못했어요." onRetry={retry} />}
-              {plan.kanjiError && <ErrorState message={plan.kanjiError} onRetry={retry} />}
               {celebration}
               {settings && <SettingsSheet goal={plan.goal} daily={plan.daily} close={() => setSettings(false)} />}
             </>
