@@ -1,7 +1,5 @@
 import type { DeckTreeNode } from '../anki/decks';
-import { characterCards, vocabularyFields } from '../anki/noteFields';
-import { getNotetype, getNotetypeNames } from '../anki/notetypes';
-import { toNumber } from '../anki/rpc';
+import { characterCards, notetypeByName, vocabularyFields } from '../anki/noteFields';
 import { searchCards, searchNotes } from '../anki/search';
 import { getPreferences } from '../anki/tools';
 import { studyDayKey } from '../components/decks/deckListLogic';
@@ -17,18 +15,16 @@ const sources = [
 ] as const;
 
 async function buildIndex(level: Level) {
-  const types = await getNotetypeNames();
   async function model(name: string) {
-    const mid = toNumber(types.find(t => t.name === name)?.id);
-    if (!mid) return;
-    const type = await getNotetype(mid);
-    return { mid, fields: type.fields.map(f => f.name), templates: type.templates.map(t => t.name) };
+    const type = await notetypeByName(name);
+    if (!type) return;
+    return { fields: type.fields.map(f => f.name), templates: type.templates.map(t => t.name) };
   }
   const models = await Promise.all(sources.map(s => model(s.name)));
   const valid = sources.flatMap((s, i) => {
     const type = models[i];
     if (!type || ![s.field, ...s.required].every(f => type.fields.includes(f))) return [];
-    return [{ ...s, mid: type.mid, ordinal: type.fields.indexOf(s.field) }];
+    return [{ ...s, ordinal: type.fields.indexOf(s.field) }];
   });
   if (!valid.length) return null;
   const query = '(' + valid.map(s => `"note:${s.name}"`).join(' or ') + ')';
@@ -38,7 +34,7 @@ async function buildIndex(level: Level) {
   if (!wordType || template < 0 || word < 0) return { valid, query, index: vocabularyIndex([], new Set()) };
   const next = LEVELS[LEVELS.indexOf(level) + 1];
   const [rows, ids, extra] = await Promise.all([
-    vocabularyFields(wordType.mid, template, word, wordType.fields.indexOf('Reading')),
+    vocabularyFields(words, template, word, wordType.fields.indexOf('Reading')),
     searchNotes(courseQuery(level, 'words')),
     next ? searchNotes(curriculum.words + ' ' + levelTerm(next)) : [],
   ]);
@@ -63,7 +59,7 @@ export async function loadKanji(version: number, level: Level, day: string, tree
   if (!found) return null;
   const { valid, query, index } = found;
   const [groups, dueIds, prefs] = await Promise.all([
-    Promise.all(valid.map(s => characterCards(s.mid, s.ordinal))),
+    Promise.all(valid.map(s => characterCards(s.name, s.ordinal))),
     searchCards(query + ' is:due -is:new -deck:filtered'),
     getPreferences(),
   ]);

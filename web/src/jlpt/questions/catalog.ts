@@ -19,7 +19,7 @@ export async function loadQuestions(target: Level) {
   const [log, ids] = await Promise.all([
     readLog(source.collection), searchNotes(query(levelsThrough(target), questionTypes)),
   ]);
-  return { log, mid: source.mid, ids, excluded: new Set<number>() };
+  return { log, name: source.name, ids, excluded: new Set<number>() };
 }
 
 export type QuestionData = NonNullable<Awaited<ReturnType<typeof loadQuestions>>>;
@@ -31,7 +31,7 @@ export async function buildSet(data: QuestionData, levels: Level[], type: Questi
   const ids = candidates(await searchNotes(query(levels, types)), attempts);
   const selected: Question[] = [];
   let excluded = 0;
-  const read = await questionReader(data.mid);
+  const read = await questionReader(data.name);
   const batch = 32;
   for (let offset = 0; offset < ids.length && selected.length < count; offset += batch) {
     signal?.throwIfAborted();
