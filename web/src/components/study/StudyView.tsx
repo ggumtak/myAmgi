@@ -15,6 +15,7 @@ import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { WhiteboardOverlay, type WhiteboardOverlayHandle } from './WhiteboardOverlay';
 import { StudyQuickSettingsSheet } from './StudyQuickSettingsSheet';
 import {
+  EmptyState,
   ErrorState,
   IconCheck,
   IconClock,
@@ -100,8 +101,6 @@ import {
   type NextDueDeck,
 } from './studyHelpers';
 import './study.css';
-
-const ReviewEnd = React.lazy(() => import('../../jlpt/ReviewEnd'));
 
 export interface StudyViewProps {
   deckId: number;
@@ -2653,10 +2652,14 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
             />
           </div>
         </div>
-      ) : reviewsOnly && (waitingAtNew || !activeCard) ? (
-        <React.Suspense fallback={null}>
-          <ReviewEnd deckId={deckId} atNew={!!waitingAtNew} leave={leaveStudy} />
-        </React.Suspense>
+      ) : waitingAtNew ? (
+        <EmptyState fill title="다음은 새 카드예요"
+          body="밀린 복습만 하도록 여기서 멈췄어요. 뒤에 복습 카드가 남았다면 덱 설정에서 카드 순서를 확인해 주세요."
+          actions={<>
+            <button type="button" className="amgi-btn amgi-btn-primary" onClick={leaveStudy}>오늘의 JLPT로</button>
+            <button type="button" className="amgi-btn amgi-btn-secondary"
+              onClick={() => navigate(`#/deck-options/${deckId}`)}>덱 설정</button>
+          </>} />
       ) : pomodoro && onBreak && activeCard && prepared ? (
         <div className="amgi-study-congrats-wrap">
           <div className="amgi-study-break" role="status" aria-live="polite">

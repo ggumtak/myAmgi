@@ -1,11 +1,5 @@
 # myAmgi 인수인계
 
-## 2026-12-20 · JLPT 복습과 화면 속도 (검토 대기)
-
-- `codex/jlpt-fast` · 화면 전용. `counts.ts`의 읽기 쿼리는 실행 취소 보존을 위해 바깥쪽 SELECT를 유지한다. `reviewQueue.ts`가 학습일·덱 한도·새 카드 순서를 반영하고 `ReviewEnd.tsx`가 종료 시 다시 읽는다. 목표는 설정에서 저장할 때만 쓴다.
-- JDK 21과 설치된 데스크톱 호스트로 web에서 `node proof/fast.mjs after` 실행. 합성 카드 약 4.2만 장에서 홈 179→122ms, JLPT 카드 746→305ms, 오늘 323→17ms, 홈 복귀 29→22ms. JLPT 호출은 홈·오늘·복귀 순으로 89/12/2→6/7/0건. `.proof/fast-*.json`과 화면 4장, 문구는 `docs/JLPT_FAST_COPY.md` 참고.
-- `npm test -- --configLoader native` 710/711 통과(엔진 21건 포함). 취소 신호를 받는 설정 테스트의 인자 기대값을 수정하고 해당 파일 4/4 통과. `npm run build -- --configLoader native` 통과, 청크 크기 경고. 실제 N5 덱 구성, Android WebView 속도·전력, 기기 간 목표 동기화는 미확인이다. 커밋·배포 전이다.
-
 ## 2026-12-19 · JLPT 약점 집중 (검토 대기)
 
 - `codex/jlpt-weak`는 `da30507`에서 시작했다. 오늘은 자동 연습, 실전은 맞춤 풀이와 오답 재도전, 진도는 9유형별 최근 첫 답을 보여 준다. 학습량·복습 순서와 v1 저장 형식은 그대로다. 지문은 예비 문제 선정과 다시 풀기에서도 나누지 않는다.

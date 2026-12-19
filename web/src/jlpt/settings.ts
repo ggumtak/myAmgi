@@ -29,8 +29,8 @@ export function validDate(date: string) {
     && new Date(date).toISOString().slice(0, 10) === date;
 }
 
-export async function readGoal(signal?: AbortSignal): Promise<Goal> {
-  const stored = await getConfigJson(GOAL_KEY, signal);
+export async function readGoal(): Promise<Goal> {
+  const stored = await getConfigJson(GOAL_KEY);
   if (!stored || typeof stored !== 'object') return DEFAULT_GOAL;
   const level = 'level' in stored && LEVELS.find(l => l === stored.level);
   const date = 'examDate' in stored && stored.examDate;

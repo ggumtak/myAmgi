@@ -63,12 +63,11 @@ function clean(input: unknown, domain: Domain): Records {
   };
 }
 
-export async function readRecords(domain: Domain, signal?: AbortSignal, knownStamp?: string) {
+export async function readRecords(domain: Domain) {
   const start = prefix(domain);
-  const [stamp, values] = await Promise.all([knownStamp ?? collectionStamp(signal), configByPrefix(start, signal)]);
+  const [stamp, values] = await Promise.all([collectionStamp(), configByPrefix(start)]);
   const parts = new Map<string, Records>();
   for (const [key, value] of Object.entries(values)) {
-    if (!key.startsWith(start)) continue;
     const writer = key.slice(start.length);
     if (id(writer)) parts.set(writer, clean(value, domain));
   }
@@ -120,11 +119,9 @@ function ordered(_: string, value: unknown) {
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value;
 }
 
-export function repair(store: Store, device: Device, signal?: AbortSignal) {
+export function repair(store: Store, device: Device) {
   return enqueue(async () => {
-    signal?.throwIfAborted();
     const journal = local(store, await device.read());
-    signal?.throwIfAborted();
     if (!journal) return 'ready';
     const before = store.parts.get(journal.writer);
     const ok = await publish(store, { ...journal, records: clean(own(store, journal), store.domain) }, device);

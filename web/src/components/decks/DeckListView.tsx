@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
-import { invalidatePlan } from '../../jlpt/availability';
+import { invalidatePlan, useMaterial } from '../../jlpt/availability';
 import { HOME_PREF } from '../../jlpt/settings';
 import { useStudyGame } from '../../gameGate';
 import {
@@ -54,21 +54,7 @@ import { DeckOverviewPane } from './DeckOverviewPane';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
 import './decks.css';
 
-type Summary = typeof import('../../jlpt/HomeCard').default;
-let loadedSummary: Summary | undefined;
-function JlptCard(props: React.ComponentProps<Summary>) {
-  const [Card, setCard] = useState(() => loadedSummary);
-  useEffect(() => {
-    if (Card) return;
-    let live = true;
-    void import('../../jlpt/HomeCard').then(module => {
-      loadedSummary = module.default;
-      if (live) setCard(() => module.default);
-    }).catch(() => {});
-    return () => { live = false; };
-  }, [Card]);
-  return Card ? <Card {...props} /> : null;
-}
+const JlptCard = React.lazy(() => import('../../jlpt/HomeCard'));
 
 export interface DeckListViewProps {
   initialSelectedDeckId?: number;
@@ -324,12 +310,13 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         mode === 'user' || statsVersionRef.current !== collectionVersion || rolloverChanged;
 
       try {
-        const [tree, curId] = await Promise.all([
+        const [tree, curId, g] = await Promise.all([
           anki.deckTree(),
           anki
             .getCurrentDeck()
             .then((d) => anki.toNumber(d.id))
             .catch(() => null),
+          wantStats ? anki.graphs('', STREAK_FETCH_DAYS).catch(() => null) : Promise.resolve(null),
         ]);
         if (gen !== loadGenRef.current) return;
         if (mode !== 'initial') invalidatePlan();
@@ -341,9 +328,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         setError(null);
         toastedErrorRef.current = null;
 
-        setLoading(false);
-        const g = wantStats ? await anki.graphs('', STREAK_FETCH_DAYS).catch(() => null) : null;
-        if (gen !== loadGenRef.current) return;
         let nextAvgMsPerCard = avgMsPerCardRef.current;
         if (wantStats && g) {
           const metrics = computeHomeStreakMetrics(
@@ -483,7 +467,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     () => topLevelNodes.reduce((sum, n) => sum + (n.totalIncludingChildren ?? 0), 0),
     [topLevelNodes]
   );
-  const showJlpt = (!!info && prefs[HOME_PREF] !== false && treeLoaded &&
+  const showJlpt = useMaterial(collectionVersion, !!info && prefs[HOME_PREF] !== false && treeLoaded &&
     treeVersion === collectionVersion && !!streak && totalCardsAll > 0);
 
   const handleRowTap = (row: FlatDeckRow) => {
@@ -1091,7 +1075,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
       {renderGoal()}
       {showJlpt && treeRoot && streak && (
-        <JlptCard day={streak.dayKey} tree={treeRoot} />
+        <React.Suspense fallback={null}>
+          <JlptCard day={streak.dayKey} tree={treeRoot} />
+        </React.Suspense>
       )}
       {isWide ? (
         <div className="amgi-deck-split">

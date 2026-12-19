@@ -66,9 +66,9 @@ function merge(...parts: Row[][]) {
     .sort((a, b) => a[0] - b[0]).slice(-maxPerMonth);
 }
 
-export async function readLog(collection: string, signal?: AbortSignal): Promise<AttemptLog> {
+export async function readLog(collection: string): Promise<AttemptLog> {
   const shards: Record<string, Row[]> = {};
-  for (const [key, value] of Object.entries(await configByPrefix(prefix, signal))) {
+  for (const [key, value] of Object.entries(await configByPrefix(prefix))) {
     const suffix = key.slice(prefix.length);
     const [writer, slot, extra] = suffix.split('.');
     if (extra === undefined && writerPattern.test(writer) && slotPattern.test(slot)) {

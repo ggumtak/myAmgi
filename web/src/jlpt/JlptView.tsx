@@ -27,22 +27,19 @@ export default function JlptView({ questions = false, practice }: { questions?: 
   const [now, setNow] = useState(() => new Date());
   useStudyRollover(hour, () => setNow(new Date()));
   useEffect(() => {
-    const controller = new AbortController();
+    let active = true;
     // Direct links have no home statistics. A sync can change the rollover time.
-    void Promise.resolve().then(() => {
-      controller.signal.throwIfAborted();
-      return getPreferences(controller.signal);
-    }).then(prefs => {
-      if (!controller.signal.aborted) setHour(prefs.scheduling?.rollover ?? 4);
-    }).catch(() => { if (!controller.signal.aborted) setHour(h => h ?? 4); });
-    return () => controller.abort();
+    void getPreferences().then(prefs => {
+      if (active) setHour(prefs.scheduling?.rollover ?? 4);
+    }).catch(() => { if (active) setHour(h => h ?? 4); });
+    return () => { active = false; };
   }, [collectionVersion]);
 
-  const { plan, error, retry } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
-  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], (questions || section === '진도') && !!plan && !plan.questionsPending && !plan.kanjiPending
+  const { plan, error, retry } = usePlan(hour === undefined ? '' : studyDayKey(now, hour));
+  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], !!plan && !plan.questionsPending && !plan.kanjiPending
     && !!(plan.practice || plan.retryPractice) && !!(plan.mock || plan.retryMock));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
-  const questionRetry = plan && !plan.questionsPending && ((!plan.questions && !plan.previewReady) || plan.questions?.partial)
+  const questionRetry = plan && !plan.questionsPending && (!plan.questions || plan.questions.partial)
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
   return (
     <div className="jlpt-page tabular">
@@ -77,8 +74,6 @@ export default function JlptView({ questions = false, practice }: { questions?: 
               {(plan.practice?.restored || plan.mock?.restored) && (
                 <div className="jlpt-muted" role="status">이 기기의 기록을 복원했어요. 여기서 한 번 더 동기화한 뒤 다른 기기에서도 동기화해 주세요.</div>
               )}
-              {section === '오늘' && <button type="button" className="amgi-btn amgi-btn-ghost jlpt-edit-goal"
-                onClick={() => setSettings(true)}>목표 {plan.goal.level} · {plan.goal.examDate} <IconSettings size={16} /></button>}
               {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} />}
               {section === '진도' && <Progress plan={plan} />}
               {section === '진도' && questionRetry}

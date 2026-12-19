@@ -13,12 +13,12 @@ export const StockNotetypeKind = anki.notetypes.StockNotetype.Kind;
 export const OriginalStockKind = anki.notetypes.StockNotetype.OriginalStockKind;
 export const NotetypeKind = anki.notetypes.Notetype.Config.Kind;
 
-export async function getNotetypeNames(signal?: AbortSignal): Promise<NotetypeNameId[]> {
+export async function getNotetypeNames(): Promise<NotetypeNameId[]> {
   const res = await rpc(
     'getNotetypeNames',
     anki.generic.Empty,
     anki.notetypes.NotetypeNames,
-    {}, signal
+    {}
   );
   return res.entries ?? [];
 }
@@ -33,10 +33,10 @@ export async function getNotetypeNamesAndCounts(): Promise<NotetypeNameIdUseCoun
   return res.entries ?? [];
 }
 
-export async function getNotetype(ntid: number | Long, signal?: AbortSignal): Promise<Notetype> {
+export async function getNotetype(ntid: number | Long): Promise<Notetype> {
   return rpc('getNotetype', anki.notetypes.NotetypeId, anki.notetypes.Notetype, {
     ntid,
-  }, signal);
+  });
 }
 
 export async function addNotetype(
