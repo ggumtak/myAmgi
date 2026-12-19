@@ -76,6 +76,33 @@
 .jlpt-vocab { --progress-color: var(--blue); font-size: .875rem; }
 .jlpt-next { text-align: center; }
 .jlpt-next:empty { display: none; }
+.jlpt-stop {
+  padding: 10px 12px;
+  background: var(--blue-soft);
+  border-radius: var(--r-md);
+  line-height: 1.5;
+  text-align: left;
+  word-break: keep-all;
+  font-size: .875rem;
+}
+.jlpt-stop strong { font-size: 1rem; color: var(--blue-text); }
+.jlpt-step { padding-block: 3px; color: var(--text-2); font-size: .875rem; }
+.jlpt-step strong { display: inline-block; margin-right: 6px; }
+.jlpt-step[aria-current] { color: var(--blue-text); font-weight: 800; }
+.jlpt-step .amgi-btn { margin-left: auto; }
+.jlpt-tier, .jlpt-reviews summary {
+  display: block;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: var(--outline) solid var(--line);
+}
+.jlpt-reviews summary {
+  display: list-item;
+  min-height: var(--target-min);
+  cursor: pointer;
+  color: var(--blue-text);
+  font-weight: 800;
+}
 .jlpt-amounts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

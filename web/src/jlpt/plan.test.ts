@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { checklist, countRows, forecast, timeline, totals, type ProgressRow, type Today } from './plan';
+import { checklist, countRows, forecast, reviewPlan, stoppingPoint, timeline, totals, type ProgressRow, type Today } from './plan';
 import { groupsFor } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from './settings';
 
 const target = { deckId: 12, label: 'N4', newCount: 10, uncapped: 100 };
+const review = (due: number, deckId = 12) => ({ due, target: due ? { deckId, label: 'Test', mixed: false } : undefined });
 const sample: Today = {
-  reviews: { due: 0 },
+  reviews: {},
   words: { introduced: 5, target },
   grammar: { introduced: 2, target },
 };
@@ -17,6 +18,44 @@ function history(words = 1600, grammar = 200, days = 7) {
   });
   return { days, rows: [row('words', words), row('grammar', grammar)] };
 }
+
+describe('JLPT review order', () => {
+  it('advances after each return, skipping completed rows and learning due later today', () => {
+    const rows = { other: review(1, 8), questions: review(17, 7), reverse: review(20, 6), audio: review(50, 5),
+      grammar: review(35, 4), book: review(65, 3), basic: review(100, 2), words: review(140, 1) };
+    expect(reviewPlan(rows)).toMatchObject({ due: 305, grammar: 35, optional: 88 });
+    for (const kind of ['words', 'basic', 'book', 'grammar', 'audio', 'reverse', 'questions', 'other'] as const) {
+      expect(reviewPlan(rows)).toMatchObject({ current: kind, target: rows[kind].target });
+      rows[kind] = review(0);
+    }
+    expect(reviewPlan(rows).target).toBeUndefined();
+    expect(reviewPlan({ words: { due: 8, later: 8 }, book: review(3) })).toMatchObject({ due: 11, current: 'book' });
+  });
+
+  it('counts only core towards completion and isolates optional work from time and pace', () => {
+    const plan = (reviews: Today['reviews']) => checklist({ ...sample, reviews }, day,
+      DEFAULT_GOAL, { ...DEFAULT_DAILY, minutes: 20 }, 0, history());
+    const core = plan({ words: review(8) });
+    const grammar = plan({ grammar: review(8) });
+    expect(grammar.done).toBe(core.done + 1);
+    expect(grammar.warning).toEqual(core.warning);
+    const extra = plan({ grammar: review(8), audio: review(9000) });
+    expect(extra.warning).toEqual(grammar.warning);
+    expect(extra.pace).toEqual(core.pace);
+    expect(extra.stop).toBeUndefined();
+    expect(plan({ words: { due: 0, retry: () => {} }, grammar: review(8) }))
+      .toMatchObject({ total: core.total - 1, done: core.done, reviews: { current: 'grammar' } });
+  });
+
+  it('keeps a daily stopping point across returns without reducing the due count or kanji', () => {
+    expect(stoppingPoint(305, 0, 120, 30, 16)).toEqual({ limit: 112, finished: 0, days: 3 });
+    expect(stoppingPoint(193, 112, 120, 30, 16)).toEqual({ limit: 112, finished: 112, days: 2 });
+    expect(stoppingPoint(55, 240, 120, 30, 16)).toEqual({ limit: 112, finished: 240, days: 1 });
+    expect(stoppingPoint(112, 0, 120, 30, 16)).toBeUndefined();
+    expect(stoppingPoint(1, 0, 92, 30, 16)).toMatchObject({ limit: 0, days: null });
+    expect(stoppingPoint(0, 999, 120, 30, 16)).toBeUndefined();
+  });
+});
 
 describe('JLPT daily plan', () => {
   it('reserves exactly four weeks, using calendar dates across month and leap-year boundaries', () => {
@@ -46,8 +85,8 @@ describe('JLPT daily plan', () => {
     expect(plan).toMatchObject({ total: 4, done: 2, next: '새 단어' });
     expect(plan.words).toMatchObject({ remaining: 11, limited: true, done: false });
     expect(plan.grammar).toMatchObject({ remaining: 0, limited: false, done: true });
-    const review = checklist({ ...sample, reviews: { due: 3, target } }, day, DEFAULT_GOAL, DEFAULT_DAILY, 10, history());
-    expect(review).toMatchObject({ next: '오늘 복습', done: 2 });
+    const due = checklist({ ...sample, reviews: { words: review(3) } }, day, DEFAULT_GOAL, DEFAULT_DAILY, 10, history());
+    expect(due).toMatchObject({ next: '오늘 복습', done: 2 });
     const last = { ...sample, words: { introduced: 5, target: { ...target, uncapped: 10 } } };
     expect(checklist(last, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, history()).words.limited).toBe(false);
     expect(checklist(sample, day, DEFAULT_GOAL, { ...DEFAULT_DAILY, words: 15 }, 0, history()).words.limited).toBe(false);
@@ -70,7 +109,7 @@ describe('JLPT daily plan', () => {
     ['2027-01-11', 24, 3],
   ])('redistributes 0, 1 or 10 skipped days on %s with no accumulated debt', (date, words, grammar) => {
     const fresh = { introduced: 0, target };
-    const plan = checklist({ reviews: { due: 4, target }, words: fresh, grammar: fresh }, date,
+    const plan = checklist({ reviews: { words: review(4) }, words: fresh, grammar: fresh }, date,
       { ...DEFAULT_GOAL, examDate: '2027-02-28' }, DEFAULT_DAILY, 0, history(480, 60));
     expect(plan.next).toBe('오늘 복습');
     expect(plan.words.limit).toBe(words);
@@ -91,7 +130,7 @@ describe('JLPT daily plan', () => {
   it('shows a time shortfall without capping the quota and reserves time for reviews first', () => {
     const goal = { ...DEFAULT_GOAL, examDate: '2027-02-08' };
     const fresh = { introduced: 0, target };
-    const plan = (due: number, minutes: number) => checklist({ reviews: { due, target }, words: fresh, grammar: fresh },
+    const plan = (due: number, minutes: number) => checklist({ reviews: { words: review(due) }, words: fresh, grammar: fresh },
       '2027-01-01', goal, { ...DEFAULT_DAILY, minutes }, 0, history(500, 20));
     expect(plan(0, 100).warning).toBeNull();
     expect(plan(80, 100)).toMatchObject({

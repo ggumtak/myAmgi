@@ -6,6 +6,7 @@ import { IconCheck, IconPlay } from '../ui';
 import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
 import { InlineRetry } from './InlineRetry';
+import { coreKinds, optionalKinds, reviewLabels, reviewTitle, type ReviewKind } from './plan';
 import { clock } from './questions/logic';
 import { bookPatch } from './settings';
 import type { Plan } from './usePlan';
@@ -18,8 +19,8 @@ function Check({ done }: { done: boolean }) {
   );
 }
 
-function Task({ title, done, detail, deckId, reviewsOnly, optional, children }: {
-  title: string; done: boolean; detail: ReactNode; optional?: boolean; deckId?: number; reviewsOnly?: boolean; children?: ReactNode;
+function Task({ title, done, detail, deckId, optional, children }: {
+  title: string; done: boolean; detail: ReactNode; optional?: boolean; deckId?: number; children?: ReactNode;
 }) {
   const { navigate } = useApp();
   return (
@@ -34,10 +35,57 @@ function Task({ title, done, detail, deckId, reviewsOnly, optional, children }: 
         </div>
         {done && !optional ? <strong className="jlpt-done">완료</strong> : deckId && (
           <button className="amgi-btn amgi-btn-secondary" type="button" aria-label={title + ' 시작'}
-            onClick={() => navigate(studyPath(deckId, reviewsOnly ? 'jlpt-review' : 'jlpt'))}>시작</button>
+            onClick={() => navigate(studyPath(deckId, 'jlpt'))}>시작</button>
         )}
       </div>
       {children}
+    </li>
+  );
+}
+
+function Reviews({ reviews }: Pick<Plan, 'reviews'>) {
+  const { navigate } = useApp();
+  const { rows, current, due, incomplete } = reviews;
+  function row(kind: ReviewKind) {
+    const item = rows[kind];
+    const name = reviewLabels[kind];
+    if (!item || item.pending) return <div key={kind} className="jlpt-muted">{name} …</div>;
+    if (item.retry) return <InlineRetry key={kind} message={`${name} 복습을 불러오지 못했어요.`} retry={item.retry} />;
+    const steps = kind === 'words' && item.steps ? item.steps : [{ ...item, label: item.target?.label ?? name }];
+    return steps.map(step => {
+      const target = item.target?.label === step.label ? item.target : undefined;
+      const now = current === kind && !!target;
+      const label = kind === 'grammar' ? name : step.label;
+      const status = !step.due ? '완료' : step.later === step.due ? '나중에' : now ? '지금'
+        : coreKinds.includes(kind) ? '다음' : '';
+      return (
+        <div className="jlpt-line jlpt-step" key={step.label} aria-current={now ? 'step' : undefined}>
+          <span>
+            {status && <strong>{status}</strong>}{label}{step.due > 0 && ` · ${step.due.toLocaleString()}장`}
+            {kind === 'grammar' && target?.level && ` · ${target.level}부터`}
+            {!!step.later && step.later < step.due && ` (나중에 ${step.later.toLocaleString()}장)`}
+            {target?.mixed && ' · 다른 복습 포함'}
+          </span>
+          {target && <button type="button" className="amgi-btn amgi-btn-secondary" aria-label={reviewTitle(target) + ' 복습 시작'}
+            onClick={() => navigate(studyPath(target.deckId, 'jlpt-review'))}>시작</button>}
+        </div>
+      );
+    });
+  }
+  const optionalIncomplete = optionalKinds.some(kind => rows[kind]?.retry || rows[kind]?.pending);
+  return (
+    <li className="jlpt-task jlpt-reviews">
+      <div className="jlpt-task-name">
+        <Check done={!incomplete && !due} />
+        <h3>핵심 복습{due ? ` ${due.toLocaleString()}장${incomplete ? '+' : ''}` : !incomplete && ' · 완료'}</h3>
+      </div>
+      {coreKinds.map(row)}
+      <strong className="jlpt-tier">그다음</strong>
+      {row('grammar')}
+      <details>
+        <summary>시간 날 때 · 선택{!optionalIncomplete && ` ${reviews.optional.toLocaleString()}장`}</summary>
+        {optionalKinds.map(row)}
+      </details>
     </li>
   );
 }
@@ -117,10 +165,10 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
         {next && (
           <button type="button" className="amgi-btn amgi-btn-blue" onClick={startNext}>
             <IconPlay size={18} />
-            {next === '덱 문제' ? '덱 문제 시작하기'
+            {reviews.label ? `${reviews.label} 시작하기` : next === '덱 문제' ? '덱 문제 시작하기'
               : next === '독해·청해' ? '독해·청해 시간 기록하기' : checkLimit ? next + ' 한도 확인하기'
               : kanji?.target && next === '새 한자' ? `${kanji.target.label} 한자 시작하기`
-              : course && 'recommended' in course ? `${course.target?.label} ${next} ${course.recommended}개 시작하기` : '오늘 복습부터 시작하기'}
+              : course && 'recommended' in course && `${course.target?.label} ${next} ${course.recommended}개 시작하기`}
           </button>
         )}
       </PaceSummary>
@@ -135,8 +183,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
           <span className="amgi-progress-fill" style={{ width: 100 * done / total + '%' }} />
         </div>
         <ul className="jlpt-tasks">
-          <Task title="오늘 복습" done={!reviews.due} deckId={reviews.target?.deckId} reviewsOnly
-            detail={reviews.due ? `${reviews.target?.label}부터 · ${reviews.due.toLocaleString()}장` : '지금 복습할 카드가 없어요'} />
+          <Reviews reviews={reviews} />
           {plan.kanjiError && (
             <li className="jlpt-task"><InlineRetry message={plan.kanjiError} retry={plan.retryKanji} /></li>
           )}
