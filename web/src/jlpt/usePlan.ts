@@ -4,10 +4,12 @@ import { useApp } from '../context/AppContext';
 import { host } from '../host';
 import { hasMaterial, planRevision } from './availability';
 import { loadReview, loadSnapshot } from './data';
+import { readiness } from './companion';
+import { readRecords, records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
 import { optionalRead, type ReadState } from './optionalRead';
 import { loadQuestions } from './questions/catalog';
-import { checklist, type ReviewKind, type ReviewRow } from './plan';
+import { checklist, timeline, type ReviewKind, type ReviewRow } from './plan';
 import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
 import { bookMinutes, readDaily } from './settings';
@@ -21,7 +23,8 @@ async function load(version: number, day: string, tree?: DeckTreeNode) {
     words: read('words'), basic: read('basic'), book: read('book'), grammar: read('grammar'),
     audio: read('audio'), reverse: read('reverse'), questions: read('questions'), other: read('other'),
   };
-  return { ...base, reviews, kanji, questions: optionalRead(() => loadQuestions(base.goal.level)) };
+  return { ...base, reviews, kanji, questions: optionalRead(() => loadQuestions(base.goal.level)),
+    practice: optionalRead(() => readRecords('practice')), mock: optionalRead(() => readRecords('mock')) };
 }
 
 type Result = Awaited<ReturnType<typeof load>>;
@@ -48,6 +51,28 @@ const kanjiFailure = '한자 기록을 불러오지 못했어요.';
 function useReview(source?: ReturnType<typeof optionalRead<ReviewRow>>): ReviewRow {
   const row = useOptional(source);
   return row?.value ?? { due: 0, pending: row?.pending, retry: row?.failed ? source?.retry : undefined };
+}
+
+function useJournal(source?: ReturnType<typeof optionalRead<Store>>) {
+  const { prefs, setPrefs, markLocalActivity } = useApp();
+  const store = useOptional(source)?.value;
+  const [unsynced, setUnsynced] = useState<Store>();
+  const [restored, setRestored] = useState<Store>();
+  const device = useMemo(() => ({ read: host.prefsGet, write: setPrefs, dirty: markLocalActivity }), [setPrefs, markLocalActivity]);
+  const all = useMemo(() => store && records(store, prefs), [store, prefs]);
+  async function retry() {
+    if (!store) return;
+    const status = await repair(store, device).catch(() => 'failed');
+    setUnsynced(status === 'failed' ? store : undefined);
+    if (status === 'restored') setRestored(store);
+  }
+  useEffect(() => { void retry(); }, [store, device]);
+  if (!store || !all) return;
+  return { ...all, stamp: store.stamp, unsynced: unsynced === store, restored: restored === store || store.restored, retry,
+    save: async (change: Parameters<typeof saveRecord>[1]) => {
+      const ok = await saveRecord(store, change, device);
+      setUnsynced(ok ? undefined : store);
+    } };
 }
 
 export function usePlan(day: string, tree?: DeckTreeNode) {
@@ -78,6 +103,8 @@ export function usePlan(day: string, tree?: DeckTreeNode) {
   };
   const characters = useOptional(data?.kanji, !!tree);
   const questions = useOptional(data?.questions);
+  const practice = useJournal(data?.practice);
+  const mock = useJournal(data?.mock);
   const pool = questions?.value;
   const log = pool?.log;
   const journal = prefs[journalKey];
@@ -93,14 +120,20 @@ export function usePlan(day: string, tree?: DeckTreeNode) {
     });
   }, [log, journal, info, markLocalActivity]);
   const daily = readDaily(prefs);
-  const minutes = bookMinutes(prefs, day);
+  const minutes = bookMinutes(prefs, day) + (practice?.sessions.reduce((n, s) => n + (s.day === day ? s.minutes : 0), 0) ?? 0);
+  const readinessData = useMemo(() => data && mock && readiness(mock.mocks, data.goal, day,
+    timeline(day, data.goal.examDate, daily.weeks).deadline), [data, mock?.mocks, day, daily.weeks]);
   return {
     plan: data && {
       goal: data.goal, progress: data.progress, day, daily, minutes, attempts,
+      practice, mock, readiness: readinessData,
+      retryPractice: data.practice.get().failed ? data.practice.retry : undefined,
+      retryMock: data.mock.get().failed ? data.mock.retry : undefined,
       questions: pool, questionsPending: questions?.pending ?? true, retryQuestions: data.questions.retry,
       kanjiPending: characters?.pending ?? true, kanjiError: characters?.failed ? kanjiFailure : undefined,
       retryKanji: data.kanji.retry,
-      ...checklist({ ...data.today, reviews, kanji: characters?.value }, day, data.goal, daily, minutes, data.progress, slot),
+      ...checklist({ ...data.today, reviews, kanji: characters?.value }, day, data.goal, daily, minutes, data.progress, slot,
+        readinessData?.promote && !!practice, !!practice || minutes > 0),
     },
     error: current?.error,
     retry: () => {

@@ -15,7 +15,7 @@ function guidance(plan: Plan) {
     grammar.target && `문법 ${grammar.remaining.toLocaleString()}개`,
   ].filter(Boolean).join(', ');
   const action = reviews.current && coreKinds.includes(reviews.current) ? '어휘와 한자부터 복습해요.'
-    : reviews.current === 'grammar' ? '이제 기본 문법을 복습해요.'
+    : reviews.current === 'grammar' ? '이제 기본 문법 차례예요.'
     : work ? `오늘은 ${work}를 공부해 봐요.`
     : next === '덱 문제' ? '덱 문제를 15분 동안 풀어 봐요.'
     : next === '독해·청해' ? '교재로 공부한 시간을 기록해요.'
@@ -33,10 +33,10 @@ function StoppingPoint({ stop }: Pick<Plan, 'stop'>) {
   return (
     <div className="jlpt-stop">
       {stop.limit ? <>
-        <strong>{stop.finished >= stop.limit ? `오늘 핵심 복습 ${stop.finished.toLocaleString()}장 봤어요.`
+        <strong>{stop.finished >= stop.limit ? `오늘 핵심 복습 ${stop.finished.toLocaleString()}장 봤으니 여기까지 해도 충분해요.`
           : `오늘은 핵심 복습 ${stop.limit.toLocaleString()}장까지`}</strong>
-        <div>하루 {stop.limit.toLocaleString()}장씩 보면 남은 분량은 약 {stop.days}일 걸려요.</div>
-      </> : <strong>오늘은 여유가 될 때만 복습해요.</strong>}
+        <div>하루 {stop.limit.toLocaleString()}장씩 보면 남은 복습은 약 {stop.days}일이면 정리돼요.</div>
+      </> : <strong>오늘은 여유 있을 때만 복습해도 괜찮아요.</strong>}
       <div>더 해도 괜찮아요. 남은 카드는 Anki에 그대로 있어요.</div>
     </div>
   );

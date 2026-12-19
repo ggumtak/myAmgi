@@ -1,0 +1,111 @@
+import { LEVELS, validDate, type Goal, type Level } from './settings';
+
+export const skills = { reading: '독해', listening: '청해' };
+export type Skill = keyof typeof skills;
+export const units = ['과', '쪽', '회'];
+export const reasons = ['시간 부족', '어휘', '문법', '내용 이해', '속도·발음'];
+export interface Book {
+  id: string; at: number; skill: Skill; title: string; unit: number;
+  current: number; total: number; deadline: string; link: string;
+}
+export interface Timer {
+  start: number; skill: Skill; book?: string; unit?: number; end?: number;
+}
+export interface Session {
+  id: string; at: number; day: string; skill: Skill; minutes: number;
+  book?: string; correct?: number; total?: number; reasons: number[];
+}
+export interface Section { correct: number; total: number; score?: number }
+export interface Mock {
+  id: string; at: number; day: string; level: Level; timed: boolean; retake: boolean; sections: Section[];
+}
+
+const dayMs = 86400000;
+export function bookPace(book: Book, day: string) {
+  const days = Math.max(1, (Date.parse(book.deadline) - Date.parse(day)) / dayMs);
+  return Math.max(0, Math.ceil((book.total + 1 - book.current) / days));
+}
+
+export function elapsed(timer: Timer, now: number) {
+  const seconds = Math.max(0, Math.floor(((timer.end ?? now) - timer.start) / 1000));
+  return { seconds, minutes: Math.min(90, Math.max(1, Math.ceil(seconds / 60))), capped: seconds > 5400 };
+}
+
+export function safeLink(value: string) {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+  } catch { return false; }
+}
+
+export const passMarks: Record<Level, number> = { N5: 80, N4: 90, N3: 95, N2: 90, N1: 100 };
+export function sections(level: Level) {
+  return level === 'N5' || level === 'N4' ? ['언어지식·독해', '청해'] : ['언어지식', '독해', '청해'];
+}
+export const scale = (level: Level, index: number) => index === 0 && sections(level).length === 2 ? 2 : 1;
+export const inRange = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
+export const validPair = (correct?: number, total?: number) =>
+  total !== undefined && correct !== undefined && inRange(total, 1, 999) && inRange(correct, 0, total);
+
+export function validMock(m: Mock) {
+  return LEVELS.includes(m.level) && validDate(m.day) && typeof m.timed === 'boolean' && typeof m.retake === 'boolean'
+    && Array.isArray(m.sections) && m.sections.length === sections(m.level).length
+    && m.sections.every((s, i) => s && validPair(s.correct, s.total)
+      && (s.score === undefined || inRange(s.score, 0, 60 * scale(m.level, i))));
+}
+
+// Raw checkpoints use the unweighted mean of section percentages. Never infer scaled scores.
+export function result(m: Mock) {
+  const rates = m.sections.map(s => s.correct * 100 / s.total);
+  const mean = rates.reduce((a, b) => a + b, 0) / rates.length;
+  const complete = m.sections.every(s => s.score !== undefined);
+  const scores = m.sections.map((s, i) => s.score === undefined ? undefined : s.score / scale(m.level, i));
+  const total = complete ? m.sections.reduce((sum, s) => sum + s.score!, 0) : undefined;
+  const passed = total !== undefined && total >= passMarks[m.level] && scores.every(s => s! >= 19);
+  const safety = total !== undefined && total >= 130 && scores.every(s => s! >= 40);
+  const ratios = rates.map((rate, i) => scores[i] === undefined ? rate / 65 : scores[i]! / 40);
+  const weakest = ratios.indexOf(Math.min(...ratios));
+  return { rates, mean, total, passed, safety, weakest, weak: ratios[weakest] < 1,
+    qualifies: mean >= 75 && rates.every(n => n >= 70) };
+}
+
+export function threeInRow(mocks: Mock[]) {
+  let run = 0;
+  return mocks.some(m => (run = result(m).qualifies ? run + 1 : 0) >= 3);
+}
+
+export function eligible(mocks: Mock[], level: Level) {
+  return mocks.filter(m => m.timed && !m.retake && m.level === level)
+    .sort((a, b) => a.day.localeCompare(b.day) || a.at - b.at || a.id.localeCompare(b.id));
+}
+
+export function readiness(mocks: Mock[], goal: Goal, day: string, deadline: string) {
+  const { level, examDate } = goal;
+  const exam = new Date(examDate);
+  const current = mocks.filter(m => m.day <= day);
+  const runs = eligible(current, level);
+  const latest = runs.at(-1);
+  const last = latest && result(latest);
+  const previous = runs.at(-2);
+  const easier = LEVELS[LEVELS.indexOf(level) - 1];
+  const targets: [number, Level, number][] = [[3, level, 60], [2, level, 70], [1, level, 75]];
+  if (easier) targets.unshift([5, easier, 75]);
+  const checks = targets.map(([months, target, percent]) => {
+    const date = new Date(exam);
+    date.setUTCMonth(exam.getUTCMonth() - months + 1, 0);
+    const due = date.toISOString().slice(0, 10);
+    const byDate = eligible(current, target).filter(m => m.day <= due && m.day > shift(examDate, -365));
+    const triple = months === 1;
+    const met = triple ? threeInRow(byDate) : byDate.some(m => result(m).mean >= percent);
+    return { due, target, percent, triple, met, missed: !met && day > due };
+  });
+  const review = day >= deadline && day < examDate;
+  const monday = shift(day, -((new Date(day).getUTCDay() + 6) % 7));
+  const weekly = runs.some(m => m.day >= monday);
+  return { latest, last, previous, checks, review, weekly,
+    promote: review || !!last?.weak || checks.some(c => c.missed) };
+}
+
+function shift(date: string, days: number) {
+  return new Date(Date.parse(date) + days * dayMs).toISOString().slice(0, 10);
+}

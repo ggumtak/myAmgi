@@ -4,7 +4,7 @@ import { searchNotes } from '../anki/search';
 import { useApp } from '../context/AppContext';
 import { IconAward, IconCheck, SheetOrDialog } from '../ui';
 import {
-  earnedMilestones, longestStudyStreak, milestoneUpdate, MILESTONE_PREF, type Milestone, type ReviewCounts,
+  earnedMilestones, longestStudyStreak, milestoneUpdate, practiceAwards, MILESTONE_PREF, type Milestone, type ReviewCounts,
   type CompletedLevel,
 } from './milestoneLogic';
 import type { Attempt } from './questions/types';
@@ -63,11 +63,18 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   }, [ready, progress, goal, kanjiQuery, stats]);
 
   const day = plan?.day;
+  const books = plan?.practice?.books;
+  const sessions = plan?.practice?.sessions;
+  const mocks = plan?.mock?.mocks;
   const update = useMemo(() => {
     if (!ready || !info || !progress || !goal || !day || loaded?.progress !== progress) return null;
-    const longest = longestStudyStreak(day, loaded.counts, attempts, prefs);
-    return milestoneUpdate(prefs[MILESTONE_PREF], earnedMilestones(progress.rows, goal, longest, attempts, loaded.other, stats));
-  }, [ready, info, progress, goal, day, loaded, attempts, prefs, stats]);
+    const activity = [...attempts, ...sessions ?? [], ...mocks ?? []];
+    const longest = longestStudyStreak(day, loaded.counts, activity, prefs);
+    return milestoneUpdate(prefs[MILESTONE_PREF], [
+      ...practiceAwards({ books: books ?? [], sessions: sessions ?? [], mocks: mocks ?? [] }),
+      ...earnedMilestones(progress.rows, goal, longest, attempts, loaded.other, stats),
+    ]);
+  }, [ready, info, progress, goal, day, loaded, attempts, prefs, stats, books, sessions, mocks]);
 
   return {
     history: update?.history ?? milestoneUpdate(prefs[MILESTONE_PREF], []).history,

@@ -32,6 +32,7 @@ function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate, kanji?: Kanj
   const daily = kanji ? { ...DEFAULT_DAILY, minutes: 65 } : DEFAULT_DAILY;
   return {
     day, daily, goal, minutes: 0, progress, attempts: [], questions: undefined,
+    practice: undefined, mock: undefined, readiness: undefined, retryPractice: undefined, retryMock: undefined,
     kanjiPending: false, kanjiError: undefined, retryKanji: vi.fn(), questionsPending: false, retryQuestions: vi.fn(),
     ...checklist({ ...today, reviews, kanji }, day, goal, daily, 0, progress, slot),
   };
@@ -85,7 +86,7 @@ describe('JLPT home entry', () => {
     const partial = targetPlan('N3', DEFAULT_GOAL.examDate, undefined, undefined, reviews);
     const html = renderToStaticMarkup(<Today plan={partial} />);
     for (const text of ['핵심 복습 13장+', 'N5 어휘 · 다른 복습 포함 시작하기', '기초 한자 복습을 불러오지 못했어요.',
-      '나중에', '상용 한자 · 10장', '기본 문법 · 6장 · N5부터', '<details><summary>시간 날 때 · 선택 50장', '음성 복습 시작']) {
+      '나중에', '상용 한자 · 10장', '기본 문법 · 6장 · N5부터', '<details><summary>시간 날 때 (선택) 50장', '음성 복습 시작']) {
       expect(html).toContain(text);
     }
     expect(html).not.toContain('핵심 복습 · 완료');

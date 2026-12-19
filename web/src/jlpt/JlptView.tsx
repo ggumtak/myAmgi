@@ -5,6 +5,8 @@ import { useStudyRollover } from '../components/stats/useStudyRollover';
 import { useApp } from '../context/AppContext';
 import { EmptyState, ErrorState, getHomeStreak, IconArrowLeft, IconSettings, LoadingState } from '../ui';
 import { Exam } from './Exam';
+import { MockCard } from './MockCard';
+import './companion.css';
 import { InlineRetry } from './InlineRetry';
 import { MilestoneHistory, useMilestones } from './Milestones';
 import { QuestionAccuracy } from './questions/QuestionAccuracy';
@@ -34,7 +36,8 @@ export default function JlptView({ questions = false }: { questions?: boolean })
   }, [collectionVersion]);
 
   const { plan, error, retry } = usePlan(hour === undefined ? '' : studyDayKey(now, hour));
-  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], !!plan && !plan.questionsPending && !plan.kanjiPending);
+  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], !!plan && !plan.questionsPending && !plan.kanjiPending
+    && !!(plan.practice || plan.retryPractice) && !!(plan.mock || plan.retryMock));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
   const questionRetry = plan && !plan.questionsPending && !plan.questions
     ? <InlineRetry message="어휘 문제 기록을 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
@@ -68,10 +71,14 @@ export default function JlptView({ questions = false }: { questions?: boolean })
                     onClick={() => setSection(name)}>{name}</button>
                 ))}
               </div>
+              {(plan.practice?.restored || plan.mock?.restored) && (
+                <div className="jlpt-muted" role="status">이 기기의 기록을 복원했어요. 여기서 한 번 더 동기화한 뒤 다른 기기에서도 동기화해 주세요.</div>
+              )}
               {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} />}
               {section === '진도' && <Progress plan={plan} />}
               {section === '진도' && (plan.questions ? <QuestionAccuracy plan={plan} /> : questionRetry)}
               {section === '진도' && <MilestoneHistory history={history} />}
+              {section === '실전' && <MockCard plan={plan} />}
               {section === '실전' && questionRetry}
               {section === '실전' && <Exam level={plan.goal.level} today={plan.day} examDate={plan.goal.examDate}
                 onStart={plan.questions?.ids.length ? () => navigate('#/jlpt/questions') : undefined} />}

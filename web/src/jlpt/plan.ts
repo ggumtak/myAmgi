@@ -153,7 +153,8 @@ function studyTime(due: number, words: number, grammar: number, kanji: ReturnTyp
 }
 
 export function checklist(day: Today, date: string, goal: Goal, daily: DailySettings, minutes: number,
-  progress: { rows: ProgressRow[]; days: number }, slot?: ReturnType<typeof questionSlot>) {
+  progress: { rows: ProgressRow[]; days: number }, slot?: ReturnType<typeof questionSlot>,
+  prioritizePractice = false, hasPractice = true) {
   const time = timeline(date, goal.examDate, daily.weeks);
   const pace = forecast(progress.rows, date, time.studyDays, progress.days);
   const words = quota(day.words, daily.words, pace.words.remaining, time);
@@ -163,12 +164,13 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const stop = reviews.incomplete ? undefined : stoppingPoint(reviews.due, reviews.finished, daily.minutes,
     (kanji?.remaining ?? 0) + (kanji?.introduced ?? 0), words.active ? words.limit : 0);
   const estimate = studyTime(reviews.due + reviews.grammar, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
-  const total = 1 + Number(!reviews.incomplete) + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
+  const total = Number(hasPractice) + Number(!reviews.incomplete) + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
     + Number(!!(slot?.available || slot?.done));
   const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;
   const next = reviews.current ? (reviews.target ? '오늘 복습' : null)
     : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법'
-    : slot?.available && !slot.done ? '덱 문제' : minutes ? null : '독해·청해';
+    : slot?.available && !slot.done && !(prioritizePractice && hasPractice && !minutes) ? '덱 문제'
+    : minutes || !hasPractice ? null : '독해·청해';
   return { time, reviews, stop, kanji, words, grammar, total, done, next, pace, ...estimate, slot };
 }
 
