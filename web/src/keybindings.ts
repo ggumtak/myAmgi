@@ -554,14 +554,6 @@ export function tokenLabel(token: string): string {
   return parts.join(' + ');
 }
 
-/**
- * `study.volumeKeys`: the volume buttons answer cards. Default on for the e-ink (Comet)
- * build, off elsewhere (same rule as the reviewer).
- */
-export function resolveVolumeKeysEnabled(
-  prefs: Record<string, unknown>,
-  info?: { eink?: boolean } | null
-): boolean {
-  const raw = prefs['study.volumeKeys'];
-  return typeof raw === 'boolean' ? raw : Boolean(info?.eink);
+export function resolveVolumeKeysEnabled(prefs: Record<string, unknown>): boolean {
+  return prefs['study.volumeKeys'] === true;
 }

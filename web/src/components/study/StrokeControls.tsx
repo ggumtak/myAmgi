@@ -25,8 +25,8 @@ export function useStrokeControls(deckId: number) {
 }
 
 function StrokeControls({ player, deckId }: { player: StrokePlayer; deckId: number }) {
-  const { info, prefs, resolvedTheme, setPref } = useApp();
-  const motion = useMotion(resolvedTheme) && !info?.eink;
+  const { prefs, resolvedTheme, setPref } = useApp();
+  const motion = useMotion(resolvedTheme);
   const key = 'study.strokeSpeed.' + deckId;
   const speed = strokeRate(prefs[key]);
   const [customOpen, setCustomOpen] = useState(false);

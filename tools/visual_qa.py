@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Automated 4-device hardware-exact visual & ergonomic QA harness for myAmgi.
+"""Visual and ergonomic QA harness for myAmgi.
 
-Captures real screenshots and DOM/CSS/layout/ergonomic telemetry across the owner's
-4 devices (Galaxy S25, Galaxy S23 Ultra, Galaxy Tab S7+ Landscape & Portrait, and
-Innospaceone Comet 5.84" E-Ink), renders realistic One UI 7 / Android 14 device
-composites (status bar + punch-hole / E-Ink bar + bottom gesture pill) alongside
-raw WebView screenshots, and emits `qa_report.json`.
+Capture WebView screenshots and layout metrics for the Galaxy S25, Galaxy S23
+Ultra and Galaxy Tab S7+ in portrait and landscape. Render status and gesture
+bars alongside the raw screenshots and emit qa_report.json.
 
 Usage:
   python3 tools/visual_qa.py --out-dir /tmp/myamgi-qa
@@ -63,7 +61,7 @@ class DeviceSpec:
     dpr: float
     top_inset: int
     bottom_inset: int
-    status_style: str  # "oneui7" | "tablet" | "eink"
+    status_style: str  # "oneui7" | "tablet"
     two_button_mode: bool
     has_punch_hole: bool
     also_test_full_screen: bool = False
@@ -101,6 +99,21 @@ DEVICE_MATRIX: list[DeviceSpec] = [
         two_button_mode=False,
         has_punch_hole=True,
         also_test_full_screen=True,
+    ),
+    DeviceSpec(
+        id="s25_eink",
+        label="Galaxy S25 (Monochrome)",
+        theme="eink",
+        full_width=360,
+        full_height=780,
+        usable_width=360,
+        usable_height=726,
+        dpr=3.0,
+        top_inset=34,
+        bottom_inset=20,
+        status_style="oneui7",
+        two_button_mode=True,
+        has_punch_hole=True,
     ),
     DeviceSpec(
         id="s23u_light",
@@ -190,21 +203,6 @@ DEVICE_MATRIX: list[DeviceSpec] = [
         bottom_inset=16,
         status_style="tablet",
         two_button_mode=False,
-        has_punch_hole=False,
-    ),
-    DeviceSpec(
-        id="comet_eink",
-        label="Innospaceone Comet 5.84\" (E-Ink)",
-        theme="eink",
-        full_width=360,
-        full_height=720,
-        usable_width=360,
-        usable_height=692,
-        dpr=2.0,
-        top_inset=28,
-        bottom_inset=0,
-        status_style="eink",
-        two_button_mode=True,
         has_punch_hole=False,
     ),
 ]
@@ -421,51 +419,42 @@ def render_device_composite(raw_path: Path, out_path: Path, spec: DeviceSpec) ->
         th = bb[3] - bb[1]
         return max(1, (top_px - th) // 2 - bb[1])
 
-    if spec.status_style == "eink":
-        # Android 14 E-Ink monochrome bar + 1dp hairline divider
-        draw.text((pad_x, centered_y("9:49", font)), "9:49", fill=(0, 0, 0), font=font)
-        right_txt = "Wi-Fi  88%"
-        bbox = draw.textbbox((0, 0), right_txt, font=small_font)
-        rw = bbox[2] - bbox[0]
-        draw.text((full_w - pad_x - rw, centered_y(right_txt, small_font)), right_txt, fill=(0, 0, 0), font=small_font)
-        draw.line([(0, top_px - 1), (full_w, top_px - 1)], fill=(0, 0, 0), width=max(1, int(round(1 * scale))))
-    else:
-        draw.text((pad_x, centered_y("9:49", font)), "9:49", fill=fg, font=font)
+    draw.text((pad_x, centered_y("9:49", font)), "9:49", fill=fg, font=font)
 
-        if spec.has_punch_hole:
-            hole_r = max(4, int(round(6.5 * scale)))
-            cx = full_w // 2
-            cy = top_px // 2
-            draw.ellipse([cx - hole_r, cy - hole_r, cx + hole_r, cy + hole_r], fill=(10, 10, 12))
+    if spec.has_punch_hole:
+        hole_r = max(4, int(round(6.5 * scale)))
+        cx = full_w // 2
+        cy = top_px // 2
+        draw.ellipse([cx - hole_r, cy - hole_r, cx + hole_r, cy + hole_r], fill=(10, 10, 12))
 
-        # Right side signal / 5G / battery pill
-        right_label = "5G  88%" if spec.status_style == "oneui7" else "Wi-Fi  88%"
-        bbox = draw.textbbox((0, 0), right_label, font=small_font)
-        rw = bbox[2] - bbox[0]
-        bat_w = int(round(20 * scale))
-        bat_h = int(round(10.5 * scale))
-        rx = full_w - pad_x - rw - bat_w - int(round(6 * scale))
-        draw.text((rx, centered_y(right_label, small_font)), right_label, fill=fg, font=small_font)
+    # Right side signal / 5G / battery pill
+    right_label = "5G  88%" if spec.status_style == "oneui7" else "Wi-Fi  88%"
+    bbox = draw.textbbox((0, 0), right_label, font=small_font)
+    rw = bbox[2] - bbox[0]
+    bat_w = int(round(20 * scale))
+    bat_h = int(round(10.5 * scale))
+    rx = full_w - pad_x - rw - bat_w - int(round(6 * scale))
+    draw.text((rx, centered_y(right_label, small_font)), right_label, fill=fg, font=small_font)
 
-        bx0 = full_w - pad_x - bat_w
-        by0 = (top_px - bat_h) // 2
-        draw.rounded_rectangle(
-            [bx0, by0, bx0 + bat_w, by0 + bat_h],
-            radius=max(2, int(round(3 * scale))),
-            outline=fg,
-            width=max(1, int(round(1.2 * scale))),
-        )
-        fill_w = max(2, int(round((bat_w - 4 * scale) * 0.88)))
-        draw.rectangle(
-            [bx0 + int(round(2 * scale)), by0 + int(round(2 * scale)), bx0 + int(round(2 * scale)) + fill_w, by0 + bat_h - int(round(2 * scale))],
-            fill=fg,
-        )
+    bx0 = full_w - pad_x - bat_w
+    by0 = (top_px - bat_h) // 2
+    draw.rounded_rectangle(
+        [bx0, by0, bx0 + bat_w, by0 + bat_h],
+        radius=max(2, int(round(3 * scale))),
+        outline=fg,
+        width=max(1, int(round(1.2 * scale))),
+    )
+    fill_w = max(2, int(round((bat_w - 4 * scale) * 0.88)))
+    draw.rectangle(
+        [bx0 + int(round(2 * scale)), by0 + int(round(2 * scale)), bx0 + int(round(2 * scale)) + fill_w, by0 + bat_h - int(round(2 * scale))],
+        fill=fg,
+    )
 
     canvas.save(out_path)
 
 
 def check_grayscale_purity(img_path: Path) -> dict[str, Any]:
-    """Verify Comet E-Ink screenshots contain zero chromatic pixels (|R-G|, |G-B|, |R-B| <= 4)."""
+    """Verify the monochrome theme has no sampled pixels with RGB channel differences above 6."""
     img = Image.open(img_path).convert("RGB")
     # Downsample to max 360px wide for fast pixel scan while covering the whole image
     if img.width > 360:
@@ -1040,7 +1029,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--devices",
         default=None,
-        help="Comma-separated subset of device IDs (e.g. s25_light,comet_eink).",
+        help="Comma-separated subset of device IDs (e.g. s25_light,s25_eink).",
     )
     parser.add_argument(
         "--routes",

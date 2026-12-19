@@ -48,7 +48,7 @@ internal object TransferPreferences {
     private val sticky = Regex("""editor\.sticky\.([1-9][0-9]{0,18})\.(?:0|[1-9][0-9]{0,4})""")
     private fun Regex.hasId(key: String) = matchEntire(key)?.groupValues?.get(1)?.toLongOrNull() != null
 
-    // See studyPrefs.ts and SettingsView. Defaults not explicitly saved stay device-specific.
+    // See studyPrefs.ts and SettingsView. Only explicitly saved choices are transferred.
     private fun rule(key: String): ((JsonElement) -> Boolean)? = when (key) {
         "study.twoButton", "study.twoButtonMode", "study.leftHanded", "study.tapToFlip",
         "study.swipeToGrade", "study.hanjaTap", "study.keepScreenOn", "study.autoPlayAudio",

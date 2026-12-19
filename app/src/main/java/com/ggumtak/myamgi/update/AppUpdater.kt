@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * In-place [PackageInstaller.Session] updater.
  * Attempts a binary delta rebuild with [ApkPatch] first, falling back to downloading the full
- * flavor-specific APK if no patch is available or verification fails.
+ * Pro APK if no patch is available or verification fails.
  */
 object AppUpdater {
     private const val DIR = "update"
@@ -55,11 +55,11 @@ object AppUpdater {
      */
     fun fetchLatestBlocking(): UpdateInfo.Latest? {
         val latestJson = getText(UpdateInfo.LATEST_URL)
-        val apkOnly = UpdateInfo.parse(latestJson, BuildConfig.APK_PREFIX) ?: return null
+        val apkOnly = UpdateInfo.parse(latestJson) ?: return null
         if (!UpdateInfo.isNewer(apkOnly, current)) return apkOnly
         val updateFilesJson = runCatching { getText(UpdateInfo.UPDATE_FILES_URL) }.getOrNull()
             ?: return apkOnly
-        return UpdateInfo.parse(latestJson, BuildConfig.APK_PREFIX, updateFilesJson) ?: apkOnly
+        return UpdateInfo.parse(latestJson, updateFilesJson) ?: apkOnly
     }
 
     fun install(
@@ -190,7 +190,7 @@ object AppUpdater {
     private fun fromPatch(context: Context, latest: UpdateInfo.Latest, progress: (Int) -> Unit): File? {
         val patch = UpdateInfo.patchFor(latest, current) ?: return null
         val dir = File(context.cacheDir, DIR).apply { mkdirs() }
-        val fileName = UpdateInfo.fileName(latest.build, latest.flavorPrefix)
+        val fileName = UpdateInfo.fileName(latest.build)
         val target = File(dir, fileName)
         if (latest.size > 0L && target.length() == latest.size) return target
 
@@ -211,7 +211,7 @@ object AppUpdater {
 
     private fun fetchApk(context: Context, latest: UpdateInfo.Latest, progress: (Int) -> Unit): File? {
         val dir = File(context.cacheDir, DIR).apply { mkdirs() }
-        val fileName = UpdateInfo.fileName(latest.build, latest.flavorPrefix)
+        val fileName = UpdateInfo.fileName(latest.build)
         dir.listFiles()?.filter { it.name != fileName }?.forEach { it.deleteRecursively() }
         val target = File(dir, fileName)
         if (latest.size > 0L && target.length() == latest.size) return target

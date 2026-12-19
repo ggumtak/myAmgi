@@ -441,7 +441,7 @@ describe('Live desktop host RPC integration', () => {
     expect(info.profileProtocol).toBe(2);
     expect(info.studyReminders).toBe(false);
     expect(info.backendVersion).toContain('26.09');
-    expect(typeof info.eink).toBe('boolean');
+    expect(info.flavor).toBe('desktop');
 
     // Missing token is rejected with 403
     const unauth = await fetch(`http://127.0.0.1:${port}/api/host/info`, {

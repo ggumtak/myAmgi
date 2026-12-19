@@ -67,6 +67,7 @@ import {
   eventToToken,
   flagFromToken,
   resolveBindings,
+  resolveVolumeKeysEnabled,
   studyActionFullLabel,
   tokenLabel,
   type StudyActionId,
@@ -227,6 +228,8 @@ function canUndoInStudy(
   return Boolean(status?.undo) && !anki.isSelectDeckUndoStatus(status);
 }
 
+const QUEUE_FETCH_LIMIT = 3;
+
 /**
  * Recovers an undone card when it was answered while the backend's study queue was dropped
  * (e.g. after a background sync + `refreshShownCard`). In Anki's Rust backend, answering
@@ -234,10 +237,7 @@ function canUndoInStudy(
  * the card in SQLite but leaves the post-answer queue in memory pointing at the next card.
  * Only called when the undo stack is already empty so `resetStudyQueue()` loses no history.
  */
-async function recoverUndoneCardInQueue(
-  cardId: number,
-  fetchLimit: number
-): Promise<{ queued: anki.QueuedCards; undoStatus: anki.UndoStatus | null } | null> {
+async function recoverUndoneCardInQueue(cardId: number): Promise<{ queued: anki.QueuedCards; undoStatus: anki.UndoStatus | null } | null> {
   let freshCard: anki.Card;
   try {
     freshCard = await anki.getCard(cardId);
@@ -249,7 +249,7 @@ async function recoverUndoneCardInQueue(
 
   await anki.resetStudyQueue();
   const [rebuilt, freshUndo] = await Promise.all([
-    anki.getQueuedCards(fetchLimit, false),
+    anki.getQueuedCards(QUEUE_FETCH_LIMIT, false),
     anki.undoStatus().catch(() => null),
   ]);
   const rebuiltTopId =
@@ -278,7 +278,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
   const recordedAudioOnly = reviewerMode !== 'regular';
   const reviewsOnly = reviewerMode === 'jlpt-review';
   const {
-    info,
     prefs,
     setPref,
     resolvedTheme,
@@ -479,10 +478,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
   }, [timer, updateTimerDisplay]);
 
   // Unified preference resolvers from studyPrefs.ts
-  const twoButtonMode = useMemo(() => resolveTwoButtonMode(prefs, info), [prefs, info]);
+  const twoButtonMode = resolveTwoButtonMode(prefs);
   const tapToFlip = useMemo(() => resolveTapToFlip(prefs), [prefs]);
-  const swipeEnabled = useMemo(() => resolveSwipeGrading(prefs, info), [prefs, info]);
-  const keepScreenOn = useMemo(() => resolveKeepScreenOn(prefs, info), [prefs, info]);
+  const swipeEnabled = resolveSwipeGrading(prefs);
+  const keepScreenOn = resolveKeepScreenOn(prefs);
   const speedFocusSecs = useMemo(() => resolveSpeedFocusSecs(prefs), [prefs]);
   const speedFocusAutoReveal = useMemo(() => resolveSpeedFocusAutoReveal(prefs), [prefs]);
   const audioRate = useMemo(() => resolveAudioRate(prefs), [prefs]);
@@ -494,12 +493,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
   );
 
   const leftHandedMode = prefs['study.leftHanded'] === true;
-  const volumeKeysEnabled = useMemo(() => {
-    if (typeof prefs['study.volumeKeys'] === 'boolean') {
-      return prefs['study.volumeKeys'] as boolean;
-    }
-    return Boolean(info?.eink);
-  }, [prefs, info?.eink]);
+  const volumeKeysEnabled = resolveVolumeKeysEnabled(prefs);
 
   const autoPlayAudio = prefs['study.autoPlayAudio'] !== false;
   const hanjaEnabled = prefs['study.hanjaTap'] !== false;
@@ -908,11 +902,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
           }
         }
 
-        const fetchLimit = info?.eink ? 2 : 3;
         const [initialQRes, initialUndoRes] = await Promise.all([
           opts?.prefetchedQueued
             ? Promise.resolve(opts.prefetchedQueued)
-            : anki.getQueuedCards(fetchLimit, false),
+            : anki.getQueuedCards(QUEUE_FETCH_LIMIT, false),
           knownUndoStatus === undefined ? anki.undoStatus().catch(() => null) : knownUndoStatus,
         ]);
         if (isStale()) return;
@@ -923,7 +916,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
         const topId =
           qRes.cards?.[0]?.card?.id !== undefined ? anki.toNumber(qRes.cards[0].card.id) : null;
         if (expectedId !== undefined && topId !== expectedId && !undoRes?.undo) {
-          const recovered = await recoverUndoneCardInQueue(expectedId, fetchLimit).catch(
+          const recovered = await recoverUndoneCardInQueue(expectedId).catch(
             () => null
           );
           if (isStale()) return;
@@ -1079,7 +1072,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
     },
     [
       deckId,
-      info?.eink,
       reviewsOnly,
       game,
       session,
@@ -1506,10 +1498,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
           cachedEntry.intervalsStale = true;
         }
         // Link to Anki's undo step in parallel with fetching the updated queue.
-        const fetchLimit = info?.eink ? 2 : 3;
         const [status, prefetchedQueued] = await Promise.all([
           anki.undoStatus().catch(() => null),
-          anki.getQueuedCards(fetchLimit, false).catch(() => null),
+          anki.getQueuedCards(QUEUE_FETCH_LIMIT, false).catch(() => null),
         ]);
         session.record(cidNum, passed, status?.lastStep, {
           rating: ratingKey,
@@ -1544,7 +1535,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
     [
       activeCard,
       prepared,
-      info?.eink,
       session,
       timer,
       resetSwipeVisual,

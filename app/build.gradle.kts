@@ -20,7 +20,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Pure 64-bit arm64-v8a only (for modern phones, tablets, and Innosspace Comet)
+        // 64-bit arm64-v8a only.
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -36,19 +36,8 @@ android {
             resValue("string", "app_name", "myAmgi")
             buildConfigField("String", "FLAVOR_NAME", "\"pro\"")
             buildConfigField("String", "APK_PREFIX", "\"myAmgi-Pro\"")
-            buildConfigField("boolean", "IS_COMET", "false")
             manifestPlaceholders["providerAuthority"] = "com.ggumtak.myamgi.flashcards"
             manifestPlaceholders["fileProviderAuthority"] = "com.ggumtak.myamgi.fileprovider"
-        }
-        create("comet") {
-            dimension = "device"
-            applicationId = "com.ggumtak.myamgi.comet"
-            resValue("string", "app_name", "myAmgi 코멧")
-            buildConfigField("String", "FLAVOR_NAME", "\"comet\"")
-            buildConfigField("String", "APK_PREFIX", "\"myAmgi-Comet\"")
-            buildConfigField("boolean", "IS_COMET", "true")
-            manifestPlaceholders["providerAuthority"] = "com.ggumtak.myamgi.comet.flashcards"
-            manifestPlaceholders["fileProviderAuthority"] = "com.ggumtak.myamgi.comet.fileprovider"
         }
     }
 
@@ -148,20 +137,16 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }
 
-// Keep independent Sync destinations even when both variants build in parallel.
-for ((flavor, output) in mapOf("pro" to "dist", "comet" to "dist-comet")) {
-    val webDist = rootProject.layout.projectDirectory.dir("web/$output")
-    val bundle = tasks.register<Sync>("bundle${flavor.replaceFirstChar { it.uppercase() }}WebUi") {
-        inputs.file(webDist.file("ui-version.json"))
-        from(webDist) { into("ui") }
-        into(layout.buildDirectory.dir("generated/webUi/$flavor"))
-    }
-    android.sourceSets.getByName(flavor).assets.srcDir(bundle)
-    tasks.matching {
-        it.name.contains(flavor, ignoreCase = true) && (
-            (it.name.startsWith("merge") && it.name.endsWith("Assets")) ||
-            it.name.contains("lint", ignoreCase = true)
-        )
-    }.configureEach { dependsOn(bundle) }
+val webDist = rootProject.layout.projectDirectory.dir("web/dist")
+val bundleProWebUi by tasks.registering(Sync::class) {
+    inputs.file(webDist.file("ui-version.json"))
+    from(webDist) { into("ui") }
+    into(layout.buildDirectory.dir("generated/webUi/pro"))
 }
-
+android.sourceSets.getByName("pro").assets.srcDir(bundleProWebUi)
+tasks.matching {
+    it.name.contains("pro", ignoreCase = true) && (
+        (it.name.startsWith("merge") && it.name.endsWith("Assets")) ||
+        it.name.contains("lint", ignoreCase = true)
+    )
+}.configureEach { dependsOn(bundleProWebUi) }

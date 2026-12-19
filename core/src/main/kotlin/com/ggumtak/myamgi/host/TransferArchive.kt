@@ -27,7 +27,6 @@ internal object TransferArchive {
     private const val MAX_HEADER = 1024 * 1024
     private const val DIGEST_SIZE = 32
     private const val BUFFER = 64 * 1024
-    private val flavors = setOf("pro", "comet", "desktop")
 
     data class Header(val created: Long, val flavor: String, val settings: JsonObject, val media: Int = 0, val expanded: Long = 0)
 
@@ -35,7 +34,7 @@ internal object TransferArchive {
     fun write(
         target: File, pkg: File, flavor: String, settings: JsonObject, space: TransferSpace = TransferSpace()
     ): Int {
-        if (flavor !in flavors) invalid()
+        if (flavor != "pro" && flavor != "desktop") invalid()
         val header = jsonOf(
             "version" to VERSION, "created" to System.currentTimeMillis(),
             "flavor" to flavor, "settings" to TransferPreferences.validate(settings)
@@ -125,8 +124,9 @@ internal object TransferArchive {
         // v1 is written by this app in compact JSON. Reject duplicate keys and malformed UTF-8.
         if (obj.size != 4 || !obj.toString().toByteArray().contentEquals(bytes)) invalid()
         val created = (obj["created"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: invalid()
-        val flavor = obj.str("flavor") ?: invalid()
-        if (created !in 1..253402300799999L || flavor !in flavors) invalid()
+        // The source label is informational. A retired or unfamiliar sender still writes v1.
+        val flavor = (obj["flavor"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
+        if (created !in 1..253402300799999L || flavor.isBlank()) invalid()
         val settings = obj["settings"] as? JsonObject ?: invalid()
         return Header(created, flavor, TransferPreferences.validate(settings))
     }

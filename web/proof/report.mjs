@@ -103,8 +103,8 @@ lines.push('');
 const s=r.sizes;
 if (s.archive) {
   lines.push('## 배포 크기 (B)','','|구분|압축|풀었을 때|APK|','|---|---:|---:|---:|');
-  for (const [name,value] of [['Pro 기준판',s.archive.before.pro],['Pro 작업판',s.archive.after.pro],['Pro 증가량',s.delta],
-    ['Pro 증가 한도',{zip:5600000,expanded:7000000,apk:12500000}],['Comet 작업판',s.archive.after.comet]])
+  for (const [name,value] of [['Pro 기준판',s.archive.before],['Pro 작업판',s.archive.after],['Pro 증가량',s.delta],
+    ['Pro 증가 한도',{zip:5600000,expanded:7000000,apk:12500000}]])
     row(name,value.zip,value.expanded,value.apk??'미측정');
   lines.push('','전체 ZIP은 25,000,000 B, 풀었을 때 32,000,000 B까지다. APK는 같은 방식으로 묶고 내장 화면까지 일치한 경우에만 비교한다.','',
     '|항목|측정값 (B)|한도 (KiB)|','|---|---:|---:|');
@@ -113,7 +113,6 @@ if (s.archive) {
   row('입체 모듈과 디코더',s.engine,255);
   row('스크립트 증가량',s.added,350);
   row('Pro 스크립트',s.current.total,680);
-  row('Comet 스크립트',s.other.total,680);
   row('책방 자료',s.data,100);
   row('추가 설정',s.extra,16);
   row('전체 게임 설정',s.envelope,32);

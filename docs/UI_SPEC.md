@@ -1,8 +1,8 @@
 # myAmgi UI specification — "Playful" design system (2026-12-12)
 
-One React app (`web/`) for phone, tablet, Comet e-ink and PC. Read `ARCHITECTURE.md` first.
+휴대폰, 태블릿과 PC가 같은 React 앱(`web/`)을 쓴다. 먼저 `ARCHITECTURE.md`를 읽는다.
 The information architecture stays Anki's (decks → overview → reviewer, browser, editor, stats, settings).
-일반 기기의 Pro는 색상과 굵은 윤곽선, 입체 버튼과 수집 요소를 사용한다. Comet과 전자잉크 기기에서는 학습에만 집중할 수 있도록 캐릭터, 보상, 배지, 효과음, 진동과 관련 설정을 모두 뺀다. 목표와 최근 7일 기록은 공통이다.
+Pro는 색상과 굵은 윤곽선, 입체 버튼과 수집 요소를 사용한다. 흑백 테마에서도 글자와 모양으로 같은 정보를 전달한다.
 
 Three rules decide every screen:
 
@@ -11,7 +11,7 @@ Three rules decide every screen:
 2. **Big and heavy.** Titles 900, buttons and labels 800, body 600. Nothing a user must read is smaller than 13px.
    Numbers that matter (due counts, goal %) are the largest thing on the screen.
 3. **Colour means something.** Green = go / correct / review. Blue = new / selected / info. Red = again / learning / danger.
-   Orange = hard / streak. Anything told by colour also has a label or shape (e-ink has no colour).
+   Orange = hard / streak. Anything told by colour also has a label or shape.
 
 ## 1. Tokens (CSS custom properties on `:root[data-theme=...]`)
 
@@ -81,7 +81,7 @@ Breakpoints (one source of truth: CSS custom media in comments + `web/src/ui/bre
 ## 3. App shell
 
 - Bottom tabs are labelled 학습 / 찾아보기 / 통계 / 설정 ("학습" is the deck list).
-- 홈 상단에는 앱 이름, 연속 학습, 동기화, 더보기 버튼이 있다. 0일에도 연속 일수를 눌러 기록과 알림 설정을 볼 수 있다. 일반 기기의 Pro에는 오늘의 친구와 불꽃도 표시한다.
+- 홈 상단에는 앱 이름, 연속 학습, 동기화, 더보기 버튼이 있다. 0일에도 연속 일수를 눌러 기록과 알림 설정을 볼 수 있다. Pro에는 오늘의 친구와 불꽃도 표시한다.
 - ≥840px: rail + content (max-width 720px single column, centred); ≥1024px list screens become two panes (list 400–440px + detail).
 - The reviewer, editor, note types, deck options and embedded Anki pages hide the tab bar / rail and have their own top bar with a back button.
 - Sync button states: idle, syncing (spinning icon; static "동기화 중" chip in `eink`), needs attention (orange dot), error (red `!` badge). The background-sync strip under the top bar is a `--blue-soft` bar with 13px/800 text and a "중단" ghost button.
@@ -90,8 +90,8 @@ Routes are unchanged (see `App.tsx`).
 
 ## 4. Home / deck list (`#/decks`)
 
-1. **오늘의 목표**에서 예정 카드 전체 또는 고정 장수를 선택한다. 완료 수와 예상 소요 시간을 확인하며, Comet과 전자잉크 기기에서는 글자와 진행 막대가 카드 너비를 모두 쓴다. 완료 화면은 확인 표시와 학습 수치를 보여 준다.
-2. 최근 7일의 체크 표시나 연속 일수를 누르면 연속 일수, 일별 채점 수, 최근 1년 최장 기록을 볼 수 있다. 배지는 일반 기기의 Pro에서만 표시한다. 오늘 첫 채점 전에는 어제까지 이어진 기록을 유지한다.
+1. **오늘의 목표**에서 예정 카드 전체 또는 고정 장수를 선택한다. 완료 수와 예상 소요 시간을 확인한다. 완료 화면은 확인 표시와 학습 수치를 보여 준다.
+2. 최근 7일의 체크 표시나 연속 일수를 누르면 연속 일수, 일별 채점 수, 최근 1년 최장 기록을 볼 수 있다. 배지는 Pro에서만 표시한다. 오늘 첫 채점 전에는 어제까지 이어진 기록을 유지한다.
 3. 휴대폰은 학습 시작 버튼에서 대상 덱과 수량을 확인한다. 1024px 이상에서는 왼쪽 목록에서 덱을 고르고 오른쪽 상세 화면에서 시작한다.
 4. 덱의 새 카드, 학습 중, 복습 수를 표시한다. 펼치기와 메뉴 버튼을 구분한다. 덱이 여섯 개 이상일 때 검색할 수 있다.
 5. 기본 덱이 비어 있는 첫 화면에서 노트를 추가하거나 파일을 가져올 수 있다.
@@ -113,17 +113,17 @@ Full window, no tab bar.
   Overflow: 노트 편집, 깃발, 표시(mark), 필기장, 오디오 다시 재생, 카드 숨기기, 일시 중지, 잊기, 복습 날짜 지정, 카드 정보, 덱 옵션, 2버튼/4버튼 전환, 키보드 단축키, 노트 삭제.
 - **Info row** (28px, under the bar): deck name 13px/800 `--text-3` left (ellipsis); right = remaining counts `15 · 1 · 5` in count colours 13px/900 with the current card's queue underlined (`eink`: prefixed 새/학/복).
 - **카드**는 남은 공간을 채운다. 좌우 여백은 12px, 최대 너비는 820px, 모서리 반경은 22px, 아래쪽 테두리는 5px이다. 가운데에 정렬하고 내부는 카드 프레임으로 채운다. 깃발은 위쪽에 6px 색 띠로, 별표는 오른쪽 위에 노란 별로 표시한다. 오디오 버튼은 아래쪽에 둔다.
-- **카드 타이머**는 오른쪽 위에서 정수 초를 보여 준다. 3.99999초까지는 3초로 표시하고 4초부터는 주황색 테두리로 강조한다. 전자잉크 테마는 흑백을 반전한다. 정답을 열면 시계 아이콘이 멈춤 아이콘으로 바뀌고 숫자는 채점할 때까지 그대로 유지된다. 4초가 되어도 자동으로 채점하지 않는다.
+- **카드 타이머**는 오른쪽 위에서 정수 초를 보여 준다. 3.99999초까지는 3초로 표시하고 4초부터는 주황색 테두리로 강조한다. 흑백 테마는 흑백을 반전한다. 정답을 열면 시계 아이콘이 멈춤 아이콘으로 바뀌고 숫자는 채점할 때까지 그대로 유지된다. 4초가 되어도 자동으로 채점하지 않는다.
   Card frame defaults (`card-frame.html`): page background = `--surface`, text = `--text`, content **vertically centred when shorter than the frame** (flex column with `margin: auto` on the content so long cards still scroll from the top), base font 22px scaled by `study.fontScale`, the answer divider `hr#answer` = 2px dashed `--line`. Deck template CSS still wins.
 - **Answer bar** (bottom, safe-area aware, 12px side padding, 8px gaps):
   - Before the answer: one `.amgi-btn-primary.amgi-btn-lg.amgi-btn-block` "정답 보기" (58px).
   - After, 4-button mode: four equal buttons 62px, radius 14, filled red / orange / green / blue with their edges, label 15px/900 on top and the next interval 12px/800 under it (`<1분`, `10분`, `3일`), text `--on-color`.
-  - After, 2-button mode (preference `study.twoButton`; default on for the Comet/e-ink build, off elsewhere): `모름` (red) and `암기 완료` (green), each 64px, label 17px/900 + interval; order flips with `study.leftHanded`.
+  - After, 2-button mode (preference `study.twoButton`; off by default): `모름` (red) and `암기 완료` (green), each 64px, label 17px/900 + interval; order flips with `study.leftHanded`.
   - `eink`: buttons white with black outline + edge and black text; the "good" action (알맞음 / 암기 완료 / 정답 보기) is black-filled.
 - 학습이 끝나면 빈 덱, 대기 중, 이 덱 완료, 전체 완료, 맞춤 학습 완료를 구분한다. 실제로 대기 중인 학습 카드가 있는 경우에만 초를 센다. 다른 덱이 남았다면 바로 이어서 풀 수 있다.
 - Keyboard, volume keys, remote, tap zones, hanja taps: unchanged behaviour.
 
-- 일반 기기의 Pro에만 **동물키우기** 탭을 둔다. 홈의 **오늘의 친구**와 **내 도감**에서는 알을 열고 만난 친구를 보거나 옷과 홈 친구를 고른다. 복습에는 작은 알 버튼만 둔다.
+- Pro에만 **동물키우기** 탭을 둔다. 홈의 **오늘의 친구**와 **내 도감**에서는 알을 열고 만난 친구를 보거나 옷과 홈 친구를 고른다. 복습에는 작은 알 버튼만 둔다.
 - 만난 친구와 지금 할 수 있는 일만 보여 준다. 내역에서는 실제로 공부한 장수와 새김콩을 보여 준다. 간략히 표시된 큰 잔액도 누르면 정확한 값을 읽을 수 있다.
 - 책방에서는 그림을 누르거나 쓸어 보고, 같은 행동을 **둘러보기**와 버튼으로도 고를 수 있다. **가게**에서는 놓아 본 뒤 값을 확인하고 구매한다. **꾸미기**에서 보관한 물건은 다시 꺼낼 수 있다. 바꾼 배치가 있다면 떠나기 전에 저장할지 묻는다.
 - **책 보내기**에서 책갈피로 길을 정한다. 힌트를 보거나 **같이 보기**로 친구에게 길 찾기를 맡길 수 있다. 마음에 드는 장면은 간직하고 다시 볼 수 있다.
@@ -162,7 +162,7 @@ Each category is its own page `#/settings/<sync|study|keys|display|backup|tools|
 
 **키보드·리모컨** (`web/src/keybindings.ts`, pref `study.keyBindings` = `{actionId: token[]}`; tokens like `Space`, `Ctrl+z`, `Shift+w`, `VolumeDown`, `DpadRight`): "볼륨 키로 학습" switch, then groups 채점 / 카드 / 기타 with one row per action (bound keys as removable chips + "+"). "+" opens a capture sheet ("지금 키를 누르세요"; keyboard keys are captured live, remote/volume keys are picked from chips because the Android shell forwards them only inside the reviewer). A key belongs to one action; assigning it elsewhere moves it with a toast. Fixed: Ctrl+1~7 flags, Esc. "기본값으로 되돌리기" with confirm. The reviewer's `?` sheet and the answer-button hints show the current bindings.
 
-## 11. E-ink (`data-theme="eink"`, default on the `comet` flavor)
+## 11. 흑백 테마 (`data-theme="eink"`)
 
-Pure `#000` on `#FFF`, 2px black outlines, 4px bottom edges kept (they read well on e-ink), no animation, no shadows, no colour-only meaning:
+Pure `#000` on `#FFF`, 2px black outlines, 4px bottom edges kept, no animation, no shadows, no colour-only meaning:
 count columns and chips carry their labels (새 / 학습 / 복습), the selected item is black-filled or has a thick left bar, progress fills are black, flags are numbers in black squares, the answer buttons carry their names, and the single most likely action on a screen is black-filled. Touch targets 56px.

@@ -17,7 +17,6 @@ export interface HostInfo {
   build: number;
   flavor: string;
   platform: 'android' | 'desktop' | string;
-  eink: boolean;
   device: string;
   uiVersion: string | null;
   backendVersion: string;
@@ -254,11 +253,10 @@ export function watchHistory(guard: HistoryGuard) {
   return () => { if (historyGuard === guard) historyGuard = undefined; };
 }
 
-const postHost = import.meta.env.MODE === 'comet' ? sendHost : guardedHost;
-function guardedHost<TReq extends object | undefined, TRes>(
+function postHost<TReq extends object | undefined, TRes>(
   fn: string, args?: TReq, signal?: AbortSignal
 ): Promise<TRes> {
-  if (import.meta.env.MODE !== 'comet' && historyGuard) {
+  if (historyGuard) {
     const { mode, replace } = (args ?? {}) as { mode?: string; replace?: boolean };
     const kind = fn === 'backup.restore' || (fn === 'import.file' && replace)
       || (fn === 'sync.run' && mode === 'download') ? 'replace'

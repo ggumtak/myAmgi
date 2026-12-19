@@ -9,7 +9,6 @@ data class PlatformInfo(
     val appVersion: String,
     val build: Int,
     val flavor: String,
-    val eink: Boolean,
     val device: String,
     val studyReminders: Boolean = false
 )

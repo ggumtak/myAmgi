@@ -17,7 +17,6 @@ import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.ggumtak.myamgi.BuildConfig
-import com.ggumtak.myamgi.device.DeviceProfile
 import com.ggumtak.myamgi.hanja.HanjaIntegration
 import com.ggumtak.myamgi.reminder.StudyReminder
 import com.ggumtak.myamgi.ui.MainActivity
@@ -99,14 +98,12 @@ class AndroidPlatform(context: Context) : Platform {
     override fun elapsedMs(): Long = android.os.SystemClock.elapsedRealtime()
 
     override fun info(): PlatformInfo {
-        val profile = DeviceProfile.current(app)
         return PlatformInfo(
             platform = "android",
             studyReminders = true,
             appVersion = BuildConfig.VERSION_NAME,
             build = BuildConfig.VERSION_CODE,
             flavor = BuildConfig.FLAVOR_NAME,
-            eink = profile.isEink,
             device = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})"
         )
     }

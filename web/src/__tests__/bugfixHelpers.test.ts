@@ -23,12 +23,11 @@ describe('planEmptyCardsRemoval', () => {
 });
 
 describe('resolveTwoButtonMode', () => {
-  it('prefers study.twoButton, then the legacy key, then true', () => {
+  it('prefers study.twoButton, then the legacy key, then four buttons', () => {
     expect(resolveTwoButtonMode({ 'study.twoButton': false, 'study.twoButtonMode': true })).toBe(false);
     expect(resolveTwoButtonMode({ 'study.twoButtonMode': false })).toBe(false);
     expect(resolveTwoButtonMode({})).toBe(false);
-    expect(resolveTwoButtonMode({}, { eink: true })).toBe(true);
-    expect(resolveTwoButtonMode({ 'study.twoButton': 'yes' }, { eink: true })).toBe(true);
+    expect(resolveTwoButtonMode({ 'study.twoButton': 'yes', 'study.twoButtonMode': true })).toBe(true);
     expect(resolveTwoButtonMode({ 'study.twoButton': 'yes' })).toBe(false);
   });
 });

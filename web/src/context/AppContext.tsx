@@ -119,11 +119,11 @@ function isResumeSyncScreen(hash: string): boolean {
 const AppContext = createContext<AppContextValue | null>(null);
 const AppSyncContext = createContext<AppSyncContextValue | null>(null);
 
-function normalizePrefTheme(raw: unknown, einkDevice: boolean): PrefTheme {
+function normalizePrefTheme(raw: unknown): PrefTheme {
   if (raw === 'light' || raw === 'dark' || raw === 'eink' || raw === 'auto') {
     return raw;
   }
-  return einkDevice ? 'eink' : 'auto';
+  return 'auto';
 }
 
 function getSystemPrefersDark(): boolean {
@@ -177,10 +177,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [pendingColpkg, setPendingColpkg] = useState<OpenFileEvent | null>(null);
   const [colpkgReplacing, setColpkgReplacing] = useState(false);
 
-  const volumeKeyStudy =
-    typeof prefs['study.volumeKeys'] === 'boolean'
-      ? prefs['study.volumeKeys']
-      : Boolean(info?.eink);
+  const volumeKeyStudy = prefs['study.volumeKeys'] === true;
   const volumeKeyStudyRef = useRef(volumeKeyStudy);
   volumeKeyStudyRef.current = volumeKeyStudy;
   const cardInputFocusedRef = useRef(false);
@@ -371,7 +368,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const setPrefs = useCallback(
     async (patch: Record<string, unknown>) => {
-      if (import.meta.env.MODE !== 'comet' && Object.keys(patch).some(isGamePref)) return false;
+      if (Object.keys(patch).some(isGamePref)) return false;
       const seq = ++prefsSeqRef.current;
       setPrefsState((prev) => {
         const next: HostPrefs = { ...prev };
@@ -662,10 +659,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => mq.removeListener(onChange);
   }, []);
 
-  const prefTheme = useMemo<PrefTheme>(
-    () => normalizePrefTheme(prefs['theme'], Boolean(info?.eink)),
-    [prefs, info?.eink]
-  );
+  const prefTheme = normalizePrefTheme(prefs['theme']);
 
   const resolvedTheme = useMemo<ResolvedTheme>(
     () => resolveTheme(prefTheme, systemDark),

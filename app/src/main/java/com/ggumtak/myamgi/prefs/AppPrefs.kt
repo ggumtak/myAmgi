@@ -2,7 +2,6 @@ package com.ggumtak.myamgi.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.ggumtak.myamgi.device.DeviceProfile
 
 /**
  * Persistent preferences for myAmgi.
@@ -26,19 +25,15 @@ object AppPrefs {
         prefs(context).edit().putBoolean("two_button_mode", enabled).apply()
     }
 
-    fun getThemeMode(context: Context): String {
-        val defaultTheme = if (DeviceProfile.current(context).isEink) THEME_EINK else THEME_AUTO
-        return prefs(context).getString("theme_mode", defaultTheme) ?: defaultTheme
-    }
+    fun getThemeMode(context: Context): String =
+        prefs(context).getString("theme_mode", THEME_AUTO) ?: THEME_AUTO
 
     fun setThemeMode(context: Context, mode: String) {
         prefs(context).edit().putString("theme_mode", mode).apply()
     }
 
-    fun isVolumeKeyStudy(context: Context): Boolean {
-        val def = DeviceProfile.current(context).defaultVolumeKeyStudy
-        return prefs(context).getBoolean("volume_key_study", def)
-    }
+    fun isVolumeKeyStudy(context: Context): Boolean =
+        prefs(context).getBoolean("volume_key_study", false)
 
     fun setVolumeKeyStudy(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("volume_key_study", enabled).apply()

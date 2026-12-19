@@ -212,8 +212,8 @@ function HatchSheet({ progress, started, day, fromHome, close }: {
     if (resolvedTheme === 'eink') return;
     const big = result?.golden || result?.meetings.some(m => ['특별', '전설'].includes(FRIEND_DATA[m.friend].grade));
     const finish = big ? 'complete' : 'milestone';
-    playStudySound(result ? finish : 'good', { enabled: resolveSoundEffects(prefs, info), combo: tap || 1 });
-    triggerHaptic(result ? finish : tap ? 5 + 3 * tap : 'flip', resolveHaptics(prefs, info));
+    playStudySound(result ? finish : 'good', { enabled: resolveSoundEffects(prefs), combo: tap || 1 });
+    triggerHaptic(result ? finish : tap ? 5 + 3 * tap : 'flip', resolveHaptics(prefs));
   }
 
   function select(animal: Friend | null) {

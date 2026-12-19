@@ -4,10 +4,8 @@ import com.ggumtak.myamgi.hanja.HanjaIntegration
 import com.ggumtak.myamgi.provider.ChunkSessionStore
 import com.ggumtak.myamgi.update.ApkPatch
 import com.ggumtak.myamgi.update.OtaAssetUpdater
-import com.ggumtak.myamgi.update.UpdateInfo
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -24,36 +22,6 @@ class CoreModulesTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
-
-    // --- 4. Flavor-Aware Release & Patch Info Parser (Pro vs Comet) ---
-
-    @Test
-    fun updateInfoSeparatesProAndCometFlavors() {
-        val releaseJson = """
-            {
-              "tag_name": "latest",
-              "assets": [
-                {"name": "myAmgi-Pro-12.apk", "size": 25000000, "browser_download_url": "https://example.com/pro-12.apk"},
-                {"name": "myAmgi-Pro-12.from-11.patch", "size": 150000, "browser_download_url": "https://example.com/pro-12-11.patch"},
-                {"name": "myAmgi-Comet-12.apk", "size": 24000000, "browser_download_url": "https://example.com/comet-12.apk"},
-                {"name": "myAmgi-Comet-12.from-11.patch", "size": 140000, "browser_download_url": "https://example.com/comet-12-11.patch"},
-                {"name": "ota-manifest.json", "size": 500, "browser_download_url": "https://example.com/ota-manifest.json"}
-              ]
-            }
-        """.trimIndent()
-
-        val proLatest = UpdateInfo.parse(releaseJson, "myAmgi-Pro")
-        assertNotNull(proLatest)
-        assertEquals(12, proLatest!!.build)
-        assertEquals("https://example.com/pro-12.apk", proLatest.url)
-        assertEquals("https://example.com/pro-12-11.patch", UpdateInfo.patchFor(proLatest, 11)?.url)
-
-        val cometLatest = UpdateInfo.parse(releaseJson, "myAmgi-Comet")
-        assertNotNull(cometLatest)
-        assertEquals(12, cometLatest!!.build)
-        assertEquals("https://example.com/comet-12.apk", cometLatest.url)
-        assertEquals("https://example.com/comet-12-11.patch", UpdateInfo.patchFor(cometLatest, 11)?.url)
-    }
 
     // --- 5. OTA Manifest Parsing ---
 

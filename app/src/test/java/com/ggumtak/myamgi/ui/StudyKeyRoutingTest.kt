@@ -37,7 +37,7 @@ class StudyKeyRoutingTest {
     }
 
     @Test
-    fun remoteAndEinkDpadKeysRouteThroughNativeShellPath() {
+    fun remoteDpadKeysRouteThroughNativeShellPath() {
         val expected = mapOf(
             KeyEvent.KEYCODE_DPAD_LEFT to "ArrowLeft",
             KeyEvent.KEYCODE_DPAD_RIGHT to "ArrowRight",

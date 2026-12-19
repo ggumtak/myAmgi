@@ -20,9 +20,8 @@ const difference=(after,before)=>Object.fromEntries(Object.keys(after).map(k=>[k
 export function sizes(profiles) {
   const archive = JSON.parse(execFileSync(process.env.PYTHON || (process.platform==='win32'?'python':'python3'),
     [resolve(web,'proof/archive.py')],{ encoding:'utf8' }));
-  const {pro,comet} = archive.after;
-  const delta=difference(pro,archive.before.pro);
-  const main=gzip(resolve(out,'main/pro')), current=gzip(resolve(web,'dist')), other=gzip(resolve(web,'dist-comet'));
+  const delta=difference(archive.after,archive.before);
+  const main=gzip(resolve(out,'main/pro')), current=gzip(resolve(web,'dist'));
   const added=current.total-main.total;
   const engine=current.engine, shell=current.shell-main.shell;
   // The release used as a baseline already includes the renderer and the room.
@@ -35,13 +34,12 @@ export function sizes(profiles) {
   const envelope=maxBytes(p=>p);
   const gates={
     zip:delta.zip<=5600000,expanded:delta.expanded<=7000000,
-    pro:pro.zip<=25000000 && pro.expanded<=32000000,
-    comet:comet.zip<=25000000 && comet.expanded<=32000000 && other.engine===0,
+    pro:archive.after.zip<=25000000 && archive.after.expanded<=32000000,
     apk:delta.apk==null?null:delta.apk<=12500000,
     shell:shell<=2*1024,ui:ui>0 && ui<=95*1024,engine:engine>0 && engine<=255*1024,
-    added:Math.max(added,engine+ui+Math.max(shell,0))<=350*1024,production:Math.max(current.total,other.total)<=680*1024,
+    added:Math.max(added,engine+ui+Math.max(shell,0))<=350*1024,production:current.total<=680*1024,
     data:data<=100*1024,extra:extra<=16*1024,envelope:envelope<=32*1024,
   };
   return {ok:!Object.values(gates).includes(false),gates,archive,delta,shell,ui,engine,added,
-    main,current,other,data,extra,envelope};
+    main,current,data,extra,envelope};
 }
