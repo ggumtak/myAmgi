@@ -18,8 +18,9 @@ describe('JLPT settings', () => {
     await saveGoal(DEFAULT_GOAL, { ...goal, ...DEFAULT_DAILY });
     expect(setConfigJson).toHaveBeenCalledExactlyOnceWith('myamgi.jlpt.v1', goal);
     vi.mocked(getConfigJson).mockResolvedValue(vi.mocked(setConfigJson).mock.calls[0][1]);
-    expect(await readGoal()).toEqual(goal);
-    expect(getConfigJson).toHaveBeenCalledWith('myamgi.jlpt.v1');
+    const { signal } = new AbortController();
+    expect(await readGoal(signal)).toEqual(goal);
+    expect(getConfigJson).toHaveBeenLastCalledWith('myamgi.jlpt.v1', signal);
   });
 
   it('rejects invalid dates and never repairs bad or unavailable configuration by writing it', async () => {

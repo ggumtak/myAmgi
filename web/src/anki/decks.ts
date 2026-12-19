@@ -16,10 +16,10 @@ export const SetDeckCollapsedScope = anki.decks.SetDeckCollapsedRequest.Scope;
 export const UpdateDeckConfigsMode = anki.deck_config.UpdateDeckConfigsMode;
 export const FilteredSearchOrder = anki.decks.Deck.Filtered.SearchTerm.Order;
 
-export async function deckTree(nowSecs = Math.floor(Date.now() / 1000)): Promise<DeckTreeNode> {
+export async function deckTree(nowSecs = Math.floor(Date.now() / 1000), signal?: AbortSignal): Promise<DeckTreeNode> {
   return rpc('deckTree', anki.decks.DeckTreeRequest, anki.decks.DeckTreeNode, {
     now: nowSecs,
-  });
+  }, signal);
 }
 
 export async function getDeckNames(

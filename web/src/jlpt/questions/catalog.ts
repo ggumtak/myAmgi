@@ -7,19 +7,20 @@ import { grammarIndex, ordered, reserve, vocabIndex, type Block, type Path } fro
 import { readLog } from './storage';
 import { vocabularyTypes, type Attempt, type QuestionType } from './types';
 
-export async function loadQuestions(target: Level) {
+export async function loadQuestions(target: Level, signal?: AbortSignal) {
   // Preserve the exact collection identity used by existing v1 journals.
-  const source = await questionSource(questions) ?? await questionSource(grammar);
+  const source = await questionSource(questions, signal) ?? await questionSource(grammar, signal);
   if (!source) return null;
   const [log, [vocab, rules]] = await Promise.all([
-    readLog(source.collection),
+    readLog(source.collection, signal),
     Promise.allSettled([
-      questionIndex(questions, ['JLPT', 'QuestionType']).then(vocabIndex),
-      questionIndex(grammar, ['Level', 'UnitID', 'IsBasic', 'IsGrammarForm', 'IsSentenceArrangement', 'IsPassageBlank'])
+      questionIndex(questions, ['JLPT', 'QuestionType'], signal).then(vocabIndex),
+      questionIndex(grammar, ['Level', 'UnitID', 'IsBasic', 'IsGrammarForm', 'IsSentenceArrangement', 'IsPassageBlank'], signal)
         .then(grammarIndex),
     ]),
   ]);
   if (vocab.status === 'rejected' && rules.status === 'rejected') throw new Error('No question index');
+  signal?.throwIfAborted();
   const levels = levelsThrough(target);
   const blocks = reserve([...(vocab.status === 'fulfilled' ? vocab.value : []),
     ...(rules.status === 'fulfilled' ? rules.value.blocks : [])].filter(b => levels.includes(b.level)));
@@ -55,7 +56,7 @@ export async function buildSet(data: QuestionData, levels: Level[], type: Questi
     const name = (b: Block) => vocabularyTypes.some(t => t === b.type) ? questions : grammar;
     const fields = new Map<number, Record<string, string>>();
     await Promise.all([...new Set(batch.map(name))].map(async source => {
-      const read = readers.get(source) ?? await questionReader(source);
+      const read = readers.get(source) ?? await questionReader(source, signal);
       readers.set(source, read);
       const ids = batch.filter(b => name(b) === source && b.ids.length <= 5).flatMap(b => b.ids);
       if (ids.length) for (const [id, note] of await read(ids)) fields.set(id, note);
