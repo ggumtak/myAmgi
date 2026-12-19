@@ -918,15 +918,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }, delay);
     };
 
-    Promise.all([
+    // Hydrate info and prefs without waiting for sync status: screens that
+    // wait for prefs (JLPT plan, home summary) must never hang behind sync.
+    const hydrated = Promise.all([
       host.info(controller.signal).catch(() => null),
       host.prefsGet(controller.signal).catch(error => {
         if (!cancelled && error instanceof HostApiError && error.detail === 'prefs-damaged')
           showToast(error.message, 'error');
         return null;
       }),
-      host.syncStatus(controller.signal).catch(() => null),
-    ]).then(([loadedInfo, loadedPrefs, loadedSync]) => {
+    ]).then(([loadedInfo, loadedPrefs]) => {
       if (cancelled) return;
       if (loadedInfo) setInfo(loadedInfo);
       if (!loadedPrefs) setPrefsReady(ready => ready ?? false);
@@ -935,6 +936,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setPrefsReady(true);
         prefsRef.current = loadedPrefs;
       }
+    });
+    Promise.all([
+      hydrated,
+      host.syncStatus(controller.signal).catch(() => null),
+    ]).then(([, loadedSync]) => {
+      if (cancelled) return;
       if (loadedSync) {
         applySyncStatus(loadedSync);
         maybeStartupAutoSync(loadedSync, prefsRef.current);
