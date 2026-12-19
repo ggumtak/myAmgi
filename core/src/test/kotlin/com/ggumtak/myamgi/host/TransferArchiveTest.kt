@@ -57,11 +57,11 @@ class TransferArchiveTest {
             "friends.album" to mapOf("여우" to listOf("2026-12-12"))
         )
         val before = System.currentTimeMillis()
-        assertEquals(2, TransferArchive.write(transfer, pkg, "comet", prefs))
+        assertEquals(2, TransferArchive.write(transfer, pkg, "pro", prefs))
         val result = TransferArchive.read(transfer, staged)
         assertTrue(result.created in before..System.currentTimeMillis())
         assertEquals(2, result.media)
-        assertEquals("comet", result.flavor)
+        assertEquals("pro", result.flavor)
         assertEquals(prefs, result.settings)
         assertArrayEquals(pkg.readBytes(), staged.readBytes())
     }
@@ -101,13 +101,29 @@ class TransferArchiveTest {
         return payload + MessageDigest.getInstance("SHA-256").digest(payload)
     }
 
+    @Test fun acceptsRetiredAndUnknownSenderLabelsInV1() {
+        val pkg = fixture()
+        val prefs = jsonOf("theme" to "eink", "study.twoButton" to true)
+        for (label in listOf("comet", "unexpected")) {
+            val header = jsonOf("version" to 1, "created" to 123, "flavor" to label, "settings" to prefs)
+            transfer.writeBytes(wrap(pkg, header.toString()))
+            val target = File(tmp.root, "$label.colpkg")
+            val result = TransferArchive.read(transfer, target)
+            assertEquals(label, result.flavor)
+            assertEquals(prefs, result.settings)
+            assertArrayEquals(pkg.readBytes(), target.readBytes())
+        }
+    }
+
     @Test fun rejectsUnknownFormatAndForbiddenOrAmbiguousMetadata() {
         val pkg = fixture()
         val header = jsonOf("version" to 1, "created" to 123, "flavor" to "pro", "settings" to jsonOf()).toString()
         for (invalid in listOf(
             header.replace("version\":1", "version\":2"),
             header.replace("123", "123,\"created\":321"),
-            header.replace("pro", "unexpected"),
+            header.replace("pro", " "),
+            header.replace("\"pro\"", "123"),
+            header.replace("\"pro\"", "null"),
             header.replace("{}", """{"sync.token":"dummy"}"""),
             header.replace("{}", "[".repeat(4096) + "]".repeat(4096))
         )) rejected(wrap(pkg, invalid))

@@ -1,6 +1,6 @@
 # 창가 책방 제작과 검증
 
-일반 기기의 Pro에서 **동물키우기**를 열면 책방으로 들어간다. 앱은 `web/src/game/world/`를 사용한다. `web/proof/`는 별도로 빌드한 검증 페이지, 합성 학습 기록과 측정 코드다. 검증 결과는 모두 저장소 루트의 `.proof/`에 남긴다. 개인 자료나 설치된 앱을 연결하지 않는다.
+Pro에서 **동물키우기**를 열면 책방으로 들어간다. 앱은 `web/src/game/world/`를 사용한다. `web/proof/`는 별도로 빌드한 검증 페이지, 합성 학습 기록과 측정 코드다. 검증 결과는 모두 저장소 루트의 `.proof/`에 남긴다. 개인 자료나 설치된 앱을 연결하지 않는다.
 
 ## 모형과 그림 만들기
 
@@ -34,9 +34,7 @@ $env:BUILD_NUMBER = Read-Host '검증할 UI 빌드 번호'
 $env:UI_NATIVE_BUILD = $env:BUILD_NUMBER
 python web/proof/baseline.py origin/main
 Push-Location web
-node node_modules/typescript/bin/tsc -b --force
-npm.cmd --offline run build:pro -- --configLoader native
-npm.cmd --offline run build:comet -- --configLoader native
+npm.cmd --offline run build -- --configLoader native
 Pop-Location
 python tools/ui_bundles.py $env:BUILD_NUMBER ota
 python -m unittest tools.test_tools
@@ -48,7 +46,7 @@ node web/proof/preview.mjs mid
 
 ## 측정
 
-다른 측정과 동시에 돌리지 않는다. 기본 검사는 두 웹 빌드와 ZIP, 기준판이 필요하다. 기준판 APK는 `.proof/main/Pro.apk`, `.proof/main/Comet.apk`에, 비교할 같은 조건의 두 APK는 `dist`에 둔다. APK가 있으면 `python tools/ui_bundles.py $env:BUILD_NUMBER apk`로 전체 파일과 내장 UI를 확인한다. 앱에 포함된 UI가 측정한 웹 파일과 다르거나 APK가 없으면 크기 비교에서 제외한다.
+다른 측정과 동시에 돌리지 않는다. 기본 검사에는 `web/dist`와 `dist/ui-bundle.zip`, 기준판이 필요하다. APK 크기도 비교하려면 같은 조건으로 빌드한 기준판을 `.proof/main/Pro.apk`에, 작업판을 `dist/myAmgi-Pro-<빌드번호>.apk`에 둔다. APK가 있으면 `python tools/ui_bundles.py $env:BUILD_NUMBER apk`로 전체 파일과 내장 UI를 확인한다. 앱에 포함된 UI가 측정한 웹 파일과 다르거나 APK가 없으면 크기 비교에서 제외한다.
 
 ```powershell
 node web/proof/cast.mjs --plates --inspect

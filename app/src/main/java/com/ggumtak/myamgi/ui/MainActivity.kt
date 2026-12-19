@@ -55,7 +55,6 @@ import com.ggumtak.myamgi.BuildConfig
 import com.ggumtak.myamgi.MyAmgiApp
 import com.ggumtak.myamgi.reminder.StudyReminder
 import com.ggumtak.myamgi.R
-import com.ggumtak.myamgi.device.DeviceProfile
 import com.ggumtak.myamgi.hanja.HanjaIntegration
 import com.ggumtak.myamgi.host.HostApi
 import com.ggumtak.myamgi.host.HostServer
@@ -174,13 +173,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val profile = DeviceProfile.current(this)
         val server = app.ensureHostServer()
         val savedTheme = runCatching {
             server?.api?.prefs?.all()?.get("theme")?.jsonPrimitive?.contentOrNull
         }.getOrNull()
-        val initialEink = profile.isEink || savedTheme == "eink"
-        if (initialEink) {
+        if (savedTheme == "eink") {
             setTheme(R.style.Theme_MyAmgi_Eink)
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
@@ -191,9 +188,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         pendingFocusAccess = savedInstanceState?.getBoolean("pendingFocusAccess") == true
 
-        isVolumeKeyStudyEnabled = runCatching {
-            server?.api?.prefs?.bool("study.volumeKeys", profile.defaultVolumeKeyStudy)
-        }.getOrNull() ?: profile.defaultVolumeKeyStudy
+        isVolumeKeyStudyEnabled = server?.api?.prefs?.bool("study.volumeKeys", false) == true
 
         // 1. Native edge-to-edge setup; rootContainer consumes systemBars + displayCutout + ime.
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -212,7 +207,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         lastNightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        val (initialBgHex, initialLightBars) = defaultBarColors(initialEink, savedTheme, resources.configuration)
+        val (initialBgHex, initialLightBars) = defaultBarColors(savedTheme, resources.configuration)
 
         rootContainer = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -247,16 +242,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Shell colours before the page sets its own (via `AndroidShell.setSystemBars`). */
-    private fun defaultBarColors(eink: Boolean, savedTheme: String?, config: Configuration): Pair<String, Boolean> {
-        val isNight = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        return when {
-            eink -> "#FFFFFF" to true
-            savedTheme == "light" -> "#FFFFFF" to true
-            savedTheme == "dark" -> "#131F24" to false
-            savedTheme == "eink" -> "#FFFFFF" to true
-            isNight -> "#131F24" to false
-            else -> "#FFFFFF" to true
+    private fun defaultBarColors(savedTheme: String?, config: Configuration): Pair<String, Boolean> {
+        val dark = when (savedTheme) {
+            "light", "eink" -> false
+            "dark" -> true
+            else -> (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         }
+        return if (dark) "#131F24" to false else "#FFFFFF" to true
     }
 
     /**
@@ -273,9 +265,8 @@ class MainActivity : AppCompatActivity() {
             val savedTheme = runCatching {
                 app.hostServer?.api?.prefs?.all()?.get("theme")?.jsonPrimitive?.contentOrNull
             }.getOrNull()
-            val eink = DeviceProfile.current(this).isEink || savedTheme == "eink"
-            if (!eink && savedTheme != "light" && savedTheme != "dark") {
-                val (bgHex, light) = defaultBarColors(false, savedTheme, newConfig)
+            if (savedTheme != "eink" && savedTheme != "light" && savedTheme != "dark") {
+                val (bgHex, light) = defaultBarColors(savedTheme, newConfig)
                 applySystemBars(bgHex, light)
             }
         }
@@ -930,19 +921,8 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 val restarted = app.ensureHostServer()
                 if (restarted != null) {
-                    val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                        Configuration.UI_MODE_NIGHT_YES
-                    val eink = DeviceProfile.current(this@MainActivity).isEink
-                    val bgHex = when {
-                        eink -> "#FFFFFF"
-                        isNight -> "#131F24"
-                        else -> "#FFFFFF"
-                    }
-                    setupWebView(
-                        restarted,
-                        bgHex,
-                        eink || !isNight
-                    )
+                    val (bgHex, light) = defaultBarColors(null, resources.configuration)
+                    setupWebView(restarted, bgHex, light)
                     handleIncomingIntent(intent)
                 } else {
                     showStartupErrorOverlay(app.hostStartError)

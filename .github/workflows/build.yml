@@ -1,4 +1,4 @@
-name: Build myAmgi APKs
+name: Build myAmgi Pro
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       force_apk:
-        description: 'Build and publish APKs even if only UI files changed'
+        description: 'Build and publish the APK even if only UI files changed'
         type: boolean
         default: false
       allow_new_signing_key:
@@ -21,7 +21,7 @@ on:
 
 permissions:
   contents: write
-  # Read-only: the build-mode step checks that the run which published the current APKs succeeded.
+  # Read-only: the build-mode step checks that the run which published the current APK succeeded.
   actions: read
 
 concurrency:
@@ -36,17 +36,16 @@ jobs:
     timeout-minutes: 45
     env:
       BUILD_NUMBER: ${{ github.run_number }}
-      # Both modes publish ZIPs before the corresponding version files.
-      UI_FILES: ui-bundle.zip ui-bundle-comet.zip ui-version.json ui-version-comet.json
+      # Both modes publish the ZIP before its version file.
+      UI_FILES: ui-bundle.zip ui-version.json
     steps:
       - uses: actions/checkout@v4
         with:
           # Full history and tags: the build-mode step diffs HEAD against tag `latest`.
           fetch-depth: 0
 
-      # apk_needed=false ("OTA-only") only when every file changed since the commit of the published
-      # APKs (tag `latest`) is UI-only. Then only both flavors’ UI_FILES are published to
-      # update-files. Anything else, or any doubt, builds and publishes APKs as before.
+      # Only update the UI when every file changed since the published Pro APK
+      # (tag "latest") is UI-only. Any uncertainty triggers a full APK build.
       # Later steps test `!= 'false'`, so a missing output also means a full APK build.
       - name: Decide build mode (APK or OTA-only UI)
         id: mode
@@ -120,18 +119,18 @@ jobs:
           # A UI that needs a newer native build than the published APK (web/min-native-build.json)
           # would be ignored by every device: ship an APK with it instead.
           if ! assets="$(gh release view latest --json assets --jq '.assets[].name')"; then
-            decide true "could not read the published APKs from release latest"
+            decide true "could not read the published APK from release latest"
             exit 0
           fi
           apk_build="$(sed -n 's/^myAmgi-Pro-\([0-9][0-9]*\)\.apk$/\1/p' <<< "$assets" | sort -n | tail -n 1)"
-          if [ -z "$apk_build" ] || ! grep -Fxq "myAmgi-Comet-$apk_build.apk" <<< "$assets"; then
-            decide true "matching Pro and Comet APKs were not found"
+          if [ -z "$apk_build" ]; then
+            decide true "no Pro APK found on latest"
             exit 0
           fi
-          # Multiple runs can share a SHA. A matched pair left over from the preceding
+          # Multiple runs can share a SHA. An APK left over from the preceding
           # release is not proof that the tagged native build was uploaded successfully.
           if ! grep -Fxq "$apk_build" <<< "$ok_runs"; then
-            decide true "the published pair does not match a successful run for the tagged commit"
+            decide true "the published Pro APK does not match a successful run for the tagged commit"
             exit 0
           fi
           if ! git show "$base:web/min-native-build.json" | jq -e --slurpfile next web/min-native-build.json \
@@ -247,7 +246,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Build Pro and Comet web UIs
+      - name: Build Pro web UI
         working-directory: web
         env:
           BUILD_NUMBER: ${{ github.run_number }}
@@ -256,64 +255,58 @@ jobs:
           npm test
           npm run build
 
-      - name: Run unit tests (engine host, Pro & Comet)
+      - name: Run unit tests (engine host and Pro)
         if: steps.mode.outputs.apk_needed != 'false'
-        run: ./gradlew --stacktrace :core:test :desktop:installDist testProDebugUnitTest testCometDebugUnitTest
+        run: ./gradlew --stacktrace :core:test :desktop:installDist :app:testProDebugUnitTest
 
       - name: Run unit tests (engine host; OTA-only build)
         if: steps.mode.outputs.apk_needed == 'false'
         run: ./gradlew --stacktrace :core:test
 
-      - name: Build release APKs (Pro & Comet)
+      - name: Build Pro release APK
         if: steps.mode.outputs.apk_needed != 'false'
-        run: ./gradlew --stacktrace assembleProRelease assembleCometRelease
+        run: ./gradlew --stacktrace :app:assembleProRelease
 
-      - name: Collect and rename APKs
+      - name: Collect and rename the Pro APK
         if: steps.mode.outputs.apk_needed != 'false'
         run: |
           mkdir -p dist
           pro_apk="$(find app/build/outputs/apk/pro/release -maxdepth 1 -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
-          comet_apk="$(find app/build/outputs/apk/comet/release -maxdepth 1 -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
           if [ -z "$pro_apk" ] || [ ! -f "$pro_apk" ]; then
             echo "::error::Pro release APK not found"
             exit 1
           fi
-          if [ -z "$comet_apk" ] || [ ! -f "$comet_apk" ]; then
-            echo "::error::Comet release APK not found"
-            exit 1
-          fi
           cp "$pro_apk" "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk"
-          cp "$comet_apk" "dist/myAmgi-Comet-${GITHUB_RUN_NUMBER}.apk"
           ls -lh dist
 
       - name: Verify arm64-v8a only native libraries
         if: steps.mode.outputs.apk_needed != 'false'
         run: |
-          python3 - "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk" "dist/myAmgi-Comet-${GITHUB_RUN_NUMBER}.apk" <<'PY'
+          python3 - "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk" <<'PY'
           import sys
           import zipfile
 
           forbidden_abis = ("armeabi-v7a", "armeabi", "x86", "x86_64", "mips", "mips64")
-          for apk_path in sys.argv[1:]:
-              with zipfile.ZipFile(apk_path, "r") as zf:
-                  lib_entries = [n for n in zf.namelist() if n.startswith("lib/")]
-                  bad = [
-                      n for n in lib_entries
-                      if not n.startswith("lib/arm64-v8a/")
-                      or any(f"lib/{abi}/" in n for abi in forbidden_abis)
-                  ]
-                  if bad:
-                      raise SystemExit(f"{apk_path} contains non-arm64-v8a native libs: {bad}")
-                  # The Anki engine cannot start without its JNI library
-                  required = "lib/arm64-v8a/librsdroid.so"
-                  if required not in lib_entries:
-                      raise SystemExit(f"{apk_path} is missing {required}; lib entries: {lib_entries}")
-                  if zf.getinfo(required).file_size == 0:
-                      raise SystemExit(f"{apk_path} has an empty {required}")
-                  for req_asset in ("assets/ui/index.html", "assets/ui/ui-version.json", "assets/ui/card-frame.html"):
-                      if req_asset not in zf.namelist():
-                          raise SystemExit(f"{apk_path} is missing bundled web UI asset: {req_asset}")
-                  print(f"{apk_path}: verified ({len(lib_entries)} lib/arm64-v8a entries incl. librsdroid.so, web UI bundled, no forbidden ABIs)")
+          apk_path = sys.argv[1]
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              lib_entries = [n for n in zf.namelist() if n.startswith("lib/")]
+              bad = [
+                  n for n in lib_entries
+                  if not n.startswith("lib/arm64-v8a/")
+                  or any(f"lib/{abi}/" in n for abi in forbidden_abis)
+              ]
+              if bad:
+                  raise SystemExit(f"{apk_path} contains non-arm64-v8a native libs: {bad}")
+              # The Anki engine cannot start without its JNI library
+              required = "lib/arm64-v8a/librsdroid.so"
+              if required not in lib_entries:
+                  raise SystemExit(f"{apk_path} is missing {required}; lib entries: {lib_entries}")
+              if zf.getinfo(required).file_size == 0:
+                  raise SystemExit(f"{apk_path} has an empty {required}")
+              for req_asset in ("assets/ui/index.html", "assets/ui/ui-version.json", "assets/ui/card-frame.html"):
+                  if req_asset not in zf.namelist():
+                      raise SystemExit(f"{apk_path} is missing bundled web UI asset: {req_asset}")
+              print(f"{apk_path}: verified ({len(lib_entries)} lib/arm64-v8a entries incl. librsdroid.so, web UI bundled, no forbidden ABIs)")
           PY
 
       - name: Generate OTA hot-patch manifest and assets
@@ -326,33 +319,31 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --tag update-files
 
-      - name: Package and verify both UI bundles (APK and OTA-only)
+      - name: Package and verify the Pro UI bundle (APK and OTA-only)
         run: |
           python3 -m unittest -v tools/test_tools.py
           python3 tools/ui_bundles.py "$GITHUB_RUN_NUMBER" "${{ steps.mode.outputs.apk_needed == 'false' && 'ota' || 'apk' }}"
           ls -lh dist
 
-      - name: Make flavor-specific binary delta patches
+      - name: Make Pro binary delta patches
         if: steps.mode.outputs.apk_needed != 'false' && (github.ref_name == 'main' || github.ref_name == github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p old
-          gh release download latest -p 'myAmgi-Pro-*.apk' -p 'myAmgi-Comet-*.apk' -D old --clobber || true
-          gh release download apk-history -p 'myAmgi-Pro-*.apk' -p 'myAmgi-Comet-*.apk' -D old --clobber || true
+          gh release download latest -p 'myAmgi-Pro-*.apk' -D old --clobber || true
+          gh release download apk-history -p 'myAmgi-Pro-*.apk' -D old --clobber || true
 
-          for flavor in Pro Comet; do
-            new_apk="dist/myAmgi-${flavor}-${GITHUB_RUN_NUMBER}.apk"
-            for f in old/myAmgi-${flavor}-*.apk; do
-              [ -f "$f" ] || continue
-              n="$(basename "$f" .apk)"
-              n="${n#myAmgi-${flavor}-}"
-              case "$n" in ''|*[!0-9]*) continue ;; esac
-              [ "$n" -lt "$GITHUB_RUN_NUMBER" ] || continue
-              python3 tools/apk_patch.py make "$f" "$new_apk" \
-                "dist/myAmgi-${flavor}-${GITHUB_RUN_NUMBER}.from-${n}.patch" \
-                || echo "::warning::Failed or skipped patch for ${flavor} from build ${n}"
-            done
+          new_apk="dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk"
+          for f in old/myAmgi-Pro-*.apk; do
+            [ -f "$f" ] || continue
+            n="$(basename "$f" .apk)"
+            n="${n#myAmgi-Pro-}"
+            case "$n" in ''|*[!0-9]*) continue ;; esac
+            [ "$n" -lt "$GITHUB_RUN_NUMBER" ] || continue
+            python3 tools/apk_patch.py make "$f" "$new_apk" \
+              "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.from-${n}.patch" \
+              || echo "::warning::Failed or skipped Pro patch from build ${n}"
           done
           ls -lh dist
 
@@ -381,31 +372,13 @@ jobs:
 
           n="${GITHUB_RUN_NUMBER}"
           pro_apk="myAmgi-Pro-${n}.apk"
-          comet_apk="myAmgi-Comet-${n}.apk"
 
-          # Allow-lists (shell glob patterns). They decide which dist/ files go to which release
-          # and which assets may stay there; every other asset is deleted at the very end.
-          # When the PC package ships, add its pattern here, e.g. "myAmgi-PC-${n}.zip".
-          LATEST_KEEP=("${pro_apk}" "${comet_apk}")
-          read -r -a ui_files <<< "$UI_FILES"
-          UPDATE_KEEP=("myAmgi-Pro-${n}.from-*.patch" "myAmgi-Comet-${n}.from-*.patch" "ota-manifest.json" "ota__*" "${ui_files[@]}")
-
-          matches() { # name pattern...
-            local name="$1" pat; shift
-            for pat in "$@"; do
-              # Unquoted right-hand side: glob match.
-              [[ "$name" == $pat ]] && return 0
-            done
-            return 1
-          }
-
-          # On latest a name is kept by pattern alone (so a PC package uploaded by another job stays).
-          # On update-files it must also be a file this run produced (drops ota__ files no longer tracked).
-          keep() { # tag name
+          # Only rotate our versioned Pro files. Leave all other release assets untouched.
+          stale() { # tag name
             case "$1" in
-              latest) matches "$2" "${LATEST_KEEP[@]}" ;;
-              update-files) matches "$2" "${UPDATE_KEEP[@]}" && [ -f "dist/$2" ] ;;
-              *) return 0 ;;
+              latest) [[ "$2" =~ ^myAmgi-Pro-[0-9]+\.apk$ && "$2" != "$pro_apk" ]] ;;
+              update-files) [[ "$2" =~ ^myAmgi-Pro-[0-9]+\.from-[0-9]+\.patch$ && ! -f "dist/$2" ]] ;;
+              *) return 1 ;;
             esac
           }
 
@@ -427,7 +400,7 @@ jobs:
             gh release view "$1" --json assets --jq '.assets[].name' > "$2"
           }
 
-          prune() { # tag  -- runs last: deletes every asset that keep() rejects
+          prune() { # tag
             local tag="$1" list="$RUNNER_TEMP/assets-$1.txt" name
             if ! retry 3 list_assets "$tag" "$list"; then
               echo "::warning::Could not list assets of ${tag}; stale files stay until the next run"
@@ -435,34 +408,24 @@ jobs:
             fi
             while IFS= read -r name; do
               [ -n "$name" ] || continue
-              keep "$tag" "$name" && continue
+              stale "$tag" "$name" || continue
               echo "Deleting stale asset from ${tag}: ${name}"
               retry 3 gh release delete-asset "$tag" "$name" --yes \
                 || echo "::warning::Could not delete ${name} from ${tag}; next run retries"
             done < "$list"
           }
 
-          latest_files=()
-          update_files=()
-          for f in dist/*; do
-            [ -f "$f" ] || continue
-            bname="$(basename "$f")"
-            if matches "$bname" "${LATEST_KEEP[@]}"; then
-              latest_files+=("$f")
-            elif matches "$bname" "${ui_files[@]}"; then
-              continue  # appended below in release order
-            elif matches "$bname" "${UPDATE_KEEP[@]}"; then
-              update_files+=("$f")
-            else
-              echo "::warning::${bname} matches no release allow-list; not published"
-            fi
-          done
-          if [ ! -f "dist/${pro_apk}" ] || [ ! -f "dist/${comet_apk}" ]; then
-            echo "::error::dist/ is missing ${pro_apk} or ${comet_apk}; nothing published"
+          if [ ! -s "dist/$pro_apk" ]; then
+            echo "::error::dist/ is missing $pro_apk; nothing published"
             exit 1
           fi
 
-          for name in "${ui_files[@]}"; do
+          update_files=()
+          for f in dist/myAmgi-Pro-${n}.from-*.patch dist/ota-manifest.json dist/ota__*; do
+            [ -f "$f" ] || continue
+            update_files+=("$f")
+          done
+          for name in $UI_FILES; do
             [ -s "dist/$name" ] || { echo "::error::Missing dist/$name"; exit 1; }
             update_files+=("dist/$name")
           done
@@ -480,17 +443,12 @@ jobs:
               --title "$u_title" \
               --notes "$u_notes"
           fi
-          if [ "${#update_files[@]}" -gt 0 ]; then
-            upload_new update-files "${update_files[@]}" || { echo "::error::Upload to update-files failed"; exit 1; }
-          fi
+          upload_new update-files "${update_files[@]}" || { echo "::error::Upload to update-files failed"; exit 1; }
 
           # 2) Download page: a normal release so GitHub marks it "Latest".
           title="myAmgi 설치 파일 (빌드 ${n})"
           notes="$(cat <<EOF
-          | 기기 | 받을 파일 |
-          | --- | --- |
-          | 휴대폰·태블릿 | ${pro_apk} |
-          | 코멧(E-Ink) | ${comet_apk} |
+          휴대폰·태블릿용 설치 파일은 ${pro_apk}입니다.
 
           한 번 설치하면 그다음부터는 앱이 스스로 업데이트합니다.
           EOF
@@ -507,19 +465,18 @@ jobs:
               --title "$title" \
               --notes "$notes"
           fi
-          upload_new latest "${latest_files[@]}" || { echo "::error::Upload to latest failed"; exit 1; }
+          upload_new latest "dist/$pro_apk" || { echo "::error::Upload to latest failed"; exit 1; }
 
-          # 3) Delete stale files last, and only once both current APKs are confirmed on latest.
+          # 3) Rotate older Pro files only after the new APK is visible.
           if ! retry 3 list_assets latest "$RUNNER_TEMP/latest-check.txt" \
-            || ! grep -Fxq "${pro_apk}" "$RUNNER_TEMP/latest-check.txt" \
-            || ! grep -Fxq "${comet_apk}" "$RUNNER_TEMP/latest-check.txt"; then
-            echo "::error::latest does not list ${pro_apk} and ${comet_apk}; stale files were left in place"
+            || ! grep -Fxq "${pro_apk}" "$RUNNER_TEMP/latest-check.txt"; then
+            echo "::error::latest does not list ${pro_apk}; stale files were left in place"
             exit 1
           fi
           prune latest
           prune update-files
 
-      - name: Publish OTA-only UI bundles (update-files; no APK, no prune)
+      - name: Publish OTA-only UI bundle (update-files; no APK, no prune)
         if: steps.mode.outputs.apk_needed == 'false' && (github.ref_name == 'main' || github.ref_name == github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -558,15 +515,14 @@ jobs:
             retry 5 gh release upload update-files "dist/$name" --clobber \
               || { echo "::error::Upload of $name failed"; exit 1; }
           done
-          echo "Published OTA UI $(cat dist/ui-version*.json) to update-files"
+          echo "Published OTA UI $(cat dist/ui-version.json) to update-files"
           {
             echo "### OTA-only UI published"
             echo ""
             echo "\`$(cat dist/ui-version.json)\`"
-            echo "\`$(cat dist/ui-version-comet.json)\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Archive APK history (newest 10 per flavor)
+      - name: Archive Pro APK history (newest 10)
         if: steps.mode.outputs.apk_needed != 'false' && (github.ref_name == 'main' || github.ref_name == github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -586,20 +542,15 @@ jobs:
             --title "이전 빌드 보관 (앱 내 델타 패치 생성용)" \
             --notes "설치용이 아닙니다. 최신 빌드는 latest 릴리스에서 다운로드하세요."
 
-          retry 5 gh release upload apk-history \
-            "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk" \
-            "dist/myAmgi-Comet-${GITHUB_RUN_NUMBER}.apk" \
-            --clobber
+          retry 5 gh release upload apk-history "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk" --clobber
 
-          for flavor in Pro Comet; do
-            gh release view apk-history --json assets --jq '.assets[].name' \
-              | sed -n "s/^myAmgi-${flavor}-\([0-9]*\)\.apk$/\1/p" \
-              | sort -n \
-              | head -n -10 \
-              | while read -r n; do
-                  gh release delete-asset apk-history "myAmgi-${flavor}-${n}.apk" --yes || true
-                done
-          done
+          gh release view apk-history --json assets --jq '.assets[].name' \
+            | sed -n 's/^myAmgi-Pro-\([0-9][0-9]*\)\.apk$/\1/p' \
+            | sort -n \
+            | head -n -10 \
+            | while read -r n; do
+                gh release delete-asset apk-history "myAmgi-Pro-${n}.apk" --yes || true
+              done
 
   keep-signing-key:
     if: github.event_name == 'schedule'

@@ -17,20 +17,23 @@ import {
   resolveTapToFlip,
   resolveTwoButtonMode,
 } from '../studyPrefs';
+import { resolveVolumeKeysEnabled } from '../keybindings';
 import { comboPitchRatio } from '../ui/soundEffects';
 
 describe('studyPrefs resolvers', () => {
-  it('resolves device-aware defaults cleanly for normal vs e-ink devices', () => {
-    expect(resolveTwoButtonMode({}, { eink: false })).toBe(false);
-    expect(resolveTwoButtonMode({}, { eink: true })).toBe(true);
-    expect(resolveSwipeGrading({}, { eink: false })).toBe(true);
-    expect(resolveSwipeGrading({}, { eink: true })).toBe(false);
-    expect(resolveSoundEffects({}, { eink: false })).toBe(true);
-    expect(resolveSoundEffects({}, { eink: true })).toBe(false);
-    expect(resolveHaptics({}, { eink: false })).toBe(true);
-    expect(resolveHaptics({}, { eink: true })).toBe(false);
-    expect(resolveKeepScreenOn({}, { eink: false })).toBe(true);
-    expect(resolveKeepScreenOn({}, { eink: true })).toBe(false);
+  it('uses Pro defaults and respects saved choices', () => {
+    expect(resolveTwoButtonMode({})).toBe(false);
+    expect(resolveTwoButtonMode({ 'study.twoButton': true })).toBe(true);
+    expect(resolveVolumeKeysEnabled({})).toBe(false);
+    expect(resolveVolumeKeysEnabled({ 'study.volumeKeys': true })).toBe(true);
+    expect(resolveSwipeGrading({})).toBe(true);
+    expect(resolveSwipeGrading({ 'study.swipeToGrade': false })).toBe(false);
+    expect(resolveSoundEffects({})).toBe(true);
+    expect(resolveSoundEffects({ 'study.soundEffects': false })).toBe(false);
+    expect(resolveHaptics({})).toBe(true);
+    expect(resolveHaptics({ 'study.haptics': false })).toBe(false);
+    expect(resolveKeepScreenOn({})).toBe(true);
+    expect(resolveKeepScreenOn({ 'study.keepScreenOn': false })).toBe(false);
     expect(resolveTapToFlip({})).toBe(true);
     expect(resolveTapToFlip({ 'study.tapToFlip': false })).toBe(false);
   });

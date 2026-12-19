@@ -57,7 +57,7 @@ describe('collectible screens', () => {
   });
 
   it.each([10, 30])('shows only egg progress before opening egg %i, including on the result screen', async k => {
-    const game = (await studyGameLoader({ flavor: 'pro', eink: false, profileProtocol: 2 })!()).createGame(vi.fn(), vi.fn());
+    const game = (await studyGameLoader({ flavor: 'pro', profileProtocol: 2 })!()).createGame(vi.fn(), vi.fn());
     const streak = computeHomeStreakMetrics({}, 4, 0);
     app.prefs = { 'room.start': day, 'room.day': day, 'friends.hatched': k - 1,
       'room.wallet': { coins: 19, earned: 80, work: k * 20, at: k * 20 } };

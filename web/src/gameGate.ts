@@ -6,37 +6,26 @@ import { host, watchHistory, type HostInfo, type HostPrefs } from './host';
 import { restartAfterTransfer } from './transferSession';
 
 export type StudyGame = ReturnType<typeof import('./game/ProGame').createGame>;
-const comet = import.meta.env.MODE === 'comet';
 
 function loadProGame() {
-  if (import.meta.env.MODE === 'comet') throw new Error();
   return import('./game/ProGame');
 }
 
-// The only entry to the game. Even the shared OTA on older APKs must wait for a
-// confirmed non-e-ink display. The user-selected theme never identifies hardware.
-export function studyGameLoader(info: Partial<Pick<HostInfo, 'eink' | 'flavor' | 'profileProtocol'>> | null) {
-  if (comet || info?.eink !== false || info.flavor !== 'pro' || info.profileProtocol !== 2) return null;
-  return loadProGame;
+// Keep the desktop launcher and hosts without the current save protocol study-only.
+export function studyGameLoader(info: Partial<Pick<HostInfo, 'flavor' | 'profileProtocol'>> | null) {
+  return info?.flavor === 'pro' && info.profileProtocol === 2 ? loadProGame : null;
 }
 
 export const GameContext = createContext<StudyGame | null | undefined>(null);
 
-// These hooks are fixed at build time. Rollup drops both the provider logic and
-// the optional branches at call sites from the Comet bundle.
 // Undefined waits for the initial profile decision on a direct review link.
-export const useReviewGame = comet
-  ? (): StudyGame | null => null
-  : function useReviewGame() { return useContext(GameContext); };
-export const useStudyGame = comet
-  ? (): StudyGame | null => null
-  : function useStudyGame() { return useContext(GameContext) ?? null; };
-export const useGameState = comet ? () => null : useProGameState;
-export const isGamePref = comet ? () => false : (key: string) => /^(room|friends)\./.test(key);
+export function useReviewGame() { return useContext(GameContext); }
+export function useStudyGame() { return useContext(GameContext) ?? null; }
+export const isGamePref = (key: string) => /^(room|friends)\./.test(key);
 
 // 설정 화면에서 늦게 돌아온 응답은 이미 정산한 기록을 덮어쓸 수 없다.
 export function mergeSettings(previous: HostPrefs, fresh: HostPrefs) {
-  if (comet || !Object.keys(previous).some(isGamePref)) return fresh;
+  if (!Object.keys(previous).some(isGamePref)) return fresh;
   return mergeProfile(fresh, previous);
 }
 
@@ -47,7 +36,7 @@ function mergeProfile(previous: HostPrefs, source: HostPrefs) {
   return result;
 }
 
-function useProGameState(
+export function useGameState(
   info: HostInfo | null | undefined,
   setPrefs: Dispatch<SetStateAction<HostPrefs>>,
 ): StudyGame | null | undefined {

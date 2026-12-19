@@ -6,7 +6,7 @@ const type = name => root.lookupType('anki.'+name);
 const encode = (name,data) => type(name).encode(data).finish();
 const decode = (name,data) => type(name).decode(data);
 
-export function fixture(flavor='pro', initial={}) {
+export function fixture(initial={}) {
   let index=1;
   const errors=[], log=[], profiles=[];
   let skew=0, recent, fixed, last=Date.now();
@@ -17,7 +17,7 @@ export function fixture(flavor='pro', initial={}) {
     'theme':'light', 'sync.auto':false, 'study.keepScreenOn':false, 'study.haptics':false, 'study.soundEffects':false,...structuredClone(initial),
   };
   const hosts={
-    info:{appVersion:'test',build:100,flavor,platform:'desktop',profileProtocol:2,eink:false,device:'test'},
+    info:{appVersion:'test',build:100,flavor:'pro',platform:'desktop',profileProtocol:2,device:'test'},
     'sync.status':{running:false,loggedIn:false},
     'collection.status':{open:true,size:100000},
   };
@@ -103,7 +103,7 @@ export function fixture(flavor='pro', initial={}) {
       }
       if (name==='prefs.set'||name==='profile.commit') {
         const req=JSON.parse(body), patch=name==='prefs.set'?req:req.patch;
-        if(name==='profile.commit' && (flavor==='comet'||req.epoch!=='a'.repeat(32)||
+        if(name==='profile.commit' && (req.epoch!=='a'.repeat(32)||
           req.rev!==(prefs['room.ledger']?.rev??'0')||req.generation!==(prefs['room.history']?.token??null))){
           response.writeHead(409,{'content-type':'application/json'});response.end('{}');return true;
         }

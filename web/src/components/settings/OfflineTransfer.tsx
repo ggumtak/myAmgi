@@ -132,7 +132,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
         }}
       />
       <p className="amgi-settings-footnote">
-        Pro와 Comet 사이에서도 옮길 수 있어요. 설치 파일과 로그인 정보, 기기 권한, 알림·동기화 설정, 지원하지 않는 단축키는 제외돼요.
+        설치 파일과 로그인 정보, 기기 권한, 알림·동기화 설정, 지원하지 않는 단축키는 제외돼요.
       </p>
 
       <SheetOrDialog

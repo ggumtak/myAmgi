@@ -15,12 +15,10 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 /**
- * Checks and atomically installs the APK flavor’s Web UI OTA bundle
+ * Checks and atomically installs the Pro Web UI OTA bundle
  * from the `update-files` GitHub release into `filesDir/ui-ota/`.
  */
 object OtaUiUpdater {
-    // Remote names differ, but both APKs and both ZIPs contain ui-version.json at the UI root.
-    private val suffix = if (BuildConfig.IS_COMET) "-comet" else ""
     private const val MAX_BUNDLE_BYTES = 50L * 1024 * 1024
 
     /**
@@ -50,10 +48,10 @@ object OtaUiUpdater {
     fun uiOtaDir(context: Context): File = File(context.applicationContext.filesDir, "ui-ota")
 
     fun versionUrl(repo: String = BuildConfig.GITHUB_REPO): String =
-        UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, "ui-version$suffix.json", repo)
+        UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, UiBundle.VERSION_FILE, repo)
 
     fun bundleUrl(repo: String = BuildConfig.GITHUB_REPO): String =
-        UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, "ui-bundle$suffix.zip", repo)
+        UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, "ui-bundle.zip", repo)
 
     /** Used for both the remote announcement and the extracted ZIP, before replacing any files. */
     internal fun parseNewerVersion(bytes: ByteArray, currentUiVersion: String?): ParsedVersionMeta? {

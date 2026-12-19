@@ -31,19 +31,13 @@ export const DAILY_GOAL_CARD_PRESETS = [20, 30, 50, 100, 150] as const;
 /**
  * Whether the reviewer shows two answer buttons (Again / Good) instead of four.
  *
- * Order: `study.twoButton` (current key) → legacy `study.twoButtonMode` → device default.
- * Device default: on for the e-ink (Comet) build, off elsewhere — what the reviewer has always
- * shown, so an update never changes the owner's study buttons by itself.
+ * Read the current key first, then the legacy key. Four buttons by default.
  */
-export function resolveTwoButtonMode(
-  prefs: Record<string, unknown>,
-  info?: { eink?: boolean } | null
-): boolean {
+export function resolveTwoButtonMode(prefs: Record<string, unknown>): boolean {
   const current = prefs['study.twoButton'];
   if (typeof current === 'boolean') return current;
   const legacy = prefs['study.twoButtonMode'];
-  if (typeof legacy === 'boolean') return legacy;
-  return Boolean(info?.eink);
+  return legacy === true;
 }
 
 /** Tap anywhere on the card front to reveal the answer (default ON for smooth mobile UX). */
@@ -53,47 +47,21 @@ export function resolveTapToFlip(prefs: Record<string, unknown>): boolean {
   return true;
 }
 
-/**
- * Horizontal swipe on the answer side to grade (right = Good, left = Again).
- * Off by default on e-ink (where partial drag repaints ghost), on by default on phone/tablet.
- */
-export function resolveSwipeGrading(
-  prefs: Record<string, unknown>,
-  info?: { eink?: boolean } | null
-): boolean {
-  const val = prefs['study.swipeToGrade'];
-  if (typeof val === 'boolean') return val;
-  return !info?.eink;
+/** Horizontal swipe on the answer side (right = Good, left = Again). */
+export function resolveSwipeGrading(prefs: Record<string, unknown>): boolean {
+  return prefs['study.swipeToGrade'] !== false;
 }
 
-/** Subtle Web Audio feedback on answers, combos, and deck completion. Default ON (OFF on e-ink). */
-export function resolveSoundEffects(
-  prefs: Record<string, unknown>,
-  info?: { eink?: boolean } | null
-): boolean {
-  const val = prefs['study.soundEffects'];
-  if (typeof val === 'boolean') return val;
-  return !info?.eink;
+export function resolveSoundEffects(prefs: Record<string, unknown>): boolean {
+  return prefs['study.soundEffects'] !== false;
 }
 
-/** Subtle haptic vibration feedback on answers and milestones. Default ON (OFF on e-ink). */
-export function resolveHaptics(
-  prefs: Record<string, unknown>,
-  info?: { eink?: boolean } | null
-): boolean {
-  const val = prefs['study.haptics'];
-  if (typeof val === 'boolean') return val;
-  return !info?.eink;
+export function resolveHaptics(prefs: Record<string, unknown>): boolean {
+  return prefs['study.haptics'] !== false;
 }
 
-/** Keep screen awake while actively reviewing cards. Default ON (OFF on e-ink to save battery). */
-export function resolveKeepScreenOn(
-  prefs: Record<string, unknown>,
-  info?: { eink?: boolean } | null
-): boolean {
-  const val = prefs['study.keepScreenOn'];
-  if (typeof val === 'boolean') return val;
-  return !info?.eink;
+export function resolveKeepScreenOn(prefs: Record<string, unknown>): boolean {
+  return prefs['study.keepScreenOn'] !== false;
 }
 
 /** Speed Focus reminder threshold in seconds (0 = disabled). */

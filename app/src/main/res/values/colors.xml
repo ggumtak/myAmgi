@@ -14,6 +14,4 @@
     <color name="count_new">#2563EB</color>
     <color name="count_learn">#DC2626</color>
     <color name="count_review">#16A34A</color>
-    <color name="eink_bg">#FFFFFF</color>
-    <color name="eink_fg">#000000</color>
 </resources>

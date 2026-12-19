@@ -8,18 +8,18 @@ WEB = Path(__file__).resolve().parents[1]
 OUT = WEB.parent / ".proof"
 
 
-def production(flavor, suffix, control):
+def production(control):
     release = Path(os.environ.get("UI_PROOF_DIST", WEB.parent / "dist"))
     baseline = OUT / "main"
     if control:
-        root = baseline / flavor
-        path = baseline / f"{flavor}.zip"
-        apk = baseline / f"{flavor.title()}.apk"
+        root = baseline / "pro"
+        path = baseline / "pro.zip"
+        apk = baseline / "Pro.apk"
     else:
-        root = WEB / ("dist" + suffix)
-        path = release / f"ui-bundle{suffix}.zip"
+        root = WEB / "dist"
+        path = release / "ui-bundle.zip"
         build = json.loads((root / "ui-version.json").read_bytes())["version"].split(".")[-1]
-        apk = release / f"myAmgi-{flavor.title()}-{build}.apk"
+        apk = release / f"myAmgi-Pro-{build}.apk"
     files = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     with ZipFile(path) as archive:
         if sorted(archive.namelist()) != sorted(files) or any(archive.read(n) != b for n, b in files.items()):
@@ -34,7 +34,4 @@ def production(flavor, suffix, control):
 
 
 if __name__ == "__main__":
-    print(json.dumps({
-        name: dict(pro=production("pro", "", control), comet=production("comet", "-comet", control))
-        for name, control in [("before", True), ("after", False)]
-    }))
+    print(json.dumps({"before": production(True), "after": production(False)}))

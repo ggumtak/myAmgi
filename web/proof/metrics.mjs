@@ -123,7 +123,7 @@ export async function economy(browser,origin,options) {
     const raw=await page.evaluate(()=>window.__roomHarness.bench());
     const timing=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,distribution(v)]));
     const initial=await page.evaluate(()=>window.__roomHarness.profiles().large);
-    const host=fixture('pro',initial);
+    const host=fixture(initial);
     host.days(366);
     const start=initial['room.wallet'].work;
     const server=await serve(host);

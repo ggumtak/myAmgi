@@ -44,31 +44,16 @@ class HostApi(
     private val transfer by lazy { OfflineTransfer(this) }
     private val collectionAccess = ReentrantReadWriteLock()
 
-    // Only the web prefs API is restricted. OfflineTransfer retains the entire validated snapshot.
-    private val studyOnly = platform.info().let { it.eink || it.flavor == "comet" }
-    private fun uiPrefs(values: JsonObject): JsonObject =
-        if (!studyOnly) values else JsonObject(values.filterKeys { key ->
-            !key.startsWith("friends.") && !key.startsWith("room.") &&
-                key != "study.soundEffects" && key != "study.haptics"
-        })
-
     private val handlers: Map<String, (JsonObject) -> JsonElement> = mapOf(
         "info" to { _ -> info() },
-        "prefs.get" to { _ -> uiPrefs(prefs.all()) },
-        "prefs.set" to { a ->
-            val changes = uiPrefs(a)
+        "prefs.get" to { _ -> prefs.all() },
+        "prefs.set" to { changes ->
             if (changes.keys.any(ProfileLedger::protectedKey)) throw HostError(409,
                 "이 기록은 더 새로운 버전에서 저장했어요. 앱을 업데이트하면 이어서 이용할 수 있어요.", "profile-protocol")
-            uiPrefs(prefs.set(changes))
+            prefs.set(changes)
         },
-        "profile.snapshot" to { a ->
-            if (studyOnly) throw HostError.unsupported()
-            profile.snapshot(a.bool("activity", false))
-        },
-        "profile.commit" to { a ->
-            if (studyOnly) throw HostError.unsupported()
-            profile.commit(a)
-        },
+        "profile.snapshot" to { a -> profile.snapshot(a.bool("activity", false)) },
+        "profile.commit" to { a -> profile.commit(a) },
         "collection.status" to { _ -> collectionStatus() },
         "sync.status" to { _ -> sync.status() },
         "sync.login" to { a -> sync.login(a.str("user").orEmpty(), a.str("password").orEmpty(), a.str("endpoint")) },
@@ -168,7 +153,6 @@ class HostApi(
             "build" to p.build,
             "flavor" to p.flavor,
             "platform" to p.platform,
-            "eink" to p.eink,
             "device" to p.device,
             "studyReminders" to p.studyReminders,
             "offlineTransfer" to true,

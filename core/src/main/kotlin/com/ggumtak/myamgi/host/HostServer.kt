@@ -87,7 +87,7 @@ class HostServer(
             AnkiEngine.setCollectionDir(collectionDir)
         }
         api = HostApi(dataDir, platform, ui, events, log, syncTransport)
-        // Close a pending replacement before either flavor can accept another rating.
+        // Close a pending replacement before accepting another rating.
         // An unreadable file stays intact. prefs.get reports the actionable error to the UI.
         runCatching { api.profile.reconcile() }.onFailure { log.info("Profile recovery deferred") }
     }
@@ -352,8 +352,7 @@ class HostServer(
         val queryTheme = req.param("theme")?.trim()?.lowercase(Locale.ROOT)?.takeIf { it in VALID_THEMES }
         val prefTheme = runCatching { api.prefs.all().str("theme") }.getOrNull()
             ?.trim()?.lowercase(Locale.ROOT)?.takeIf { it in VALID_THEMES }
-        val defaultTheme = if (platform.info().eink) "eink" else "auto"
-        val fallbackTheme = queryTheme ?: prefTheme ?: defaultTheme
+        val fallbackTheme = queryTheme ?: prefTheme ?: "auto"
         val asset = svelteIndexCache[fallbackTheme] ?: run {
             val rawHtml = cachedRawSvelteHtml ?: run {
                 val stream = ankiAssets.open("sveltekit/index.html") ?: return text(404, "Not Found")

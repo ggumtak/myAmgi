@@ -71,7 +71,7 @@ try {
   report.browser=browser.version();
   const examples=await examplesFrom(browser);
   await writeFile(resolve(out,'examples.json'),JSON.stringify(examples));
-  server=await serve(fixture('pro',examples.mid));
+  server=await serve(fixture(examples.mid));
   const {origin}=server;
   if (energy) {
     await check('desktop',()=>soak(browser,origin));
@@ -108,7 +108,7 @@ try {
     await check('marathon',()=>marathon(browser));
     await check('returning',()=>returning(browser));
     await check('library',()=>library(browser,examples));
-    const busy=await serve(fixture('pro',examples.dense));
+    const busy=await serve(fixture(examples.dense));
     try {
       await check('busy',()=>interactions(browser,busy.origin,{}));
       await check('limited',()=>interactions(browser,busy.origin,{low:true,rate:4,flat:true,limited:true}));

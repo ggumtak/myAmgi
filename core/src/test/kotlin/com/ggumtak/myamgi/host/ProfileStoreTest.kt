@@ -35,7 +35,7 @@ class ProfileStoreTest {
     private val file get() = tmp.root.resolve("prefs.json")
     private val prefs by lazy { Prefs(file) }
     private val platform = object : Platform {
-        override fun info() = PlatformInfo("android", "test", 99, "pro", false, "test")
+        override fun info() = PlatformInfo("android", "test", 99, "pro", "test")
         override fun elapsedMs() = 1024L
     }
     private var count = 0L

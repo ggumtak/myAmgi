@@ -39,7 +39,7 @@ async function inspect(p) {
 }
 
 export async function scripted(browser,profile,options,act) {
-  const host=fixture('pro',profile);
+  const host=fixture(profile);
   const server=await serve(host);
   let run;
   try {

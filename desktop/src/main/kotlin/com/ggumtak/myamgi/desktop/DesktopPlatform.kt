@@ -21,7 +21,6 @@ class DesktopPlatform(private val onExit: () -> Unit) : Platform {
         appVersion = VERSION,
         build = 0,
         flavor = "desktop",
-        eink = false,
         device = "${System.getProperty("os.name")} ${System.getProperty("os.arch")}"
     )
 

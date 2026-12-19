@@ -8,7 +8,7 @@ import { StudyQuickSettingsSheet } from './components/study/StudyQuickSettingsSh
 import OfflineTransfer from './components/settings/OfflineTransfer';
 import { host } from './host';
 const streak = computeHomeStreakMetrics({ '-1': { learn: 2 }, '0': { young: 3 } }, 4, 3);
-const pro = { flavor: 'pro', eink: false, profileProtocol: 2 };
+const pro = { flavor: 'pro', profileProtocol: 2 };
 let game: StudyGame | null = null;
 let resolvedTheme = 'light';
 const prefs = new Proxy({ 'study.soundEffects': true, 'study.haptics': true }, {
@@ -57,9 +57,8 @@ describe('study game boundary', () => {
   });
 
   it.each([
-    null, { flavor: 'pro' }, { flavor: 'comet', eink: true }, { flavor: 'comet', eink: false },
-    { flavor: 'pro', eink: true }, { flavor: 'pro', eink: false }, { ...pro, profileProtocol: 1 },
-    { ...pro, flavor:'comet' }, { eink:false,profileProtocol:2 },
+    null, { flavor: 'pro' }, { profileProtocol: 2 }, { ...pro, profileProtocol: 1 },
+    { ...pro, flavor: 'desktop' }, { ...pro, flavor: 'unknown' },
   ])('keeps study records without loading game code on %j', info => {
     const get = vi.spyOn(host, 'prefsGet');
     const set = vi.spyOn(host, 'prefsSet');

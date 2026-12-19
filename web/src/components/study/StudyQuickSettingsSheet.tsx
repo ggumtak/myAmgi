@@ -53,7 +53,7 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
   open,
   onClose,
 }) => {
-  const { info, prefs, prefTheme, resolvedTheme, setPref } = useApp();
+  const { prefs, prefTheme, resolvedTheme, setPref } = useApp();
 
   if (!open) return null;
 
@@ -61,11 +61,11 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
   const fontPct = Math.round(fontScale * 100);
   const lineHeight = resolveLineHeight(prefs);
   const activeLineHeight = closestLineHeight(lineHeight);
-  const twoButtonMode = resolveTwoButtonMode(prefs, info);
+  const twoButtonMode = resolveTwoButtonMode(prefs);
   const leftHanded = prefs['study.leftHanded'] === true;
   const tapToFlip = resolveTapToFlip(prefs);
-  const swipeToGrade = resolveSwipeGrading(prefs, info);
-  const keepScreenOn = resolveKeepScreenOn(prefs, info);
+  const swipeToGrade = resolveSwipeGrading(prefs);
+  const keepScreenOn = resolveKeepScreenOn(prefs);
   const autoPlayAudio = prefs['study.autoPlayAudio'] !== false;
   const audioRate = resolveAudioRate(prefs);
   const speedFocusSecs = resolveSpeedFocusSecs(prefs);

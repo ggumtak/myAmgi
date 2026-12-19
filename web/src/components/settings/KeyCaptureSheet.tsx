@@ -40,10 +40,9 @@ export function KeyCaptureSheet({
   onCancel,
   onSave,
 }: KeyCaptureSheetProps) {
-  const { registerKeyHandler, info } = useApp();
+  const { registerKeyHandler } = useApp();
   const open = action !== null;
-  const defaultTab: CaptureTab = info?.eink ? 'remote' : 'keyboard';
-  const [tab, setTab] = useState<CaptureTab>(defaultTab);
+  const [tab, setTab] = useState<CaptureTab>('keyboard');
   const [captured, setCaptured] = useState<string | null>(null);
   const [rejected, setRejected] = useState<string | null>(null);
   const [boxFocused, setBoxFocused] = useState(false);
@@ -56,11 +55,9 @@ export function KeyCaptureSheet({
     if (!open) return;
     setCaptured(null);
     setRejected(null);
-    setTab(defaultTab);
-    if (defaultTab === 'keyboard') {
-      captureBoxRef.current?.focus({ preventScroll: true });
-    }
-  }, [open, action, defaultTab]);
+    setTab('keyboard');
+    captureBoxRef.current?.focus({ preventScroll: true });
+  }, [open, action]);
 
   // Focusing the capture box when switching back to keyboard mode makes immediate presses work.
   useEffect(() => {

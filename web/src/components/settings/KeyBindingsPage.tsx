@@ -26,11 +26,11 @@ import {
 
 /** `#/settings/keys` "키보드·리모컨": volume-key switch + which key runs which study action. */
 export function KeyBindingsPage() {
-  const { prefs, setPref, info } = useApp();
+  const { prefs, setPref } = useApp();
   const { showToast } = useToast();
   const bindings = useMemo(() => resolveBindings(prefs), [prefs]);
-  const volumeKeys = resolveVolumeKeysEnabled(prefs, info);
-  const twoButton = resolveTwoButtonMode(prefs, info);
+  const volumeKeys = resolveVolumeKeysEnabled(prefs);
+  const twoButton = resolveTwoButtonMode(prefs);
   const [captureFor, setCaptureFor] = useState<StudyActionId | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [query, setQuery] = useState('');

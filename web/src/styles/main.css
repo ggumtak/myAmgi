@@ -99,7 +99,7 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) {
   --heat-4: #B8F05A;
 }
 
-/* Innospace Comet e-ink: pure #000 on #FFF, outlines and edges kept, no colour meaning */
+/* Monochrome theme: pure #000 on #FFF, outlines and edges kept, no colour meaning */
 :root[data-theme="eink"] {
   color-scheme: light;
 

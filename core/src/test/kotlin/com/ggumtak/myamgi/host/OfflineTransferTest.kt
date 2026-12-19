@@ -19,12 +19,12 @@ class OfflineTransferTest {
     private lateinit var host: HostApi
     private val media get() = File(AnkiEngine.getMediaDir(), "미디어.svg")
 
-    private fun start(flavor: String, eink: Boolean = flavor == "comet") {
+    private fun start(device: String) {
         AnkiEngine.closeAll()
         AnkiEngine.nativeLoader = { RustBackendLoader.ensureSetup() }
-        val root = File(data, flavor).apply { mkdirs() }
+        val root = File(data, device).apply { mkdirs() }
         val platform = object : Platform {
-            override fun info() = PlatformInfo("android", "test", 0, flavor, eink, "test")
+            override fun info() = PlatformInfo("android", "test", 0, "pro", device)
         }
         val assets = DirAssetSource(root)
         host = HostServer(assets, null, assets, root, platform, collectionDir = File(root, "collection")).api
@@ -48,7 +48,7 @@ class OfflineTransferTest {
         assertEquals(409, assertThrows(HostError::class.java, block).status)
     }
 
-    @Test fun gamePrefsSurviveProCometProWithoutBeingVisibleOrWritableFromCometUi() {
+    @Test fun legacyGamePrefsSurviveTransferRestartAndOrdinarySettingsChanges() {
         start("pro")
         val game = jsonOf(
             "friends.day" to "2026-12-15", "friends.opened" to 3,
@@ -61,49 +61,32 @@ class OfflineTransferTest {
         )
         conflict { host.call("prefs.set", game) }
         host.prefs.set(game) // Existing file from the previous shell.
-        val fromPro = export()
+        val file = export()
 
-        start("comet")
-        apply(preview(fromPro).requireStr("id"))
-        start("comet")
+        start("second")
+        apply(preview(file).requireStr("id"))
+        start("second")
         val guard = host.prefs.all().getValue(ProfileLedger.HISTORY)
         assertEquals("456", guard.jsonObject.str("base"))
         val restored = JsonObject(game + (ProfileLedger.HISTORY to guard))
-        assertEquals(restored, host.prefs.all())
-        val file = File(host.dataDir, "prefs.json")
-        val before = file.readBytes()
-        assertEquals(jsonOf(), host.call("prefs.get", jsonOf()))
-        assertEquals(jsonOf(), host.call("prefs.set", jsonOf("friends.home" to null, "room.day" to "2026-12-17")))
-        assertTrue(before.contentEquals(file.readBytes()))
-        val study = jsonOf("theme" to "light", "goal.targetCards" to 30)
-        val patch = JsonObject(study + jsonOf(
-            "friends.album" to null, "friends.hatched" to 0, "room.wallet" to null,
-            "room.future" to true, "study.soundEffects" to false, "study.haptics" to null
-        ))
-        assertEquals(study, host.call("prefs.set", patch))
+        assertEquals(restored, host.call("prefs.get", jsonOf()))
+        val study = jsonOf("theme" to "eink", "goal.targetCards" to 30)
+        conflict { host.call("prefs.set", jsonOf("friends.home" to null, "room.day" to "2026-12-17")) }
+        assertEquals(JsonObject(restored + study), host.call("prefs.set", study))
         assertEquals(JsonObject(restored + study), host.prefs.all())
-        val fromComet = export()
-
-        start("pro")
-        host.prefs.set(jsonOf("friends.album" to null, "room.wallet" to null))
-        apply(preview(fromComet).requireStr("id"))
-        assertEquals(JsonObject(restored + study), host.call("prefs.get", jsonOf()))
     }
 
-    @Test fun protectedSnapshotSurvivesBothFlavorsAndCannotBeReplacedByAStaleUi() {
+    @Test fun protectedSnapshotSurvivesRoundTripAndCannotBeReplacedByAStaleUi() {
         start("pro")
         val saved = sampleProfile()
         host.prefs.set(saved)
         val snap = host.call("profile.snapshot", jsonOf()).jsonObject
         conflict { host.call("prefs.set", jsonOf("room.goal" to null, "room.wallet" to jsonOf())) }
         val file = export()
-        start("comet")
+        start("second")
         apply(preview(file).requireStr("id"))
         assertEquals(saved, host.prefs.all())
-        for (name in listOf("profile.snapshot", "profile.commit")) {
-            assertThrows(HostError::class.java) { host.call(name, jsonOf()) }
-        }
-        assertEquals(jsonOf(), host.call("prefs.get", jsonOf()))
+        assertEquals(saved, host.call("prefs.get", jsonOf()))
         val back = export()
         start("pro")
         apply(preview(back).requireStr("id"))
@@ -129,22 +112,8 @@ class OfflineTransferTest {
         assertEquals(1L, activitySummary(System.currentTimeMillis()).count)
     }
 
-    @Test fun proOnEinkHardwareProtectsGamePrefsRegardlessOfTheSelectedTheme() {
-        start("pro", eink = true)
-        val saved = jsonOf("friends.day" to "2026-12-15", "room.goal" to "desk")
-        host.prefs.set(saved)
-        val light = jsonOf("theme" to "light")
-        assertEquals(light, host.call("prefs.set", jsonOf("theme" to "light", "room.goal" to null)))
-        assertEquals(light, host.call("prefs.get", jsonOf()))
-        assertEquals(JsonObject(saved + light), host.prefs.all())
-
-        start("pro", eink = false)
-        val mono = jsonOf("theme" to "eink")
-        assertEquals(JsonObject(saved + mono), host.call("prefs.set", mono))
-    }
-
-    @Test fun bothFlavorsReplaceWithConsentAndRecoverTheOtherCollection() {
-        start("comet")
+    @Test fun replaceWithConsentAndRecoverTheOtherCollection() {
+        start("second")
         val id = AnkiEngine.createDeck("합성 한자")
         AnkiEngine.addNote(AnkiEngine.getNotetypeNames().first().id, id, listOf("涼", "서늘할 량"), listOf("study"))
         media.writeText("source")
@@ -163,7 +132,7 @@ class OfflineTransferTest {
         media.writeText("target")
         val otherMedia = File(media.parentFile, "other.mp3").apply { writeText("old") }
         val candidate = preview(file)
-        assertEquals("comet", candidate.str("flavor"))
+        assertEquals("pro", candidate.str("flavor"))
         assertEquals(1L, candidate.long("media"))
         assertTrue(candidate.bool("hasAlbum", false))
         val token = candidate.requireStr("id")
@@ -204,7 +173,7 @@ class OfflineTransferTest {
     @Test fun badOrStaleInputsAndFailedSafetyBackupNeverReplaceTheDestination() {
         start("pro")
         val file = export()
-        start("comet")
+        start("second")
         media.writeText("keep")
         val id = AnkiEngine.createDeck("유지")
         val cancel = preview(file).requireStr("id")
@@ -234,7 +203,7 @@ class OfflineTransferTest {
     }
 
     @Test fun aFailureAfterReopenRollsBackTheRealEngineAndItsCachedPreferences() {
-        start("comet")
+        start("second")
         host.prefs.set(jsonOf("theme" to "eink"))
         val file = export()
         start("pro")

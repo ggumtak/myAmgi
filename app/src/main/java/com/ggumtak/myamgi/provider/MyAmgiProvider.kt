@@ -22,9 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * AnkiDroid `FlashCardsContract`-compatible ContentProvider (see [FlashcardsContract] for every path, column and
- * key), at `content://<applicationId>.flashcards` behind `<applicationId>.permission.READ_WRITE_DATABASE`:
- * - pro:   `content://com.ggumtak.myamgi.flashcards`,       `com.ggumtak.myamgi.permission.READ_WRITE_DATABASE`
- * - comet: `content://com.ggumtak.myamgi.comet.flashcards`, `com.ggumtak.myamgi.comet.permission.READ_WRITE_DATABASE`
+ * key), at `content://com.ggumtak.myamgi.flashcards` behind `com.ggumtak.myamgi.permission.READ_WRITE_DATABASE`.
  *
  * Unlike AnkiDroid, texts of any size can be read and written:
  * - **Chunk sessions through [call]** (recommended): `begin_chunk_session` {notetype_id: Long, target: "css" |
@@ -87,7 +85,7 @@ class MyAmgiProvider : ContentProvider() {
         writeTarget = FlashcardsOps::writeTarget,
     )
 
-    /** The authority the manifest really gave this provider (per flavor), not one rebuilt from the package. */
+    /** Use the authority declared in the manifest. */
     override fun attachInfo(context: Context?, info: ProviderInfo?) {
         info?.authority?.split(';')?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { authority = it }
         super.attachInfo(context, info)

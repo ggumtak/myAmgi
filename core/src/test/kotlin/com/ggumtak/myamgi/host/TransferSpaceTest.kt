@@ -26,7 +26,7 @@ class TransferSpaceTest {
         AnkiEngine.closeAll()
         AnkiEngine.nativeLoader = { RustBackendLoader.ensureSetup() }
         val platform = object : Platform {
-            override fun info() = PlatformInfo("android", "test", 0, "pro", false, "test")
+            override fun info() = PlatformInfo("android", "test", 0, "pro", "test")
         }
         val assets = DirAssetSource(tmp.root)
         host = HostServer(assets, null, assets, tmp.root, platform, collectionDir = tmp.newFolder("collection")).api

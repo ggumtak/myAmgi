@@ -126,7 +126,6 @@ function formatSize(bytes: number): string {
 }
 
 function getFlavorLabel(flavor: string | undefined, platform: string | undefined): string {
-  if (flavor === 'comet') return '코멧 전자책 전용';
   if (flavor === 'pro') return '안드로이드 기본';
   if (platform === 'desktop') return '데스크톱';
   return flavor || '기본';
@@ -463,15 +462,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   };
 
   // Pref values resolved via shared studyPrefs contracts
-  const twoButtonMode = resolveTwoButtonMode(prefs, info);
+  const twoButtonMode = resolveTwoButtonMode(prefs);
   const leftHandedMode = prefs['study.leftHanded'] === true;
   const tapToFlip = resolveTapToFlip(prefs);
-  const swipeToGrade = resolveSwipeGrading(prefs, info);
-  const keepScreenOn = resolveKeepScreenOn(prefs, info);
+  const swipeToGrade = resolveSwipeGrading(prefs);
+  const keepScreenOn = resolveKeepScreenOn(prefs);
   const audioRate = resolveAudioRate(prefs);
   const speedFocusSecs = resolveSpeedFocusSecs(prefs);
   const speedFocusAutoReveal = resolveSpeedFocusAutoReveal(prefs);
-  const volumeKeys = resolveVolumeKeysEnabled(prefs, info);
+  const volumeKeys = resolveVolumeKeysEnabled(prefs);
   const autoPlayAudio = prefs['study.autoPlayAudio'] !== false;
   const hanjaTap = prefs['study.hanjaTap'] !== false;
 

@@ -1,7 +1,6 @@
 package com.ggumtak.myamgi
 
 import android.app.Application
-import com.ggumtak.myamgi.device.DeviceProfile
 import com.ggumtak.myamgi.engine.AndroidEngine
 import com.ggumtak.myamgi.engine.AnkiEngine
 import com.ggumtak.myamgi.host.AndroidAssetSource
@@ -29,19 +28,16 @@ class MyAmgiApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        val profile = DeviceProfile.current(this)
         AndroidEngine.install(this)
 
         hostPlatform = AndroidPlatform(this)
         ensureHostServer()
 
-        if (profile.warmBackendOnLaunch) {
-            appScope.launch(Dispatchers.IO) {
-                // Load librsdroid.so and warm the collection off the main thread;
-                // on failure the error resurfaces via collection.status / RPC.
-                runCatching { AnkiEngine.ensureNativeLoaded() }
-                runCatching { AnkiEngine.ensureOpen() }
-            }
+        appScope.launch(Dispatchers.IO) {
+            // Load librsdroid.so and warm the collection off the main thread;
+            // on failure the error resurfaces via collection.status / RPC.
+            runCatching { AnkiEngine.ensureNativeLoaded() }
+            runCatching { AnkiEngine.ensureOpen() }
         }
     }
 
@@ -70,11 +66,10 @@ class MyAmgiApp : Application() {
                     throw t
                 }
             }
-            // Prefer a stable flavor-specific loopback port so WebView preserves its V8 Code Cache
+            // Prefer a stable loopback port so WebView preserves its V8 Code Cache
             // and HTTP cache across cold starts, falling back to an ephemeral port if unavailable.
-            val preferredPort = if (BuildConfig.FLAVOR_NAME == "comet") PREFERRED_PORT_COMET else PREFERRED_PORT_PRO
             val server = try {
-                startOnPort(preferredPort)
+                startOnPort(PREFERRED_PORT)
             } catch (_: Throwable) {
                 startOnPort(0)
             }
@@ -89,8 +84,7 @@ class MyAmgiApp : Application() {
     }
 
     companion object {
-        private const val PREFERRED_PORT_PRO = 47123
-        private const val PREFERRED_PORT_COMET = 47124
+        private const val PREFERRED_PORT = 47123
     }
 
     override fun onTerminate() {

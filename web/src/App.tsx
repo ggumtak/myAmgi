@@ -495,7 +495,7 @@ function AppShell() {
   const game = useStudyGame();
   const { showToast } = useToast();
 
-  const destination = import.meta.env.MODE === 'comet' ? undefined : game?.tab;
+  const destination = game?.tab;
   const [hash, setHash] = useState(() =>
     typeof window !== 'undefined' ? window.location.hash || '#/decks' : '#/decks'
   );

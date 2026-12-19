@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Release layout: APKs on `latest`, delta patches and OTA files on `update-files`. */
+/** Release layout: the Pro APK on `latest`, delta patches and OTA files on `update-files`. */
 class UpdateInfoTest {
 
     private fun asset(name: String, size: Long) =
@@ -19,14 +19,14 @@ class UpdateInfoTest {
     private val latestJson = release(
         "latest",
         asset("myAmgi-Pro-12.apk", 25_000_000),
-        asset("myAmgi-Comet-12.apk", 24_000_000)
+        asset("myAmgi-Other-99.apk", 24_000_000)
     )
 
     private val updateFilesJson = release(
         "update-files",
         asset("myAmgi-Pro-12.from-11.patch", 150_000),
         asset("myAmgi-Pro-12.from-10.patch", 300_000),
-        asset("myAmgi-Comet-12.from-11.patch", 140_000),
+        asset("myAmgi-Other-12.from-9.patch", 140_000),
         // Patch for another target build: ignored while latest announces 12.
         asset("myAmgi-Pro-11.from-10.patch", 100_000),
         asset("ota-manifest.json", 500),
@@ -57,11 +57,10 @@ class UpdateInfoTest {
     }
 
     @Test
-    fun uiDownloadsAndManifestChecksFollowTheApkFlavor() {
+    fun uiDownloadsAndManifestChecksUseTheProChannel() {
         val base = "https://github.com/o/r/releases/download/update-files/"
-        val comet = BuildConfig.FLAVOR_NAME == "comet"
-        assertEquals(base + if (comet) "ui-bundle-comet.zip" else "ui-bundle.zip", OtaUiUpdater.bundleUrl("o/r"))
-        assertEquals(base + if (comet) "ui-version-comet.json" else "ui-version.json", OtaUiUpdater.versionUrl("o/r"))
+        assertEquals(base + "ui-bundle.zip", OtaUiUpdater.bundleUrl("o/r"))
+        assertEquals(base + "ui-version.json", OtaUiUpdater.versionUrl("o/r"))
 
         fun parse(flavor: String, current: String = "2.0.65") = OtaUiUpdater.parseNewerVersion(
             """{"version":"2.0.66","minBuild":65,"flavor":"$flavor","profileProtocol":2}""".toByteArray(), current
@@ -69,7 +68,6 @@ class UpdateInfoTest {
         val accepted = parse(BuildConfig.FLAVOR_NAME)
         assertEquals("2.0.66", accepted?.version)
         assertEquals(65, accepted?.minBuild)
-        assertNull(parse(if (comet) "pro" else "comet"))
         assertNull(parse("unknown"))
         assertNull(parse(BuildConfig.FLAVOR_NAME, "2.0.66"))
         assertNull(parse(BuildConfig.FLAVOR_NAME, "2.0.100"))
@@ -82,43 +80,40 @@ class UpdateInfoTest {
 
     @Test
     fun apkFromLatestAndPatchesFromUpdateFiles() {
-        val pro = UpdateInfo.parse(latestJson, "myAmgi-Pro", updateFilesJson)
+        val pro = UpdateInfo.parse(latestJson, updateFilesJson)
         assertNotNull(pro)
         assertEquals(12, pro!!.build)
         assertEquals("https://example.com/myAmgi-Pro-12.apk", pro.url)
         assertEquals(listOf(11, 10), pro.patches.map { it.from })
         assertEquals("https://example.com/myAmgi-Pro-12.from-11.patch", UpdateInfo.patchFor(pro, 11)?.url)
 
-        val comet = UpdateInfo.parse(latestJson, "myAmgi-Comet", updateFilesJson)
-        assertNotNull(comet)
-        assertEquals("https://example.com/myAmgi-Comet-12.apk", comet!!.url)
-        assertEquals(listOf(11), comet.patches.map { it.from })
+        assertEquals("myAmgi-Pro-12.apk", UpdateInfo.fileName(pro.build))
     }
 
     @Test
     fun withoutPatchesTheFullApkIsUsed() {
-        // What builds installed before the split see: `latest` has only APKs now.
-        val pro = UpdateInfo.parse(latestJson, "myAmgi-Pro")
+        // Older installs read the APK from `latest` without consulting `update-files`.
+        val pro = UpdateInfo.parse(latestJson)
         assertNotNull(pro)
         assertEquals(12, pro!!.build)
         assertTrue(pro.patches.isEmpty())
         assertNull(UpdateInfo.patchFor(pro, 11))
 
         // Unreadable update-files answer also means "no patch", never "no update".
-        val broken = UpdateInfo.parse(latestJson, "myAmgi-Pro", "not json")
+        val broken = UpdateInfo.parse(latestJson, "not json")
         assertEquals(12, broken!!.build)
         assertTrue(broken.patches.isEmpty())
     }
 
     @Test
     fun patchesOnUpdateFilesAloneDoNotCreateAnUpdate() {
-        // A run that uploaded update-files but not yet the APKs must not announce build 12.
+        // Publishing update-files before the APK must not announce build 12.
         val oldLatest = release("latest", asset("myAmgi-Pro-11.apk", 25_000_000))
-        val pro = UpdateInfo.parse(oldLatest, "myAmgi-Pro", updateFilesJson)
+        val pro = UpdateInfo.parse(oldLatest, updateFilesJson)
         assertEquals(11, pro!!.build)
         // Only patches that build the announced APK (11) are offered, never the ones for 12.
         assertEquals(listOf(10), pro.patches.map { it.from })
-        assertNull(UpdateInfo.parse(updateFilesJson, "myAmgi-Pro"))
+        assertNull(UpdateInfo.parse(updateFilesJson))
     }
 
     @Test
@@ -128,7 +123,9 @@ class UpdateInfoTest {
             asset("myAmgi-Pro-12.apk", 25_000_000),
             asset("myAmgi-Pro-12.from-11.patch", 150_000)
         )
-        val pro = UpdateInfo.parse(legacy, "myAmgi-Pro", updateFilesJson)
+        assertEquals("https://example.com/myAmgi-Pro-12.from-11.patch",
+            UpdateInfo.patchFor(UpdateInfo.parse(legacy)!!, 11)?.url)
+        val pro = UpdateInfo.parse(legacy, updateFilesJson)
         assertEquals(listOf(11, 10), pro!!.patches.map { it.from })
     }
 }

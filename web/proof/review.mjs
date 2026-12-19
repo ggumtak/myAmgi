@@ -52,11 +52,11 @@ export async function question(page,id) {
     .locator('[data-front="'+id+'"]').waitFor({timeout:8000});
 }
 
-async function open(browser,options,flavor,visitRoom,useBaseline=!visitRoom) {
-  const baseline=resolve(out,'main',flavor);
-  const control=useBaseline;
-  const dir=control?baseline:resolve(web,flavor==='comet'?'dist-comet':'dist');
-  const host=fixture(flavor);
+async function open(browser,options,{visitRoom=false,control=false}) {
+  const dir=control?resolve(out,'main/pro'):resolve(web,'dist');
+  const host=fixture();
+  // Older Pro baselines need an explicit display flag to load the game.
+  if (control) host.hosts.info.eink=false;
   const server=await serve(host,dir);
   let app;
   async function close() {
@@ -66,7 +66,7 @@ async function open(browser,options,flavor,visitRoom,useBaseline=!visitRoom) {
     app=await session(browser,server.origin,{...options,manual:true});
     const {page,requests}=app;
     await page.goto(server.origin+'/ui/#/decks');
-    if (flavor==='pro') await page.locator('.amgi-friend-icon').first().waitFor();
+    await page.locator('.amgi-friend-icon').first().waitFor();
     if (visitRoom) {
       await app.enter();
       await ready(page);
@@ -107,7 +107,6 @@ async function open(browser,options,flavor,visitRoom,useBaseline=!visitRoom) {
       assert.equal(data.answers,times.length+warm);
       assert.equal(data.game.length+data.room.length+data.graphs.length,0);
       assert.equal(data.renderer+data.draws,0);
-      if (flavor==='comet') assert.equal(data.entryLegacy.length,0);
       return data;
     }
     return {block,finish,close};
@@ -147,8 +146,8 @@ function estimate(a,b,size) {
 
 const size=10;
 async function pair(browser,options,reverse=false,visit=true) {
-  const before=()=>open(browser,options,'pro',false);
-  const test=()=>open(browser,options,'pro',visit,false);
+  const before=()=>open(browser,options,{control:true});
+  const test=()=>open(browser,options,{visitRoom:visit});
   let control,candidate;
   try {
     if (reverse) { candidate=await test(); control=await before(); }
@@ -191,12 +190,6 @@ export async function investigate(first,options) {
 
 export async function review(browser,_,options={}) {
   const primary=await pair(browser,options);
-  const comet=await open(browser,options,'comet',false,false);
-  let clean;
-  try {
-    await comet.block(size);
-    clean=await comet.finish();
-  } finally { await comet.close(); }
   const audit=primary.delta.investigate || primary.delta.credible?await investigate(primary,options):undefined;
-  return {ok:audit?.ok ?? !primary.delta.credible,...primary,comet:clean,audit};
+  return {ok:audit?.ok ?? !primary.delta.credible,...primary,audit};
 }

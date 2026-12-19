@@ -9,8 +9,8 @@ import android.view.KeyEvent
  * Physical keyboards (`InputDevice.KEYBOARD_TYPE_ALPHABETIC`) let all D-pad / arrow / center keys
  * pass through to WebView so they arrive with the same DOM `Arrow*` / `Enter` binding names that
  * the Settings key-capture sheet records (and work normally inside dialogs and inputs).
- * Non-alphabetic controllers (Bluetooth remotes, e-ink hardware D-pads) continue through the native
- * SSE shell path as `Dpad*` / `Enter`.
+ * Non-alphabetic controllers (Bluetooth remotes, D-pads) continue through the native
+ * SSE shell path as `Arrow*` / `Enter`.
  */
 internal object StudyKeyRouting {
 

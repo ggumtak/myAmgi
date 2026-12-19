@@ -15,7 +15,7 @@ import java.security.MessageDigest
  * built-in bundle's, does not need a newer native shell, and it has `index.html`) layered over the
  * built-in bundle. Android checks the flavor on every newly discovered OTA, including caches from older APKs.
  *
- * `ui-version.json` = `{"version": "<dotted numbers>" | <number>, "minBuild": <native build>, "flavor": "pro" | "comet"}` at the
+ * `ui-version.json` = `{"version": "<dotted numbers>" | <number>, "minBuild": <native build>, "flavor": "pro", "profileProtocol": 2}` at the
  * bundle root. `minBuild` is the smallest native build number (APK `versionCode`) the bundle works
  * with; missing means 0.
  *
@@ -141,7 +141,7 @@ class UiBundle(
         private val INACTIVE_OTA = OtaState(exists = false, stamp = -1L, active = false, version = null)
         private val NON_DIGITS = Regex("\\D+")
 
-        /** Only Pro can reuse an unlabelled, pre-split cache. Never infer Comet from a version number. */
+        /** An unlabelled legacy cache can only be used by Pro. */
         fun matchesFlavor(obj: JsonObject, flavor: String): Boolean =
             if ("flavor" !in obj) flavor == "pro" else obj["flavor"] == JsonPrimitive(flavor)
 

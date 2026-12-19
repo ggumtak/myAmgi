@@ -4,16 +4,7 @@ import com.ggumtak.myamgi.BuildConfig
 import org.json.JSONObject
 import java.util.Locale
 
-/**
- * Flavor-aware parser for the app's GitHub releases.
- *
- * - Release `latest` is the human download page: it holds only the installable APKs
- *   (`myAmgi-Pro-<n>.apk`, `myAmgi-Comet-<n>.apk`).
- * - Release `update-files` holds the machine files: binary delta patches
- *   (`<prefix>-<n>.from-<m>.patch`), `ota-manifest.json` and `ota__*` files.
- *
- * Ensures Pro (`myAmgi-Pro`) and Comet (`myAmgi-Comet`) APKs and binary delta patches never mix.
- */
+/** Read Pro APKs from "latest" and their delta patches from "update-files". */
 object UpdateInfo {
     const val LATEST_TAG = "latest"
     const val UPDATE_FILES_TAG = "update-files"
@@ -40,27 +31,21 @@ object UpdateInfo {
         val build: Int,
         val url: String,
         val size: Long,
-        val patches: List<Patch>,
-        val flavorPrefix: String
+        val patches: List<Patch>
     )
 
-    fun fileName(build: Int, prefix: String = BuildConfig.APK_PREFIX): String =
-        "$prefix-$build.apk"
+    fun fileName(build: Int): String = "${BuildConfig.APK_PREFIX}-$build.apk"
 
     /**
-     * Parses the `latest` release JSON ([json]) for the newest APK of [prefix].
+     * Parses the `latest` release JSON ([json]) for the newest Pro APK.
      * Delta patches are collected from [updateFilesJson] (the `update-files` release) and, for
      * releases published before the split, from [json] itself. Patches are optional: when none
      * match, [Latest.patches] is empty and the updater downloads the full APK.
      */
-    fun parse(
-        json: String,
-        prefix: String = BuildConfig.APK_PREFIX,
-        updateFilesJson: String? = null
-    ): Latest? {
+    fun parse(json: String, updateFilesJson: String? = null): Latest? {
         val assets = assetsOf(json) ?: return null
 
-        val escapedPrefix = Regex.escape(prefix)
+        val escapedPrefix = Regex.escape(BuildConfig.APK_PREFIX)
         val apkRegex = Regex("""^$escapedPrefix-(\d+)\.apk$""")
         val patchRegex = Regex("""^$escapedPrefix-(\d+)\.from-(\d+)\.patch$""")
 
@@ -96,8 +81,7 @@ object UpdateInfo {
             build = bestBuild,
             url = bestUrl,
             size = bestSize,
-            patches = matchingPatches,
-            flavorPrefix = prefix
+            patches = matchingPatches
         )
     }
 
