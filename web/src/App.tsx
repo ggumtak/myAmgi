@@ -31,6 +31,7 @@ import {
   useMinWidth,
 } from './ui';
 import { StreakDetails } from './components/study/StreakDetails';
+import { invalidatePlan } from './jlpt/availability';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
 import { AddActionSheet } from './components/decks/AddActionSheet';
@@ -39,6 +40,7 @@ import { SyncSheet } from './components/sync/SyncSheet';
 import { formatMediaProgressText, formatSyncProgressText } from './components/sync/SyncCard';
 import { FullSyncDialog } from './components/sync/FullSyncDialog';
 import type { StudyViewProps } from './components/study/StudyView';
+import { reviewerMode, type ReviewerMode } from './components/study/studyPath';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
 import { useUpdateNotice } from './useUpdateNotice';
 import { AppErrorBoundary, GlobalErrorToaster } from './ErrorBoundary';
@@ -53,7 +55,9 @@ async function loadStudyView() {
   return { default: StudyView };
 }
 const LazyStudyView = lazy(loadStudyView);
+const JlptView = lazy(() => import('./jlpt/JlptView'));
 function StudyView(props: StudyViewProps) {
+  useEffect(invalidatePlan, []);
   const [entry] = useState(() => prefetchedStudy ?? LazyStudyView);
   const game = useReviewGame();
   const [ready, setReady] = useState(false);
@@ -105,7 +109,8 @@ type RootTab = 'decks' | 'browse' | 'stats' | 'extension' | 'settings';
 type ParsedRoute =
   | { kind: 'decks' }
   | { kind: 'deck'; deckId: number }
-  | { kind: 'study'; deckId: number }
+  | { kind: 'study'; deckId: number; mode: ReviewerMode }
+  | { kind: 'jlpt' }
   | { kind: 'browse'; query?: string }
   | { kind: 'noteNew'; deckId?: number }
   | { kind: 'noteEdit'; noteId: number }
@@ -131,6 +136,7 @@ function parseHashRoute(rawHash: string): ParsedRoute {
   if (pathname === '/decks') {
     return { kind: 'decks' };
   }
+  if (pathname === '/jlpt') return { kind: 'jlpt' };
 
   const deckMatch = /^\/deck\/(\d+)\/?$/.exec(pathname);
   if (deckMatch) {
@@ -139,7 +145,7 @@ function parseHashRoute(rawHash: string): ParsedRoute {
 
   const studyMatch = /^\/study\/(\d+)\/?$/.exec(pathname);
   if (studyMatch) {
-    return { kind: 'study', deckId: Number(studyMatch[1]) };
+    return { kind: 'study', deckId: Number(studyMatch[1]), mode: reviewerMode(params) };
   }
 
   if (pathname === '/browse' || pathname === '/browse/') {
@@ -652,6 +658,7 @@ function AppShell() {
 
   // Determine whether the outer AppShell topbar should render (avoid double topbar!)
   const hasOwnTopbar = extra ||
+    route.kind === 'jlpt' ||
     route.kind === 'noteNew' ||
     route.kind === 'noteEdit' ||
     route.kind === 'notetypes' ||
@@ -895,7 +902,9 @@ function AppShell() {
         }
         return <DeckOverviewPane deckId={route.deckId} standalone />;
       case 'study':
-        return <StudyView key={route.deckId} deckId={route.deckId} />;
+        return <StudyView key={`${route.deckId}/${route.mode}`} deckId={route.deckId} reviewerMode={route.mode} />;
+      case 'jlpt':
+        return <JlptView />;
       case 'browse':
         return <BrowserView initialQuery={route.query} />;
       case 'noteNew':
@@ -938,6 +947,7 @@ function AppShell() {
   if (destination) navTabs.splice(3, 0, destination);
 
   const fullWidthContainer = extra ||
+    route.kind === 'jlpt' ||
     route.kind === 'browse' ||
     route.kind === 'noteNew' ||
     route.kind === 'noteEdit' ||

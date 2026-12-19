@@ -1,0 +1,42 @@
+import { useEffect, useState } from 'react';
+import { detectMaterial } from './scope';
+
+let detection: { version: number; result: Promise<boolean> } | undefined;
+
+export function hasMaterial(version: number) {
+  if (detection?.version !== version) {
+    const result = detectMaterial();
+    detection = { version, result };
+    void result.catch(() => {
+      if (detection?.result === result) detection = undefined;
+    });
+  }
+  return detection.result;
+}
+
+// Ratings and intraday learning deadlines don't bump collectionVersion.
+export let planRevision = 0;
+export function invalidatePlan() {
+  planRevision++;
+}
+
+export function useMaterial(version: number, enabled: boolean) {
+  const [found, setFound] = useState<number>();
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    const detect = () => {
+      void hasMaterial(version).then(present => {
+        if (active) setFound(present ? version : undefined);
+      }).catch(() => { /* A failed optional card must not block the deck list. */ });
+    };
+    const idle = typeof window.requestIdleCallback === 'function';
+    const id = idle ? window.requestIdleCallback(detect, { timeout: 1500 }) : window.setTimeout(detect, 0);
+    return () => {
+      active = false;
+      if (idle) window.cancelIdleCallback(id);
+      else window.clearTimeout(id);
+    };
+  }, [enabled, version]);
+  return enabled && found === version;
+}

@@ -8,7 +8,32 @@ export interface NextDueDeck {
 }
 
 const SOUND_TAG_REGEX = /\[sound:[^\]]*\]/gi;
-const ANKI_PLAY_TAG_REGEX = /\[anki:play:[qa]:\d+\]/gi;
+const ANKI_PLAY_TAG_REGEX = /\[anki:play:([qa]):(\d+)\]/gi;
+
+export function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** Keep inline replay buttons aligned with the same recordings used by autoplay and replay. */
+export function studyAudio(side: anki.ExtractAvTagsResponse, recordedAudioOnly: boolean) {
+  if (!recordedAudioOnly || !side.avTags.some(tag => tag.tts)) return side;
+  const avTags: anki.ExtractAvTagsResponse['avTags'] = [];
+  const indices = side.avTags.map(tag => tag.soundOrVideo ? avTags.push(tag) - 1 : -1);
+  const text = side.text.replace(ANKI_PLAY_TAG_REGEX, (_, face, index) => {
+    const next = indices[Number(index)];
+    return next >= 0 ? `[anki:play:${face}:${next}]` : '';
+  });
+  if (!avTags.length && !text.replace(/<[^>]*>|&nbsp;/gi, '').trim()) {
+    const fallback = side.text.replace(ANKI_PLAY_TAG_REGEX, (_, _face, index) =>
+      escapeHtml(side.avTags[Number(index)]?.tts?.fieldText ?? ''));
+    return { text: fallback, avTags };
+  }
+  return { text, avTags };
+}
 
 /** Strips Anki `[sound:...]` and `[anki:play:...]` tags before comparing typed answers. */
 export function stripSoundTags(text: string): string {

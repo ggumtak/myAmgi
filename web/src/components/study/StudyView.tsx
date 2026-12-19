@@ -15,6 +15,7 @@ import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { WhiteboardOverlay, type WhiteboardOverlayHandle } from './WhiteboardOverlay';
 import { StudyQuickSettingsSheet } from './StudyQuickSettingsSheet';
 import {
+  EmptyState,
   ErrorState,
   IconCheck,
   IconClock,
@@ -76,6 +77,7 @@ import {
   type SessionRating,
 } from './sessionProgress';
 import { isSameStudyCard, withFreshTopCard, withRestoredTopCard } from './shownCard';
+import { studyPath, type ReviewerMode } from './studyPath';
 import {
   BREAK_MIN_CHOICES,
   FOCUS_MIN_CHOICES,
@@ -87,18 +89,21 @@ import {
 } from './pomodoro';
 import {
   completionTitle,
+  escapeHtml,
   findDeckTotalCards,
   findNextDueDeck,
   formatAvgSecsKo,
   formatCountdownKo,
   formatEstimatedRemainingKo,
   stripSoundTags,
+  studyAudio,
   type NextDueDeck,
 } from './studyHelpers';
 import './study.css';
 
 export interface StudyViewProps {
   deckId: number;
+  reviewerMode?: ReviewerMode;
 }
 
 interface PreparedCardData {
@@ -146,14 +151,6 @@ const PLAY_TAG_REGEX = /\[anki:play:(q|a):(\d+)\]/g;
 
 /** Minimum ms after starting platform TTS during which stopAudio() will still issue platformTtsStop(). */
 const TTS_STOP_WINDOW_MS = 30_000;
-
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 /** Whether the question side of this card has a type-in-answer box. */
 function frontHasTypeAnswer(data: { rawFront: string; qHtml: string }): boolean {
@@ -277,7 +274,9 @@ async function recoverUndoneCardInQueue(
   };
 }
 
-export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
+export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 'regular' }) => {
+  const recordedAudioOnly = reviewerMode !== 'regular';
+  const reviewsOnly = reviewerMode === 'jlpt-review';
   const {
     info,
     prefs,
@@ -571,7 +570,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
               audio.onerror = done;
               void audio.play().catch(done);
             });
-          } else if (tag.tts) {
+          } else if (tag.tts && !recordedAudioOnly) {
             ttsActiveRef.current = true;
             ttsLastStartedAtRef.current = Date.now();
             const baseSpeed = tag.tts.speed && tag.tts.speed > 0 ? tag.tts.speed : 1;
@@ -595,7 +594,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         }
       }
     },
-    [stopAudio]
+    [stopAudio, recordedAudioOnly]
   );
 
   const getDeckConfigCached = useCallback(
@@ -694,7 +693,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         const rawFront = concatTemplateNodes(rendered.questionNodes);
         const rawBack = concatTemplateNodes(rendered.answerNodes);
 
-        const [qAv, aAv, notetype] = await Promise.all([
+        const [question, answer, notetype] = await Promise.all([
           HAS_AV_TAG.test(rawFront)
             ? anki.extractAvTags(rawFront, true)
             : Promise.resolve({
@@ -710,6 +709,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
           HAS_TYPEANS_TAG.test(rawBack) ? getNotetypeCached(note.notetypeId) : null,
         ]);
 
+        const qAv = studyAudio(question, recordedAudioOnly);
+        const aAv = studyAudio(answer, recordedAudioOnly);
         const qHtml = replaceFrontTypeInput(
           replacePlayTags(qAv.text ?? '', hidePlayBtns)
         );
@@ -742,7 +743,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         throw err;
       }
     },
-    [deckId, getDeckConfigCached, getNotetypeCached]
+    [deckId, getDeckConfigCached, getNotetypeCached, recordedAudioOnly]
   );
 
   const { inspectStrokes, controls } = useStrokeControls(prepared?.cardDeckId ?? deckId);
@@ -943,8 +944,20 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
         };
 
         const cards = qRes.cards ?? [];
+        // Anki only accepts the top card. Never skip, bury or reschedule a new
+        // card to reach reviews behind it in a review-only session.
+        if (reviewsOnly && cards[0]?.queue === 0) {
+          applyCommon();
+          currentCardIdRef.current = null;
+          shownCardRef.current = null;
+          setPrepared(null);
+          setShowAnswerSync(false);
+          setNextLearnTargetMs(null);
+          setLoading(false);
+          return;
+        }
         const queueRemaining =
-          (qRes.newCount ?? 0) + (qRes.learningCount ?? 0) + (qRes.reviewCount ?? 0);
+          (reviewsOnly ? 0 : qRes.newCount ?? 0) + (qRes.learningCount ?? 0) + (qRes.reviewCount ?? 0);
         if (opts?.expandGoal) {
           session.updateGoal(queueRemaining);
         } else {
@@ -1067,6 +1080,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     [
       deckId,
       info?.eink,
+      reviewsOnly,
       game,
       session,
       syncSessionState,
@@ -1139,7 +1153,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   }, [frameVisible, setCardInputFocused]);
 
   // Active card from the top of queue
-  const activeCard = queued?.cards?.[0] ?? null;
+  const waitingAtNew = reviewsOnly && queued?.cards?.[0]?.queue === 0;
+  const activeCard = waitingAtNew ? null : queued?.cards?.[0] ?? null;
 
   // Pomodoro: a faint "N분" beside the deck name, and a break panel in place of the card.
   const pomodoroPrefs = useMemo(() => pomodoroSettings(prefs), [prefs]);
@@ -1906,7 +1921,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       const filteredId = await anki.customStudySessionDeckId();
       if (filteredId && filteredId !== deckId) {
         resetSessionProgress(filteredId);
-        navigate(`#/study/${filteredId}`);
+        navigate(studyPath(filteredId, reviewerMode));
       } else {
         session.reset();
         syncSessionState();
@@ -1926,6 +1941,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     markLocalActivity,
     bumpCollection,
     navigate,
+    reviewerMode,
     session,
     syncSessionState,
     loadQueueAndActiveCard,
@@ -1937,8 +1953,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     if (!activeCard) {
       resetSessionProgress(deckId);
     }
-    goBack('#/decks', { force: true });
-  }, [stopAudio, activeCard, deckId, goBack]);
+    goBack(reviewerMode === 'regular' ? '#/decks' : '#/jlpt', { force: true });
+  }, [stopAudio, activeCard, deckId, goBack, reviewerMode]);
 
   // Android back: open sheets/dialogs (flag picker, menu, shortcuts, forms, card info)
   // are closed by SheetOrDialog itself before this runs. The whiteboard is an overlay,
@@ -2221,6 +2237,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       }
 
       // Congrats / End-of-Queue screen: Enter or Escape continues smoothly
+      if (waitingAtNew && (e.key === 'Enter' || e.key === 'Escape')) {
+        if (e.key === 'Escape') leaveStudy();
+        return;
+      }
       if (!loading && !error && (!activeCard || !prepared) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -2234,7 +2254,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             navigate(`#/note/new?deck=${deckId}`);
           } else if (nextDueDeck) {
             resetSessionProgress(deckId);
-            window.location.replace(`#/study/${nextDueDeck.deckId}`);
+            window.location.replace(studyPath(nextDueDeck.deckId, reviewerMode));
           } else {
             resetSessionProgress(deckId);
             navigate('#/decks');
@@ -2269,6 +2289,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     error,
     isEmptyDeck,
     nextDueDeck,
+    reviewerMode,
+    waitingAtNew,
+    leaveStudy,
     deckId,
     navigate,
   ]);
@@ -2333,7 +2356,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
   const progressLabel = `이번 학습 목표 ${goal}장 중 맞힌 카드 ${passed}장`;
 
   const remainingDueCount = queued
-    ? (queued.newCount ?? 0) + (queued.learningCount ?? 0) + (queued.reviewCount ?? 0)
+    ? (reviewsOnly ? 0 : queued.newCount ?? 0) + (queued.learningCount ?? 0) + (queued.reviewCount ?? 0)
     : 0;
 
   const estimatedRemainingLabel = useMemo(() => {
@@ -2438,7 +2461,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
     tone: string;
   }> = queued
     ? [
-        { queue: 0, label: '새', name: '새 카드', value: queued.newCount ?? 0, tone: 'new' },
+        { queue: 0, label: '새', name: '새 카드', value: reviewsOnly ? 0 : queued.newCount ?? 0, tone: 'new' },
         { queue: 1, label: '학습', name: '학습 중', value: queued.learningCount ?? 0, tone: 'learn' },
         { queue: 2, label: '복습', name: '복습', value: queued.reviewCount ?? 0, tone: 'review' },
       ]
@@ -2639,6 +2662,14 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
             />
           </div>
         </div>
+      ) : waitingAtNew ? (
+        <EmptyState fill title="다음은 새 카드예요"
+          body="밀린 복습만 하도록 여기서 멈췄어요. 뒤에 복습 카드가 남았다면 덱 설정에서 카드 순서를 확인해 주세요."
+          actions={<>
+            <button type="button" className="amgi-btn amgi-btn-primary" onClick={leaveStudy}>오늘의 JLPT로</button>
+            <button type="button" className="amgi-btn amgi-btn-secondary"
+              onClick={() => navigate(`#/deck-options/${deckId}`)}>덱 설정</button>
+          </>} />
       ) : pomodoro && onBreak && activeCard && prepared ? (
         <div className="amgi-study-congrats-wrap">
           <div className="amgi-study-break" role="status" aria-live="polite">
@@ -2858,7 +2889,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
                       className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-study-next-deck-btn"
                       onClick={() => {
                         resetSessionProgress(deckId);
-                        window.location.replace(`#/study/${nextDueDeck.deckId}`);
+                        window.location.replace(studyPath(nextDueDeck.deckId, reviewerMode));
                       }}
                     >
                       <span className="amgi-study-next-deck-label">
@@ -3839,7 +3870,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId }) => {
       )}
 
       {customOpen && (
-        <CustomStudySheet key={deckId} deckId={deckId} onClose={() => setCustomOpen(false)}
+        <CustomStudySheet key={deckId} deckId={deckId} reviewerMode={reviewerMode}
+          onClose={() => setCustomOpen(false)}
           onExpanded={async () => {
             deckObjCacheRef.current = null;
             await loadQueueAndActiveCard(false, 'reset', undefined, {

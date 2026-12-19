@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as anki from '../../anki';
 import ankiProto from '../../anki/generated';
+import { reviewerMode, studyPath } from './studyPath';
 import {
   completionTitle,
   findDeckTotalCards,
@@ -12,7 +13,46 @@ import {
   isMatureGraduation,
   parseIntervalDays,
   stripSoundTags,
+  studyAudio,
 } from './studyHelpers';
+
+describe('JLPT recorded audio', () => {
+  const speech = { tts: { fieldText: 'fixture', lang: 'ja_JP' } };
+
+  it('keeps ordinary study unchanged and makes a speech-only question silent', () => {
+    const side = { text: 'Q[anki:play:q:0]', avTags: [speech] };
+    expect(studyAudio(side, true)).toEqual({ text: 'Q', avTags: [] });
+    expect(studyAudio(side, false)).toEqual({ text: 'Q[anki:play:q:0]', avTags: [speech] });
+  });
+
+  it('shows escaped text when the speech marker was the entire question', () => {
+    const side = { text: '[anki:play:q:0]', avTags: [{ tts: { fieldText: '<test> & 1' } }] };
+    expect(studyAudio(side, true)).toEqual({ text: '&lt;test&gt; &amp; 1', avTags: [] });
+    expect(studyAudio({ ...side, text: '<div>' + side.text + '</div>' }, true))
+      .toEqual({ text: '<div>&lt;test&gt; &amp; 1</div>', avTags: [] });
+  });
+
+  it('maps answer buttons to recordings after removing speech from automatic and manual replay', () => {
+    const first = { soundOrVideo: 'fixture-1.wav' };
+    const second = { soundOrVideo: 'fixture-2.wav' };
+    const side = {
+      text: 'A[anki:play:a:0][anki:play:a:1][anki:play:a:2][anki:play:a:3]',
+      avTags: [speech, first, speech, second],
+    };
+    expect(studyAudio(side, true)).toEqual({
+      text: 'A[anki:play:a:0][anki:play:a:1]',
+      avTags: [first, second],
+    });
+  });
+
+  it('preserves the audio mode when continuing to another deck', () => {
+    expect(studyPath(42, 'jlpt')).toBe('#/study/42?jlpt=1');
+    expect(studyPath(42)).toBe('#/study/42');
+    for (const mode of ['regular', 'jlpt', 'jlpt-review'] as const) {
+      expect(reviewerMode(new URLSearchParams(studyPath(42, mode).split('?')[1]))).toBe(mode);
+    }
+  });
+});
 
 describe('stripSoundTags (type-answer sound tag fix)', () => {
   it('strips [sound:...] and [anki:play:...] tags cleanly before answer comparison', () => {
