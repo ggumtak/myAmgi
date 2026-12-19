@@ -84,7 +84,7 @@ function parse(raw = ''): Element['children'] {
     } else {
       const child: Element = { tag, attrs, children: [] };
       parent.children.push(child);
-      if (!close[1] && !['br', 'img', 'hr', 'source', 'input', 'link', 'meta'].includes(tag)) stack.push(child);
+      if (!close[1] && !['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'].includes(tag)) stack.push(child);
       if (stack.length > 32) return [];
     }
   }
@@ -105,7 +105,9 @@ export function noteText(raw: string): string {
         ? text(node.children) : '';
     }).join('');
   }
-  const value = raw.includes('<') ? text(parse(raw)) : decode(raw);
+  const nodes = raw.includes('<') ? parse(raw) : undefined;
+  const value = !nodes ? decode(raw) : nodes.length ? text(nodes) : decode(raw
+    .replace(/<(script|style|rt)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, '').replace(/<[^>]*>/g, ''));
   return value.replace(/\[[^\]]*\]/g, '').trim();
 }
 

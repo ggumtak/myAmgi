@@ -8,6 +8,10 @@ export interface UpdateNotice {
 }
 
 /** What an `update.check` answer means for the banner. APK first, as `update.apply` does. */
+export function checkSucceeded(res: Pick<UpdateStatusResponse, 'error'> | null | undefined) {
+  return !!res && !res.error;
+}
+
 export function noticeFromCheck(res: UpdateStatusResponse | null | undefined): UpdateNotice | null {
   if (!res || res.supported === false || !res.available) return null;
   if (res.apkAvailable) return { kind: 'apk', version: String(res.version || '') };

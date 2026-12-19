@@ -113,7 +113,7 @@ const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
  * undo history) and not an editor with unsaved text.
  */
 function isResumeSyncScreen(hash: string): boolean {
-  return /^(#\/?|#\/decks|#\/deck\/\d+)?$/.test(hash);
+  return /^(#\/?|#\/decks|#\/deck\/\d+|#\/jlpt(?:\?.*)?)?$/.test(hash);
 }
 
 const AppContext = createContext<AppContextValue | null>(null);

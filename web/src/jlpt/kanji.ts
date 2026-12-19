@@ -7,6 +7,7 @@ export interface Character {
   glyph: string;
   source: KanjiSource;
   started: boolean;
+  suspended?: boolean;
   firstDay?: string;
   firstAt?: number;
 }
@@ -84,7 +85,9 @@ export function summarizeKanji(cards: Character[], vocabulary: Index, day: strin
   const available = new Set<string>();
   let bookRemaining = 0;
   const started = new Map<string, string>();
-  for (const { glyph, source, started: seen, firstDay } of cards) {
+  const suspended = new Set<string>();
+  for (const { glyph, source, started: seen, firstDay, suspended: paused } of cards) {
+    if (paused && !seen) { suspended.add(glyph); continue; }
     available.add(glyph);
     if (source === 'basic') {
       basic.add(glyph);
@@ -98,15 +101,18 @@ export function summarizeKanji(cards: Character[], vocabulary: Index, day: strin
 
   const since = new Date(Date.parse(day) - (WINDOW - 1) * DAY).toISOString().slice(0, 10);
   function scope(target: Set<string>) {
-    let missing = 0, seen = 0, recent = 0;
+    let missing = 0, seen = 0, recent = 0, excluded = 0;
     for (const glyph of target) {
-      if (!available.has(glyph)) missing++;
+      if (!available.has(glyph)) {
+        if (suspended.has(glyph)) excluded++;
+        else missing++;
+      }
       const first = started.get(glyph);
       if (first === undefined) continue;
       seen++;
       if (first >= since && first <= day) recent++;
     }
-    const total = target.size - missing;
+    const total = target.size - missing - excluded;
     return { total, started: seen, remaining: total - seen, missing, recent };
   }
   const target = new Set([...basic, ...vocabulary.target]);

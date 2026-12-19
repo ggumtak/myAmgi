@@ -38,7 +38,7 @@ export function KanjiText({ children }: { children: ReactNode }) {
 
 function KanjiSheet({ glyph, level, close }: { glyph: string; level: Level; close: () => void }) {
   const sources = useMemo(() => ({
-    gloss: optionalRead(() => gloss(glyph)), words: optionalRead(() => linkedWords(level, glyph)),
+    gloss: optionalRead(s => gloss(glyph, s)), words: optionalRead(s => linkedWords(level, glyph, s)),
   }), [glyph, level]);
   const label = useOptional(sources.gloss);
   const words = useOptional(sources.words);
@@ -51,12 +51,12 @@ function KanjiSheet({ glyph, level, close }: { glyph: string; level: Level; clos
     playing.current = audio;
     void audio.play().catch(() => {});
   }
-  return <SheetOrDialog open title="한자 연결" onClose={close}>
+  return <SheetOrDialog open title="한자와 단어" onClose={close}>
     <div className="jlpt-section jlpt-links">
       <div className="jlpt-line"><strong lang="ja">{glyph}</strong>{label?.value}</div>
       {label?.failed && <InlineRetry message="훈음을 불러오지 못했어요." retry={sources.gloss.retry} />}
       {words?.failed && <InlineRetry message="단어를 불러오지 못했어요." retry={sources.words.retry} />}
-      {words?.value?.length === 0 && <div className="jlpt-muted">목표 범위에 연결된 단어가 없어요.</div>}
+      {words?.value?.length === 0 && <div className="jlpt-muted">목표 범위에 이 한자가 들어간 단어가 없어요.</div>}
       {words?.value?.map(([reading, list]) => <section key={reading}>
         {reading ? <h3 lang="ja">{reading}</h3> : words.value!.length > 1 && <h3>그 밖의 단어</h3>}
         {list.map(item => <button type="button" key={item.id} className="jlpt-link-row"

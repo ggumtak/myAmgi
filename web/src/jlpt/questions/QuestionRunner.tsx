@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { studyDayKey } from '../../components/decks/deckListLogic';
+import { host } from '../../host';
 import { useApp } from '../../context/AppContext';
 import { resolveFontScale } from '../../studyPrefs';
 import { EmptyState, LoadingState } from '../../ui';
@@ -53,6 +54,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   const origin = useRef('');
   const anchor = useRef<HTMLDivElement>(null);
   const timing = useRef({ start: 0, total: 0 });
+  const timedItem = useRef<QuestionSet['items'][number] | undefined>(undefined);
   const item = set?.items[index];
   const choice = item?.star === undefined ? picked : placed.filter(Boolean).length === 4 ? placed[item.star] : undefined;
   function choose(id: string) {
@@ -70,23 +72,33 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   }
   const answer = answers[index];
   const practice = set?.mode === 'practice';
-  const data = plan?.questions;
+  const sessionData = useRef(plan?.questions);
+  const data = plan?.questions ?? (set ? sessionData.current : undefined);
+  const visible = !!data && !!plan && (!set || origin.current === data.log.collection);
 
   // Count only visible question time. Explanations, saving and setup are outside the timed block.
   useEffect(() => {
     if (!set) return;
     anchor.current?.focus({ preventScroll: true });
     anchor.current?.scrollIntoView({ block: 'start' });
-    if (!item || answer) return;
-    const time = { start: document.hidden ? 0 : performance.now(), total: 0 };
-    timing.current = time;
+    if (!item || answer || !visible) return;
+    const time = timing.current;
+    if (timedItem.current !== item) {
+      timedItem.current = item;
+      time.total = 0;
+    }
+    time.start = document.hidden ? 0 : performance.now();
     function visibility() {
       if (time.start) time.total += performance.now() - time.start;
       time.start = document.hidden ? 0 : performance.now();
     }
     document.addEventListener('visibilitychange', visibility);
-    return () => document.removeEventListener('visibilitychange', visibility);
-  }, [set, item, !!answer]);
+    return () => {
+      document.removeEventListener('visibilitychange', visibility);
+      if (time.start) time.total += performance.now() - time.start;
+      time.start = 0;
+    };
+  }, [set, item, !!answer, visible]);
 
   function elapsed() {
     const { start, total } = timing.current;
@@ -95,6 +107,8 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
 
   function start(session: QuestionSet) {
     if (!data) return;
+    timedItem.current = undefined;
+    sessionData.current = data;
     origin.current = data.log.collection;
     setSession(session);
     setIndex(0);
@@ -114,7 +128,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
     lock.current = true;
     setBusy(true);
     try {
-      const synced = await storeAttempt(data.log, prefs, attempt, setPrefs, markLocalActivity);
+      const synced = await storeAttempt(data.log, host.prefsGet, attempt, setPrefs, markLocalActivity);
       if (!synced) showToast('이 기기에 먼저 저장했어요. 다음에 기록을 불러올 때 동기화를 다시 준비해요.', 'error');
       setAnswers([...answers.slice(0, index), attempt]);
       if (!practice) advance();
@@ -161,8 +175,8 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   if (error || (plan && !plan.questionsPending && data === undefined)) {
     return <InlineRetry message={error ?? '덱 문제 기록을 불러오지 못했어요.'} retry={plan?.retryQuestions ?? retry} />;
   }
-  if (plan === undefined || plan?.questionsPending) return <LoadingState />;
-  if (!data || (set && origin.current !== data.log.collection)) {
+  if (plan === undefined || (!set && plan?.questionsPending)) return <LoadingState />;
+  if (!plan || !data || (set && origin.current !== data.log.collection)) {
     return <EmptyState title="덱 문제가 없어요" body="JLPT MAX덱에 어휘·문법 문제가 있는지 확인해 주세요." />;
   }
   if (!set) return (

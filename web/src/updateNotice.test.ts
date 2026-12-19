@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CHECK_MIN_INTERVAL_MS, isCheckDue, noticeFromCheck, noticeKey } from './updateNotice';
+import { checkSucceeded, CHECK_MIN_INTERVAL_MS, isCheckDue, noticeFromCheck, noticeKey } from './updateNotice';
 
 describe('update notice', () => {
+  it('only advances the automatic check clock for a successful response', () => {
+    expect(checkSucceeded(undefined)).toBe(false);
+    expect(checkSucceeded({ error: 'offline' })).toBe(false);
+    expect(checkSucceeded({ error: '' })).toBe(true);
+  });
   it('offers nothing when there is no update or no updater', () => {
     expect(noticeFromCheck(null)).toBeNull();
     expect(noticeFromCheck({ available: false })).toBeNull();

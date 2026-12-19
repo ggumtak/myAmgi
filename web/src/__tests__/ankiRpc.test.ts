@@ -17,6 +17,8 @@ import { questionReader } from '../anki/noteFields';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
 import { readRetention } from '../jlpt/readinessLogic';
 import { seedEar, seedGrammar, seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
+
+import { fastFixture } from './fastFixture';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { loadKanji } from '../jlpt/kanjiData';
 import { optionalRead } from '../jlpt/optionalRead';
@@ -25,7 +27,12 @@ import { grade } from '../jlpt/questions/logic';
 import { allAttempts, readLog, repairLog, storeAttempt } from '../jlpt/questions/storage';
 import type { HostPrefs } from '../host';
 import { detectMaterial } from '../jlpt/scope';
-import { loadToday, loadProgress, loadReview } from '../jlpt/data';
+import { loadSnapshot, nextReview, readReviews } from '../jlpt/data';
+import { dailyKanji } from '../jlpt/dailyExtras';
+import { timing } from '../jlpt/reviewQueue';
+import type { ReviewKind } from '../jlpt/plan';
+import type { Level } from '../jlpt/settings';
+
 import { checklist } from '../jlpt/plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from '../jlpt/settings';
 import { startCustomStudy, studyChoices } from '../components/decks/customStudy';
@@ -36,6 +43,16 @@ import * as search from '../anki/search';
 import * as stats from '../anki/stats';
 import * as tools from '../anki/tools';
 import { configureHostApi, host, HostApiError } from '../host';
+
+async function loadToday(level: Level, tree: decks.DeckTreeNode) {
+  return (await loadSnapshot(tree, undefined, { ...DEFAULT_GOAL, level })).today;
+}
+async function loadProgress(level: Level) {
+  return (await loadSnapshot(undefined, undefined, { ...DEFAULT_GOAL, level })).progress;
+}
+async function loadReview(level: Level, kind: ReviewKind) {
+  return (await readReviews(level, await decks.deckTree(), await timing()))[kind]!;
+}
 
 const nodeImport = (specifier: string) => import(/* @vite-ignore */ specifier);
 
@@ -719,8 +736,8 @@ describe('Live desktop host RPC integration', () => {
     ]);
     const words = () => loadReview('N3', 'words');
     expect(await words()).toMatchObject({
-      due: 2 + waiting, later: waiting, target: { label: 'N5 어휘', mixed: false },
-      steps: [{ due: 2 }, { due: waiting, later: waiting }, { due: 0 }],
+      due: 2, later: waiting, target: { deckId: ids.extra, mixed: false },
+      steps: [{ due: 1 }, { due: 1 }, ...(waiting ? [{ due: 0, later: 1 }] : [])],
     });
     expect(await loadReview('N3', 'grammar')).toMatchObject({ due: 1, target: { deckId: ids.grammar } });
     expect(await loadReview('N3', 'reverse')).toMatchObject({ due: 1, target: { deckId: ids.reverse } });
@@ -735,9 +752,25 @@ describe('Live desktop host RPC integration', () => {
     await search.setDeck([audio.id], ids.extra);
     expect(await words()).toMatchObject({ target: { mixed: true } });
     expect(await loadReview('N3', 'audio')).toMatchObject({ due: 1, target: { deckId: ids.extra, mixed: true } });
+    expect((await words()).target?.due).toBe((await queued(ids.extra)).length);
     expect(await queued(ids.extra)).toEqual([extra, audio].map(c => toNumber(c.id)).sort());
     expect(await queued(ids.base)).toEqual([base, extra, audio].map(c => toNumber(c.id)).sort());
     expect(await queued(ids.renamed)).toEqual([]);
+
+    const extraDeck = await decks.getDeck(ids.extra);
+    await decks.updateDeck({ ...extraDeck, normal: { ...extraDeck.normal, reviewLimit: 0 } });
+    expect(await queued(ids.extra)).toEqual([toNumber(extra.id)]);
+    const capped = await loadReview('N3','audio');
+    expect(capped.steps?.find(s=>s.deckId===ids.extra)).toMatchObject({due:0,tomorrow:1});
+    await decks.updateDeck(extraDeck);
+    await scheduler.buryOrSuspendCards([toNumber(base.id)], [], scheduler.BuryOrSuspendMode.BURY_USER);
+    expect(await queued(ids.base)).not.toContain(toNumber(base.id));
+    const undo = await scheduler.undoStatus();
+    const paused = await words();
+    expect((await scheduler.undoStatus()).undo).toEqual(undo.undo);
+    expect(paused.steps?.find(s=>s.deckId===ids.base)).toMatchObject({due:0,tomorrow:1});
+    expect(paused.target?.deckId).toBe(ids.extra);
+    await scheduler.undo();
   }
 
   it('scopes JLPT new items and detects mixed review queues by template, level and deck', async ctx => {
@@ -806,11 +839,11 @@ describe('Live desktop host RPC integration', () => {
     const ids = await seedQuestions();
     const data = (await loadQuestions('N3'))!;
     expect(data.ids).toHaveLength(14);
-    const { selected, excluded } = await buildSet(data, ['N3'], 'mixed', 20, []);
+    const { selected, excluded } = await buildSet(data, ['N3'], 'mixed', 20, [], undefined, 'exam');
     expect(excluded).toBe(1);
     expect(selected.map(q => q.noteId).sort()).toEqual(ids.slice(0, 12).sort());
     expect((await buildSet(data, ['N5'], 'mixed', 10, [])).selected.map(q => q.noteId)).toEqual([ids.at(-1)]);
-    expect((await buildSet(data, ['N3'], 'usage', 10, [])).selected).toHaveLength(2);
+    expect((await buildSet(data, ['N3'], 'usage', 10, [], undefined, 'exam')).selected).toHaveLength(2);
     const q = selected[0];
     const [cid] = await search.searchCards('nid:' + q.noteId);
     const before = await search.getCard(cid);
@@ -824,11 +857,11 @@ describe('Live desktop host RPC integration', () => {
     const wrong = grade(q, null, 'practice', day, 321, 1800000000000);
     const right = { ...grade(q, q.correctId, 'exam', day, 4321, wrong.at), finished: 100 };
     const second = await readLog(data.log.collection);
-    await storeAttempt(data.log, phone, wrong, write(phone), changed);
-    await storeAttempt(data.log, phone, { ...wrong, reason: '단어 모름' }, write(phone), changed);
+    await storeAttempt(data.log, async () => phone, wrong, write(phone), changed);
+    await storeAttempt(data.log, async () => phone, { ...wrong, reason: '단어 모름' }, write(phone), changed);
     const prefix = 'myamgi.jlpt.q1.';
     const [phoneKey] = Object.keys(await configByPrefix(prefix));
-    await storeAttempt(second, tablet, right, write(tablet), changed);
+    await storeAttempt(second, async () => tablet, right, write(tablet), changed);
     expect(Object.keys(await configByPrefix(prefix))).toHaveLength(2);
     const read = () => readLog(data.log.collection);
     const both = allAttempts(await read(), {});
@@ -885,7 +918,7 @@ describe('Live desktop host RPC integration', () => {
     const get = vi.spyOn(notetypes, 'getNotetype');
     try {
       await kanji.retry();
-      expect(get).toHaveBeenCalledWith(missing);
+      expect(get).toHaveBeenCalledWith(missing, undefined);
       expect(kanji.get().failed).toBe(true);
       expect((await loadToday('N3', await decks.deckTree())).words).toBeDefined();
     } finally {
@@ -904,7 +937,7 @@ describe('Live desktop host RPC integration', () => {
     await decks.updateDeck({ ...base, normal: { ...base.normal, newLimit: 1 } });
     const before = await read();
     expect(before.stats).toMatchObject({ basic: 3, basicStarted: 0, total: 4, started: 1, remaining: 3, missing: 1 });
-    expect(await loadReview('N3', 'book')).toMatchObject({ due: 1, target: { deckId: book } });
+    expect(await loadReview('N3', 'book')).toMatchObject({ due: 0, steps: [{ deckId: book, blocked: 1 }] });
     expect(before.target).toMatchObject({ deckId: basic, newCount: 1, uncapped: 3 });
     expect(before.stats.next).toMatchObject({ level: 'N2', total: 5, started: 1, remaining: 4 });
     expect((await read('N2')).stats.total).toBe(5);
@@ -915,14 +948,18 @@ describe('Live desktop host RPC integration', () => {
     }
     await answer();
     expect(await read()).toMatchObject({ introduced: 0, stats: { basicStarted: 0 } });
-    expect((await loadReview('N3', 'book')).due).toBe(1);
+    expect((await loadReview('N3', 'book')).steps?.[0].blocked).toBe(1);
     expect((await loadReview('N3', 'basic')).due).toBe(0);
     await decks.emptyFilteredDeck(practice);
     await decks.getStudyDeck(basic);
     await answer();
     const after = await read();
-    expect(after).toMatchObject({ introduced: 1, upcoming: 3, target: { deckId: basic, newCount: 0 },
+    expect(after).toMatchObject({ introduced: 1, upcoming: 3, target: { deckId: book },
       history: { counts: [1, 0, 0, 0, 0, 0, 0] }, stats: { basicStarted: 1, started: 1, recent: 0 } });
+    const compact = await dailyKanji(await decks.deckTree(), day, (await tools.getPreferences()).scheduling?.rollover ?? 4,
+      'N3', new AbortController().signal);
+    expect(compact?.related).toEqual(after.related);
+    expect(compact?.upcoming).toBe(after.upcoming);
     expect(after.related[0].glyph).toBe(glyphs[0]);
     expect(after.related[0].words.map(w => w.reading)).toEqual(['R2', 'R0']);
     expect((await decks.getDeck(basic)).normal?.newLimit).toBe(1);
@@ -932,14 +969,14 @@ describe('Live desktop host RPC integration', () => {
     await scheduler.buryOrSuspendCards(basicIds.slice(0, 2), [], scheduler.BuryOrSuspendMode.SUSPEND);
     await scheduler.buryOrSuspendCards(basicIds.slice(2), [], scheduler.BuryOrSuspendMode.BURY_USER);
     expect((await read()).target?.deckId).toBe(book);
-    expect((await read()).stats.remaining).toBe(3);
+    expect((await read()).stats.remaining).toBe(2);
     const word = await notes.getNote(ids[3]);
     word.fields[0] = `<p><font color="red">${glyphs[4]}</font>${glyphs[3]}</p>`;
     await notes.updateNotes([word]);
     const changed = await loadKanji(2, 'N3', day, await decks.deckTree());
-    expect(changed?.stats).toMatchObject({ total: 5, started: 1, remaining: 4, missing: 0 });
+    expect(changed?.stats).toMatchObject({ total: 4, started: 1, remaining: 3, missing: 0 });
     await scheduler.undo();
-    expect((await loadKanji(3, 'N3', day, await decks.deckTree()))?.stats).toEqual(before.stats);
+    expect((await loadKanji(3, 'N3', day, await decks.deckTree()))?.stats.remaining).toBe(2);
   }, 20000);
 
   it('loads recorded examples, linked kanji and scoped true retention after the int64 import', async ctx => {
@@ -947,6 +984,11 @@ describe('Live desktop host RPC integration', () => {
     const { glyph, ids } = await seedEar();
     const nt = (await notetypes.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘')!;
     expect(nt.id!.toString()).toBe('9007199254740993');
+    const key = notetypes.notetypeKey(nt.id);
+    expect(notetypes.notetypeKey(123)).toBe('123');
+    expect(notetypes.notetypeKey(Number.MAX_SAFE_INTEGER + 1)).toBe('');
+    expect((await notes.newNote(notetypes.notetypeLong(key))).notetypeId.toString()).toBe(key);
+    expect(await search.getSingleNotetypeOfNotes(ids)).toBe(key);
     const data = await prepareEar('N3', undefined);
     expect(data.items).toHaveLength(10);
     expect(data.items.every(i => i.example.file === 'test-sentence.wav' && ![ids[11], ids[12]].map(String).includes(i.id))).toBe(true);
@@ -965,6 +1007,40 @@ describe('Live desktop host RPC integration', () => {
     expect((await readRetention('N3')).rate).toBeGreaterThan(90);
     expect((await readRetention('N5')).rate).toBeUndefined();
   }, 20000);
+
+  it('bounds opening reads on 41k cards and checks new-first, empty and next against real queues', async ctx => {
+    if (!proc) return ctx.skip();
+    const make = (name: string) => decks.createSimpleDeck('Fast::' + name);
+    const ids = await fastFixture({base: await make('N5'), renamed: await make('N4'), audio: await make('Audio'),
+      reverse: await make('Reverse'), grammar: await make('Grammar'), question: await make('Questions'), basic: await make('Basic')});
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    try {
+      const snapshot = await loadSnapshot(undefined, undefined, DEFAULT_GOAL);
+      expect(fetch.mock.calls.length).toBeLessThanOrEqual(6);
+      expect(snapshot.progress.rows[0].remaining).toBeGreaterThan(8900);
+      expect(snapshot.reviews?.words?.steps?.find(s=>s.deckId===ids.base)).toMatchObject({due:0,blocked:1});
+    } finally { fetch.mockRestore(); }
+    await decks.getStudyDeck(ids.base);
+    expect((await scheduler.getQueuedCards(20)).cards[0].card?.queue).toBe(0);
+    expect((await nextReview(ids.base,new AbortController().signal)).blocked).toBe(true);
+    const base = await decks.getDeck(ids.base);
+    await decks.updateDeck({...base,normal:{...base.normal,newLimit:0}});
+    const first = await scheduler.getQueuedCards(20);
+    expect(first.cards).toHaveLength(1);
+    expect((await loadReview('N3','words')).steps?.find(s=>s.deckId===ids.base)?.due).toBe(1);
+    await scheduler.answerCard(first.cards[0].card!.id!,first.cards[0].states!,scheduler.Rating.EASY,1000);
+    expect((await scheduler.getQueuedCards(1)).cards).toHaveLength(0);
+    const previous = await scheduler.undoStatus();
+    const result = await nextReview(ids.base,new AbortController().signal);
+    expect((await scheduler.undoStatus()).undo).toBe(previous.undo);
+    expect(previous.undo).toBeTruthy();
+    expect(result.blocked).toBe(false);
+    expect(result.rows.words?.steps?.find(s=>s.deckId===ids.base)).toMatchObject({due:0,finished:1});
+    await decks.getStudyDeck(ids.renamed);
+    const n4 = (await scheduler.getQueuedCards(20)).cards;
+    expect(n4).toHaveLength(9);
+    expect(result.rows.words?.steps?.find(s=>s.deckId===ids.renamed)?.due).toBe(n4.length);
+  },20000);
 
   it('surfaces typed AnkiError and HostApiError on invalid requests', async () => {
     if (!proc) return;

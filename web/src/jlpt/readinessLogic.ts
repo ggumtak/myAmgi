@@ -12,9 +12,9 @@ export function retention(tr: TrueRetention | null | undefined) {
   return total < 50 ? undefined : passed * 100 / total;
 }
 
-export async function readRetention(level: Level) {
+export async function readRetention(level: Level, signal?: AbortSignal) {
   const scope = [courseQuery(level, 'words'), ...Object.values(kanjiTypes).map(n => '"note:' + n + '"')];
-  const data = await graphs(scope.map(s => '(' + s + ')').join(' or '), 30);
+  const data = await graphs(scope.map(s => '(' + s + ')').join(' or '), 30, signal);
   return { rate: retention(data.trueRetention?.month) };
 }
 

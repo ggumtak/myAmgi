@@ -27,7 +27,7 @@ export function activeTimer(stamp: string, prefs: HostPrefs): Timer | undefined 
 
 function validBook(b: Book) {
   return skill(b.skill) && typeof b.title === 'string' && b.title.trim() && b.title.length <= 100
-    && inRange(b.unit, 0, 2) && inRange(b.total, 1, 9999) && inRange(b.current, 1, b.total + 1)
+    && (b.archived === undefined || typeof b.archived === 'boolean') && inRange(b.unit, 0, 2) && inRange(b.total, 1, 9999) && inRange(b.current, 1, b.total + 1)
     && validDate(b.deadline) && typeof b.link === 'string' && b.link.length <= 1024 && (!b.link || safeLink(b.link));
 }
 function validSession(s: Session) {
@@ -44,8 +44,7 @@ function sorted<T extends { id: string; at: number }>(rows: T[]) {
 export function union(parts: Records[]): Records {
   const books = new Map<string, Book>();
   for (const b of sorted(parts.flatMap(p => p.books))) {
-    const current = Math.max(books.get(b.id)?.current ?? 1, b.current);
-    books.set(b.id, { ...b, current, total: Math.max(current - 1, b.total) });
+    books.set(b.id, b);
   }
   const unique = <T extends Session | Mock>(items: T[]) => sorted([...new Map(items.map(x => [x.id, x])).values()]);
   return { books: sorted([...books.values()]), sessions: unique(parts.flatMap(p => p.sessions)),
@@ -63,11 +62,12 @@ function clean(input: unknown, domain: Domain): Records {
   };
 }
 
-export async function readRecords(domain: Domain) {
+export async function readRecords(domain: Domain, signal?: AbortSignal, knownStamp?: string) {
   const start = prefix(domain);
-  const [stamp, values] = await Promise.all([collectionStamp(), configByPrefix(start)]);
+  const [stamp, values] = await Promise.all([knownStamp ?? collectionStamp(signal), configByPrefix(start, signal)]);
   const parts = new Map<string, Records>();
   for (const [key, value] of Object.entries(values)) {
+    if (!key.startsWith(start)) continue;
     const writer = key.slice(start.length);
     if (id(writer)) parts.set(writer, clean(value, domain));
   }
@@ -119,9 +119,11 @@ function ordered(_: string, value: unknown) {
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value;
 }
 
-export function repair(store: Store, device: Device) {
+export function repair(store: Store, device: Device, signal?: AbortSignal) {
   return enqueue(async () => {
+    signal?.throwIfAborted();
     const journal = local(store, await device.read());
+    signal?.throwIfAborted();
     if (!journal) return 'ready';
     const before = store.parts.get(journal.writer);
     const ok = await publish(store, { ...journal, records: clean(own(store, journal), store.domain) }, device);

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useRetention } from './Readiness';
+import { cachedRetention } from './Readiness';
 import { weekly, weakest } from './readinessLogic';
 import { SheetOrDialog } from '../ui';
 import { result, scale, sections, validMock, type Mock } from './companion';
@@ -80,8 +80,7 @@ function Entry({ plan, close }: { plan: Plan; close: () => void }) {
 export function MockCard({ plan, compact = false }: { plan: Plan; compact?: boolean }) {
   const [editing, setEditing] = useState(false);
   const { mock, readiness: r, goal } = plan;
-  const memory = useRetention(plan);
-  const focus = weekly(plan, memory.rate);
+  const focus = weekly(plan, cachedRetention(plan));
   if (!r || !mock) return plan.retryMock
     ? <InlineRetry message="모의고사 기록을 불러오지 못했어요." retry={plan.retryMock} /> : null;
   const { latest, last, previous, review } = r;
@@ -94,10 +93,10 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
         <strong className={compact ? '' : 'jlpt-title'}>실전 준비도 · {goal.level}</strong>
         {last ? <span>원점수 평균 {pct(last.mean)} · {weak} {last.weak ? '보완' : '최저'}</span> : <span>아직 반영할 기록 없음</span>}
       </div>
-      {compact && !memory.pending && !memory.retry && !plan.reviews.incomplete && (
+      {compact && !plan.reviews.incomplete && (
         <div className="jlpt-muted">
           {focus === 'mock' && '이번 주엔 새 모의고사 한 회를 시간 재고 풀어 봐요.'}
-          {focus === 'section' && `오늘은 ${weakest(plan)}에 15분 먼저 써 보세요.`}
+          {focus === 'section' && `오늘은 ${weakest(plan)}부터 15분 해 봐요.`}
         </div>
       )}
       {!compact && (
@@ -119,6 +118,7 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
           {r.checks.map(c => (
             <div key={c.due} className="jlpt-line">
               <span>{c.due.slice(5)} · {c.target} {c.percent}% 이상{c.triple && ' 3회 연속 · 영역별 70% 이상 · 독해 시간 준수'}</span>
+              {r.checks.length === 4 && c === r.checks[0] && <small>첫 모의고사 뒤에 공부 계획을 다시 살펴봐요.</small>}
               <strong>{c.met ? '달성' : c.unknown ? '독해 시간 미기록' : c.missed ? '기한 내 미달성' : '예정'}</strong>
             </div>
           ))}
@@ -127,7 +127,7 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
       )}
       {(!compact || review || focus === 'mock') && <button className="amgi-btn amgi-btn-blue" type="button" onClick={() => setEditing(true)}>모의고사 기록하기</button>}
       {mock.unsynced && <InlineRetry message="이 기기에 저장했어요. 동기화를 다시 시도해 주세요." retry={mock.retry} />}
-      {!compact && mock.mocks.slice(-10).reverse().map((m, i) => (
+      {!compact && [...mock.mocks].sort((a, b) => b.day.localeCompare(a.day) || b.at - a.at).slice(0, 10).map((m, i) => (
         <details key={m.id} open={i === 0}>
           <summary>{m.day} · {m.level} · {m.timed ? '시간 제한' : '시간 자유'} · {m.retake ? '재응시' : '첫 응시'}</summary>
           <Score mock={m} />

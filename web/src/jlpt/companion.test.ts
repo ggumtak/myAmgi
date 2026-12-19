@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bookPace, elapsed, eligible, readiness, result, safeLink, threeInRow, validMock,
+import { activeBooks, bookPace, elapsed, eligible, readiness, result, safeLink, threeInRow, validMock,
   type Book, type Mock } from './companion';
 import { activeTimer, timerPatch, union, type Records } from './companionStorage';
 import { practiceAwards } from './milestoneLogic';
@@ -17,6 +17,9 @@ function mock(at: number, raw = [70, 75, 80], scores: number[] = [], level: Leve
 const ready = (items: Mock[], today = day) => readiness(items, DEFAULT_GOAL, today, '2027-06-06');
 
 describe('companion', () => {
+  it('keeps archived books out of the launchers', () => {
+    expect(activeBooks([book, { ...book, id: 'b', archived: true }], 'reading')).toEqual([book]);
+  });
   it('restores wall time for this collection only, freezes on finish and caps overnight prefills', () => {
     const prefs = JSON.parse(JSON.stringify(timerPatch('test', { start: 1000, skill: 'listening' })));
     expect(activeTimer('other', prefs)).toBeUndefined();
@@ -69,7 +72,8 @@ describe('companion', () => {
     expect(dec.promote).toBe(false);
     expect(ready([], '2027-06-06').review).toBe(true);
     expect(ready([{ ...mock(1), day: '2027-06-06' }], '2027-06-07').weekly).toBe(false);
-    expect(ready([{ ...mock(1), day: '2027-01-01', sections: mock(1, [64, 70, 80]).sections }], '2027-01-02').promote).toBe(true);
+    expect(ready([{ ...mock(1), day: '2027-01-01', sections: mock(1, [64, 70, 80]).sections }], '2027-01-02').promote).toBe(false);
+    expect(ready([{ ...mock(2), day: '2027-04-10' }], '2027-04-11').promote).toBe(false);
     const make = (priority: boolean, due = 0) => checklist({ reviews: { words: { due, target: due ? { deckId: 1, label: 'N5', mixed: false } : undefined } }, words: { introduced: 0 },
       grammar: { introduced: 0 } }, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, { rows: [], days: 0 }, questionSlot([], day), priority);
     expect(make(false).next).toBe('덱 문제');
@@ -77,13 +81,13 @@ describe('companion', () => {
     expect(make(true, 1).next).toBe('오늘 복습');
     expect(make(false).pace).toEqual(make(true).pace);
   });
-  it('unions device events once, keeping the latest metadata and furthest bookmark', () => {
+  it('unions device events once, allowing a newer edit to move the bookmark back', () => {
     const a: Records = { books: [{ ...book, current: 23 }], sessions: [], mocks: [mock(1), mock(2)] };
     const b: Records = { books: [{ ...book, at: 2, title: 'B' }], sessions: [], mocks: [mock(3, undefined, [50, 40, 40])] };
     const all = union([a, b, a]);
     expect(all).toEqual(union([b, a]));
-    expect(all.books[0]).toMatchObject({ current: 23, title: 'B' });
+    expect(all.books[0]).toMatchObject({ current: 3, title: 'B' });
     expect(all.mocks).toHaveLength(3);
-    expect(practiceAwards(all).map(m => m.id)).toEqual(['book', 'mock', 'mock.pass', 'mock.safety', 'mock.three']);
+    expect(practiceAwards(all).map(m => m.id)).toEqual(['mock', 'mock.pass', 'mock.safety', 'mock.three']);
   });
 });

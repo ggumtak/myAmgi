@@ -1,7 +1,20 @@
-import type Long from 'long';
+import Long from 'long';
 import anki from './generated';
-import { decodeJsonBytes, encodeJsonBytes, rpc, toNumber } from './rpc';
+import { decodeJsonBytes, encodeJsonBytes, rpc } from './rpc';
 import type { AnkiTypes } from './generated';
+
+// UI state and preferences use decimal strings. Only accept legacy numbers if exact.
+export function notetypeKey(value: unknown): string {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) return '';
+  if (!(Long.isLong(value) || typeof value === 'string' || typeof value === 'number')) return '';
+  const text = String(value);
+  return /^[1-9]\d{0,18}$/.test(text) && Long.fromString(text).toString() === text ? text : '';
+}
+
+export function notetypeLong(value: string) {
+  if (!notetypeKey(value)) throw new RangeError('Invalid notetype ID');
+  return Long.fromString(value);
+}
 
 export type Notetype = AnkiTypes.notetypes.Notetype;
 export type NotetypeNameId = AnkiTypes.notetypes.NotetypeNameId.$Properties;
@@ -13,12 +26,12 @@ export const StockNotetypeKind = anki.notetypes.StockNotetype.Kind;
 export const OriginalStockKind = anki.notetypes.StockNotetype.OriginalStockKind;
 export const NotetypeKind = anki.notetypes.Notetype.Config.Kind;
 
-export async function getNotetypeNames(): Promise<NotetypeNameId[]> {
+export async function getNotetypeNames(signal?: AbortSignal): Promise<NotetypeNameId[]> {
   const res = await rpc(
     'getNotetypeNames',
     anki.generic.Empty,
     anki.notetypes.NotetypeNames,
-    {}
+    {}, signal
   );
   return res.entries ?? [];
 }
@@ -33,10 +46,10 @@ export async function getNotetypeNamesAndCounts(): Promise<NotetypeNameIdUseCoun
   return res.entries ?? [];
 }
 
-export async function getNotetype(ntid: number | Long): Promise<Notetype> {
+export async function getNotetype(ntid: number | Long, signal?: AbortSignal): Promise<Notetype> {
   return rpc('getNotetype', anki.notetypes.NotetypeId, anki.notetypes.Notetype, {
     ntid,
-  });
+  }, signal);
 }
 
 export async function addNotetype(
@@ -65,7 +78,7 @@ export async function addOrUpdateNotetype(params: {
   json: Record<string, unknown> | Uint8Array;
   preserveUsnAndMtime?: boolean;
   skipChecks?: boolean;
-}): Promise<number> {
+}): Promise<string> {
   const jsonBytes =
     params.json instanceof Uint8Array ? params.json : encodeJsonBytes(params.json);
   const res = await rpc(
@@ -78,7 +91,7 @@ export async function addOrUpdateNotetype(params: {
       skipChecks: params.skipChecks ?? false,
     }
   );
-  return toNumber(res.ntid);
+  return notetypeKey(res.ntid);
 }
 
 export async function removeNotetype(

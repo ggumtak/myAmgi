@@ -31,7 +31,7 @@ import {
   useMinWidth,
 } from './ui';
 import { StreakDetails } from './components/study/StreakDetails';
-import { invalidatePlan } from './jlpt/availability';
+import { invalidatePlan, useTodayView } from './jlpt/availability';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
 import { AddActionSheet } from './components/decks/AddActionSheet';
@@ -55,7 +55,10 @@ async function loadStudyView() {
   return { default: StudyView };
 }
 const LazyStudyView = lazy(loadStudyView);
-const JlptView = lazy(() => import('./jlpt/JlptView'));
+function JlptView(props: React.ComponentProps<typeof import('./jlpt/JlptView').default>) {
+  const View = useTodayView();
+  return <View {...props} />;
+}
 function StudyView(props: StudyViewProps) {
   useEffect(invalidatePlan, []);
   const [entry] = useState(() => prefetchedStudy ?? LazyStudyView);
@@ -115,7 +118,7 @@ type ParsedRoute =
   | { kind: 'noteNew'; deckId?: number }
   | { kind: 'noteEdit'; noteId: number }
   | { kind: 'notetypes' }
-  | { kind: 'notetypeEdit'; notetypeId: number }
+  | { kind: 'notetypeEdit'; notetypeId: string }
   | { kind: 'stats' }
   | { kind: 'extension' }
   | { kind: 'deckOptions'; deckId: number }
@@ -174,7 +177,7 @@ function parseHashRoute(rawHash: string): ParsedRoute {
 
   const ntMatch = /^\/notetype\/(\d+)\/?$/.exec(pathname);
   if (ntMatch) {
-    return { kind: 'notetypeEdit', notetypeId: Number(ntMatch[1]) };
+    return { kind: 'notetypeEdit', notetypeId: ntMatch[1] };
   }
 
   if (pathname === '/stats' || pathname.startsWith('/stats/')) {

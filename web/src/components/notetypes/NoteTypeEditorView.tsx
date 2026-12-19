@@ -45,7 +45,7 @@ function renderNodesToHtml(
 type FieldItem = Keyed<BaseFieldItem>;
 type TemplateItem = Keyed<BaseTemplateItem>;
 
-export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
+export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   notetypeId,
 }) => {
   const isWide = useMinWidth(BP_SPLIT);
@@ -105,7 +105,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
     setLoading(true);
     setError(null);
     try {
-      const nt = await anki.getNotetype(notetypeId);
+      const nt = await anki.getNotetype(anki.notetypeLong(notetypeId));
       setNotetype(nt);
       setFields(
         withKeys(
@@ -360,7 +360,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: number }> = ({
       showToast('노트 유형 변경 사항을 저장했습니다.', 'success');
       // Refresh mtime/usn and the engine-assigned ords quietly, keeping the selected
       // template, the code editor's caret/scroll and the current tab.
-      const fresh = await anki.getNotetype(notetypeId);
+      const fresh = await anki.getNotetype(anki.notetypeLong(notetypeId));
       const nextFields = adoptSavedOrds(fields, fresh.fields ?? []);
       const savedTemplates = adoptSavedOrds(nextTemplates, fresh.templates ?? []);
       if (nextFields && savedTemplates) {

@@ -4,7 +4,7 @@ import { grammarTypes, practicePlan, questionTypes, vocabularyTypes, type Attemp
 
 export { practicePlan } from './types';
 export const dailyCount = practicePlan.focus + practicePlan.other + practicePlan.retry;
-export type Path = 'daily' | 'retry' | 'custom';
+export type Path = 'daily' | 'retry' | 'custom' | 'exam';
 export interface Block {
   ids: number[]; type: QuestionType; level: Level; passage?: string; reserved?: boolean;
 }
@@ -98,34 +98,39 @@ export function reserve(blocks: Block[]) {
   return blocks;
 }
 
-export function ordered(blocks: Block[], attempts: readonly Attempt[], path: Path | 'replay', day: string) {
+export function pools(blocks: Block[], attempts: readonly Attempt[], path: Path | 'replay', day: string) {
   const last = lastAnswers(attempts);
   const fresh: Block[] = [];
-  const missed: { block: Block; at: number; count: number }[] = [];
+  const missed: { block: Block; at: number }[] = [];
   const cutoff = Date.parse(day) - practicePlan.delay * 86400000;
   const active = new Set(blocks.filter(b => !b.reserved && b.ids.some(id => !last.has(id))).map(b => b.level + b.type));
   for (const block of blocks) {
-    if (path !== 'custom' && block.reserved && active.has(block.level + block.type)) continue;
     const answers = block.ids.flatMap(id => last.get(id) ?? []);
+    if (path !== 'exam' && block.reserved && !answers.length && (path === 'custom' || active.has(block.level + block.type))) continue;
+    if (block.passage && ![4, 5].includes(block.ids.length)) continue;
     const wrong = answers.filter(a => !a.correct);
     if (path === 'daily' && wrong.some(a => Date.parse(a.day) > cutoff)) continue;
     if (path !== 'retry' && path !== 'replay' && answers.length < block.ids.length && !wrong.length) fresh.push(block);
-    else if (wrong.length) missed.push({ block, at: Math.min(...wrong.map(a => a.at)), count: wrong.length });
+    else if (wrong.length) missed.push({ block, at: Math.min(...wrong.map(a => a.at)) });
   }
+  return { fresh, missed };
+}
+
+export function ordered(blocks: Block[], attempts: readonly Attempt[], path: Path | 'replay', day: string) {
+  const { fresh, missed } = pools(blocks, attempts, path, day);
   missed.sort((a, b) => a.at - b.at);
   if (path === 'replay') return missed.map(m => m.block);
   if (path === 'retry') {
     const oldest: Block[] = [];
     let room = dailyCount;
     for (const { block } of missed) {
-      if (block.ids.length > room) continue;
       oldest.push(block);
       room -= block.ids.length;
-      if (!room) break;
+      if (room <= 0) break;
     }
     return [...new Set(oldest.map(b => b.type))].flatMap(t => oldest.filter(b => b.type === t));
   }
-  if (path === 'custom') return [...shuffle(fresh), ...missed.map(m => m.block)];
+  if (path === 'custom' || path === 'exam') return [...shuffle(fresh), ...missed.map(m => m.block)];
 
   const focus = focusTypes(attempts, [...new Set(blocks.map(b => b.level))]);
   const result: Block[] = [];
@@ -160,9 +165,9 @@ export function ordered(blocks: Block[], attempts: readonly Attempt[], path: Pat
   take(spread.filter(t => !focus.includes(t)), practicePlan.focus + practicePlan.other - used);
   let remaining = practicePlan.retry;
   for (const m of missed) {
-    if (m.count > remaining) continue;
+    if (remaining <= 0) break;
     result.push(m.block);
-    remaining -= m.count;
+    remaining -= m.block.ids.length;
   }
   take(spread, Number.MAX_SAFE_INTEGER);
   return result;

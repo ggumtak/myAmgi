@@ -94,7 +94,7 @@ export function BatchActionBar({
   const [frRegex, setFrRegex] = useState(false);
 
   // Change notetype
-  const [oldNtId, setOldNtId] = useState<number>(0);
+  const [oldNtId, setOldNtId] = useState('');
   const [resolvedNtNoteIds, setResolvedNtNoteIds] = useState<number[]>([]);
 
   // Delete counts (null while resolving selected notes & sibling cards)
@@ -1195,4 +1195,3 @@ export function BatchActionBar({
     </>
   );
 }
-

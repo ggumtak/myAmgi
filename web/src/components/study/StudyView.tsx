@@ -15,7 +15,6 @@ import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { WhiteboardOverlay, type WhiteboardOverlayHandle } from './WhiteboardOverlay';
 import { StudyQuickSettingsSheet } from './StudyQuickSettingsSheet';
 import {
-  EmptyState,
   ErrorState,
   IconCheck,
   IconClock,
@@ -101,6 +100,9 @@ import {
   type NextDueDeck,
 } from './studyHelpers';
 import './study.css';
+
+import { learningWait, prunePrepared } from './reviewQueueState';
+const ReviewEnd = React.lazy(() => import('../../jlpt/ReviewEnd'));
 
 export interface StudyViewProps {
   deckId: number;
@@ -344,7 +346,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
   const deckConfigCacheRef = useRef<Map<number, Promise<anki.DeckConfig['config'] | null>>>(
     new Map()
   );
-  const notetypeCacheRef = useRef<Map<number, Promise<anki.Notetype | null>>>(new Map());
+  const notetypeCacheRef = useRef<Map<string, Promise<anki.Notetype | null>>>(new Map());
   const preparedCacheRef = useRef<
     Map<
       number,
@@ -619,11 +621,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
 
   const getNotetypeCached = useCallback(
     async (notetypeId: Parameters<typeof anki.toNumber>[0]): Promise<anki.Notetype | null> => {
-      const nid = anki.toNumber(notetypeId);
+      const nid = anki.notetypeKey(notetypeId);
       if (!nid) return null;
       const cached = notetypeCacheRef.current.get(nid);
       if (cached) return cached;
-      const request = anki.getNotetype(nid).catch(() => {
+      const request = anki.getNotetype(anki.notetypeLong(nid)).catch(() => {
         if (notetypeCacheRef.current.get(nid) === request) {
           notetypeCacheRef.current.delete(nid);
         }
@@ -937,15 +939,22 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
         };
 
         const cards = qRes.cards ?? [];
+        const liveIds = new Set(cards.map(c => anki.toNumber(c.card?.id)));
+        prunePrepared(preparedCacheRef.current, liveIds);
         // Anki only accepts the top card. Never skip, bury or reschedule a new
         // card to reach reviews behind it in a review-only session.
         if (reviewsOnly && cards[0]?.queue === 0) {
+          const pending = (qRes.learningCount ?? 0) > 0;
+          const info = pending ? await anki.congratsInfo().catch(() => null) : null;
+          if (isStale()) return;
+          const seconds = learningWait(qRes.learningCount ?? 0, anki.nextLearnSeconds(info));
+          setWaitSecsLeft(seconds);
           applyCommon();
           currentCardIdRef.current = null;
           shownCardRef.current = null;
           setPrepared(null);
           setShowAnswerSync(false);
-          setNextLearnTargetMs(null);
+          setNextLearnTargetMs(seconds ? Date.now() + seconds * 1000 : null);
           setLoading(false);
           return;
         }
@@ -989,7 +998,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
             : null
           );
           setDeckTotalCards(findDeckTotalCards(tree, deckId));
-          setNextDueDeck(findNextDueDeck(tree, deckId));
+          setNextDueDeck(reviewerMode === 'regular' ? findNextDueDeck(tree, deckId) : null);
           setTodayStats({
             answerCount: g?.today?.answerCount ?? 0,
             answerMillis: g?.today?.answerMillis ?? 0,
@@ -1073,6 +1082,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
     [
       deckId,
       reviewsOnly,
+      reviewerMode,
       game,
       session,
       syncSessionState,
@@ -1942,6 +1952,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
     stopAudio();
     if (!activeCard) {
       resetSessionProgress(deckId);
+      if (reviewerMode !== 'regular') {
+        window.location.replace('#/jlpt');
+        return;
+      }
     }
     goBack(reviewerMode === 'regular' ? '#/decks' : '#/jlpt', { force: true });
   }, [stopAudio, activeCard, deckId, goBack, reviewerMode]);
@@ -2227,8 +2241,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
       }
 
       // Congrats / End-of-Queue screen: Enter or Escape continues smoothly
-      if (waitingAtNew && (e.key === 'Enter' || e.key === 'Escape')) {
-        if (e.key === 'Escape') leaveStudy();
+      if (reviewerMode !== 'regular' && !activeCard && (e.key === 'Enter' || e.key === 'Escape')) {
+        if (e.key === 'Enter' && e.target instanceof HTMLElement && e.target.closest('button')) return;
+        e.preventDefault();
+        leaveStudy();
         return;
       }
       if (!loading && !error && (!activeCard || !prepared) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -2652,14 +2668,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
             />
           </div>
         </div>
-      ) : waitingAtNew ? (
-        <EmptyState fill title="다음은 새 카드예요"
-          body="밀린 복습만 하도록 여기서 멈췄어요. 뒤에 복습 카드가 남았다면 덱 설정에서 카드 순서를 확인해 주세요."
-          actions={<>
-            <button type="button" className="amgi-btn amgi-btn-primary" onClick={leaveStudy}>오늘의 JLPT로</button>
-            <button type="button" className="amgi-btn amgi-btn-secondary"
-              onClick={() => navigate(`#/deck-options/${deckId}`)}>덱 설정</button>
-          </>} />
+      ) : reviewsOnly && (waitingAtNew || !activeCard) ? (
+        <React.Suspense fallback={null}>
+          <ReviewEnd deckId={deckId} atNew={!!waitingAtNew && !!queued?.reviewCount}
+            wait={waitSecsLeft ? formatCountdownKo(waitSecsLeft) : undefined} leave={leaveStudy} />
+        </React.Suspense>
       ) : pomodoro && onBreak && activeCard && prepared ? (
         <div className="amgi-study-congrats-wrap">
           <div className="amgi-study-break" role="status" aria-live="polite">
@@ -2836,7 +2849,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
             )}
 
             <div className="amgi-study-congrats-actions">
-              {isEmptyDeck ? (
+              {reviewerMode !== 'regular' ?
+                <button type="button" className="amgi-btn amgi-btn-primary" onClick={leaveStudy}>오늘의 JLPT로</button>
+                : isEmptyDeck ? (
                 <>
                   <button
                     type="button"

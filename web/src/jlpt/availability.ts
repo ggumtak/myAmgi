@@ -1,11 +1,22 @@
-import { useEffect, useState } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import { detectMaterial } from './scope';
+
+let ready: typeof import('./JlptView').default | undefined;
+export async function prepareToday() {
+  const view = await import('./JlptView');
+  ready = view.default;
+  return view;
+}
+const lazyView = lazy(prepareToday);
+export function useTodayView() {
+  return useState(() => ready ?? lazyView)[0];
+}
 
 let detection: { version: number; result: Promise<boolean> } | undefined;
 
-export function hasMaterial(version: number) {
+export function hasMaterial(version: number, signal?: AbortSignal) {
   if (detection?.version !== version) {
-    const result = detectMaterial();
+    const result = detectMaterial(signal);
     detection = { version, result };
     void result.catch(() => {
       if (detection?.result === result) detection = undefined;
@@ -24,16 +35,16 @@ export function useMaterial(version: number, enabled: boolean) {
   const [found, setFound] = useState<number>();
   useEffect(() => {
     if (!enabled) return;
-    let active = true;
+    const controller = new AbortController();
     const detect = () => {
-      void hasMaterial(version).then(present => {
-        if (active) setFound(present ? version : undefined);
+      void hasMaterial(version, controller.signal).then(present => {
+        if (!controller.signal.aborted) setFound(present ? version : undefined);
       }).catch(() => { /* A failed optional card must not block the deck list. */ });
     };
     const idle = typeof window.requestIdleCallback === 'function';
     const id = idle ? window.requestIdleCallback(detect, { timeout: 1500 }) : window.setTimeout(detect, 0);
     return () => {
-      active = false;
+      controller.abort();
       if (idle) window.cancelIdleCallback(id);
       else window.clearTimeout(id);
     };

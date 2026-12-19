@@ -12,11 +12,15 @@ import { useOptional, usePlan, type Plan } from './usePlan';
 import './jlpt.css';
 
 const cache = new WeakMap<Plan['progress'], ReturnType<typeof optionalRead<Awaited<ReturnType<typeof readRetention>>>>>();
+export function cachedRetention(plan: Plan) {
+  return cache.get(plan.progress)?.get().value?.rate;
+}
+
 export function useRetention(plan: Plan) {
   let source = cache.get(plan.progress);
   if (!source) {
     const level = plan.goal.level;
-    source = optionalRead(() => readRetention(level));
+    source = optionalRead(s => readRetention(level, s));
     cache.set(plan.progress, source);
   }
   const state = useOptional(source, true);
@@ -27,10 +31,10 @@ function guidance(plan: Plan, action: ReturnType<typeof weekly>) {
   const type = focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0];
   switch (action) {
     case 'core': return plan.time.studyDays ? '새 단어와 문법은 기본량만 보고 핵심 복습부터 정리해요.' : '핵심 복습부터 정리해요.';
-    case 'mock': return '처음 푸는 모의고사 한 회를 시간 재고 풀어 봐요.';
-    case 'section': return `${weakest(plan)}에 하루 15분을 써 봐요.`;
-    case 'questions': return `${typeLabels[type]}에 하루 15분을 써 봐요.`;
-    case 'pace': return '매일 새 단어와 문법 기본량을 지켜 봐요.';
+    case 'mock': return '처음 보는 모의고사 한 회를 시간 재고 풀어 봐요.';
+    case 'section': return `하루 15분은 ${weakest(plan)}에 써 봐요.`;
+    case 'questions': return `하루 15분은 ${typeLabels[type]}에 써 봐요.`;
+    case 'pace': return '매일 새 단어와 문법 기본량을 챙겨 봐요.';
     case 'steady': return '지금 리듬을 이어 가요.';
   }
 }
@@ -46,7 +50,7 @@ export function Readiness({ plan, open }: { plan: Plan; open?: (exam: boolean) =
   const exam = action === 'mock' || (action === 'section' && language);
   const ready = !r?.latest ? '준비 단계' : r.strict ? '최근 3회 목표 달성' : '실전 연습 중';
   const waiting = pending || plan.kanjiPending || plan.reviews.incomplete || plan.questionsPending || !r;
-  if (!open && (waiting || retry || plan.kanjiError || !plan.questions || plan.questions.partial || !plan.practice
+  if (!open && (waiting || retry || plan.failedCourses || plan.kanjiError || !plan.previewReady || plan.retryPractice || !plan.practice
     || Object.values(plan.reviews.rows).some(row => row?.retry || row?.pending))) return null;
   return <section className="amgi-card jlpt-card jlpt-ready">
     <div className="jlpt-line"><h2 className="jlpt-title">JLPT 합격 준비도</h2><strong>{plan.goal.level}</strong></div>
@@ -57,7 +61,7 @@ export function Readiness({ plan, open }: { plan: Plan; open?: (exam: boolean) =
     </div>
     {open && <div className="jlpt-muted">최근 30일 · 핵심 복습 50회부터 표시
       {!plan.reviews.incomplete && !plan.kanjiPending && !plan.kanjiError && <div>
-        {plan.stop?.days ? `약 ${plan.stop.days}일이면 정리` : plan.stop ? '복습 시간 확인' : '안정'}
+        {plan.stop?.days ? `약 ${plan.stop.days}일이면 정리` : plan.stop ? '복습 시간 필요' : '안정'}
       </div>}
     </div>}
     <div className="jlpt-line"><span>실전 준비도</span>
@@ -74,13 +78,13 @@ export function Readiness({ plan, open }: { plan: Plan; open?: (exam: boolean) =
       <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => {
         if (action === 'questions') navigate('#/jlpt/questions?set=daily');
         else open(exam);
-      }}>{action === 'questions' ? '덱 문제 풀기' : exam ? '실전 열기' : '오늘 열기'}</button>
+      }}>{action === 'questions' ? '덱 문제 풀기' : exam ? '실전으로' : '오늘로 가기'}</button>
     </div> : <button className="amgi-btn amgi-btn-secondary" onClick={() => navigate('#/jlpt?tab=progress')}>진도 보기</button>}
   </section>;
 }
 
 function Bridge({ day }: { day: string }) {
-  const { plan } = usePlan(day);
+  const { plan } = usePlan(day, undefined, 'stats');
   return plan ? <Readiness plan={plan} /> : null;
 }
 

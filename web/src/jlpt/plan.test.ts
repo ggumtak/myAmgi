@@ -24,10 +24,11 @@ describe('JLPT review order', () => {
     const rows = { other: review(1, 8), questions: review(17, 7), reverse: review(20, 6), audio: review(50, 5),
       grammar: review(35, 4), book: review(65, 3), basic: review(100, 2), words: review(140, 1) };
     expect(reviewPlan(rows)).toMatchObject({ due: 305, grammar: 35, optional: 88 });
-    for (const kind of ['words', 'basic', 'book', 'grammar', 'audio', 'reverse', 'questions', 'other'] as const) {
+    for (const kind of ['words', 'basic', 'book', 'grammar'] as const) {
       expect(reviewPlan(rows)).toMatchObject({ current: kind, target: rows[kind].target });
       rows[kind] = review(0);
     }
+    expect(reviewPlan({ audio: { due: 0, pending: true } }).current).toBeUndefined();
     expect(reviewPlan(rows).target).toBeUndefined();
     expect(reviewPlan({ words: { due: 8, later: 8 }, book: review(3) })).toMatchObject({ due: 11, current: 'book' });
   });
@@ -153,10 +154,10 @@ describe('distinct curriculum notes', () => {
       { ...groups[0], ids: [1, 1, 2, 3, 4, 5, 6] }, { ...groups[1], ids: [3, 7] },
     ], sets);
     expect(rows[0]).toMatchObject({
-      started: 4, remaining: 2, introduced: 2,
+      started: 4, remaining: 1, introduced: 2,
       counts: { unseen: 1, learning: 1, review: 1, mature: 1, suspended: 2 },
     });
-    expect(totals(rows, 'words')).toEqual({ started: 5, remaining: 2, introduced: 2 });
+    expect(totals(rows, 'words')).toEqual({ started: 5, remaining: 1, introduced: 2 });
     expect(totals(rows, 'grammar').remaining).toBe(0);
   });
 });
@@ -171,9 +172,11 @@ describe('pace over the last 14 days', () => {
   }
 
   it('waits for seven study days and handles zero data or a missing pace', () => {
+    expect(forecast([], day, 30, 10, 6).status).toBe('측정 중');
+    expect(forecast([], day, 30, 10, 7).status).toBe('측정 필요');
     expect(pace(0, 0, 0)).toMatchObject({ status: '측정 필요', estimate: '측정 중' });
     expect(pace(140, 14, 6)).toMatchObject({ status: '측정 필요', estimate: '측정 중' });
-    expect(pace(0, 14)).toMatchObject({ status: '지연', estimate: '새 학습 기록 부족' });
+    expect(pace(0, 14)).toMatchObject({ status: '측정 필요', estimate: '새 학습 기록 부족' });
     expect(forecast([], day, 0, 0).status).toBe('측정 필요');
   });
 

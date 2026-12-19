@@ -3,7 +3,7 @@ import { useApp, useAppSync } from './context/AppContext';
 import { host, type UpdateStatusResponse } from './host';
 import { hasOpenModal, useToast } from './ui';
 import { consumeTransferPicker, transferReload } from './transferSession';
-import { isCheckDue, noticeFromCheck, noticeKey, type UpdateNotice } from './updateNotice';
+import { checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, type UpdateNotice } from './updateNotice';
 
 /** Pref key holding the time (ms) of the last automatic update check. */
 export const UPDATE_LAST_AUTO_CHECK_PREF = 'update.lastAutoCheck';
@@ -100,13 +100,14 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
       if (!isCheckDue(trigger, prefsRef.current[UPDATE_LAST_AUTO_CHECK_PREF], now)) return;
       checkingRef.current = true;
       try {
-        void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
         let res: UpdateStatusResponse;
         try {
           res = await host.updateCheck();
         } catch {
           return; // offline / unsupported: the next launch or return tries again
         }
+        if (!checkSucceeded(res)) return;
+        void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
         const found = noticeFromCheck(res);
         if (!found) {
           setNotice(null);

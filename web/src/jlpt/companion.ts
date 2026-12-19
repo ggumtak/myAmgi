@@ -6,7 +6,7 @@ export const units = ['과', '쪽', '회'];
 export const reasons = ['시간 부족', '어휘', '문법', '내용 이해', '속도·발음'];
 export interface Book {
   id: string; at: number; skill: Skill; title: string; unit: number;
-  current: number; total: number; deadline: string; link: string;
+  current: number; total: number; deadline: string; link: string; archived?: boolean;
 }
 export interface Timer {
   start: number; skill: Skill; book?: string; unit?: number; end?: number;
@@ -21,6 +21,10 @@ export interface Mock {
 }
 
 const dayMs = 86400000;
+export function activeBooks(books: Book[], skill: Skill) {
+  return books.filter(b => !b.archived && b.skill === skill && b.current <= b.total).reverse().slice(0, 2);
+}
+
 export function bookPace(book: Book, day: string) {
   const days = Math.max(1, (Date.parse(book.deadline) - Date.parse(day)) / dayMs);
   return Math.max(0, Math.ceil((book.total + 1 - book.current) / days));
@@ -104,9 +108,11 @@ export function readiness(mocks: Mock[], goal: Goal, day: string, deadline: stri
   const review = day >= deadline && day < examDate;
   const monday = shift(day, -((new Date(day).getUTCDay() + 6) % 7));
   const weekly = runs.some(m => m.day >= monday);
+  const missed = checks.some((c, i) => c.missed && !checks.slice(i + 1).some(later => later.met));
+  const languageOnly = last && last.rates.length === 3 && last.weakest === 0;
   const strict = threeInRow(runs.slice(-3));
   return { latest, last, previous, checks, review, weekly, strict,
-    promote: review || !!last?.weak || checks.some(c => c.missed) };
+    promote: review || (!!last?.weak && !languageOnly) || missed };
 }
 
 function shift(date: string, days: number) {

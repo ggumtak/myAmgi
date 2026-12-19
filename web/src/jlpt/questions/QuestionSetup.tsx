@@ -31,7 +31,7 @@ function pacing(level: Level, type: QuestionType | 'mixed') {
 }
 
 export function QuickSet({ path, target, day, attempts, data, start }: {
-  path: Exclude<Path, 'custom'>; target: Level; day: string; attempts: Attempt[]; data: QuestionData;
+  path: Exclude<Path, 'custom' | 'exam'>; target: Level; day: string; attempts: Attempt[]; data: QuestionData;
   start: (set: QuestionSet) => void;
 }) {
   const [attempt, retry] = useState(0);
@@ -75,7 +75,7 @@ export function QuestionSetup({ target, attempts, data, start }: {
     setMessage(undefined);
     try {
       const { selected, excluded } = await buildSet(data, level === 'all' ? levels : [level], type, count,
-        attempts, controller.signal);
+        attempts, controller.signal, mode === 'exam' ? 'exam' : 'custom');
       if (controller.signal.aborted) return;
       if (!selected.length) {
         setMessage({ text: '이 조건에서는 새로 풀 문제나 다시 볼 오답이 없어요. 등급이나 유형을 바꿔 보세요.'

@@ -33,7 +33,10 @@ describe('vocabulary sets', () => {
     expect(plan(1, partial)).toMatchObject({ next: '오늘 복습', total: 3, done: 0 });
     expect(plan(0, partial)).toMatchObject({ next: '덱 문제', total: 3, done: 1 });
     expect(plan(0, slot)).toMatchObject({ next: '독해·청해', total: 3, done: 2 });
-    const exhausted = questionSlot([right], day, { ids: [10, 11], excluded: new Set([11]) });
+    const exhausted = questionSlot([right], day, { ids: [10, 11], blocks: [{ ids: [10], level: "N3", type: "usage" }], excluded: new Set([11]) });
+    const held = { ids: [10], blocks: [{ ids: [10], level: 'N3' as const, type: 'usage' as const, reserved: true }], excluded: new Set<number>() };
+    expect(questionSlot([wrong], day, held).available).toBe(false);
+    expect(questionSlot([wrong], '2026-12-22', held).available).toBe(true);
     expect(plan(0, exhausted)).toMatchObject({ next: '독해·청해', total: 2, slot: { count: 1, available: false } });
     expect(plan(0)).toMatchObject({ next: '독해·청해', total: 2, done: 1 });
   });

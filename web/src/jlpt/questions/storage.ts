@@ -17,6 +17,7 @@ interface Journal {
   months: Record<string, Row[]>;
 }
 export interface AttemptLog {
+  restored?: boolean;
   collection: string;
   shards: Record<string, Row[]>;
 }
@@ -66,9 +67,9 @@ function merge(...parts: Row[][]) {
     .sort((a, b) => a[0] - b[0]).slice(-maxPerMonth);
 }
 
-export async function readLog(collection: string): Promise<AttemptLog> {
+export async function readLog(collection: string, signal?: AbortSignal): Promise<AttemptLog> {
   const shards: Record<string, Row[]> = {};
-  for (const [key, value] of Object.entries(await configByPrefix(prefix))) {
+  for (const [key, value] of Object.entries(await configByPrefix(prefix, signal))) {
     const suffix = key.slice(prefix.length);
     const [writer, slot, extra] = suffix.split('.');
     if (extra === undefined && writerPattern.test(writer) && slotPattern.test(slot)) {
@@ -109,46 +110,56 @@ export function writerId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-// A sync can replace all of Anki's config. React prefs are optimistic, so
-// only restore from the durable local journal, even if the runner unmounted.
-export async function repairLog(log: AttemptLog, prefs: HostPrefs, readPrefs: () => Promise<HostPrefs>, dirty: () => void) {
-  const cached = localLog(log, prefs);
-  if (!cached) return;
-  const slots = Object.keys(cached.months).filter(slot => slotPattern.test(slot)
-    && JSON.stringify(cached.months[slot]) !== JSON.stringify(log.shards[cached.writer + '.' + slot]));
-  if (!slots.length) return;
-  const saved = localLog(log, await readPrefs());
-  if (!saved || saved.writer !== cached.writer) return;
-  for (const slot of slots) {
-    const part = rows(saved.months[slot], slot);
-    if (!part.length) continue;
-    const suffix = saved.writer + '.' + slot;
-    const key = prefix + suffix;
-    const remote = await getConfigJson(key);
-    const combined = merge(rows(remote, slot), part);
-    if (JSON.stringify(combined) !== JSON.stringify(remote)) {
-      await setConfigJson(key, combined);
-      dirty();
-    }
-    log.shards[suffix] = combined;
-  }
+let writes: Promise<void> = Promise.resolve();
+function enqueue<T>(work: () => Promise<T>) {
+  const result = writes.then(work);
+  writes = result.then(() => {}, () => {});
+  return result;
 }
 
-export async function storeAttempt(log: AttemptLog, prefs: HostPrefs, attempt: Attempt,
-  setPrefs: (patch: HostPrefs) => Promise<boolean>, dirty: () => void) {
-  const journal = localLog(log, prefs) ?? { collection: log.collection, writer: writerId(), months: {} };
-  const slot = attempt.day.slice(5, 7);
-  const suffix = journal.writer + '.' + slot;
-  const part = merge(log.shards[suffix] ?? [], rows(journal.months[slot], slot), [pack(attempt)]);
-  const updated = { ...journal, months: { ...journal.months, [slot]: part } };
-  if (!await setPrefs({ [journalKey]: updated })) throw new Error('풀이 기록을 저장하지 못했어요.');
-  try {
-    await setConfigJson(prefix + suffix, part);
-    log.shards[suffix] = part;
-    dirty();
+// A sync can replace all of Anki's config. React prefs are optimistic, so
+// only restore from the durable local journal, even if the runner unmounted.
+export function repairLog(log: AttemptLog, prefs: HostPrefs, readPrefs: () => Promise<HostPrefs>, dirty: () => void) {
+  return enqueue(async () => {
+    if (!localLog(log, prefs)) return false;
+    const saved = localLog(log, await readPrefs());
+    if (!saved) return false;
+    for (const slot of Object.keys(saved.months).filter(slot => slotPattern.test(slot))) {
+      const part = rows(saved.months[slot], slot);
+      if (!part.length) continue;
+      const suffix = saved.writer + '.' + slot;
+      if (JSON.stringify(part) === JSON.stringify(log.shards[suffix])) continue;
+      const key = prefix + suffix;
+      const remote = await getConfigJson(key);
+      const combined = merge(rows(remote, slot), part);
+      if (JSON.stringify(combined) !== JSON.stringify(remote)) {
+        await setConfigJson(key, combined);
+        dirty();
+        log.restored = true;
+      }
+      log.shards[suffix] = combined;
+    }
     return true;
-  } catch {
-    // A later snapshot can re-publish the local journal after a failed RPC.
-    return false;
-  }
+  });
+}
+
+export function storeAttempt(log: AttemptLog, readPrefs: () => Promise<HostPrefs>, attempt: Attempt,
+  setPrefs: (patch: HostPrefs) => Promise<boolean>, dirty: () => void) {
+  return enqueue(async () => {
+    const journal = localLog(log, await readPrefs()) ?? { collection: log.collection, writer: writerId(), months: {} };
+    const slot = attempt.day.slice(5, 7);
+    const suffix = journal.writer + '.' + slot;
+    const part = merge(log.shards[suffix] ?? [], rows(journal.months[slot], slot), [pack(attempt)]);
+    const updated = { ...journal, months: { ...journal.months, [slot]: part } };
+    if (!await setPrefs({ [journalKey]: updated })) throw new Error('풀이 기록을 저장하지 못했어요.');
+    try {
+      await setConfigJson(prefix + suffix, part);
+      log.shards[suffix] = part;
+      dirty();
+      return true;
+    } catch {
+      // A later snapshot can re-publish the local journal after a failed RPC.
+      return false;
+    }
+  });
 }

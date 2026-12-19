@@ -1,5 +1,6 @@
 import type { Question } from './parser';
-import { practicePlan, questionTypes, type Attempt, type Mode } from './types';
+import { pools, type Block } from './selection';
+import { questionTypes, type Attempt, type Mode } from './types';
 
 export function shuffle<T>(values: readonly T[]) {
   const result = [...values];
@@ -37,14 +38,14 @@ export function byType(attempts: readonly Attempt[]) {
   return questionTypes.map(type => ({ type, ...summarize(attempts.filter(a => a.type === type)) }));
 }
 
-export function questionSlot(attempts: readonly Attempt[], day: string, pool?: { ids: number[]; excluded: Set<number> }) {
+export function questionSlot(attempts: readonly Attempt[], day: string, pool?: { ids: number[]; blocks: Block[]; excluded: Set<number> }) {
   const stats = summarize(attempts.filter(a => a.day === day));
-  const latest = lastAnswers(attempts);
-  const cutoff = Date.parse(day) - practicePlan.delay * 86400000;
-  const available = !pool || pool.ids.some(id => {
-    const last = latest.get(id);
-    return !pool.excluded.has(id) && (!last || (!last.correct && Date.parse(last.day) <= cutoff));
-  });
+  let available = true;
+  if (pool) {
+    const blocks = pool.blocks;
+    const { fresh, missed } = pools(blocks.filter(b => !b.ids.some(id => pool.excluded.has(id))), attempts, 'daily', day);
+    available = fresh.length + missed.length > 0;
+  }
   return { ...stats, done: stats.ms >= 15 * 60_000, available };
 }
 

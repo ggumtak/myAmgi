@@ -23,7 +23,7 @@ function device() {
   const prefs: HostPrefs = {};
   const write = async (patch: HostPrefs) => { Object.assign(prefs, patch); return true; };
   const dirty = vi.fn();
-  return { prefs, dirty, save: async (a: Attempt) => storeAttempt(await load(), prefs, a, write, dirty) };
+  return { prefs, dirty, save: async (a: Attempt) => storeAttempt(await load(), async () => prefs, a, write, dirty) };
 }
 
 describe('v1 attempt journal', () => {
@@ -87,14 +87,26 @@ describe('v1 attempt journal', () => {
   it('does not publish an optimistic journal from a remounted view before the local save succeeds', async () => {
     const phone = device();
     const log = await load();
-    await expect(storeAttempt(log, phone.prefs, first, async patch => {
-      await repairLog(log, patch, async () => phone.prefs, phone.dirty);
+    await expect(storeAttempt(log, async () => phone.prefs, first, async patch => {
+      void repairLog(log, patch, async () => phone.prefs, phone.dirty);
       return false;
     }, phone.dirty)).rejects.toThrow();
     expect(config.size).toBe(0);
     expect(phone.dirty).not.toHaveBeenCalled();
     await phone.save(first);
     expect(allAttempts(await load(), {})).toEqual([first]);
+  });
+
+  it('serializes remounted writers with repair and reports a restored shard', async () => {
+    const phone = device();
+    await Promise.all([phone.save(first), phone.save({ ...second, at: first.at + 1 })]);
+    expect(config.size).toBe(1);
+    expect(allAttempts(await load(), {})).toHaveLength(2);
+    config.clear();
+    const log = await load();
+    expect(await repairLog(log, phone.prefs, async () => phone.prefs, phone.dirty)).toBe(true);
+    expect(log.restored).toBe(true);
+    expect(allAttempts(await load(), {})).toHaveLength(2);
   });
 
   it('decodes the original six v1 type indices alongside appended grammar attempts', async () => {
@@ -125,7 +137,7 @@ describe('v1 attempt journal', () => {
     expect(allAttempts(await load(), phone.prefs)).toEqual([first]);
     await repairLog(await load(), phone.prefs, async () => phone.prefs, phone.dirty);
     expect(allAttempts(await load(), {})).toEqual([first]);
-    await expect(storeAttempt(await load(), phone.prefs, second, async () => false, phone.dirty)).rejects.toThrow();
+    await expect(storeAttempt(await load(), async () => phone.prefs, second, async () => false, phone.dirty)).rejects.toThrow();
     expect(allAttempts(await load(), {})).toEqual([first]);
   });
 });

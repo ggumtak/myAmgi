@@ -40,14 +40,30 @@ export const reviewLabels = {
 export type ReviewKind = keyof typeof reviewLabels;
 export const coreKinds: ReviewKind[] = ['words', 'basic', 'book'];
 export const optionalKinds: ReviewKind[] = ['audio', 'reverse', 'questions', 'other'];
+export interface ReviewStep {
+  label: string;
+  due: number;
+  deckId?: number;
+  later?: number;
+  tomorrow?: number;
+  finished?: number;
+  limited?: number;
+  blocked?: number;
+  mixed?: boolean;
+  level?: string;
+}
 export interface ReviewRow {
   due: number;
-  steps?: { label: string; due: number; later?: number }[];
-  target?: { deckId: number; label: string; mixed: boolean; level?: string };
+  steps?: ReviewStep[];
+  target?: {
+    deckId: number; label: string; mixed: boolean; level?: string; due?: number;
+  };
   later?: number;
   finished?: number;
   reviewed?: boolean;
+  readyAt?: number;
   pending?: boolean;
+  failed?: boolean;
   retry?: () => void;
 }
 export interface Today {
@@ -109,8 +125,8 @@ function kanjiPlan(day: KanjiDay, weekly: number) {
 // Planning estimates, not observed times. Never feed these back into the quota or Anki.
 export const effort = { reviewSeconds: 15, kanjiMinutes: 2, wordMinutes: 2, grammarMinutes: 10 };
 
-export function stoppingPoint(due: number, finished: number, minutes: number, kanji: number, words: number) {
-  const available = minutes - kanji * effort.kanjiMinutes - words * effort.wordMinutes;
+export function stoppingPoint(due: number, finished: number, minutes: number, kanji: number, words: number, grammar = 0, questions = 0, grammarDue = 0) {
+  const available = minutes - grammar * effort.grammarMinutes - questions - grammarDue * effort.reviewSeconds / 60 - kanji * effort.kanjiMinutes - words * effort.wordMinutes;
   const limit = Math.max(0, Math.floor(available * 60 / effort.reviewSeconds));
   if (!due || due + finished <= limit) return;
   return { limit, finished, days: limit ? Math.ceil(due / limit) : null };
@@ -120,14 +136,15 @@ export function reviewPlan(rows: Today['reviews']) {
   const core = coreKinds.map(kind => rows[kind]);
   const due = core.reduce((n, row) => n + (row?.due ?? 0), 0);
   const finished = core.reduce((n, row) => n + (row?.finished ?? 0), 0);
+  const deferred = core.some(row => row?.steps?.some(s => s.blocked || s.later || s.tomorrow));
   const incomplete = core.some(row => row?.pending || row?.retry);
   const grammar = rows.grammar?.due ?? 0;
   const optional = optionalKinds.reduce((n, kind) => n + (rows[kind]?.due ?? 0), 0);
-  const order: ReviewKind[] = [...coreKinds, 'grammar', ...optionalKinds];
+  const order: ReviewKind[] = [...coreKinds, 'grammar'];
   const current = order.find(kind => rows[kind]?.target || rows[kind]?.pending);
   const target = current && rows[current]?.target;
-  const label = current && target && (optionalKinds.includes(current) ? '선택 · ' : '') + reviewTitle(target);
-  return { rows, due, finished, incomplete, grammar, optional, current, target, label };
+  const label = current && target && reviewTitle(target);
+  return { rows, due, finished, deferred, incomplete, grammar, optional, current, target, label };
 }
 
 export function reviewTitle(target: NonNullable<ReviewRow['target']>) {
@@ -137,10 +154,10 @@ export function reviewTitle(target: NonNullable<ReviewRow['target']>) {
 function studyTime(due: number, words: number, grammar: number, kanji: ReturnType<typeof kanjiPlan> | undefined,
   pace: ReturnType<typeof forecast>, studyDays: number, minutes: number, slot?: ReturnType<typeof questionSlot>) {
   const reviewMinutes = due * effort.reviewSeconds / 60;
-  const daily = reviewMinutes + words * effort.wordMinutes + grammar * effort.grammarMinutes;
-  if (kanji) {
-    const questions = slot?.available ? Math.max(0, 15 - slot.ms / 60_000) : 0;
-    const needed = Math.ceil(daily + kanji.remaining * effort.kanjiMinutes + questions);
+  const questions = slot?.available ? Math.max(0, 15 - slot.ms / 60_000) : 0;
+  const daily = reviewMinutes + words * effort.wordMinutes + grammar * effort.grammarMinutes + questions;
+  if (kanji || slot?.available) {
+    const needed = Math.ceil(daily + (kanji?.remaining ?? 0) * effort.kanjiMinutes);
     return { needed, warning: needed > minutes ? { needed, gap: null } : null };
   }
   if (!studyDays || (!words && !grammar) || daily <= minutes * 1.2) return { warning: null };
@@ -154,16 +171,18 @@ function studyTime(due: number, words: number, grammar: number, kanji: ReturnTyp
 }
 
 export function checklist(day: Today, date: string, goal: Goal, daily: DailySettings, minutes: number,
-  progress: { rows: ProgressRow[]; days: number }, slot?: ReturnType<typeof questionSlot>,
-  prioritizePractice = false, hasPractice = true) {
+  progress: { rows: ProgressRow[]; days: number; elapsed?: number }, slot?: ReturnType<typeof questionSlot>,
+  prioritizePractice = false, hasPractice = true, kanjiPending = false) {
   const time = timeline(date, goal.examDate, daily.weeks);
-  const pace = forecast(progress.rows, date, time.studyDays, progress.days);
+  const pace = forecast(progress.rows, date, time.studyDays, progress.days, progress.elapsed);
   const words = quota(day.words, daily.words, pace.words.remaining, time);
   const grammar = quota(day.grammar, daily.grammar, pace.grammar.remaining, time);
   const kanji = day.kanji && kanjiPlan(day.kanji, daily.kanjiWeekly);
   const reviews = reviewPlan(day.reviews);
-  const stop = reviews.incomplete ? undefined : stoppingPoint(reviews.due, reviews.finished, daily.minutes,
-    (kanji?.remaining ?? 0) + (kanji?.introduced ?? 0), words.active ? words.limit : 0);
+  const sitting = kanji ? Math.min(kanji.block, kanji.studied + kanji.remaining) : 0;
+  const stop = reviews.incomplete || kanjiPending ? undefined : stoppingPoint(reviews.due, reviews.finished,
+    daily.minutes, sitting, words.active ? words.limit : 0, grammar.active ? grammar.limit : 0,
+    slot?.available || slot?.done ? 15 : 0, reviews.grammar);
   const estimate = studyTime(reviews.due + reviews.grammar, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
   const total = Number(hasPractice) + Number(!reviews.incomplete) + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
     + Number(!!(slot?.available || slot?.done));
@@ -197,10 +216,9 @@ export function countRows(groups: (Group & { ids: number[] })[], sets: NoteSets)
     for (const id of ids) {
       if (seen.has(id)) continue;
       seen.add(id);
-      if (sets.unseen.has(id)) remaining++;
-      else started++;
+      if (!sets.unseen.has(id)) started++;
+      else if (!sets.suspended.has(id)) remaining++;
       if (sets.introduced.has(id)) introduced++;
-      // Suspension hides the underlying state in the breakdown only.
       if (sets.suspended.has(id)) counts.suspended++;
       else if (sets.unseen.has(id)) counts.unseen++;
       else if (sets.learning.has(id)) counts.learning++;
@@ -218,15 +236,17 @@ export function totals(rows: ProgressRow[], course: Course) {
   return { started: sum('started'), remaining: sum('remaining'), introduced: sum('introduced') };
 }
 
-export function forecast(rows: ProgressRow[], today: string, studyDays: number, recordedDays: number) {
-  const measured = recordedDays >= MIN_DAYS;
+export function forecast(rows: ProgressRow[], today: string, studyDays: number, recordedDays: number, elapsed?: number) {
+  const window = Math.min(WINDOW, Math.max(1, (elapsed ?? WINDOW) + 1));
+  const warming = elapsed !== undefined && elapsed < MIN_DAYS;
+  const measured = elapsed === undefined ? recordedDays >= MIN_DAYS : !warming;
   const pace = (course: Course) => {
     const { started, remaining, introduced } = totals(rows, course);
     const required = studyDays ? remaining / studyDays : null;
-    const actual = introduced / WINDOW;
-    const days = !remaining ? 0 : introduced ? Math.ceil(remaining * WINDOW / introduced) : Infinity;
-    const ratio = remaining ? introduced * studyDays / (remaining * WINDOW) : 1;
-    const gap = Math.max(0, remaining - Math.floor(introduced * studyDays / WINDOW));
+    const actual = introduced / window;
+    const days = !remaining ? 0 : introduced ? Math.ceil(remaining * window / introduced) : Infinity;
+    const ratio = remaining ? introduced * studyDays / (remaining * window) : 1;
+    const gap = Math.max(0, remaining - Math.floor(introduced * studyDays / window));
     return { started, remaining, required, actual, days, ratio, gap };
   };
   const words = pace('words');
@@ -236,9 +256,9 @@ export function forecast(rows: ProgressRow[], today: string, studyDays: number, 
   const ratio = Math.min(words.ratio, grammar.ratio);
   const complete = rows.some(r => r.started > 0) && days === 0;
   const empty = !complete && !days;
-  const status = complete ? '순조로움' : empty ? '측정 필요' : !studyDays ? '지연'
+  const status = warming ? '측정 중' : !Number.isFinite(days) ? '측정 필요' : complete ? '순조로움' : empty ? '측정 필요' : !studyDays ? '지연'
     : !measured ? '측정 필요' : ratio >= 1 ? '순조로움' : ratio >= 0.8 ? '주의' : '지연';
   const estimate = complete ? '완료' : empty || !measured ? '측정 중'
     : !Number.isFinite(days) ? '새 학습 기록 부족' : offsetDate(today, days);
-  return { status, estimate, words, grammar, measured, gap: words.gap + grammar.gap } as const;
+  return { status, estimate, words, grammar, measured, window, gap: words.gap + grammar.gap } as const;
 }

@@ -58,10 +58,10 @@ function entry({ id, started, fields }: Row) {
     meaning: noteText(fields.Meaning), audio: recording(fields.WordAudioFile) };
 }
 
-export async function prepareEar(level: Level, local: unknown) {
+export async function prepareEar(level: Level, local: unknown, signal?: AbortSignal) {
   const levels = levelsThrough(level);
   const [rows, stamp, synced] = await Promise.all([
-    wordRows(words, template, levels, 'recent'), collectionStamp(), getConfigJson(key),
+    wordRows(words, template, levels, 'recent', signal), collectionStamp(signal), getConfigJson(key, signal),
   ]);
   const copy = local as { stamp?: string; ids?: unknown } | undefined;
   const ring = combineRings(synced, copy?.stamp === stamp ? copy.ids : []);
@@ -69,7 +69,7 @@ export async function prepareEar(level: Level, local: unknown) {
   const items: EarItem[] = [];
   for (let i = 0; i < order.length && items.length < 10; i += 12) {
     const ids = order.slice(i, i + 12);
-    const batch = await wordRows(words, template, levels, { ids });
+    const batch = await wordRows(words, template, levels, { ids }, signal);
     for (const id of ids) {
       const row = batch.find(r => r.id === id && r.started);
       if (!row) continue;
@@ -109,13 +109,13 @@ export function groupWords(rows: Row[], glyph: string) {
   return [...groups.entries()];
 }
 
-export async function linkedWords(level: Level, glyph: string) {
-  return groupWords(await wordRows(words, template, levelsThrough(level), { glyph }), glyph);
+export async function linkedWords(level: Level, glyph: string, signal?: AbortSignal) {
+  return groupWords(await wordRows(words, template, levelsThrough(level), { glyph }, signal), glyph);
 }
 
-export async function gloss(glyph: string) {
+export async function gloss(glyph: string, signal?: AbortSignal) {
   const lookup = async (name: string, front: string, back: string) => {
-    const rows = await questionIndex(name, [front, back]);
+    const rows = await questionIndex(name, [front, back], signal);
     return rows.flatMap(({ fields }) => {
       const chars = glyphs(fields[front]);
       return chars.length === 1 && chars[0] === glyph ? [noteText(fields[back])] : [];

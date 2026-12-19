@@ -348,14 +348,14 @@ export async function fieldNamesForNotes(
 
 export async function getSingleNotetypeOfNotes(
   noteIds: Array<number | Long>
-): Promise<number> {
+): Promise<string> {
   const res = await rpc(
     'getSingleNotetypeOfNotes',
     anki.notes.NoteIds,
     anki.notetypes.NotetypeId,
     { noteIds }
   );
-  return toNumber(res.ntid);
+  return res.ntid?.toString() === '0' ? '' : res.ntid?.toString() ?? '';
 }
 
 export async function restoreBuriedAndSuspendedCards(
@@ -391,4 +391,3 @@ export async function scheduleCardsAsNewDefaults(
     { context }
   );
 }
-

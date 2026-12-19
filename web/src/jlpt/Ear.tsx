@@ -11,7 +11,7 @@ import { useOptional } from './usePlan';
 type Beat = 'sentence' | 'word';
 export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean }) {
   const { collectionVersion, prefs, setPrefs, markLocalActivity } = useApp();
-  const source = useMemo(() => optionalRead(() => prepareEar(level, prefs[localRing])), [level, collectionVersion]);
+  const source = useMemo(() => optionalRead(s => prepareEar(level, prefs[localRing], s)), [level, collectionVersion]);
   const data = useOptional(source, true);
   const [queue, setQueue] = useState<EarItem[]>([]);
   const [revealed, reveal] = useState(false);
@@ -109,10 +109,10 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
         </div>}
         <div className="jlpt-line">
           <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => play(queue, 'sentence', continuous)}>
-            {blocked === 'sentence' ? '문장 재생' : '문장 다시 듣기'}
+            {blocked === 'sentence' ? '문장 듣기' : '문장 다시 듣기'}
           </button>
           {revealed && <button type="button" className="amgi-btn amgi-btn-secondary"
-            onClick={() => play(queue, 'word', continuous)}>{blocked === 'word' ? '단어 재생' : '단어 듣기'}</button>}
+            onClick={() => play(queue, 'word', continuous)}>단어 듣기</button>}
         </div>
         {revealed ? <div className="jlpt-line">
           <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => next(true)}>다시</button>
