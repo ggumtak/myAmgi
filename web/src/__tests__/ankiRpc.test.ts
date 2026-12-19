@@ -13,7 +13,8 @@ import {
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
-import { seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
+import { questionReader } from '../anki/noteFields';
+import { seedGrammar, seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { loadKanji } from '../jlpt/kanjiData';
 import { optionalRead } from '../jlpt/optionalRead';
@@ -843,6 +844,27 @@ describe('Live desktop host RPC integration', () => {
     expect(allAttempts(await read(), tablet)).toHaveLength(2);
     expect(await search.getCard(cid)).toEqual(before);
     expect(await notes.getNote(q.noteId)).toEqual(note);
+  }, 20000);
+
+  it('reads grammar blocks and basic links with a shared-deck int64 in the disposable collection', async ctx => {
+    if (!proc) return ctx.skip();
+    await seedGrammar();
+    const name = 'JLPT MAX덱 문법';
+    for (const [table, column] of [['fields', 'ntid'], ['templates', 'ntid'], ['notes', 'mid'], ['notetypes', 'id']]) {
+      const sql = `update ${table} set ${column} = (1<<53)+3 where ${column} = (select id from notetypes where name = ?)`;
+      await rpc('runDbCommand', anki.generic.Json, anki.generic.Json, {
+        json: encodeJsonBytes({ kind: 'query', sql, args: [name], first_row_only: false }),
+      });
+    }
+    expect((await notetypes.getNotetype(Long.fromString('9007199254740995'))).name).toBe(name);
+    const pool = (await loadQuestions('N3'))!;
+    const build = (t: 'grammar_form' | 'sentence_arrangement' | 'passage_blank') => buildSet(pool, ['N3'], t, 1, []);
+    const form = (await build('grammar_form')).selected[0];
+    expect(form.correctId).toBe('choice-1');
+    const point = (await (await questionReader(name))([form.basicId!])).get(form.basicId!);
+    expect(point?.BackHTML).toContain('TEST BASIC 1');
+    expect((await build('sentence_arrangement')).selected[0].correctId).toBe('segment-3');
+    expect((await build('passage_blank')).selected.map(q => q.blank)).toEqual([1, 2, 3, 4, 5]);
   }, 20000);
 
   it('reads kanji and recognition words across moved decks, honoring limits, previews, learning and undo', async ctx => {

@@ -9,7 +9,7 @@ import { MockCard } from './MockCard';
 import './companion.css';
 import { InlineRetry } from './InlineRetry';
 import { MilestoneHistory, useMilestones } from './Milestones';
-import { QuestionAccuracy } from './questions/QuestionAccuracy';
+import { QuestionAccuracy, RetryEntry } from './questions/QuestionAccuracy';
 import { QuestionRunner } from './questions/QuestionRunner';
 import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
@@ -19,7 +19,7 @@ import './jlpt.css';
 
 const sections = ['오늘', '진도', '실전'] as const;
 
-export default function JlptView({ questions = false }: { questions?: boolean }) {
+export default function JlptView({ questions = false, practice }: { questions?: boolean; practice?: 'daily' | 'retry' }) {
   const { collectionVersion, goBack, navigate } = useApp();
   const [section, setSection] = useState<typeof sections[number]>('오늘');
   const [settings, setSettings] = useState(false);
@@ -39,8 +39,8 @@ export default function JlptView({ questions = false }: { questions?: boolean })
   const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], !!plan && !plan.questionsPending && !plan.kanjiPending
     && !!(plan.practice || plan.retryPractice) && !!(plan.mock || plan.retryMock));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
-  const questionRetry = plan && !plan.questionsPending && !plan.questions
-    ? <InlineRetry message="어휘 문제 기록을 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
+  const questionRetry = plan && !plan.questionsPending && (!plan.questions || plan.questions.partial)
+    ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
   return (
     <div className="jlpt-page tabular">
       <header className="amgi-topbar has-back jlpt-bar">
@@ -48,7 +48,7 @@ export default function JlptView({ questions = false }: { questions?: boolean })
           <IconArrowLeft />
         </button>
         <div className="jlpt-line jlpt-heading">
-          <h1 className="jlpt-title">{questions ? '어휘 문제' : 'JLPT ' + (plan?.goal.level ?? '')}</h1>
+          <h1 className="jlpt-title">{questions ? '덱 문제' : 'JLPT ' + (plan?.goal.level ?? '')}</h1>
           {plan && !questions && <strong className="jlpt-day">{plan.time.dDay}</strong>}
         </div>
         {plan && !questions && (
@@ -58,7 +58,7 @@ export default function JlptView({ questions = false }: { questions?: boolean })
         )}
       </header>
       <div className="jlpt-content jlpt-section">
-        {questions ? <QuestionRunner plan={plan} hour={hour ?? 4} error={error} retry={retry}
+        {questions ? <QuestionRunner path={practice} plan={plan} hour={hour ?? 4} error={error} retry={retry}
           leave={leave} celebration={celebration} />
           : error ? <ErrorState message={error} onRetry={retry} />
           : plan === undefined ? <LoadingState />
@@ -76,10 +76,13 @@ export default function JlptView({ questions = false }: { questions?: boolean })
               )}
               {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} />}
               {section === '진도' && <Progress plan={plan} />}
-              {section === '진도' && (plan.questions ? <QuestionAccuracy plan={plan} /> : questionRetry)}
+              {section === '진도' && questionRetry}
+              {section === '진도' && plan.questions && <QuestionAccuracy plan={plan} />}
               {section === '진도' && <MilestoneHistory history={history} />}
               {section === '실전' && <MockCard plan={plan} />}
               {section === '실전' && questionRetry}
+              {section === '실전' && plan.questions && <RetryEntry plan={plan}
+                start={() => navigate('#/jlpt/questions?set=retry')} />}
               {section === '실전' && <Exam level={plan.goal.level} today={plan.day} examDate={plan.goal.examDate}
                 onStart={plan.questions?.ids.length ? () => navigate('#/jlpt/questions') : undefined} />}
               {celebration}

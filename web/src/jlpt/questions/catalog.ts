@@ -1,48 +1,78 @@
-import { questionReader, questionSource } from '../../anki/noteFields';
-import { searchNotes } from '../../anki/search';
-import { levelsThrough, questions } from '../scope';
+import { questionIndex, questionReader, questionSource } from '../../anki/noteFields';
+import { grammar, levelsThrough, questions } from '../scope';
 import type { Level } from '../settings';
-import { candidates, shuffle } from './logic';
-import { parseQuestion, type Question } from './parser';
+import { shuffle } from './logic';
+import { parseGrammar, parseQuestion, type Question } from './parser';
+import { grammarIndex, ordered, reserve, vocabIndex, type Block, type Path } from './selection';
 import { readLog } from './storage';
-import { questionTypes, type Attempt, type QuestionType } from './types';
-
-function query(levels: Level[], types: readonly QuestionType[]) {
-  const levelsQuery = levels.map(l => 'JLPT:' + l).join(' or ');
-  const typesQuery = types.map(t => 'QuestionType:' + t).join(' or ');
-  return `"note:${questions}" (${levelsQuery}) (${typesQuery})`;
-}
+import { vocabularyTypes, type Attempt, type QuestionType } from './types';
 
 export async function loadQuestions(target: Level) {
-  const source = await questionSource(questions);
+  // Preserve the exact collection identity used by existing v1 journals.
+  const source = await questionSource(questions) ?? await questionSource(grammar);
   if (!source) return null;
-  const [log, ids] = await Promise.all([
-    readLog(source.collection), searchNotes(query(levelsThrough(target), questionTypes)),
+  const [log, [vocab, rules]] = await Promise.all([
+    readLog(source.collection),
+    Promise.allSettled([
+      questionIndex(questions, ['JLPT', 'QuestionType']).then(vocabIndex),
+      questionIndex(grammar, ['Level', 'UnitID', 'IsBasic', 'IsGrammarForm', 'IsSentenceArrangement', 'IsPassageBlank'])
+        .then(grammarIndex),
+    ]),
   ]);
-  return { log, name: source.name, ids, excluded: new Set<number>() };
+  if (vocab.status === 'rejected' && rules.status === 'rejected') throw new Error('No question index');
+  const levels = levelsThrough(target);
+  const blocks = reserve([...(vocab.status === 'fulfilled' ? vocab.value : []),
+    ...(rules.status === 'fulfilled' ? rules.value.blocks : [])].filter(b => levels.includes(b.level)));
+  const partial = rules.status === 'rejected' || vocab.status === 'rejected';
+  return { log, blocks, partial, basics: rules.status === 'fulfilled' ? rules.value.basics : new Map<number, number>(),
+    ids: blocks.flatMap(b => b.ids), excluded: new Set<number>() };
 }
 
 export type QuestionData = NonNullable<Awaited<ReturnType<typeof loadQuestions>>>;
 
-// Fetch fields only on start, in bounded batches. A malformed item cannot take a scored slot.
+export function completeBlock(block: Block, items: (Question | null)[]) {
+  const parsed = items.filter((q): q is Question => !!q && q.level === block.level && q.type === block.type);
+  if (parsed.length !== block.ids.length) return [];
+  if (block.passage) {
+    parsed.sort((a, b) => a.blank! - b.blank!);
+    if (parsed.some((q, i) => q.passage !== block.passage || q.blank !== i + 1 || q.blankCount !== parsed.length)) return [];
+  }
+  return parsed;
+}
+
+// Read small batches on demand. Invalid or incomplete passages are excluded as a unit.
 export async function buildSet(data: QuestionData, levels: Level[], type: QuestionType | 'mixed',
-  count: number, attempts: readonly Attempt[], signal?: AbortSignal) {
-  const types = type === 'mixed' ? questionTypes : [type];
-  const ids = candidates(await searchNotes(query(levels, types)), attempts);
+  count: number, attempts: readonly Attempt[], signal?: AbortSignal, path: Path = 'custom', day = '') {
+  const pool = data.blocks.filter(b => levels.includes(b.level) && (type === 'mixed' || b.type === type)
+    && !b.ids.some(id => data.excluded.has(id)));
+  const queue = ordered(pool, attempts, path, day);
   const selected: Question[] = [];
   let excluded = 0;
-  const read = await questionReader(data.name);
-  const batch = 32;
-  for (let offset = 0; offset < ids.length && selected.length < count; offset += batch) {
+  const readers = new Map<string, Awaited<ReturnType<typeof questionReader>>>();
+  for (let i = 0; i < queue.length && selected.length < count; i += 16) {
     signal?.throwIfAborted();
-    const chunk = ids.slice(offset, offset + batch);
-    const notes = await read(chunk);
-    for (const id of chunk) {
-      const question = parseQuestion(id, notes.get(id) ?? {});
-      if (!question || !levels.includes(question.level) || !types.includes(question.type)) {
-        data.excluded.add(id);
-        excluded++;
-      } else if (selected.length < count) selected.push({ ...question, choices: shuffle(question.choices) });
+    const batch = queue.slice(i, i + 16);
+    const name = (b: Block) => vocabularyTypes.some(t => t === b.type) ? questions : grammar;
+    const fields = new Map<number, Record<string, string>>();
+    await Promise.all([...new Set(batch.map(name))].map(async source => {
+      const read = readers.get(source) ?? await questionReader(source);
+      readers.set(source, read);
+      const ids = batch.filter(b => name(b) === source && b.ids.length <= 5).flatMap(b => b.ids);
+      if (ids.length) for (const [id, note] of await read(ids)) fields.set(id, note);
+    }));
+    for (const b of batch) {
+      if (selected.length >= count) break;
+      if (path === 'retry' && selected.length + b.ids.length > count) continue;
+      const group = completeBlock(b, b.ids.map(id => {
+        const note = fields.get(id);
+        if (!note) return null;
+        return name(b) === questions ? parseQuestion(id, note) : parseGrammar(id, b.level, b.type, note, b.passage);
+      }));
+      if (!group.length) {
+        for (const id of b.ids) data.excluded.add(id);
+        excluded += b.ids.length;
+      }
+      for (const q of group) selected.push({ ...q, basicId: data.basics.get(q.noteId), choices: shuffle(q.choices) });
     }
   }
   return { selected, excluded };

@@ -1,7 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useToast } from '../../ui/Toast';
 import { byType, clock, summarize } from './logic';
-import type { Question } from './parser';
+import { basicContent, type Question } from './parser';
+import { grammar } from '../scope';
+import { questionReader } from '../../anki/noteFields';
+import { InlineRetry } from '../InlineRetry';
 import { reasons, typeLabels, type Attempt, type Reason } from './types';
 
 function Recording({ file }: { file: string }) {
@@ -22,6 +25,30 @@ function Recording({ file }: { file: string }) {
     }
   }
   return <button type="button" className="amgi-btn amgi-btn-secondary" onClick={play}>정답 음성 듣기</button>;
+}
+
+function BasicPoint({ id }: { id: number }) {
+  const [body, setBody] = useState<ReactNode>();
+  const [failed, setFailed] = useState(false);
+  const pending = useRef(false);
+  async function read() {
+    if (pending.current || body !== undefined) return;
+    pending.current = true;
+    setFailed(false);
+    try {
+      const get = await questionReader(grammar);
+      const note = (await get([id])).get(id);
+      setBody(note ? basicContent(note.BackHTML) : null);
+    } catch { setFailed(true); }
+    finally { pending.current = false; }
+  }
+  if (body === null) return null;
+  return (
+    <details className="jlpt-q-review" onToggle={e => { if (e.currentTarget.open) void read(); }}>
+      <summary>이 문법 다시 보기</summary>
+      {failed ? <InlineRetry message="문법 설명을 불러오지 못했어요." retry={read} /> : body}
+    </details>
+  );
 }
 
 export function Feedback({ item, answer, onReason, busy }: {
@@ -56,6 +83,11 @@ export function Feedback({ item, answer, onReason, busy }: {
           </div>
         </div>
       )}
+      {item.order && <div className="jlpt-q-explanation">
+        <strong>정답 순서</strong>
+        {item.order.map((id, i) => <div key={id}>{i === item.star ? '★' : i + 1} · {item.choices.find(c => c.id === id)?.front}</div>)}
+      </div>}
+      {item.basicId && <BasicPoint key={item.basicId} id={item.basicId} />}
       {item.explanation && <div className="jlpt-q-explanation">{item.explanation}</div>}
       <ol className="jlpt-q-list">
         {item.choices.map((choice, index) => (
@@ -74,11 +106,13 @@ export function Feedback({ item, answer, onReason, busy }: {
   );
 }
 
-export function Results({ items, answers, retry, leave }: {
-  items: Question[]; answers: Attempt[]; retry: (wrong: Question[]) => void; leave: () => void;
+export function Results({ items, answers, retry, leave, retryIds }: {
+  items: Question[]; answers: Attempt[]; retryIds: Set<number>; retry: (wrong: Question[]) => void; leave: () => void;
 }) {
   const stats = summarize(answers);
-  const wrong = items.filter((_, i) => !answers[i].correct);
+  const wrong = items.filter((q, i) => !answers[i].correct && retryIds.has(q.noteId));
+  const passages = new Set(wrong.map(q => q.passage).filter(Boolean));
+  const replay = items.filter(q => wrong.includes(q) || (q.passage && passages.has(q.passage)));
   const rows = answers.map((answer, index) => ({ answer, index, item: items[index] }))
     .sort((a, b) => Number(a.answer.correct) - Number(b.answer.correct));
   return (
@@ -95,8 +129,8 @@ export function Results({ items, answers, retry, leave }: {
           </div>
         ))}
         {wrong.length > 0 && (
-          <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => retry(wrong)}>
-            오답 {wrong.length}문제 다시 풀기
+          <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => retry(replay)}>
+            {replay.length}문제 다시 풀기
           </button>
         )}
         <button type="button" className="amgi-btn amgi-btn-secondary" onClick={leave}>JLPT로 돌아가기</button>

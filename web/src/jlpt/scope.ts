@@ -4,7 +4,7 @@ import type { ReviewKind } from './plan';
 import { LEVELS, type Level } from './settings';
 
 export const words = 'JLPT MAX덱 어휘';
-const grammar = 'JLPT MAX덱 문법';
+export const grammar = 'JLPT MAX덱 문법';
 export const questions = 'JLPT MAX덱 어휘문제';
 const types = [words, grammar, questions];
 const any = (terms: string[]) => '(' + terms.join(' or ') + ')';

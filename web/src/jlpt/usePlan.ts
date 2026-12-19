@@ -129,7 +129,7 @@ export function usePlan(day: string, tree?: DeckTreeNode) {
       practice, mock, readiness: readinessData,
       retryPractice: data.practice.get().failed ? data.practice.retry : undefined,
       retryMock: data.mock.get().failed ? data.mock.retry : undefined,
-      questions: pool, questionsPending: questions?.pending ?? true, retryQuestions: data.questions.retry,
+      questions: pool, questionsPending: questions?.pending ?? true, retryQuestions: pool?.partial ? data.questions.refresh : data.questions.retry,
       kanjiPending: characters?.pending ?? true, kanjiError: characters?.failed ? kanjiFailure : undefined,
       retryKanji: data.kanji.retry,
       ...checklist({ ...data.today, reviews, kanji: characters?.value }, day, data.goal, daily, minutes, data.progress, slot,

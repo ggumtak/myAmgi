@@ -1,6 +1,6 @@
 import { createElement, Fragment, type ReactNode } from 'react';
 import { LEVELS, type Level } from '../settings';
-import { isChoiceId, questionTypes, type QuestionType } from './types';
+import { isChoiceId, vocabularyTypes, type QuestionType } from './types';
 
 export interface Question {
   noteId: number;
@@ -16,6 +16,12 @@ export interface Question {
   answerRuby: ReactNode;
   answerKo: ReactNode;
   audio?: string;
+  star?: number;
+  order?: string[];
+  passage?: string;
+  blank?: number;
+  blankCount?: number;
+  basicId?: number;
 }
 
 interface Element {
@@ -104,7 +110,7 @@ export function noteText(raw: string): string {
 }
 
 // Everything except these tags and marker classes stays outside React's element props.
-function render(nodes: Element['children'], mode: 'front' | 'back' | 'ko' | 'full' = 'full'): ReactNode {
+function render(nodes: Element['children'], mode: 'front' | 'back' | 'ko' | 'full' = 'full', structured = false): ReactNode {
   const out: ReactNode[] = [];
   for (const node of nodes) {
     if (typeof node === 'string') {
@@ -114,20 +120,26 @@ function render(nodes: Element['children'], mode: 'front' | 'back' | 'ko' | 'ful
       continue;
     }
     const { tag, attrs, children } = node;
-    if (!['div', 'span', 'ruby', 'rb', 'rt'].includes(tag)) continue;
+    if (!structured && !['div', 'span', 'ruby', 'rb', 'rt'].includes(tag)) continue;
+    if (tag === 'br') { out.push(<br key={out.length} />); continue; }
+    if (!['div', 'span', 'ruby', 'rb', 'rt', 'mark', 'section', 'p', 'ul', 'li', 'h1', 'h2', 'h3', 'strong', 'details', 'summary'].includes(tag)
+      || 'hidden' in attrs || has(node, '_jb8') || has(node, '_jb1')) continue;
     if (has(node, '_jca') || has(node, '_jcb')) continue;
     const gloss = has(node, '_jcc') || attrs.lang?.toLowerCase().split('-')[0] === 'ko';
     if ((mode === 'front' || mode === 'back') && gloss) continue;
     if (mode === 'front' && tag === 'rt') continue;
-    const inner = render(children, mode === 'ko' && gloss ? 'full' : mode);
-    if (!inner && !(tag === 'span' && mode !== 'ko' && has(node, '_jc2'))) continue;
+    const inner = render(children, mode === 'ko' && gloss ? 'full' : mode, structured);
+    if (!inner && !(tag === 'span' && mode !== 'ko' && (has(node, '_jc2') || has(node, '_je')))) continue;
     const key = out.length;
     if (mode !== 'front' && (tag === 'ruby' || tag === 'rb' || tag === 'rt')) {
       out.push(createElement(tag, { key }, inner));
     } else {
-      const marker = has(node, '_jc2') ? 'jlpt-q-blank' : has(node, '_jcg') ? 'jlpt-q-target'
+      const marker = tag === 'mark' || has(node, 'is-active') || has(node, 'star-piece') ? 'jlpt-q-highlight'
+        : has(node, '_je') || has(node, '_jc2') ? 'jlpt-q-blank' : has(node, '_jcg') ? 'jlpt-q-target'
         : has(node, '_jch') ? 'jlpt-q-emphasis' : '';
-      out.push(marker ? <span key={key} className={marker}>{inner}</span> : <Fragment key={key}>{inner}</Fragment>);
+      if (structured && ['section', 'div', 'p', 'li', 'h1', 'h2', 'h3'].includes(tag)) {
+        out.push(<span className="jlpt-q-line" key={key}>{inner}</span>);
+      } else out.push(marker ? <span key={key} className={marker}>{inner}</span> : <Fragment key={key}>{inner}</Fragment>);
     }
   }
   return out.length ? out : null;
@@ -171,7 +183,7 @@ export function parseQuestion(noteId: number, fields: Record<string, string>): Q
   const rawLevel = decode(fields.JLPT ?? '').trim();
   const rawType = decode(fields.QuestionType ?? '').trim();
   const level = LEVELS.find(value => value === rawLevel);
-  const type = questionTypes.find(value => value === rawType);
+  const type = vocabularyTypes.find(value => value === rawType);
   if (!level || !type) return null;
   const prompt = render(parse(fields.PromptJP), 'front');
   const front = choices(parse(fields.ChoicesHTML), 'front');
@@ -201,4 +213,97 @@ export function parseQuestion(noteId: number, fields: Record<string, string>): Q
     answerKo: render(parse(fields.AnswerKORuby)), explanation: render(explanation),
     audio: recording(fields.AnswerAudio),
   };
+}
+
+type Nodes = Element['children'];
+function elements(nodes: Nodes): Element[] {
+  return nodes.flatMap(n => typeof n === 'string' ? [] : [n, ...elements(n.children)]);
+}
+function contents(node: Element): string {
+  return node.children.map(c => typeof c === 'string' ? c : contents(c)).join('');
+}
+function without(nodes: Nodes, skip: Set<Element>): Nodes {
+  return nodes.filter(n => typeof n === 'string' || !skip.has(n))
+    .map(n => typeof n === 'string' ? n : { ...n, children: without(n.children, skip) });
+}
+
+export function basicContent(raw: string) {
+  return render(parse(raw), 'full', true);
+}
+
+export function parseGrammar(noteId: number, level: Level, type: QuestionType, fields: Record<string, string>,
+  passage?: string): Question | null {
+  const front = parse(fields.FrontHTML);
+  const back = parse(fields.BackHTML);
+  const f = elements(front);
+  const b = elements(back);
+  const arrangement = type === 'sentence_arrangement';
+  const lists = f.filter(n => n.attrs['data-grammar-shuffle']);
+  const list = lists[0];
+  if (!back.length || lists.length !== 1 || list.attrs['data-grammar-shuffle'] !== (arrangement ? 'arrangement' : 'choices')
+    || f.some(n => has(n, 'is-correct') || 'data-correct-choice-ids' in n.attrs)) return null;
+  const options = list.children.filter((n): n is Element => typeof n !== 'string');
+  const ids = options.map(n => n.attrs['data-choice-id']);
+  const pattern = arrangement ? /^segment-[0-9]+$/ : /^choice-[0-9]+$/;
+  if (options.length !== 4 || new Set(ids).size !== 4 || ids.some(id => !pattern.test(id) || !isChoiceId(id))
+    || f.filter(n => 'data-choice-id' in n.attrs).length !== 4) return null;
+  const instruction = f.find(n => has(n, '_jc5'));
+  const skip = new Set([list]);
+  if (instruction) skip.add(instruction);
+  const prompt = render(without(front, skip), 'front', true);
+  if (!prompt) return null;
+  const extra: Partial<Question> = {};
+  const units = new Set([...f, ...b].map(n => n.attrs['data-shuffle-unit-id']).filter(Boolean));
+  if (units.size > 1) return null;
+  const answers = new Map<string, Element>();
+  let correctId: string;
+  const omit = new Set<Element>();
+  if (arrangement) {
+    const slots = f.filter(n => has(n, '_je') || 'data-slot' in n.attrs || has(n, 'slot'));
+    const stars = slots.map(n => contents(n).trim());
+    const star = stars.indexOf('★');
+    const keys = b.filter(n => 'data-correct-choice-ids' in n.attrs);
+    const order = keys[0]?.attrs['data-correct-choice-ids'].split(',').map(s => s.trim()) ?? [];
+    if (slots.length !== 4 || star < 0 || stars.filter(Boolean).length !== 1 || keys.length !== 1
+      || order.length !== 4 || new Set(order).size !== 4 || order.some(id => !ids.includes(id))) return null;
+    extra.order = order;
+    extra.star = star;
+    correctId = order[star];
+  } else {
+    const marked = b.filter(n => has(n, 'is-correct'));
+    const answerItems = b.filter(n => 'data-choice-id' in n.attrs);
+    if (marked.length !== 1 || answerItems.length !== 4 || !answerItems.includes(marked[0])) return null;
+    for (const n of answerItems) {
+      const id = n.attrs['data-choice-id'];
+      if (n.tag !== 'li' || !ids.includes(id) || answers.has(id)) return null;
+      answers.set(id, n);
+      omit.add(n);
+    }
+    correctId = marked[0].attrs['data-choice-id'];
+    if (type === 'passage_blank') {
+      const active = f.filter(n => has(n, 'is-active'));
+      if (!passage || active.length !== 1) return null;
+      const blanks = f.filter(n => has(n, '_jat') || has(n, 'blank') || 'data-blank' in n.attrs);
+      const index = blanks.indexOf(active[0]);
+      if (index < 0 || ![4, 5].includes(blanks.length)) return null;
+      const numbers = blanks.map(n => Number(contents(n).normalize('NFKC').match(/\d+/)?.[0]));
+      if (numbers.some((n, i) => !Number.isSafeInteger(n) || n < 1 || n !== numbers[0] + i)) return null;
+      extra.passage = passage;
+      extra.blank = index + 1;
+      extra.blankCount = blanks.length;
+    }
+  }
+  const choices: Question['choices'] = [];
+  for (const [i, n] of options.entries()) {
+    const id = ids[i];
+    const text = render(n.children, 'front');
+    if (!text || (!arrangement && n.tag !== 'li') || n.children.some(nestedChoice)) return null;
+    const answer = answers.get(id);
+    const detail = answer && elements(answer.children).find(c => has(c, '_j1d') || has(c, '_jay'));
+    choices.push({ id, front: text, ruby: text, ko: null,
+      explanation: answer ? render(detail?.children ?? answer.children, 'full', true) : null });
+  }
+  return { noteId, level, type, prompt, promptRuby: prompt, promptKo: null, choices, correctId,
+    instruction: instruction && render(instruction.children), explanation: render(without(back, omit), 'full', true),
+    answerRuby: null, answerKo: null, ...extra };
 }

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup as html } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { parseQuestion } from './parser';
-import { questionTypes } from './types';
+import { vocabularyTypes } from './types';
 
 const ruby = '<ruby><rb>A</rb><rt>R</rt></ruby>';
 const option = (n: number, back = false) => (
@@ -43,7 +43,7 @@ describe('vocabulary note parser', () => {
   });
 
   it('accepts the six choice types and a valid pair, without optional explanation fields', () => {
-    for (const QuestionType of questionTypes) {
+    for (const QuestionType of vocabularyTypes) {
       const q = parseQuestion(1, { QuestionType, JLPT: 'N5', PromptJP: 'P',
         ChoicesHTML: list(false, [0, 1]), ChoicesRubyHTML: list(true, [1, 0]) });
       expect(q?.correctId).toBe('choice-1');

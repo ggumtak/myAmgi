@@ -31,6 +31,11 @@ export function optionalRead<T>(read: () => Promise<T | null>) {
       return () => { listeners.delete(listener); };
     },
     load,
+    refresh() {
+      if (state.pending) return;
+      started = false;
+      return load();
+    },
     retry() {
       if (!state.failed) return;
       started = false;

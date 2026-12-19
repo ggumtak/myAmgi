@@ -7,6 +7,9 @@ import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
 import { InlineRetry } from './InlineRetry';
 import { coreKinds, optionalKinds, reviewLabels, reviewTitle, type ReviewKind } from './plan';
+import { focusTypes } from './questions/selection';
+import { typeLabels } from './questions/types';
+import { levelsThrough } from './scope';
 import { clock } from './questions/logic';
 import { Practice } from './Practice';
 import { MockCard } from './MockCard';
@@ -99,13 +102,14 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
   const checkLimit = course?.limited && !course.target?.newCount;
 
   const practice = <Practice key="practice" plan={plan} />;
+  const focus = focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0];
   const priority = plan.readiness?.promote;
   function startNext() {
     if (reviews.target) navigate(studyPath(reviews.target.deckId, 'jlpt-review'));
     else if (course?.target) {
       if (checkLimit) setCustomDeck(course.target.deckId);
       else navigate(studyPath(course.target.deckId, 'jlpt'));
-    } else if (next === '덱 문제') navigate('#/jlpt/questions');
+    } else if (next === '덱 문제') navigate('#/jlpt/questions?set=daily');
     else {
       const row = document.getElementById('jlpt-practice');
       row?.scrollIntoView({ block: 'center' });
@@ -206,13 +210,14 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
                   <h3>덱 문제 15분{plan.slot.done && ' · 완료'}</h3>
                   <div className="jlpt-muted">
                     {plan.slot.count ? `${clock(plan.slot.ms)} / 15:00 · ${plan.slot.count}문제 · 정답률 ${plan.slot.percent}%`
-                      : '0문제 · 어휘 연습 또는 실전'}
+                      : '어휘·문법 연습'}
                   </div>
+                  {focus && <div className="jlpt-muted">오늘은 {typeLabels[focus]} 위주로 풀어요.</div>}
                 </div>
               </div>
               {plan.slot.available ? (
                 <button type="button" className="amgi-btn amgi-btn-secondary" aria-label="덱 문제 시작"
-                  onClick={() => navigate('#/jlpt/questions')}>{plan.slot.done ? '더 풀기' : '시작'}</button>
+                  onClick={() => navigate('#/jlpt/questions?set=daily')}>{plan.slot.done ? '더 풀기' : '시작'}</button>
               ) : <span className="jlpt-muted">남은 문제가 없어요.</span>}
             </li>
           )}

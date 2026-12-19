@@ -1,6 +1,7 @@
 import Long from 'long';
+import { grammarFixture } from './grammarFixture';
 import * as anki from '../anki';
-import { questionTypes } from '../jlpt/questions/types';
+import { vocabularyTypes } from '../jlpt/questions/types';
 
 // Keep the engine's original int64 even in synthetic collections.
 async function type(name: string, fields: string[], templates: string[]) {
@@ -35,9 +36,27 @@ function wordType() {
     ['어휘', '어휘(가나 보조)', '음성', '어휘(한국어→일본어)']);
 }
 
+const grammarFields = ['Item', 'Level', 'IsBasic', 'UnitID', 'FrontHTML', 'BackHTML',
+  'IsGrammarForm', 'IsSentenceArrangement', 'IsPassageBlank'];
+const grammarType = () => type('JLPT MAX덱 문법', grammarFields, ['Test']);
+
+export async function seedGrammar() {
+  const notetypeId = await grammarType();
+  const deckId = await anki.createSimpleDeck('Test::Grammar');
+  async function add(fields: Record<string, string>) {
+    await anki.addNote({ notetypeId, fields: grammarFields.map(f => f === 'Item' ? fields.UnitID : fields[f] ?? '') }, deckId);
+  }
+  for (let n = 1; n <= 5; n++) {
+    await add({ UnitID: 'basic-gr-n3-test' + n, Level: 'N3', IsBasic: '1', BackHTML: '<section>TEST BASIC ' + n + '</section>' });
+    await add(grammarFixture('passage', n));
+  }
+  await add(grammarFixture('form'));
+  await add(grammarFixture('arrangement'));
+}
+
 export async function seedJlpt() {
   const words = await wordType();
-  const grammar = await type('JLPT MAX덱 문법', ['Item', 'Level', 'IsBasic'], ['Test']);
+  const grammar = await grammarType();
   const questions = await questionType();
   const decks = {
     base: await anki.createSimpleDeck('Test::어휘::N5'),
@@ -52,7 +71,7 @@ export async function seedJlpt() {
     reverse: await anki.createSimpleDeck('Test::Reverse'),
   };
   async function add(notetypeId: Long, deckId: number, fields: string[], tags: string[]) {
-    await anki.addNote({ notetypeId, fields, tags }, deckId);
+    await anki.addNote({ notetypeId, fields: notetypeId === grammar ? [...fields, '', '', '', '', '', ''] : fields, tags }, deckId);
   }
   await add(words, decks.base, ['W1', 'N5', '', ''], ['jlpt::N5']);
   await add(words, decks.extra, ['W2', '', '', ''], []);
@@ -128,7 +147,7 @@ export async function seedQuestions(count = 12) {
     const noChoices = i === count + 1;
     const fields: Record<string, string> = {
       SortKey: unit, JLPT: i > count ? 'N5' : 'N3',
-      QuestionType: noChoices ? 'date_reading' : questionTypes[i % questionTypes.length],
+      QuestionType: noChoices ? 'date_reading' : vocabularyTypes[i % vocabularyTypes.length],
       Instruction: '표시된 자리에 들어갈 보기를 고르세요.',
       PromptJP: `テスト ${i + 1} · <span class="_jcg">仮Ａ</span>（<span class="_jc2">　</span>）仮Ｂ`,
       PromptRuby: `テスト ${i + 1} · ${ruby('Ａ')}（　）仮Ｂ`, PromptKORuby: '연습용 문항 ' + (i + 1),

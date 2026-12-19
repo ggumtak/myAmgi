@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { LoadingState } from '../../ui';
+import { InlineRetry, retryLabel } from '../InlineRetry';
+import { dailyCount, type Path } from './selection';
 import { exams } from '../Exam';
-import { retryLabel } from '../InlineRetry';
 import { levelsThrough } from '../scope';
 import type { Level } from '../settings';
 import { buildSet, type QuestionData } from './catalog';
@@ -16,13 +18,38 @@ export interface QuestionSet {
 }
 
 // Only section lengths are official. Show the assumed practice budget explicitly.
-function pacing(level: Level) {
+function pacing(level: Level, type: QuestionType | 'mixed') {
+  if (type === 'mixed' || ['grammar_form', 'sentence_arrangement', 'passage_blank'].includes(type)) {
+    return { seconds: 60, block: '혼합·문법 연습 10분', count: 10 };
+  }
   const [minutes] = exams[level].minutes;
   const combined = exams[level].minutes.length === 2;
   const budget = combined ? Math.floor(minutes / 5) : minutes;
   const count = level === 'N3' ? 35 : level === 'N5' ? 20 : 25;
   const block = combined ? `언어지식·독해 ${minutes}분 중 어휘 ${budget}분` : `문자·어휘 ${minutes}분`;
   return { seconds: Math.round(budget * 60 / count), block, count };
+}
+
+export function QuickSet({ path, target, day, attempts, data, start }: {
+  path: Exclude<Path, 'custom'>; target: Level; day: string; attempts: Attempt[]; data: QuestionData;
+  start: (set: QuestionSet) => void;
+}) {
+  const [attempt, retry] = useState(0);
+  const [state, setState] = useState<'loading' | 'empty' | 'error'>('loading');
+  useEffect(() => {
+    const controller = new AbortController();
+    setState('loading');
+    void buildSet(data, levelsThrough(target), 'mixed', dailyCount, attempts, controller.signal, path, day)
+      .then(({ selected, excluded }) => {
+        if (controller.signal.aborted) return;
+        if (!selected.length) setState('empty');
+        else start({ items: selected, mode: 'practice', requested: dailyCount, seconds: 0, excluded });
+      }).catch(() => { if (!controller.signal.aborted) setState('error'); });
+    return () => controller.abort();
+  }, [path, target, day, data, attempt]);
+  if (state === 'error') return <InlineRetry message="문제를 준비하지 못했어요." retry={() => retry(n => n + 1)} />;
+  if (state === 'empty') return <div className="jlpt-muted">지금 풀 수 있는 문제가 없어요.</div>;
+  return <LoadingState />;
 }
 
 export function QuestionSetup({ target, attempts, data, start }: {
@@ -37,7 +64,7 @@ export function QuestionSetup({ target, attempts, data, start }: {
   const operation = useRef<AbortController | null>(null);
   const levels = levelsThrough(target);
   const basis = level === 'all' ? target : level;
-  const pace = pacing(basis);
+  const pace = pacing(basis, type);
   useEffect(() => () => operation.current?.abort(), []);
 
   async function begin() {

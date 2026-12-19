@@ -3,7 +3,7 @@ import { questionSource } from '../anki/noteFields';
 import { optionalRead } from './optionalRead';
 import { loadQuestions } from './questions/catalog';
 
-vi.mock('../anki/noteFields', () => ({ questionSource: vi.fn() }));
+vi.mock('../anki/noteFields', () => ({ questionSource: vi.fn(), questionIndex: async () => [{ id: 1, fields: { JLPT: 'N3', QuestionType: 'usage' }, tags: '' }] }));
 vi.mock('../anki/search', () => ({ searchNotes: async () => [1] }));
 vi.mock('./questions/storage', () => ({ readLog: async () => ({}) }));
 
