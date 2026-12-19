@@ -48,7 +48,7 @@ export function practiceAwards({ books, sessions, mocks }: Records): Milestone[]
   if (sessions.some(s => s.skill === 'listening')) awards.push({ id: 'listening', title: '첫 청해 기록' });
   if (books.some(b => b.current > b.total)) awards.push({ id: 'book', title: '교재 한 권 완주' });
   const runs = mocks.filter(m => m.timed && !m.retake);
-  if (runs.length) awards.push({ id: 'mock', title: '첫 시간 제한 모의고사' });
+  if (runs.length) awards.push({ id: 'mock', title: '시간 재고 푼 첫 모의고사' });
   if (runs.some(m => result(m).passed)) awards.push({ id: 'mock.pass', title: '모의고사 합격선 달성' });
   if (runs.some(m => result(m).safety)) awards.push({ id: 'mock.safety', title: '모의고사 안정권 목표 달성' });
   if (LEVELS.some(level => threeInRow(eligible(runs, level)))) {

@@ -9,7 +9,7 @@ import { QuestionRunner } from './questions/QuestionRunner';
 import { questionSlot } from './questions/logic';
 import type { KanjiDay } from './kanji';
 import { ToastProvider } from '../ui/Toast';
-import { checklist, type ProgressRow } from './plan';
+import { checklist, type ProgressRow, type Today as DayData } from './plan';
 import { levelsThrough } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL, type Level } from './settings';
 import { usePlan } from './usePlan';
@@ -18,21 +18,23 @@ vi.mock('../context/AppContext', () => ({ useApp: () => ({ navigate: vi.fn() }) 
 vi.mock('./usePlan', () => ({ usePlan: vi.fn() }));
 
 const day = '2026-12-19';
-const today = { reviews: { due: 3 }, words: { introduced: 0 }, grammar: { introduced: 0 } };
+const today = { reviews: { words: { due: 3, target: { deckId: 1, label: 'N5 어휘', mixed: false } },
+  audio: { due: 400 }, grammar: { due: 35 } }, words: { introduced: 0 }, grammar: { introduced: 0 } };
 const render = () => renderToStaticMarkup(<HomeCard day={day} tree={{} as DeckTreeNode} />);
-function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate, kanji?: KanjiDay, slot?: ReturnType<typeof questionSlot>) {
+function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate, kanji?: KanjiDay,
+  slot?: ReturnType<typeof questionSlot>, reviews: DayData['reviews'] = today.reviews) {
   const goal = { level, examDate };
   const rows: ProgressRow[] = levelsThrough(level).map(label => ({
     label, course: 'words', started: 50, introduced: 20, remaining: 300,
     counts: { unseen: 300, learning: 10, review: 30, mature: 10, suspended: 0 },
   }));
   const progress = { rows, days: 10 };
-  const daily = kanji ? { ...DEFAULT_DAILY, minutes: 30 } : DEFAULT_DAILY;
+  const daily = kanji ? { ...DEFAULT_DAILY, minutes: 65 } : DEFAULT_DAILY;
   return {
-    today, day, daily, goal, minutes: 0, progress, attempts: [], questions: undefined,
+    day, daily, goal, minutes: 0, progress, attempts: [], questions: undefined,
     practice: undefined, mock: undefined, readiness: undefined, retryPractice: undefined, retryMock: undefined,
     kanjiPending: false, kanjiError: undefined, retryKanji: vi.fn(), questionsPending: false, retryQuestions: vi.fn(),
-    ...checklist({ ...today, kanji }, day, goal, daily, 0, progress, slot),
+    ...checklist({ ...today, reviews, kanji }, day, goal, daily, 0, progress, slot),
   };
 }
 const plan = targetPlan('N3');
@@ -50,7 +52,7 @@ describe('JLPT home entry', () => {
     vi.mocked(usePlan).mockReturnValue({ plan, error: undefined, retry: vi.fn() });
     const html = render();
     expect(html.match(/오늘의 JLPT 시작하기/g)).toHaveLength(1);
-    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '오늘 할 일 0 / 2', '다음 · 오늘 복습', '오늘 남은 양']) {
+    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '오늘 할 일 0 / 2', '다음 · N5 어휘', '오늘 남은 양', '핵심 복습</dt><dd>3<']) {
       expect(html).toContain(text);
     }
   });
@@ -63,7 +65,7 @@ describe('JLPT home entry', () => {
     expect(home).toContain('오늘의 JLPT 시작하기');
     const today = renderToStaticMarkup(<Today plan={failed} />);
     const progress = renderToStaticMarkup(<Progress plan={failed} />);
-    expect(today.indexOf('Kanji unavailable')).toBeGreaterThan(today.indexOf('오늘 복습'));
+    expect(today.indexOf('Kanji unavailable')).toBeGreaterThan(today.indexOf('핵심 복습'));
     expect(today).toContain('독해·청해');
     expect(progress).toContain('N3까지의 진도');
     const runner = renderToStaticMarkup(<ToastProvider><QuestionRunner plan={failed} hour={4}
@@ -74,12 +76,29 @@ describe('JLPT home entry', () => {
     }
   });
 
+  it('discloses mixed study on the main button and keeps failed review rows local', () => {
+    const reviews = {
+      words: { due: 3, target: { deckId: 1, label: 'N5 어휘', mixed: true } },
+      basic: { due: 0, retry: vi.fn() }, book: { due: 10, later: 10 },
+      grammar: { due: 6, target: { deckId: 2, label: 'N5 기본 문법', level: 'N5', mixed: false } },
+      audio: { due: 50, target: { deckId: 3, label: '음성', mixed: false } },
+    };
+    const partial = targetPlan('N3', DEFAULT_GOAL.examDate, undefined, undefined, reviews);
+    const html = renderToStaticMarkup(<Today plan={partial} />);
+    for (const text of ['핵심 복습 13장+', 'N5 어휘 · 다른 복습 포함 시작하기', '기초 한자 복습을 불러오지 못했어요.',
+      '나중에', '상용 한자 · 10장', '기본 문법 · 6장 · N5부터', '<details><summary>시간 날 때 (선택) 50장', '음성 복습 시작']) {
+      expect(html).toContain(text);
+    }
+    expect(html).not.toContain('핵심 복습 · 완료');
+    expect(html.match(/다시 시도/g)).toHaveLength(1);
+  });
+
   it('joins the kanji budget fragments with and without remaining question time', () => {
     const kanji = {
       stats: { total: 60, started: 0, remaining: 60, missing: 0, recent: 0, bookRemaining: 0,
         basic: 60, basicStarted: 0, allStarted: 0, next: undefined },
       history: { counts: [0, 0, 0, 0, 0, 0, 0], oldest: 0, carried: 0 },
-      introduced: 0, related: [], upcoming: 0, reviews: { due: 0 }, query: 'test',
+      introduced: 0, related: [], upcoming: 0, query: 'test',
       target: { deckId: 1, label: 'test', newCount: 30, uncapped: 60 },
     };
     for (const slot of [undefined, questionSlot([], day)]) {

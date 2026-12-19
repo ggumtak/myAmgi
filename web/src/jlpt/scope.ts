@@ -1,5 +1,6 @@
 import { getNotetypeNames } from '../anki/notetypes';
 import { searchNotes } from '../anki/search';
+import type { ReviewKind } from './plan';
 import { LEVELS, type Level } from './settings';
 
 export const words = 'JLPT MAX덱 어휘';
@@ -43,8 +44,28 @@ export function groupsFor(target: Level, course: Course): Group[] {
   });
 }
 
-export function dueQuery(level: Level) {
-  return `${allTypes} ${levelTerm(level)} is:due`;
+export const kanjiTypes = { basic: 'JLPT 기초한자', book: 'Japanese 일본어 상용한자 무작정 따라하기' };
+
+export function reviewGroups(target: Level, kind: ReviewKind) {
+  const audio = 'card:음성';
+  const reverse = 'card:*한국어*일본어*';
+  const courses = `("note:${words}" or "note:${grammar}")`;
+  const basic = `${curriculum.grammar} -${audio} -${reverse}`;
+  if (kind === 'words' || kind === 'grammar') {
+    return levelsThrough(target).map(level => ({
+      level, query: (kind === 'words' ? curriculum.words : basic) + ' ' + levelTerm(level),
+    }));
+  }
+  const levels = any(levelsThrough(target).map(levelTerm));
+  const queries = {
+    basic: `"note:${kanjiTypes.basic}"`,
+    book: `"note:${kanjiTypes.book}"`,
+    audio: `${courses} ${levels} ${audio}`,
+    reverse: `${courses} ${levels} ${reverse}`,
+    questions: `"note:${questions}" ` + any([levels, ...levelsThrough(target).map(l => 'JLPT:' + l)]),
+    other: `${courses} ${levels} -(${curriculum.words}) -(${curriculum.grammar}) -${audio} -${reverse}`,
+  };
+  return [{ level: '', query: queries[kind] }];
 }
 
 export function courseQuery(target: Level, course: Course) {

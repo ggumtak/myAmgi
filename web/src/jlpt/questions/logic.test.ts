@@ -46,7 +46,8 @@ describe('vocabulary sets', () => {
     const partial = questionSlot([right], day);
     expect(slot).toMatchObject({ done: true, count: 2, correct: 1, percent: 50 });
     const plan = (due: number, task?: typeof slot) => checklist({
-      reviews: { due }, words: { introduced: 0 }, grammar: { introduced: 0 },
+      reviews: { words: { due, target: due ? { deckId: 1, label: 'N5', mixed: false } : undefined } },
+      words: { introduced: 0 }, grammar: { introduced: 0 },
     }, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, { rows: [], days: 0 }, task);
     expect(plan(1, partial)).toMatchObject({ next: '오늘 복습', total: 3, done: 0 });
     expect(plan(0, partial)).toMatchObject({ next: '덱 문제', total: 3, done: 1 });

@@ -47,7 +47,7 @@ function Entry({ plan, close }: { plan: Plan; close: () => void }) {
       footer={<button className="amgi-btn amgi-btn-primary" form="jlpt-mock" disabled={busy} type="submit">기록 저장</button>}>
       <form className="jlpt-section jlpt-form jlpt-companion" id="jlpt-mock" onSubmit={save}>
         <div className="jlpt-fields">
-          <label>등급<select className="amgi-select" value={level} onChange={e => setLevel(e.target.value as Level)}>
+          <label>급수<select className="amgi-select" value={level} onChange={e => setLevel(e.target.value as Level)}>
             {LEVELS.map(l => <option key={l}>{l}</option>)}
           </select></label>
           <label>응시일<input className="amgi-input" type="date" name="day" required max={plan.day} defaultValue={plan.day} /></label>
@@ -56,7 +56,7 @@ function Entry({ plan, close }: { plan: Plan; close: () => void }) {
           <label><input type="checkbox" name="timed" defaultChecked /> 시간 제한</label>
           <label><input type="checkbox" name="retake" /> 다시 푼 시험</label>
         </div>
-        <div className="jlpt-muted">교재에 환산점수가 있으면 입력하세요. 모든 영역을 입력해야 합격선을 확인할 수 있어요.</div>
+        <div className="jlpt-muted">교재에 환산 점수가 있으면 적어 주세요. 모든 영역을 채워야 합격선 충족 여부를 알 수 있어요.</div>
         {sections(level).map((label, i) => (
           <div key={level + i}>
             <strong>{label}</strong>
@@ -87,11 +87,11 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
     <section className={compact ? 'jlpt-mock-brief' : 'amgi-card jlpt-card'}>
       <div className="jlpt-line">
         <strong className={compact ? '' : 'jlpt-title'}>실전 준비도 · {goal.level}</strong>
-        {last ? <span>원점수 평균 {pct(last.mean)} · {weak} {last.weak ? '보완' : '최저'}</span> : <span>첫 시간 제한 기록 전</span>}
+        {last ? <span>원점수 평균 {pct(last.mean)} · {weak} {last.weak ? '보완' : '최저'}</span> : <span>아직 반영할 기록 없음</span>}
       </div>
       {compact && promote && <div className="jlpt-muted">
-        {review && (r.weekly ? '이번 주 모의고사를 마쳤어요. ' : '이번 주에 처음 푸는 모의고사 한 회를 시간에 맞춰 풀어 봐요. ')}
-        오늘은 {weak ?? '독해·청해'}에 15~20분을 먼저 배정해 보세요.
+        {review && (r.weekly ? '이번 주 모의고사를 마쳤어요. ' : '이번 주엔 새 모의고사 한 회를 시간 재고 풀어 봐요. ')}
+        오늘은 {weak ?? '독해·청해'}에 15~20분 먼저 써 보세요.
       </div>}
       {!compact && (
         <>
@@ -119,7 +119,7 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
         </>
       )}
       {(!compact || review) && <button className="amgi-btn amgi-btn-blue" type="button" onClick={() => setEditing(true)}>모의고사 기록하기</button>}
-      {mock.unsynced && <InlineRetry message="기기에 저장했어요. 동기화 준비를 다시 시도해 주세요." retry={mock.retry} />}
+      {mock.unsynced && <InlineRetry message="이 기기에 저장했어요. 동기화를 다시 시도해 주세요." retry={mock.retry} />}
       {!compact && mock.mocks.slice(-10).reverse().map((m, i) => (
         <details key={m.id} open={i === 0}>
           <summary>{m.day} · {m.level} · {m.timed ? '시간 제한' : '시간 자유'} · {m.retake ? '재응시' : '첫 응시'}</summary>

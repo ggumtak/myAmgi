@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { InlineRetry } from './InlineRetry';
-import { effort, MIN_DAYS } from './plan';
+import { coreKinds, effort, MIN_DAYS, reviewLabels } from './plan';
 import type { Plan } from './usePlan';
 
 function monthDay(date: string) {
@@ -14,16 +14,32 @@ function guidance(plan: Plan) {
     words.target && `단어 ${words.remaining.toLocaleString()}개`,
     grammar.target && `문법 ${grammar.remaining.toLocaleString()}개`,
   ].filter(Boolean).join(', ');
-  const action = reviews.due ? `복습 ${reviews.due.toLocaleString()}장부터 시작해요.`
+  const action = reviews.current && coreKinds.includes(reviews.current) ? '어휘와 한자부터 복습해요.'
+    : reviews.current === 'grammar' ? '이제 기본 문법 차례예요.'
     : work ? `오늘은 ${work}를 공부해 봐요.`
     : next === '덱 문제' ? '덱 문제를 15분 동안 풀어 봐요.'
-    : next ? '교재로 공부한 시간을 기록해요.' : '오늘 할 일을 다 마쳤어요.';
+    : next === '독해·청해' ? '교재로 공부한 시간을 기록해요.'
+    : plan.done === plan.total && !reviews.incomplete ? '오늘 할 일을 다 마쳤어요.' : '';
   if (time.pause) return `${time.pause}. ${action}`;
   if (pace.status === '측정 필요') return `${MIN_DAYS}일 공부하면 지금 속도를 알려 드려요. ${action}`;
   if (pace.status === '순조로움') return `목표에 맞게 잘 가고 있어요. ${action}`;
   const subject = !pace.grammar.gap ? '단어 ' : !pace.words.gap ? '문법 ' : '총 ';
   const gap = `지금 속도면 ${monthDay(goal.examDate)}에 ${subject}${pace.gap.toLocaleString()}개가 남을 수 있어요.`;
-  return `${gap} ${reviews.due && work ? `오늘은 복습하고 ${work}를 공부해 봐요.` : action}`;
+  return `${gap} ${action}`;
+}
+
+function StoppingPoint({ stop }: Pick<Plan, 'stop'>) {
+  if (!stop) return null;
+  return (
+    <div className="jlpt-stop">
+      {stop.limit ? <>
+        <strong>{stop.finished >= stop.limit ? `오늘 핵심 복습 ${stop.finished.toLocaleString()}장 봤으니 여기까지 해도 충분해요.`
+          : `오늘은 핵심 복습 ${stop.limit.toLocaleString()}장까지`}</strong>
+        <div>하루 {stop.limit.toLocaleString()}장씩 보면 남은 복습은 약 {stop.days}일이면 정리돼요.</div>
+      </> : <strong>오늘은 여유 있을 때만 복습해도 괜찮아요.</strong>}
+      <div>더 해도 괜찮아요. 남은 카드는 Anki에 그대로 있어요.</div>
+    </div>
+  );
 }
 
 function Budget({ plan }: { plan: Plan }) {
@@ -83,7 +99,8 @@ export function PaceSummary({ plan, home = false, children }: {
           </div>
         )}
         <dl className={showKanji ? 'jlpt-amounts has-kanji' : 'jlpt-amounts'}>
-          <div><dt>복습</dt><dd>{reviews.due.toLocaleString()}<span>장</span></dd></div>
+          <div><dt>핵심 복습</dt><dd>{reviews.incomplete && !reviews.due ? '…'
+            : <>{reviews.due.toLocaleString()}<span>장{reviews.incomplete && '+'}</span></>}</dd></div>
           <div><dt>새 단어</dt><dd>{words.remaining.toLocaleString()}<span>개</span></dd></div>
           <div><dt>문법</dt><dd>{grammar.remaining.toLocaleString()}<span>개</span></dd></div>
           {showKanji && (
@@ -94,6 +111,10 @@ export function PaceSummary({ plan, home = false, children }: {
             </div>
           )}
         </dl>
+        {home && coreKinds.map(kind => {
+          const retry = reviews.rows[kind]?.retry;
+          return retry && <InlineRetry key={kind} message={`${reviewLabels[kind]} 복습을 불러오지 못했어요.`} retry={retry} />;
+        })}
       </div>
       {count > 0 && (
         <div className="jlpt-vocab">
@@ -108,10 +129,12 @@ export function PaceSummary({ plan, home = false, children }: {
         </div>
       )}
       <div className="jlpt-next">
-        {home && <span className="jlpt-muted">{next ? `다음 · ${next}` : '오늘 할 일을 다 마쳤어요'}</span>}
+        {!home && <StoppingPoint stop={plan.stop} />}
+        {home && <span className="jlpt-muted">{reviews.label ? `다음 · ${reviews.label}` : next ? `다음 · ${next}`
+          : done === total && !reviews.incomplete ? '오늘 할 일을 다 마쳤어요' : null}</span>}
         {children}
       </div>
-      {!home && <Budget plan={plan} />}
+      {!home && !plan.stop && <Budget plan={plan} />}
     </section>
   );
 }

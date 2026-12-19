@@ -1,16 +1,16 @@
 import type { DeckTreeNode } from '../anki/decks';
 import { characterCards, notetypeByName, vocabularyFields } from '../anki/noteFields';
-import { searchCards, searchNotes } from '../anki/search';
+import { searchNotes } from '../anki/search';
 import { getPreferences } from '../anki/tools';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { deckTarget } from './data';
 import { glyphs, relatedWords, summarizeKanji, vocabularyIndex, type Character, type KanjiDay } from './kanji';
-import { courseQuery, curriculum, levelTerm, words } from './scope';
+import { courseQuery, curriculum, kanjiTypes, levelTerm, words } from './scope';
 import { LEVELS, type Level } from './settings';
 
 const sources = [
-  { source: 'basic', name: 'JLPT 기초한자', field: 'Front', required: ['Back', 'Stroke', 'Sort'], label: '기초' },
-  { source: 'book', name: 'Japanese 일본어 상용한자 무작정 따라하기', field: 'Expression',
+  { source: 'basic', name: kanjiTypes.basic, field: 'Front', required: ['Back', 'Stroke', 'Sort'], label: '기초' },
+  { source: 'book', name: kanjiTypes.book, field: 'Expression',
     required: ['Unit', 'Meaning', 'Kanji Theme', 'Stroke'], label: '상용' },
 ] as const;
 
@@ -62,30 +62,23 @@ export async function loadKanji(version: number, level: Level, day: string, tree
     return null;
   }
   const { valid, query, index } = found;
-  const [groups, dueIds, prefs] = await Promise.all([
+  const [groups, prefs] = await Promise.all([
     Promise.all(valid.map(s => characterCards(s.name, s.ordinal))),
-    searchCards(query + ' is:due -is:new -deck:filtered'),
     getPreferences(),
   ]);
   const hour = prefs.scheduling?.rollover ?? 4;
-  const due = new Set(dueIds);
-  const reviews: KanjiDay['reviews'] = { due: 0 };
   const cards: Character[] = [];
   let target: KanjiDay['target'];
   let available = 0;
   for (const [i, rows] of groups.entries()) {
     const { source, label } = valid[i];
-    for (const [id, text, deckId, type, queue, originalDeck, first] of rows) {
+    for (const [, text, deckId, type, queue, originalDeck, first] of rows) {
       const chars = glyphs(text);
       if (chars.length !== 1) continue;
       cards.push({ glyph: chars[0], source, started: type !== 0, firstAt: first ?? undefined,
         firstDay: first ? studyDayKey(new Date(first), hour) : undefined });
       // Respect active custom study sessions, suspension and burial.
       if (originalDeck || queue < 0) continue;
-      if (due.has(id)) {
-        reviews.due++;
-        reviews.target ??= deckTarget(tree, deckId, label + ' 한자');
-      }
       if (type === 0 && queue === 0) {
         target ??= deckTarget(tree, deckId, label);
         if (target.deckId === deckId) available++;
@@ -99,7 +92,7 @@ export async function loadKanji(version: number, level: Level, day: string, tree
     searchNotes(curriculum.words + ' ' + levelTerm(level) + ' is:new -is:suspended -is:buried -deck:filtered'),
   ]) : [[], []];
   return {
-    query, stats, reviews, target, available, introduced: history.counts[0], history,
+    query, stats, target, available, introduced: history.counts[0], history,
     ...relatedWords(index, learnedToday, new Set(studied), new Set(upcoming)),
   };
 }

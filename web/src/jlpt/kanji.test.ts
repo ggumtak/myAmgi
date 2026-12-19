@@ -66,11 +66,11 @@ const data: KanjiDay = {
   stats: { total: 1128, started: 278, remaining: 850, missing: 16, recent: 50, next: undefined, bookRemaining: 1500,
     basic: 310, basicStarted: 254, allStarted: 300 },
   history: { counts: [0, 0, 0, 0, 0, 0, 0], oldest: 0, carried: 0 },
-  introduced: 0, related: [], upcoming: 0, reviews: { due: 0 }, query: 'test',
+  introduced: 0, related: [], upcoming: 0, query: 'test',
   target: { deckId: 1, label: 'test', newCount: 3, uncapped: 56 }, available: 56,
 };
 const base: Today = {
-  reviews: { due: 0 }, words: { introduced: 0, target: data.target }, grammar: { introduced: 0 },
+  reviews: {}, words: { introduced: 0, target: data.target }, grammar: { introduced: 0 },
 };
 const progress = { days: 10, rows: [{
   course: 'words' as const, label: 'N3', started: 500, remaining: 1000, introduced: 200,
@@ -92,8 +92,9 @@ describe('rolling kanji plan', () => {
     expect(today.grammar).toEqual(before.grammar);
     expect(today).toMatchObject({ total: before.total + 1, next: '새 한자',
       kanji: { weekly: 105, block: 30, remaining: 30, limited: true, extra: 27 } });
-    const due = plan({ ...data, reviews: { due: 8, target: data.target } });
-    expect(due).toMatchObject({ reviews: { due: 8, target: data.target }, next: '오늘 복습' });
+    const target = { deckId: 1, label: '기초 한자', mixed: false };
+    const due = checklist({ ...base, kanji: data, reviews: { basic: { due: 8, target } } }, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, progress);
+    expect(due).toMatchObject({ reviews: { due: 8, target }, next: '오늘 복습' });
     expect(plan({ ...data, available: 5 }).kanji?.extra).toBe(2);
   });
 
@@ -147,7 +148,7 @@ describe('rolling kanji plan', () => {
   });
 
   it('estimates remaining study, including the unfinished question slot and no assumed book time', () => {
-    const input = { ...base, kanji: { ...data, reviews: { due: 80 } } };
+    const input = { ...base, kanji: data, reviews: { book: { due: 80 } } };
     const slot = { ms: 4 * 60000, available: true, done: false, correct: 0, percent: 0, count: 1 };
     const result = checklist(input, day, DEFAULT_GOAL, DEFAULT_DAILY, 30, progress, slot);
     expect(result.needed).toBe(123);

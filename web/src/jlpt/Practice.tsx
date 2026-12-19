@@ -26,7 +26,7 @@ function BookSetup({ book, skill, deadline, practice, close }: {
     const total = Number(data.get('total'));
     const title = String(data.get('title')).trim();
     const link = String(data.get('link')).trim();
-    if (!title || current > total || (link && !safeLink(link))) return setError('제목, 현재 위치와 웹 주소를 확인해 주세요.');
+    if (!title || current > total || (link && !safeLink(link))) return setError('제목과 현재 위치, 링크를 확인해 주세요.');
     setBusy(true);
     try {
       await practice.save({ book: {
@@ -46,13 +46,13 @@ function BookSetup({ book, skill, deadline, practice, close }: {
           <label>단위<select name="unit" className="amgi-select" defaultValue={book?.unit}>
             {units.map((u, i) => <option key={u} value={i}>{u}</option>)}
           </select></label>
-          <label>이번 위치<input type="number" inputMode="numeric" name="current" required min={book?.current ?? 1}
+          <label>현재 위치<input type="number" inputMode="numeric" name="current" required min={book?.current ?? 1}
             max="9999" className="amgi-input" defaultValue={book?.current ?? 1} /></label>
           <label>전체<input type="number" inputMode="numeric" name="total" required min="1" max="9999"
             className="amgi-input" defaultValue={book?.total} /></label>
         </div>
         <label>완료 목표일<input name="deadline" className="amgi-input" type="date" required defaultValue={book?.deadline ?? deadline} /></label>
-        <label>교재·음원 주소 (선택)<input name="link" type="url" placeholder="https://" maxLength={1024}
+        <label>교재·음원 링크 (선택)<input name="link" type="url" placeholder="https://" maxLength={1024}
           className="amgi-input" defaultValue={book?.link} /></label>
         {error && <div role="status">{error}</div>}
       </form>
@@ -76,7 +76,7 @@ function Clock({ timer }: { timer: Timer }) {
     <div className="jlpt-clock">
       <div className="jlpt-line">
         <strong role="timer">{Math.floor(seconds / 60)}{mono ? '분' : ':' + String(seconds % 60).padStart(2, '0')}</strong>
-        <span>{overtime ? '목표를 넘겨 공부 중이에요' : `목표 ${target}분`}</span>
+        <span>{overtime ? '목표보다 더 공부 중이에요' : `목표 ${target}분`}</span>
       </div>
       <div className="amgi-progress amgi-progress-sm" aria-hidden="true">
         <div className="amgi-progress-fill" style={{ width: Math.min(100, 100 * seconds / (target * 60)) + '%' }} />
@@ -102,7 +102,7 @@ function SessionSheet({ plan, practice, timer, book, close }: {
     setBusy(true);
     setError('');
     try { await action(); }
-    catch { setError('처리하지 못했어요. 다시 시도해 주세요.'); }
+    catch { setError('잠시 문제가 생겼어요. 다시 시도해 주세요.'); }
     finally { setBusy(false); }
   }
   async function update(next?: Timer) {
@@ -110,7 +110,7 @@ function SessionSheet({ plan, practice, timer, book, close }: {
     if (!next) close();
   }
   async function open() {
-    if (!safeLink(link)) return setError('웹 주소를 확인해 주세요.');
+    if (!safeLink(link)) return setError('링크를 확인해 주세요.');
     if (book && link !== book.link) await practice.save({ book: { ...book, at: Date.now(), link } });
     if (!book && !await setPrefs({ [audioKey]: link })) throw new Error('Link write failed');
     setEdit(false);
@@ -146,12 +146,12 @@ function SessionSheet({ plan, practice, timer, book, close }: {
           <>
             {(listening || book?.link) && (
               <>
-                {edit && <label>웹 주소<input type="url" className="amgi-input" placeholder="https://" maxLength={1024}
+                {edit && <label>링크<input type="url" className="amgi-input" placeholder="https://" maxLength={1024}
                   value={link} onChange={e => setLink(e.target.value)} /></label>}
                 <div className="jlpt-line">
                   <button type="button" className="amgi-btn amgi-btn-blue" disabled={busy || !link}
                     onClick={() => perform(open)}>{listening ? '음원 열기' : '교재 열기'}</button>
-                  {!edit && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => setEdit(true)}>주소 수정</button>}
+                  {!edit && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => setEdit(true)}>링크 수정</button>}
                 </div>
               </>
             )}
@@ -159,7 +159,7 @@ function SessionSheet({ plan, practice, timer, book, close }: {
           </>
         ) : (
           <form id="jlpt-finish" className="jlpt-section jlpt-form" onSubmit={save}>
-            {capped && <strong>90분이 지나서 90분까지만 채웠어요. 실제 시간을 확인해 주세요.</strong>}
+            {capped && <strong>90분이 지나 우선 90분으로 맞춰 두었어요. 실제 공부한 시간을 확인해 주세요.</strong>}
             <label>공부한 시간 (분)<input className="amgi-input" type="number" inputMode="numeric" required min="1" max="1440"
               name="minutes" defaultValue={minutes} /></label>
             <div className="jlpt-fields jlpt-numbers">
@@ -206,9 +206,9 @@ export function Practice({ plan }: { plan: Plan }) {
   return (
     <li id="jlpt-practice" className="jlpt-task jlpt-section" tabIndex={-1}>
       <div className="jlpt-line"><h3>독해·청해</h3>{plan.minutes > 0 && <strong className="jlpt-done">오늘 {plan.minutes}분 · 완료</strong>}</div>
-      {plan.retryPractice && <InlineRetry message="교재 기록을 불러오지 못했어요." retry={plan.retryPractice} />}
+      {plan.retryPractice && <InlineRetry message="독해·청해 기록을 불러오지 못했어요." retry={plan.retryPractice} />}
       {practice && <>
-        {practice.unsynced && <InlineRetry message="기기에 저장했어요. 동기화 준비를 다시 시도해 주세요." retry={practice.retry} />}
+        {practice.unsynced && <InlineRetry message="이 기기에 저장했어요. 동기화를 다시 시도해 주세요." retry={practice.retry} />}
         {failed && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => start(failed)}>{retryLabel}</button>}
         {(Object.keys(skills) as Skill[]).map(skill => {
           const books = practice.books.filter(b => b.skill === skill && b.current <= b.total).reverse().slice(0, 2);

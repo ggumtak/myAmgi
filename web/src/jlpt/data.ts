@@ -1,10 +1,13 @@
-import { deckTree, type DeckTreeNode } from '../anki/decks';
+import { deckTree, getDeck, type DeckTreeNode } from '../anki/decks';
+import { learningAfterRollover } from '../anki/noteFields';
 import { toNumber } from '../anki/rpc';
-import { getCard, searchCards, searchNotes } from '../anki/search';
+import { buildSearchTerm, getCard, searchCards, searchNotes } from '../anki/search';
 import { graphs } from '../anki/stats';
+import { getPreferences } from '../anki/tools';
+import { ankiToday } from '../components/stats/statsDates';
 import { sumReviewsEntry } from '../components/stats/statsLogic';
-import { countRows, WINDOW, type DeckTarget, type Today } from './plan';
-import { courseQuery, dueQuery, groupsFor, levelsThrough, type Course } from './scope';
+import { countRows, coreKinds, reviewLabels, WINDOW, type DeckTarget, type ReviewKind, type ReviewRow } from './plan';
+import { courseQuery, groupsFor, reviewGroups, type Course } from './scope';
 import { readGoal, type Level } from './settings';
 
 function findDeck(root: DeckTreeNode, id: number): DeckTreeNode | undefined {
@@ -30,11 +33,63 @@ async function targetFor(tree: DeckTreeNode, cardId: number, label: string) {
   return deckTarget(tree, toNumber((await getCard(cardId)).deckId), label);
 }
 
-export async function loadToday(level: Level, tree: DeckTreeNode): Promise<Today> {
+async function learningTimes(scope: string) {
+  const query = scope + ' is:learn prop:due<=0';
+  const learning = await searchCards(query);
+  if (!learning.length) return { waiting: new Set<number>(), tomorrow: new Set<number>() };
+  const [prefs, ready] = await Promise.all([getPreferences(), searchCards(query + ' is:due')]);
+  const hour = prefs.scheduling?.rollover ?? 4;
+  const end = ankiToday(new Date(), hour);
+  end.setHours(24 + hour);
+  const tomorrow = await learningAfterRollover(end.getTime() / 1000);
+  const waiting = new Set(learning.filter(id => !tomorrow.has(id)));
+  for (const id of ready) waiting.delete(id);
+  return { waiting, tomorrow };
+}
+
+export async function loadReview(level: Level, kind: ReviewKind): Promise<ReviewRow> {
+  const groups = reviewGroups(level, kind);
+  const scope = '(' + groups.map(g => '(' + g.query + ')').join(' or ') + ')';
+  const active = ' -is:new -is:suspended -is:buried -deck:filtered';
+  // is:due follows the scheduler's learn-ahead window. Later steps still count
+  // towards today's work but must not send the user back to an empty deck.
+  const today = ' (is:due or (is:learn prop:due<=0))';
+  const [cards, { waiting, tomorrow }, rated] = await Promise.all([
+    Promise.all(groups.map(g => searchCards(g.query + active + today))),
+    learningTimes(scope + active),
+    coreKinds.includes(kind) ? searchCards(scope + active + ' rated:1 -introduced:1') : [],
+  ]);
+  const seen = new Set<number>();
+  let first: { id: number; index: number } | undefined;
+  const steps = groups.map((group, i) => {
+    const ids = cards[i].filter(id => !seen.has(id) && !tomorrow.has(id));
+    for (const id of ids) seen.add(id);
+    const now = ids.filter(id => !waiting.has(id));
+    if (now.length) first ??= { id: now[0], index: i };
+    return { label: (group.level + ' ' + reviewLabels[kind]).trim(), due: ids.length, later: ids.length - now.length };
+  });
+  const row: ReviewRow = {
+    due: seen.size, later: waiting.size, steps,
+    finished: rated.filter(id => !seen.has(id)).length,
+  };
+  if (first) {
+    const { id, index } = first;
+    const deckId = toNumber((await getCard(id)).deckId);
+    const deck = buildSearchTerm('deck', (await getDeck(deckId)).name);
+    // A normal study queue includes children, even cards outside JLPT.
+    const inDeck = await searchCards(deck + active + today);
+    const matching = new Set(cards[index]);
+    row.target = { deckId, label: steps[index].label, level: groups[index].level,
+      mixed: inDeck.some(id => !tomorrow.has(id) && !matching.has(id)) };
+  }
+  return row;
+}
+
+export async function loadToday(level: Level, tree: DeckTreeNode) {
   async function newItems(course: Course) {
     const introduced = new Set(await searchNotes(courseQuery(level, course) + ' introduced:1')).size;
     for (const group of groupsFor(level, course)) {
-      const cards = await searchCards(group.query + ' is:new -is:suspended -is:buried');
+      const cards = await searchCards(group.query + ' is:new -is:suspended -is:buried -deck:filtered');
       if (cards.length) {
         const target = await targetFor(tree, cards[0], group.label);
         return { introduced, target, available: cards.length };
@@ -43,16 +98,8 @@ export async function loadToday(level: Level, tree: DeckTreeNode): Promise<Today
     return { introduced };
   }
 
-  async function reviews() {
-    const levels = levelsThrough(level);
-    const cards = await Promise.all(levels.map(l => searchCards(dueQuery(l))));
-    const first = cards.findIndex(ids => ids.length > 0);
-    const target = first < 0 ? undefined : await targetFor(tree, cards[first][0], levels[first]);
-    return { due: new Set(cards.flat()).size, target };
-  }
-
-  const [due, words, grammar] = await Promise.all([reviews(), newItems('words'), newItems('grammar')]);
-  return { reviews: due, words, grammar };
+  const [words, grammar] = await Promise.all([newItems('words'), newItems('grammar')]);
+  return { words, grammar };
 }
 
 export async function loadProgress(level: Level) {

@@ -70,7 +70,7 @@ describe('companion', () => {
     expect(ready([], '2027-06-06').review).toBe(true);
     expect(ready([{ ...mock(1), day: '2027-06-06' }], '2027-06-07').weekly).toBe(false);
     expect(ready([{ ...mock(1), day: '2027-01-01', sections: mock(1, [64, 70, 80]).sections }], '2027-01-02').promote).toBe(true);
-    const make = (priority: boolean, due = 0) => checklist({ reviews: { due }, words: { introduced: 0 },
+    const make = (priority: boolean, due = 0) => checklist({ reviews: { words: { due, target: due ? { deckId: 1, label: 'N5', mixed: false } : undefined } }, words: { introduced: 0 },
       grammar: { introduced: 0 } }, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, { rows: [], days: 0 }, questionSlot([], day), priority);
     expect(make(false).next).toBe('덱 문제');
     expect(make(true).next).toBe('독해·청해');
