@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { EmptyState, IconChevronDown } from '../ui';
 import { Status } from './PaceSummary';
+import { KanjiProgress } from './KanjiView';
 import { breakdown, MIN_DAYS, totals, WINDOW, type ProgressRow, type State } from './plan';
 import type { Course } from './scope';
 import type { Plan } from './usePlan';
@@ -85,7 +86,8 @@ function Pace({ plan }: { plan: Plan }) {
 export function Progress({ plan }: { plan: Plan }) {
   const data = plan.progress;
   if (!data.rows.some(row => row.started + row.remaining)) {
-    return <EmptyState title="아직 학습할 항목이 없어요" body={`${plan.goal.level}까지의 어휘와 기본 문법을 찾지 못했어요.`} />;
+    return plan.kanji ? <KanjiProgress plan={plan} />
+      : <EmptyState title="아직 학습할 항목이 없어요" body={`${plan.goal.level}까지의 어휘와 기본 문법을 찾지 못했어요.`} />;
   }
   return (
     <div className="jlpt-section">
@@ -95,6 +97,7 @@ export function Progress({ plan }: { plan: Plan }) {
       </div>
       <CourseTable rows={data.rows} course="words" />
       <CourseTable rows={data.rows} course="grammar" />
+      <KanjiProgress plan={plan} />
       <Pace plan={plan} />
     </div>
   );

@@ -1,4 +1,4 @@
-import { questionReader, questionSource } from '../../anki/questionNotes';
+import { questionReader, questionSource } from '../../anki/noteFields';
 import { searchNotes } from '../../anki/search';
 import { levelsThrough, questions } from '../scope';
 import type { Level } from '../settings';

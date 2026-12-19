@@ -8,6 +8,7 @@ export interface Goal {
   examDate: string;
 }
 export interface DailySettings {
+  kanjiWeekly: number;
   words: number;
   grammar: number;
   minutes: number;
@@ -20,7 +21,7 @@ export const HOME_PREF = 'jlpt.showHome';
 const BOOK_PREF = 'jlpt.bookMinutes.v1';
 export const DEFAULT_GOAL: Goal = { level: 'N3', examDate: '2027-07-04' };
 export const DEFAULT_DAILY: DailySettings = {
-  words: 16, grammar: 2, minutes: 120, weeks: 4, showHome: true,
+  kanjiWeekly: 105, words: 16, grammar: 2, minutes: 120, weeks: 4, showHome: true,
 };
 
 export function validDate(date: string) {
@@ -49,6 +50,7 @@ export async function saveGoal(previous: Goal, next: Goal): Promise<boolean> {
 }
 
 export const dailyFields = [
+  { key: 'kanjiWeekly', label: '새 한자 7일 목표 (자)', min: 1, max: 9999 },
   { key: 'words', label: '하루 최소 새 단어 (개)', min: 0, max: 9999 },
   { key: 'grammar', label: '하루 최소 기본 문법 (개)', min: 0, max: 9999 },
   { key: 'minutes', label: '하루 공부 시간 (분)', min: 1, max: 1440 },

@@ -1,6 +1,7 @@
 import { computeYearStreak, sumReviewsEntry, type ReviewsEntry } from '../components/stats/statsLogic';
 import type { HostPrefs } from '../host';
 import { totals, type ProgressRow } from './plan';
+import type { KanjiStats } from './kanji';
 import type { Attempt } from './questions/types';
 import type { Course } from './scope';
 import { bookLog, bookMinutes, LEVELS, validDate, type Level } from './settings';
@@ -40,7 +41,8 @@ export function longestStudyStreak(
 }
 
 export function earnedMilestones(
-  rows: ProgressRow[], goal: Level, longest: number, attempts: readonly Activity[], other: CompletedLevel[] = []
+  rows: ProgressRow[], goal: Level, longest: number, attempts: readonly Activity[], other: CompletedLevel[] = [],
+  kanji?: KanjiStats
 ) {
   const earned: Milestone[] = [];
   const completed = [...other];
@@ -65,6 +67,23 @@ export function earnedMilestones(
   }
   for (const count of [7, 30, 100]) {
     if (longest >= count) earned.push({ id: 'streak' + count, title: `JLPT ${count}일 연속 학습` });
+  }
+  if (kanji) {
+    for (let count = 100; count <= kanji.allStarted; count += 100) {
+      earned.push({ id: 'kanji.' + count, title: `서로 다른 한자 ${count.toLocaleString('ko-KR')}자 시작` });
+    }
+    const scopes = [{ level: goal, started: kanji.started, total: kanji.total }];
+    if (!kanji.remaining && kanji.next) scopes.push(kanji.next);
+    for (const { level, started, total } of scopes) {
+      for (const percent of [50, 75, 100]) {
+        if (total && started * 100 >= total * percent) {
+          earned.push({ id: `kanji.${level}.${percent}`, title: `${level}까지 목표 한자 ${percent}% 시작` });
+        }
+      }
+    }
+    if (kanji.basic && kanji.basicStarted === kanji.basic) {
+      earned.push({ id: 'kanji.basic', title: `기초한자 ${kanji.basic}자 완주` });
+    }
   }
 
   let best = -1;

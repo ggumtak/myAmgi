@@ -16,9 +16,13 @@ async function type(name: string, fields: string[], templates: string[]) {
   return anki.toNumber(result.id);
 }
 
-export async function seedJlpt() {
-  const words = await type('JLPT MAX덱 어휘', ['Item', 'JLPT', 'Optional'],
+function wordType() {
+  return type('JLPT MAX덱 어휘', ['Word', 'JLPT', 'Optional', 'Reading'],
     ['어휘', '어휘(가나 보조)', '음성', '어휘(한국어→일본어)']);
+}
+
+export async function seedJlpt() {
+  const words = await wordType();
   const grammar = await type('JLPT MAX덱 문법', ['Item', 'Level', 'IsBasic'], ['Test']);
   const questions = await questionType();
   const decks = {
@@ -36,10 +40,10 @@ export async function seedJlpt() {
   async function add(notetypeId: number, deckId: number, fields: string[], tags: string[]) {
     await anki.addNote({ notetypeId, fields, tags }, deckId);
   }
-  await add(words, decks.base, ['W1', 'N5', ''], ['jlpt::N5']);
-  await add(words, decks.extra, ['W2', '', ''], []);
-  await add(words, decks.renamed, ['W3', 'N4', ''], ['jlpt::N4']);
-  await add(words, decks.upper, ['W4', 'N2', ''], ['jlpt::N2']);
+  await add(words, decks.base, ['W1', 'N5', '', ''], ['jlpt::N5']);
+  await add(words, decks.extra, ['W2', '', '', ''], []);
+  await add(words, decks.renamed, ['W3', 'N4', '', ''], ['jlpt::N4']);
+  await add(words, decks.upper, ['W4', 'N2', '', ''], ['jlpt::N2']);
   const vocabulary = '"note:JLPT MAX덱 어휘"';
   await anki.setDeck(await anki.searchCards(vocabulary + ' card:3'), decks.audio);
   await anki.setDeck(await anki.searchCards(vocabulary + ' card:4'), decks.reverse);
@@ -48,6 +52,34 @@ export async function seedJlpt() {
   await add(grammar, decks.practice, ['P1', 'N3', ''], ['N3', 'grammar::grammar_form']);
   await add(questions, decks.question, questionFields.map((_, i) => ['P2', 'N3', 'test'][i] ?? ''), ['jlpt::N3', 'question::test']);
   return decks;
+}
+
+export async function seedKanji() {
+  const existing = (await anki.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘');
+  const vocabulary = existing ? anki.toNumber(existing.id) : await wordType();
+  const basic = await type('JLPT 기초한자', ['Front', 'Back', 'Stroke', 'Sort'], ['Test']);
+  const book = await type('Japanese 일본어 상용한자 무작정 따라하기',
+    ['Unit', 'Expression', 'Meaning', 'Kanji Theme', 'Stroke'], ['Test']);
+  const a = await anki.createSimpleDeck('Synthetic::A');
+  const b = await anki.createSimpleDeck('Synthetic::B');
+  const w = await anki.createSimpleDeck('Synthetic::W');
+  const glyphs = Array.from({ length: 7 }, (_, i) => String.fromCodePoint(0x5000 + i));
+  for (const index of [0, 1, 2]) {
+    await anki.addNote({ notetypeId: basic, fields: [glyphs[index], 'B', '', String(index)], tags: [] }, a);
+  }
+  for (const index of [0, 3, 4, 5]) {
+    await anki.addNote({ notetypeId: book, fields: [String(index), glyphs[index], '', '', ''], tags: [] }, b);
+  }
+  const words = [glyphs[0] + 'A', glyphs[0] + 'B', glyphs[0] + 'C',
+    `<ruby>${glyphs[0]}<rt>${glyphs[5]}</rt></ruby>${glyphs[3]}${glyphs[6]}`, glyphs[4] + 'D'];
+  const ids: number[] = [];
+  for (const [i, value] of words.entries()) {
+    const level = ['N3', 'N3', 'N4', 'N3', 'N2'][i];
+    const result = await anki.addNote({ notetypeId: vocabulary,
+      fields: [value, level, '', 'R' + i], tags: ['jlpt::' + level] }, w);
+    ids.push(anki.toNumber(result.noteId));
+  }
+  return { basic: a, book: b, vocabulary: w, ids, glyphs };
 }
 
 const questionFields = ['SortKey', 'JLPT', 'QuestionType', 'QuestionLabel', 'Instruction', 'PromptJP',
