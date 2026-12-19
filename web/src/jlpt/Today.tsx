@@ -4,6 +4,7 @@ import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
 import { IconCheck, IconPlay } from '../ui';
 import { PaceSummary } from './PaceSummary';
+import { clock } from './questions/logic';
 import { bookPatch } from './settings';
 import type { Plan } from './usePlan';
 
@@ -80,7 +81,8 @@ export function Today({ plan }: { plan: Plan }) {
     else if (course?.target) {
       if (checkLimit) setCustomDeck(course.target.deckId);
       else navigate(studyPath(course.target.deckId, 'jlpt'));
-    } else document.getElementById('jlpt-book-minutes')?.focus();
+    } else if (next === '덱 문제') navigate('#/jlpt/questions');
+    else document.getElementById('jlpt-book-minutes')?.focus();
   }
 
   function newTask(title: string, quota: Plan['words']) {
@@ -113,7 +115,8 @@ export function Today({ plan }: { plan: Plan }) {
         {next && (
           <button type="button" className="amgi-btn amgi-btn-blue" onClick={startNext}>
             <IconPlay size={18} />
-            {next === '독해·청해' ? '독해·청해 시간 기록하기' : checkLimit ? next + ' 한도 확인하기'
+            {next === '덱 문제' ? '덱 문제 시작하기'
+              : next === '독해·청해' ? '독해·청해 시간 기록하기' : checkLimit ? next + ' 한도 확인하기'
               : course ? `${course.target?.label} ${next} ${course.recommended}개 시작하기` : '밀린 복습부터 시작하기'}
           </button>
         )}
@@ -131,10 +134,24 @@ export function Today({ plan }: { plan: Plan }) {
             detail={reviews.due ? `${reviews.target?.label}부터 · ${reviews.due.toLocaleString()}장` : '지금 복습할 카드가 없어요'} />
           {newTask('새 단어', words)}
           {newTask('기본 문법', grammar)}
-          <li className="jlpt-task jlpt-later" aria-disabled="true">
-            <h3>실전 문제</h3>
-            <div className="jlpt-muted">다음 업데이트에서 풀 수 있어요.</div>
-          </li>
+          {plan.slot && (
+            <li className="jlpt-task jlpt-line">
+              <div className="jlpt-task-name">
+                <Check done={plan.slot.done} />
+                <div>
+                  <h3>덱 문제 15분{plan.slot.done && ' · 완료'}</h3>
+                  <div className="jlpt-muted">
+                    {plan.slot.count ? `${clock(plan.slot.ms)} / 15:00 · ${plan.slot.count}문제 · 정답률 ${plan.slot.percent}%`
+                      : '0문제 · 어휘 연습 또는 실전'}
+                  </div>
+                </div>
+              </div>
+              {plan.slot.available ? (
+                <button type="button" className="amgi-btn amgi-btn-secondary" aria-label="덱 문제 시작"
+                  onClick={() => navigate('#/jlpt/questions')}>{plan.slot.done ? '더 풀기' : '시작'}</button>
+              ) : <span className="jlpt-muted">남은 문제가 없어요.</span>}
+            </li>
+          )}
           <BookCheck day={day} minutes={minutes} key={day} />
         </ul>
         <div className="jlpt-muted jlpt-note">

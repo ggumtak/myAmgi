@@ -1,0 +1,46 @@
+.jlpt-milestone-moment {
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  padding: 24px 12px;
+  border-radius: var(--r-lg);
+  background: var(--orange-soft);
+  color: var(--text);
+  text-align: center;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.jlpt-milestone-moment svg { color: var(--orange-text); }
+.jlpt-milestone-moment strong { font-size: 1.5rem; font-weight: 900; }
+.jlpt-milestone-moment span { font-size: .9375rem; }
+.jlpt-milestone-moment + .jlpt-milestone-list { margin-top: 12px; }
+.jlpt-milestone-list { list-style: none; margin: 0; padding: 0; }
+.jlpt-milestone-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 10px;
+  font-size: .9375rem;
+  font-weight: 700;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.jlpt-milestone-list li + li { border-top: var(--outline) solid var(--line); }
+.jlpt-milestone-list svg { flex: none; color: var(--green-text); }
+.jlpt-milestone-more summary {
+  min-height: var(--target-min);
+  padding-block: 12px;
+  color: var(--blue-text);
+  cursor: pointer;
+  font-weight: 800;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-theme="eink"]) .jlpt-milestone-moment svg {
+    animation: jlpt-award-rise 360ms ease-out both;
+  }
+}
+@keyframes jlpt-award-rise {
+  from { opacity: .35; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+:root[data-theme="eink"] .jlpt-milestone-moment { border: var(--outline) solid currentColor; }

@@ -1,0 +1,139 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { graphs } from '../anki/stats';
+import { searchNotes } from '../anki/search';
+import { useApp } from '../context/AppContext';
+import { IconAward, IconCheck, SheetOrDialog } from '../ui';
+import {
+  earnedMilestones, longestStudyStreak, milestoneUpdate, MILESTONE_PREF, type Milestone, type ReviewCounts,
+  type CompletedLevel,
+} from './milestoneLogic';
+import type { Attempt } from './questions/types';
+import { allTypes, groupsFor, levelsThrough } from './scope';
+import type { Level } from './settings';
+import type { Plan } from './usePlan';
+import './milestones.css';
+
+// A lower target must not hide earlier completions. Check these only on the JLPT screen.
+async function otherLevels(goal: Level): Promise<CompletedLevel[]> {
+  const groups = [...groupsFor('N1', 'words'), ...groupsFor('N1', 'grammar')]
+    .filter(group => !levelsThrough(goal).includes(group.level));
+  const rows = await Promise.all(groups.map(async ({ query, level, course }) => {
+    if ((await searchNotes(query + ' is:new')).length) return [];
+    const count = new Set(await searchNotes(query)).size;
+    return count ? [{ level, course, count }] : [];
+  }));
+  return rows.flat();
+}
+
+interface HistoryData { counts?: ReviewCounts; other?: CompletedLevel[] }
+const reviewCache = new WeakMap<Plan['progress'], Promise<HistoryData>>();
+
+function loadReviews(progress: Plan['progress'], goal: Level) {
+  let result = reviewCache.get(progress);
+  if (!result) {
+    // Zero asks Anki for all study days, including streaks earned more than a year ago.
+    result = Promise.all([graphs(allTypes, 0), otherLevels(goal)])
+      .then(([data, other]) => ({ counts: data.reviews?.count, other }));
+    reviewCache.set(progress, result);
+    void result.catch(() => reviewCache.delete(progress));
+  }
+  return result;
+}
+
+type Update = ReturnType<typeof milestoneUpdate>;
+
+export function useMilestones(plan: Plan | null | undefined, attempts: readonly Attempt[], ready: boolean) {
+  const { prefs, info } = useApp();
+  const progress = plan?.progress;
+  const goal = plan?.goal.level;
+  const [loaded, setLoaded] = useState<{ progress: Plan['progress'] } & HistoryData>();
+  useEffect(() => {
+    if (!progress || !goal) return;
+    let active = true;
+    void loadReviews(progress, goal).then(data => {
+      if (active) setLoaded({ progress, ...data });
+    }).catch(() => {
+      // A statistics error should not block exam and curriculum achievements.
+      if (active) setLoaded({ progress });
+    });
+    return () => { active = false; };
+  }, [progress, goal]);
+
+  const day = plan?.day;
+  const update = useMemo(() => {
+    if (!ready || !info || !progress || !goal || !day || loaded?.progress !== progress) return null;
+    const longest = longestStudyStreak(day, loaded.counts, attempts, prefs);
+    return milestoneUpdate(prefs[MILESTONE_PREF], earnedMilestones(progress.rows, goal, longest, attempts, loaded.other));
+  }, [ready, info, progress, goal, day, loaded, attempts, prefs]);
+
+  return {
+    history: update?.history ?? milestoneUpdate(prefs[MILESTONE_PREF], []).history,
+    celebration: <Celebration update={update} />,
+  };
+}
+
+function List({ items }: { items: Milestone[] }) {
+  return (
+    <ul className="jlpt-milestone-list">
+      {items.map(item => (
+        <li key={item.id}><IconCheck size={18} />{item.title}</li>
+      ))}
+    </ul>
+  );
+}
+
+export function MilestoneHistory({ history }: { history: Milestone[] }) {
+  return (
+    <section className="amgi-card jlpt-card">
+      <div className="jlpt-line">
+        <h2 className="jlpt-title">달성 기록</h2>
+        <strong>{history.length}개</strong>
+      </div>
+      {history.length ? (
+        <>
+          <List items={history.slice(0, 3)} />
+          {history.length > 3 && (
+            <details className="jlpt-milestone-more">
+              <summary>이전 기록 {history.length - 3}개</summary>
+              <List items={history.slice(3)} />
+            </details>
+          )}
+        </>
+      ) : <div className="jlpt-muted">단어·문법 완주, 연속 학습과 실전 기록이 여기에 모여요.</div>}
+    </section>
+  );
+}
+
+function Celebration({ update }: { update: Update | null }) {
+  const { setPref } = useApp();
+  const [visible, setVisible] = useState<Update>();
+  const shown = useRef<string | undefined>(undefined);
+  // Mark seen only while this component is mounted. The runner can defer it until the result.
+  useEffect(() => {
+    if (!update || (!update.first && !update.fresh.length)) return;
+    const key = update.history.map(item => item.id).join('/');
+    if (shown.current === key) return;
+    shown.current = key;
+    if (update.fresh.length) setVisible(update);
+    void setPref(MILESTONE_PREF, update.history);
+  }, [update, setPref]);
+
+  return visible ? <MilestoneSheet update={visible} close={() => setVisible(undefined)} /> : null;
+}
+
+export function MilestoneSheet({ update, close }: { update: Update; close: () => void }) {
+  const { first, fresh } = update;
+  if (!fresh.length) return null;
+  const rest = first ? fresh : fresh.slice(1);
+  return (
+    <SheetOrDialog open title={first ? '지금까지의 달성 기록' : '새 기록을 세웠어요'} onClose={close}
+      footer={<button className="amgi-btn amgi-btn-primary" type="button" onClick={close}>확인</button>}>
+      <div className="jlpt-milestone-moment">
+        <IconAward size={44} />
+        <strong>{first ? `JLPT 목표 ${fresh.length}개 달성` : fresh[0].title}</strong>
+        <span>{first ? '그동안 쌓아 온 기록을 한자리에 모았어요.' : '오늘의 공부가 기록으로 남았어요.'}</span>
+      </div>
+      {rest.length > 0 && <List items={rest} />}
+    </SheetOrDialog>
+  );
+}

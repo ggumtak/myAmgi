@@ -5,6 +5,9 @@ import { useStudyRollover } from '../components/stats/useStudyRollover';
 import { useApp } from '../context/AppContext';
 import { EmptyState, ErrorState, getHomeStreak, IconArrowLeft, IconSettings, LoadingState } from '../ui';
 import { Exam } from './Exam';
+import { MilestoneHistory, useMilestones } from './Milestones';
+import { QuestionAccuracy } from './questions/QuestionAccuracy';
+import { QuestionRunner } from './questions/QuestionRunner';
 import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
 import { Today } from './Today';
@@ -13,8 +16,8 @@ import './jlpt.css';
 
 const sections = ['오늘', '진도', '실전'] as const;
 
-export default function JlptView() {
-  const { collectionVersion, goBack } = useApp();
+export default function JlptView({ questions = false }: { questions?: boolean }) {
+  const { collectionVersion, goBack, navigate } = useApp();
   const [section, setSection] = useState<typeof sections[number]>('오늘');
   const [settings, setSettings] = useState(false);
   const [hour, setHour] = useState(() => getHomeStreak()?.rolloverHour);
@@ -30,24 +33,28 @@ export default function JlptView() {
   }, [collectionVersion]);
 
   const { plan, error, retry } = usePlan(hour === undefined ? '' : studyDayKey(now, hour));
+  const { history, celebration } = useMilestones(plan, plan?.attempts ?? [], plan?.questions !== undefined);
+  const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
   return (
     <div className="jlpt-page tabular">
       <header className="amgi-topbar has-back jlpt-bar">
-        <button className="amgi-btn amgi-btn-icon" aria-label="뒤로 가기" onClick={() => goBack('#/decks')}>
+        <button className="amgi-btn amgi-btn-icon" aria-label="뒤로 가기" onClick={leave}>
           <IconArrowLeft />
         </button>
         <div className="jlpt-line jlpt-heading">
-          <h1 className="jlpt-title">JLPT {plan?.goal.level}</h1>
-          {plan && <strong className="jlpt-day">{plan.time.dDay}</strong>}
+          <h1 className="jlpt-title">{questions ? '어휘 문제' : 'JLPT ' + (plan?.goal.level ?? '')}</h1>
+          {plan && !questions && <strong className="jlpt-day">{plan.time.dDay}</strong>}
         </div>
-        {plan && (
+        {plan && !questions && (
           <button className="amgi-btn amgi-btn-icon" aria-label="JLPT 설정" onClick={() => setSettings(true)}>
             <IconSettings />
           </button>
         )}
       </header>
       <div className="jlpt-content jlpt-section">
-        {error ? <ErrorState message={error} onRetry={retry} />
+        {questions ? <QuestionRunner plan={plan} hour={hour ?? 4} error={error} retry={retry}
+          leave={leave} celebration={celebration} />
+          : error ? <ErrorState message={error} onRetry={retry} />
           : plan === undefined ? <LoadingState />
           : !plan ? <EmptyState title="JLPT 자료가 없어요" body="등급별 JLPT MAX덱을 추가하면 학습을 시작할 수 있어요." />
           : (
@@ -60,7 +67,12 @@ export default function JlptView() {
               </div>
               {section === '오늘' && <Today plan={plan} />}
               {section === '진도' && <Progress plan={plan} />}
-              {section === '실전' && <Exam level={plan.goal.level} today={plan.day} examDate={plan.goal.examDate} />}
+              {section === '진도' && plan.questions && <QuestionAccuracy plan={plan} />}
+              {section === '진도' && <MilestoneHistory history={history} />}
+              {section === '실전' && <Exam level={plan.goal.level} today={plan.day} examDate={plan.goal.examDate}
+                onStart={plan.questions?.ids.length ? () => navigate('#/jlpt/questions') : undefined} />}
+              {plan.questions === undefined && <ErrorState message="어휘 문제 기록을 불러오지 못했어요." onRetry={retry} />}
+              {celebration}
               {settings && <SettingsSheet goal={plan.goal} daily={plan.daily} close={() => setSettings(false)} />}
             </>
           )}

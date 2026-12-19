@@ -75,8 +75,8 @@ export function dailyPatch(before: DailySettings, after: DailySettings): HostPre
   return patch;
 }
 
-// Keep dated book checks separate from preferences and from future question attempts.
-function bookLog(prefs: HostPrefs): Record<string, unknown> {
+// Keep dated book checks separate from question attempts.
+export function bookLog(prefs: HostPrefs): Record<string, unknown> {
   const log = prefs[BOOK_PREF];
   return log && typeof log === 'object' && !Array.isArray(log) ? log as Record<string, unknown> : {};
 }
