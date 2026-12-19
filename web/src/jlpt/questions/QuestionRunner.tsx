@@ -7,7 +7,8 @@ import { InlineRetry } from '../InlineRetry';
 import { useToast } from '../../ui/Toast';
 import type { Plan } from '../usePlan';
 import { Feedback, Results } from './Feedback';
-import { QuestionSetup, type QuestionSet } from './QuestionSetup';
+import { QuickSet, QuestionSetup, type QuestionSet } from './QuestionSetup';
+import { ordered } from './selection';
 import { clock, grade, shuffle, summarize } from './logic';
 import { storeAttempt } from './storage';
 import { typeLabels, type Attempt, type QuestionType } from './types';
@@ -15,11 +16,13 @@ import './parser.css';
 import './questions.css';
 
 const examLabels: Record<QuestionType, string> = {
+  grammar_form: '文法形式', sentence_arrangement: '文の組み立て', passage_blank: '文章の文法',
   kanji_reading: '漢字の読み方', orthography: '表記', context_defined: '文脈規定',
   paraphrase: '言い換え', usage: '用法', word_formation: '語形成',
 };
 
 interface Props {
+  path?: 'daily' | 'retry';
   plan: Plan | null | undefined;
   hour: number;
   error?: string;
@@ -37,19 +40,34 @@ function Timer({ elapsed, seconds }: { elapsed: () => number; seconds: number })
   return <span role="timer" className="jlpt-muted">{clock(ms)} / 권장 {clock(seconds * 1000)}</span>;
 }
 
-export function QuestionRunner({ plan, hour, error, retry, leave, celebration }: Props) {
+export function QuestionRunner({ path, plan, hour, error, retry, leave, celebration }: Props) {
   const { prefs, setPrefs, markLocalActivity } = useApp();
   const { showToast } = useToast();
   const [set, setSession] = useState<QuestionSet>();
   const [answers, setAnswers] = useState<Attempt[]>([]);
   const [index, setIndex] = useState(0);
-  const [choice, setChoice] = useState<string>();
+  const [picked, setChoice] = useState<string>();
+  const [placed, setPlaced] = useState<(string | undefined)[]>([]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const origin = useRef('');
   const anchor = useRef<HTMLDivElement>(null);
   const timing = useRef({ start: 0, total: 0 });
   const item = set?.items[index];
+  const choice = item?.star === undefined ? picked : placed.filter(Boolean).length === 4 ? placed[item.star] : undefined;
+  function choose(id: string) {
+    if (item?.star === undefined) setChoice(id);
+    else setPlaced(old => {
+      const next = [...old];
+      const index = next.indexOf(id);
+      if (index >= 0) next[index] = undefined;
+      else {
+        const gap = next.indexOf(undefined);
+        next[gap < 0 ? next.length : gap] = id;
+      }
+      return next;
+    });
+  }
   const answer = answers[index];
   const practice = set?.mode === 'practice';
   const data = plan?.questions;
@@ -82,10 +100,12 @@ export function QuestionRunner({ plan, hour, error, retry, leave, celebration }:
     setIndex(0);
     setAnswers([]);
     setChoice(undefined);
+    setPlaced([]);
   }
 
   function advance() {
     setChoice(undefined);
+    setPlaced([]);
     setIndex(i => i + 1);
   }
 
@@ -126,7 +146,7 @@ export function QuestionRunner({ plan, hour, error, retry, leave, celebration }:
         if (!next) return;
         event.preventDefault();
         anchor.current?.focus({ preventScroll: true });
-        setChoice(next.id);
+        choose(next.id);
       } else if (event.key === 'Enter') {
         if (event.target instanceof HTMLElement && event.target.closest('button,a,input,select,summary')) return;
         event.preventDefault();
@@ -139,15 +159,16 @@ export function QuestionRunner({ plan, hour, error, retry, leave, celebration }:
   });
 
   if (error || (plan && !plan.questionsPending && data === undefined)) {
-    return <InlineRetry message={error ?? '어휘 문제 기록을 불러오지 못했어요.'} retry={plan?.retryQuestions ?? retry} />;
+    return <InlineRetry message={error ?? '덱 문제 기록을 불러오지 못했어요.'} retry={plan?.retryQuestions ?? retry} />;
   }
   if (plan === undefined || plan?.questionsPending) return <LoadingState />;
   if (!data || (set && origin.current !== data.log.collection)) {
-    return <EmptyState title="어휘 문제가 없어요" body="JLPT MAX덱의 객관식 어휘 문제를 확인해 주세요." />;
+    return <EmptyState title="덱 문제가 없어요" body="JLPT MAX덱에 어휘·문법 문제가 있는지 확인해 주세요." />;
   }
   if (!set) return (
     <>
-      <QuestionSetup key={plan.goal.level} target={plan.goal.level} attempts={plan.attempts} data={data} start={start} />
+      {path ? <QuickSet path={path} target={plan.goal.level} day={plan.day} attempts={plan.attempts} data={data} start={start} />
+        : <QuestionSetup key={plan.goal.level} target={plan.goal.level} attempts={plan.attempts} data={data} start={start} />}
       {celebration}
     </>
   );
@@ -158,6 +179,8 @@ export function QuestionRunner({ plan, hour, error, retry, leave, celebration }:
       {!item ? (
         <>
           <Results items={set.items} answers={answers} leave={leave}
+            retryIds={new Set(ordered(data.blocks.filter(b => !b.ids.some(id => data.excluded.has(id))),
+              [...plan.attempts, ...answers], 'replay', plan.day).flatMap(b => b.ids))}
             retry={wrong => start({ ...set, mode: 'practice', requested: wrong.length, excluded: 0,
               items: wrong.map(q => ({ ...q, choices: shuffle(q.choices) })) })} />
           {celebration}
@@ -188,11 +211,23 @@ export function QuestionRunner({ plan, hour, error, retry, leave, celebration }:
             <section className="amgi-card jlpt-card">
               {practice && item.instruction && <div className="jlpt-muted">{item.instruction}</div>}
               {!practice && <div className="jlpt-muted" lang="ja">{item.level} · {examLabels[item.type]}</div>}
-              <h2 className="jlpt-q-jp jlpt-q-prompt" lang="ja">{item.prompt}</h2>
+              {item.blank && <strong>{item.blank} / {item.blankCount}</strong>}
+              <div className={item.passage ? 'jlpt-q-jp jlpt-passage' : 'jlpt-q-jp jlpt-q-prompt'} lang="ja">{item.prompt}</div>
+              {item.star !== undefined && (
+                <div className="jlpt-order">
+                  {item.choices.map((_, i) => (
+                    <button key={i} type="button" className="jlpt-q-choice" disabled={busy || !placed[i]}
+                      onClick={() => choose(placed[i]!)}>
+                      <span>{i === item.star ? '★' : i + 1}</span>
+                      <span lang="ja">{item.choices.find(c => c.id === placed[i])?.front ?? '＿'}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="jlpt-q-list" role="group" aria-label="보기">
                 {item.choices.map((option, i) => (
-                  <button key={option.id} className="jlpt-q-choice" type="button" aria-pressed={option.id === choice}
-                    disabled={busy} onClick={() => { setChoice(option.id); anchor.current?.focus({ preventScroll: true }); }}>
+                  <button key={option.id} className="jlpt-q-choice" type="button" aria-pressed={option.id === choice || placed.includes(option.id)}
+                    disabled={busy || placed.includes(option.id)} onClick={() => { choose(option.id); anchor.current?.focus({ preventScroll: true }); }}>
                     <span>{i + 1}</span><span lang="ja" className="jlpt-q-jp">{option.front}</span>
                   </button>
                 ))}

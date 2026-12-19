@@ -37,9 +37,9 @@ export function Exam({ level, today, examDate, onStart }: ExamProps) {
     <div className="jlpt-section">
       {onStart && (
         <section className="amgi-card jlpt-card">
-          <h2 className="jlpt-title">어휘 문제</h2>
+          <h2 className="jlpt-title">덱 문제</h2>
           <div>한 문제씩 해설을 보거나, 시간을 재고 한 세트를 풀어 보세요.</div>
-          <button type="button" className="amgi-btn amgi-btn-blue" onClick={onStart}>어휘 문제 풀기</button>
+          <button type="button" className="amgi-btn amgi-btn-blue" onClick={onStart}>덱 문제 풀기</button>
         </section>
       )}
       {remind && (

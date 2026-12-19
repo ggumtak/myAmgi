@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { checklist } from '../plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from '../settings';
-import { candidates, grade, questionSlot, recentAccuracy, summarize } from './logic';
+import { grade, questionSlot, summarize } from './logic';
 import { parseQuestion } from './parser';
-import type { Attempt } from './types';
 
 const day = '2026-12-19';
 const question = parseQuestion(10, {
@@ -21,24 +20,6 @@ describe('vocabulary sets', () => {
     expect(grade(question, 'a', 'practice', day, 0, 100)).toMatchObject({ correct: false, unknown: false });
     expect(() => grade(question, 'fake', 'exam', day, 0, 100)).toThrow();
     expect(summarize([right, wrong, right])).toEqual({ percent: 66, correct: 2, count: 3, ms: 1512 });
-  });
-
-  it('prioritizes unseen, then unresolved errors without duplicates, even with unordered device logs', () => {
-    const attempts = [wrong, { ...wrong, noteId: 11 }, { ...right, at: 103, noteId: 11 }, right];
-    expect(candidates([10, 11, 12, 10, 12], attempts)).toEqual([12, 10]);
-    expect(candidates([11], attempts)).toEqual([]);
-    expect(candidates([10, 11, 12, 10], []).sort()).toEqual([10, 11, 12]);
-  });
-
-  it('keeps the 14-day accuracy window local to the target and question type', () => {
-    const attempts: Attempt[] = [
-      right, { ...right, day: '2026-12-06' }, { ...wrong, day: '2026-12-05' }, wrong,
-      { ...wrong, level: 'N5' }, { ...wrong, type: 'paraphrase' }, { ...right, day: '2026-12-20' },
-    ];
-    const rows = recentAccuracy(attempts, 'N3', day);
-    expect(rows.find(r => r.type === 'usage')).toMatchObject({ count: 3, correct: 2, percent: 66 });
-    expect(rows.find(r => r.type === 'paraphrase')).toMatchObject({ count: 1, correct: 0, percent: 0 });
-    expect(rows.find(r => r.type === 'orthography')?.percent).toBeNull();
   });
 
   it('counts just today’s timed work, keeps reviews first, and leaves collections without questions unchanged', () => {

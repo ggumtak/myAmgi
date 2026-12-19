@@ -97,6 +97,16 @@ describe('v1 attempt journal', () => {
     expect(allAttempts(await load(), {})).toEqual([first]);
   });
 
+  it('decodes the original six v1 type indices alongside appended grammar attempts', async () => {
+    const key = 'myamgi.jlpt.q1.' + 'b'.repeat(24) + '.01';
+    config.set(key, Array.from({ length: 9 }, (_, i) =>
+      [10000 + i, 20270103, 20 + i, i, 3, i === 7 ? 'segment-1' : 'choice-1', 2, 100]));
+    expect(allAttempts(await load(), {}).map(a => a.type)).toEqual([
+      'kanji_reading', 'orthography', 'context_defined', 'paraphrase', 'usage', 'word_formation',
+      'grammar_form', 'sentence_arrangement', 'passage_blank',
+    ]);
+  });
+
   it('rejects corrupt config values, malformed choices and impossible dates', async () => {
     const key = 'myamgi.jlpt.q1.' + 'a'.repeat(24) + '.01';
     const valid = [10000, 20270103, 9, 4, 3, 'choice-3', 0, 1121];

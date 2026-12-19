@@ -34,19 +34,42 @@ export async function questionSource(name: string) {
   return row ? { collection: row[0] + '/' + row[1], name } : null;
 }
 
+// Return only index fields until the runner requests a batch. Anki note IDs
+// fit the v1 journal only after an exact decimal round trip.
+function safeNoteId(raw: string) {
+  if (!/^[1-9]\d{0,15}$/.test(raw) || BigInt(raw) > BigInt(Number.MAX_SAFE_INTEGER)) return;
+  return Number(raw);
+}
+
+export async function questionIndex(name: string, fields: readonly string[]) {
+  const type = await notetypeByName(name);
+  if (!type) return [];
+  const ords = fields.map(field => type.fields.findIndex(f => f.name === field));
+  const columns = ords.map(i => i < 0 ? "''" : 'field_at_index(flds, ?)');
+  const found = await rows<[string, string, ...string[]]>(
+    'select cast(id as text), tags, ' + columns.join(', ') +
+    ' from notes where mid = (select id from notetypes where name = ?)', [...ords.filter(i => i >= 0), name]);
+  return found.flatMap(([raw, tags, ...values]) => {
+    const id = safeNoteId(raw);
+    return id ? [{ id, tags, fields: Object.fromEntries(fields.map((f, i) => [f, values[i] ?? ''])) }] : [];
+  });
+}
+
 export async function questionReader(name: string) {
   const type = await notetypeByName(name);
   if (!type) throw new Error('notetype missing: ' + name);
   const names = type.fields.map(f => f.name);
   return async (ids: number[]) => {
-    const notes = await rows<[number, string]>(
-      'select id, flds from notes where mid = (select id from notetypes where name = ?) and id in (' + ids.map(() => '?').join(',') + ')',
+    const notes = await rows<[string, string]>(
+      'select cast(id as text), flds from notes where mid = (select id from notetypes where name = ?) and id in (' + ids.map(() => '?').join(',') + ')',
       [name, ...ids]);
-    return new Map(notes.map(([id, raw]) => {
+    return new Map(notes.flatMap(([key, raw]) => {
+      const id = safeNoteId(key);
+      if (!id) return [];
       const values = raw.split('\x1f');
       const fields: Record<string, string> = {};
       for (const [index, name] of names.entries()) if (name) fields[name] = values[index] ?? '';
-      return [id, fields];
+      return [[id, fields] as const];
     }));
   };
 }

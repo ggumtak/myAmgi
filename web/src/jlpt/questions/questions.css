@@ -97,3 +97,22 @@
   .jlpt-q-choice { padding: 16px; }
   .jlpt-q-run .amgi-card { padding: 24px; }
 }
+
+
+.jlpt-q-line { display: block; }
+.jlpt-q-highlight {
+  background: var(--blue-soft);
+  color: var(--blue-text);
+  font-weight: 900;
+  text-decoration: underline;
+  text-underline-offset: .16em;
+}
+.jlpt-passage { white-space: pre-line; line-height: 1.95; }
+.jlpt-order {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 6px;
+}
+.jlpt-order .jlpt-q-choice { padding: 8px; gap: 6px; overflow-wrap: anywhere; }
+.jlpt-order .jlpt-q-choice:disabled { color: var(--text-2); cursor: default; }
+.jlpt-q-choice:disabled[aria-pressed="true"] { text-decoration: line-through; }
