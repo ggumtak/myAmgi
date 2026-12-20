@@ -5,6 +5,7 @@ export interface UpdateNotice {
   /** `apk`: the app itself (download + Android's installer). `ui`: the screens only (reload). */
   kind: 'apk' | 'ui';
   version: string;
+  reloadReady?: boolean;
 }
 
 /** What an `update.check` answer means for the banner. APK first, as `update.apply` does. */
@@ -23,7 +24,25 @@ export function noticeFromCheck(res: UpdateStatusResponse | null | undefined): U
 export function uiApplyResult(res: UpdateStatusResponse, safeToReload = true) {
   if (res?.inProgress || (res?.available === false && !res.applied && !res.error)) return 'dismiss';
   if (!res?.applied || !res.reloadRequired) return 'failed';
-  return safeToReload ? 'reload' : 'dismiss';
+  return safeToReload ? 'reload' : 'defer';
+}
+
+/** Retry only rejected admission. An admitted APK download has a complete status of its own. */
+export async function readUpdateStatus(
+  read: () => Promise<UpdateStatusResponse>,
+  cancelled: () => boolean,
+  delayMs = 1000
+): Promise<UpdateStatusResponse | null> {
+  while (!cancelled()) {
+    const status = await read();
+    if (!status?.inProgress || status.supported != null) return status;
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+  }
+  return null;
+}
+
+export function busyUpdateMessage(res: UpdateStatusResponse): string {
+  return res.message || '업데이트 중...';
 }
 
 export function noticeKey(notice: UpdateNotice): string {

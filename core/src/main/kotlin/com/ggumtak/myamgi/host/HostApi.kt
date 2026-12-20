@@ -1,6 +1,7 @@
 package com.ggumtak.myamgi.host
 
 import com.ggumtak.myamgi.engine.AnkiEngine
+import com.ggumtak.myamgi.engine.EngineHealth
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.io.File
@@ -45,7 +46,11 @@ class HostApi(
     private val collectionAccess = ReentrantReadWriteLock()
 
     private val unsafeCalls = java.util.concurrent.atomic.AtomicInteger()
-    val busyWrite: Boolean get() = unsafeCalls.get() > 0 || sync.busy || AnkiEngine.health().busyWrite
+    val busyWrite: Boolean get() = busyWrite(AnkiEngine.health())
+
+    fun busyWrite(health: EngineHealth): Boolean =
+        unsafeCalls.get() > 0 || profile.writingSnapshot || health.busyWrite ||
+            sync.busyForRecovery(health.activeOp != null && health.queuedSync > 0)
 
     private fun health(): JsonObject {
         val h = AnkiEngine.health()
@@ -131,7 +136,9 @@ class HostApi(
             else -> return h(args)
         }
         if (!lock.tryLock()) throw HostError(409, "다른 작업이 끝난 뒤 다시 시도해 주세요.", "busy")
-        unsafeCalls.incrementAndGet()
+        // Both handlers have their own narrower write guards.
+        val unsafe = name != "profile.snapshot" && name != "sync.run"
+        if (unsafe) unsafeCalls.incrementAndGet()
         try {
             return h(args)
         } catch (e: Exception) {
@@ -139,7 +146,7 @@ class HostApi(
             throw HostError(500, "파일 이전 중 오류가 발생했습니다. 저장 공간과 안전 백업을 확인해 주세요.", "transfer-failed", e)
         } finally {
             lock.unlock()
-            unsafeCalls.decrementAndGet()
+            if (unsafe) unsafeCalls.decrementAndGet()
         }
     }
 

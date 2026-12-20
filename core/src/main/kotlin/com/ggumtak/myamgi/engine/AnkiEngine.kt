@@ -213,7 +213,7 @@ object AnkiEngine {
 
     fun <T> withBackend(block: (Backend) -> T): T = withBackend("backend", block)
 
-    private fun <T> withBackend(op: String, block: (Backend) -> T): T = measured(op) {
+    internal fun <T> withBackend(op: String, block: (Backend) -> T): T = measured(op) {
         block(ensureOpen())
     }
 

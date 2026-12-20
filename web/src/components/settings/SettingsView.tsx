@@ -14,6 +14,7 @@ import {
   type CollectionStatus,
   type UpdateStatusResponse,
 } from '../../host';
+import { busyUpdateMessage, readUpdateStatus } from '../../updateNotice';
 import {
   ActionMenu,
   IconArrowLeft,
@@ -276,14 +277,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       return;
     }
     if (updateStatusLoadedRef.current) return;
-    updateStatusLoadedRef.current = true;
-
     let cancelled = false;
-    host
-      .updateStatus()
+    readUpdateStatus(host.updateStatus, () => cancelled)
       .then((upd) => {
-        if (cancelled) return;
-        if (upd?.inProgress) return;
+        if (cancelled || !upd) return;
+        updateStatusLoadedRef.current = true;
         setUpdateStatus(upd);
         setUpdateUnsupported(upd?.supported === false);
       })
@@ -692,11 +690,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     setUpdateSheetOpen(true);
     try {
       const res = await host.updateCheck();
-      setUpdateStatus(res);
+      if (!res?.inProgress) setUpdateStatus(res);
       if (res?.inProgress) {
-        setUpdateStatus(null);
-        setUpdateMessage(null);
-        setUpdateSheetOpen(false);
+        setUpdateMessage(busyUpdateMessage(res));
       } else if (res?.supported === false) {
         setUpdateUnsupported(true);
         setUpdateMessage('최신 버전은 GitHub 릴리스에서 확인할 수 있습니다.');
@@ -755,9 +751,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     try {
       const res = await host.updateApply();
       if (res?.inProgress && !(res.started && res.kind === 'apk')) {
-        setUpdateStatus(null);
-        setUpdateMessage(null);
-        setUpdateSheetOpen(false);
+        setUpdateMessage(busyUpdateMessage(res));
         return;
       }
       setUpdateStatus(res);

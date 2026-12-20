@@ -33,6 +33,14 @@ class UpdateInfoTest {
         asset("ota__card__card-base.css", 900)
     )
 
+    @Test fun cachedCurrentApkCannotSuppressCandidateRefresh() {
+        val latest = UpdateInfo.Latest(95, "test", 1, emptyList())
+        assertTrue(UpdateInfo.needsCheckBeforeApply(latest, 95, hasUi = false))
+        assertTrue(UpdateInfo.needsCheckBeforeApply(null, 95, hasUi = false))
+        assertTrue(!UpdateInfo.needsCheckBeforeApply(latest, 75, hasUi = false))
+        assertTrue(!UpdateInfo.needsCheckBeforeApply(latest, 95, hasUi = true))
+    }
+
     @Test
     fun releaseUrlsPointAtTheRightTags() {
         assertEquals(

@@ -55,7 +55,7 @@ class HostServer(
     val log: HostLog = HostLog(),
     syncTransport: SyncTransport = EngineSyncTransport(),
     nativeBuild: Int = Int.MAX_VALUE,
-    managedOta: (() -> UiBundle.Selection?)? = null
+    private val managedOta: UiBundle.ManagedOta? = null
 ) {
     private class CachedAsset(val bytes: ByteArray, val etag: String, val mime: String)
 
@@ -69,8 +69,13 @@ class HostServer(
 
     private val tokenBytes: ByteArray = token.toByteArray(Charsets.UTF_8)
 
-    @Volatile
-    private var cachedCardFrame: Pair<String, CachedAsset>? = null
+    // Replace the cache itself so an in-flight open cannot repopulate it after a round trip to built-in.
+    private class FrameCache {
+        @Volatile var entry: Pair<String, CachedAsset>? = null
+    }
+    @Volatile private var cardFrames = FrameCache()
+    fun invalidateCardFrame() { cardFrames = FrameCache() }
+
     private val hotAnkiAssetCache = ConcurrentHashMap<String, CachedAsset>()
 
     @Volatile
@@ -295,16 +300,23 @@ class HostServer(
         val path = safeRelativePath(rawPath) ?: return text(403, "Forbidden")
         val effective = if (path.isEmpty() || path.endsWith("/")) path + "index.html" else path
         if (effective == CARD_FRAME) {
+            val cache = cardFrames
             val stamp = ui.cacheStamp()
-            val cached = cachedCardFrame?.takeIf { it.first == stamp }?.second
+            val cached = cache.entry?.takeIf { it.first == stamp }?.second
             val asset = cached ?: run {
                 val stream = ui.open(CARD_FRAME) ?: return text(404, "Not Found")
                 val bytes = stream.use { it.readBytes() }
                 CachedAsset(bytes, strongEtag(bytes), Mime.of(CARD_FRAME)).also {
-                    cachedCardFrame = stamp to it
+                    if (ui.cacheStamp() == stamp) cache.entry = stamp to it
                 }
             }
             return cachedBytesResponse(req, asset.bytes, asset.mime, asset.etag, "no-cache")
+        }
+        // Older WebViews omit Fetch Metadata. Never activate on HEAD, preload, iframe or fetch.
+        if (effective == "index.html" && req.method == NanoHTTPD.Method.GET &&
+            (req.headers["sec-fetch-dest"] ?: "document") == "document" &&
+            req.headers["purpose"] != "prefetch" && req.headers["sec-purpose"] != "prefetch") {
+            managedOta?.beginDocument()
         }
         val stream = ui.open(effective)
         if (stream == null) {

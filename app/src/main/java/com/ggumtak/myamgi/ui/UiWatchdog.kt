@@ -15,10 +15,12 @@ internal class UiWatchdog {
     private var since: Long? = null
     private var probeAt: Long? = null
     private var serial = 0L
-    var shown = false
-        private set
+    private var waitOnlyDismissed = false
+
+    fun waitDuringWrite() { waitOnlyDismissed = true }
 
     fun arm(now: Long) {
+        waitOnlyDismissed = false
         since = now
         if (probeAt != null) probeAt = now
     }
@@ -33,7 +35,7 @@ internal class UiWatchdog {
     }
 
     fun probe(now: Long): Long? {
-        if (since == null || shown || probeAt != null) return null
+        if (since == null || probeAt != null) return null
         probeAt = now
         return ++serial
     }
@@ -44,11 +46,10 @@ internal class UiWatchdog {
 
     fun sample(now: Long, activeOta: Boolean, ready: Boolean, engineElapsed: Long, busy: Boolean): WatchdogAction {
         val start = since ?: return WatchdogAction.NONE
-        if (shown) return WatchdogAction.NONE
         // A read that began in the background cannot consume the foreground grace period.
         val stalled = if (!ready) now - start else probeAt?.let { now - it } ?: 0
-        return decideWatchdog(activeOta, true, stalled, busy, minOf(now - start, engineElapsed)).also {
-            if (it != WatchdogAction.NONE) shown = true
-        }
+        val action = decideWatchdog(activeOta, true, stalled, busy, minOf(now - start, engineElapsed))
+        if (action != WatchdogAction.WAIT) waitOnlyDismissed = false
+        return if (waitOnlyDismissed) WatchdogAction.NONE else action
     }
 }

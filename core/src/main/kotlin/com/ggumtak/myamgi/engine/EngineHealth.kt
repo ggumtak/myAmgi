@@ -16,7 +16,8 @@ data class EngineHealth(
     val waitMs: Long? = null,
     val execMs: Long? = null,
     val elapsedMs: Long? = null,
-    internal val unsafe: Int = 0
+    internal val unsafe: Int = 0,
+    internal val queuedSync: Int = 0
 ) {
     val busyWrite: Boolean get() = unsafe > 0
 }
@@ -39,7 +40,7 @@ internal fun measuredMethod(method: String, body: ByteArray): String {
 }
 
 private val reads = setOf(
-    DB_READ,
+    DB_READ, "profile.activity",
     "schedTimingToday", "deckTree", "getCurrentDeck", "getPreferences", "getConfigJson",
     "getConfigBool", "getConfigString", "getAllConfig", "searchCards", "searchNotes",
     "getNotetypeNames", "getNotetype", "getDeckNames", "getDeck", "getCard", "getNote",
@@ -86,13 +87,16 @@ internal class EngineMonitor(
         val nested = Thread.holdsLock(lock)
         val queued = if (nested) 0 else 1
         val unsafe = if (op in reads) 0 else 1
-        state.updateAndGet { it.copy(queued = it.queued + queued, unsafe = it.unsafe + unsafe) }
+        // A waiter cannot write until it owns the lock. Keep enclosing writes busy across nested reads.
+        val sync = if (op == "ankiWebSyncCollection") queued else 0
+        state.updateAndGet { it.copy(queued = it.queued + queued, queuedSync = it.queuedSync + sync) }
         var warning: String? = null
         try {
             return synchronized(lock) {
                 val acquired = runCatching(now).getOrDefault(entered)
                 val previous = state.getAndUpdate {
-                    it.copy(activeOp = op, activeSinceMs = acquired, queued = it.queued - queued)
+                    it.copy(activeOp = op, activeSinceMs = acquired, queued = it.queued - queued,
+                        queuedSync = it.queuedSync - sync, unsafe = it.unsafe + unsafe)
                 }
                 try {
                     block()

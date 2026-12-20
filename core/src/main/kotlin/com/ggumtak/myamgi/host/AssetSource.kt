@@ -27,7 +27,11 @@ class DirAssetSource(root: File) : AssetSource {
         return target.takeIf { it.isFile }
     }
 
-    override fun open(path: String): InputStream? = file(path)?.inputStream()
+    override fun open(path: String): InputStream? = try {
+        file(path)?.inputStream()
+    } catch (_: java.io.FileNotFoundException) {
+        null // The directory can be retired between stat and open.
+    }
 }
 
 /** Serves classpath resources below [prefix] (e.g. `amgi/backend/`). */

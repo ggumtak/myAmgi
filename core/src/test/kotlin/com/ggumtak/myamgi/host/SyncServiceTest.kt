@@ -44,6 +44,7 @@ class SyncServiceTest {
     inner class FakeTransport : SyncTransport {
         var next = CollectionSyncResult(SyncRequired.NORMAL_SYNC)
         var failAuth = false
+        var onMediaStart: () -> Unit = {}
         var block: CountDownLatch? = null
         val aborted = CountDownLatch(1)
         val mediaAborted = CountDownLatch(1)
@@ -77,6 +78,7 @@ class SyncServiceTest {
 
         override fun startMediaSync(creds: SyncCredentials) {
             calls += "media"
+            onMediaStart()
         }
 
         override fun mediaSyncStatus(): MediaSyncSnapshot {
@@ -179,6 +181,40 @@ class SyncServiceTest {
         service.mediaRun()
         waitForMediaIdle()
         assertFalse(service.busy)
+    }
+
+    private fun failMediaSave() {
+        File(stateFile.parentFile, ".sync.json.tmp").mkdir()
+    }
+
+    private fun assertMediaStopped() {
+        waitForMediaIdle()
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (runningUpdates.last().first && System.nanoTime() < end) Thread.sleep(5)
+        assertFalse(runningUpdates.last().first)
+        assertEquals(1, calls.count { it == "media" })
+    }
+
+    @Test fun diskFailureOnMediaCompletionDoesNotRetryNetwork() {
+        service.login("me", "pw", null)
+        transport.mediaStatusProvider = { failMediaSave(); MediaSyncSnapshot(active = false) }
+        service.mediaRun()
+        assertMediaStopped()
+        assertFalse(stateFile.readText().contains("\"mediaComplete\":true"))
+    }
+
+    @Test fun diskFailureOnMediaAuthStillStopsNotification() {
+        service.login("me", "pw", null)
+        transport.mediaStatusProvider = { failMediaSave(); throw SyncAuthFailed("expired") }
+        service.mediaRun()
+        assertMediaStopped()
+    }
+
+    @Test fun diskFailureOnInitialMediaAuthStillStopsNotification() {
+        service.login("me", "pw", null)
+        transport.onMediaStart = { failMediaSave(); throw SyncAuthFailed("expired") }
+        expectError(401) { service.mediaRun() }
+        assertMediaStopped()
     }
 
     @Test

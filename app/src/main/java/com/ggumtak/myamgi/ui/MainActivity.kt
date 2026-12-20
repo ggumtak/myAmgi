@@ -444,8 +444,8 @@ class MainActivity : AppCompatActivity() {
     private fun resumeRenderer() {
         val server = app.hostServer ?: return
         if (!foreground || !rendererLost) return
+        rendererJob?.cancel()
         rendererJob = uiScope.launch {
-            while (server.api.busyWrite) delay(SAMPLE_MS)
             if (!foreground || isFinishing || isDestroyed || webView != null) return@launch
             rendererLost = false
             val bgHex = String.format(Locale.ROOT, "#%06X", currentBarColor and 0xFFFFFF)
@@ -485,30 +485,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun armWatchdog() {
         val server = app.hostServer ?: return
-        val expected = displayedUi ?: return
         val view = webView ?: return
-        if (!current(expected)) return
-        if (pendingRestore == expected) {
-            if (recoveryJob?.isActive == true) return
-            finishRestore(server, expected)
+        if (!foreground || !uiPage || isFinishing || isDestroyed) return
+        pendingRestore?.let { expected ->
+            if (recoveryJob?.isActive != true) finishRestore(server, expected)
             return
         }
-        if (warningShown || expected != app.hostPlatform.updates.active) return
         watchdogJob?.cancel()
         watchdog.cancel(keepProbe = true)
         watchdog.arm(SystemClock.elapsedRealtime())
         watchdogJob = uiScope.launch {
             if (!uiReadySignalled) delay(BOOT_WATCHDOG_MS)
-            while (!warningShown && current(expected) && expected == app.hostPlatform.updates.active) {
+            // onPageStarted may precede the index request which selects the pending bundle.
+            val expected = app.hostPlatform.updates.active ?: return@launch
+            displayedUi = expected
+            while (declinedRecovery != expected && current(expected) && expected == app.hostPlatform.updates.active) {
                 val now = SystemClock.elapsedRealtime()
                 val health = AnkiEngine.health()
                 val action = watchdog.sample(now, true, uiReadySignalled, health.elapsedMs ?: 0,
-                    health.busyWrite || server.api.busyWrite)
-                if (action != WatchdogAction.NONE) {
-                    warningShown = true
-                    showWatchdog(server, expected, action)
-                    return@launch
-                }
+                    server.api.busyWrite(health))
+                if (pendingRestore == null) showWatchdog(server, expected, action)
                 if (uiReadySignalled) watchdog.probe(now)?.let { token ->
                     runCatching { view.evaluateJavascript("1") { watchdog.answered(token) } }
                 }
@@ -517,30 +513,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun showWatchdog(server: HostServer, expected: UiIdentity, action: WatchdogAction) {
-        val builder = AlertDialog.Builder(this)
+    private fun showWatchdog(server: HostServer, expected: UiIdentity, action: WatchdogAction) {
+        if (action == WatchdogAction.NONE) {
+            bootWatchdogDialog?.dismiss()
+            return
+        }
+        val dialog = bootWatchdogDialog?.takeIf { it.isShowing } ?: AlertDialog.Builder(this)
             .setMessage(R.string.ota_stalled)
             .setCancelable(false)
-            .setNegativeButton(R.string.ota_wait, null)
-        if (action == WatchdogAction.OFFER_RECOVERY && !server.api.busyWrite) {
-            builder.setPositiveButton(R.string.ota_restore) { _, _ -> restoreBuiltInUi(server, expected) }
-        }
-        val dialog = builder.show()
-        bootWatchdogDialog = dialog
-        while (dialog.isShowing && current(expected)) {
-            delay(SAMPLE_MS)
-            if (expected != app.hostPlatform.updates.active) dialog.dismiss()
-            else if (server.api.busyWrite) dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.visibility = View.GONE
-        }
+            .setNegativeButton(R.string.ota_wait) { dialog, _ ->
+                val offered = (dialog as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).visibility == View.VISIBLE
+                if (offered && !server.api.busyWrite) declinedRecovery = expected
+                else watchdog.waitDuringWrite()
+            }
+            .setPositiveButton(R.string.ota_restore) { _, _ -> restoreBuiltInUi(server, expected) }
+            .show().also { bootWatchdogDialog = it }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).visibility =
+            if (action == WatchdogAction.OFFER_RECOVERY && !server.api.busyWrite) View.VISIBLE else View.GONE
     }
 
     private fun restoreBuiltInUi(server: HostServer, expected: UiIdentity) {
-        if (!current(expected) || expected != app.hostPlatform.updates.active || server.api.busyWrite) return
+        if (!current(expected) || expected != app.hostPlatform.updates.active) return
+        if (server.api.busyWrite) {
+            Toast.makeText(this, R.string.ota_recovery_failed, Toast.LENGTH_LONG).show()
+            return
+        }
         val page = generation
+        val pending = app.hostPlatform.updates.pending
         pendingRestore = expected
         recoveryJob = uiScope.launch {
             val ok = withContext(Dispatchers.IO) {
-                app.hostPlatform.updates.recover(expected) { page == generation && !server.api.busyWrite }
+                app.hostPlatform.updates.recover(expected, pending) { page == generation && !server.api.busyWrite }
             }
             if (!current(expected) || page != generation) return@launch
             if (ok) finishRestore(server, expected)
@@ -561,6 +564,7 @@ class MainActivity : AppCompatActivity() {
             val selected = app.hostPlatform.updates.active
             if (selected == expected) {
                 Toast.makeText(this@MainActivity, R.string.ota_recovery_failed, Toast.LENGTH_LONG).show()
+                armWatchdog()
                 return@launch
             }
             if (selected == null) Toast.makeText(this@MainActivity, R.string.ota_quarantined, Toast.LENGTH_LONG).show()
@@ -634,9 +638,8 @@ class MainActivity : AppCompatActivity() {
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 if (view !== webView || !uiPage || isReload) return
-                cancelWatchdog()
-                uiPage = isUiPage(server, url)
-                if (uiPage) armWatchdog()
+                // Hash and replaceState changes do not replace the document or its probes.
+                if (!isUiPage(server, url)) cancelWatchdog(navigation = true)
             }
 
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
@@ -1127,7 +1130,7 @@ class MainActivity : AppCompatActivity() {
         private const val BOOT_WATCHDOG_MS = 15_000L
 
         private const val SAMPLE_MS = 2_000L
-        // Share only the launch budget. A retiring Activity must not cancel the new view's probes.
-        private var warningShown = false
+        // Only an explicit choice to wait instead of recovering consumes this identity's launch budget.
+        private var declinedRecovery: UiIdentity? = null
     }
 }
