@@ -34,6 +34,7 @@ export interface CourseDay {
   introduced: number;
   target?: DeckTarget;
   available?: number;
+  targets?: (DeckTarget & { available: number })[];
 }
 export const reviewLabels = {
   words: '어휘', basic: '기초 한자', book: '상용 한자', grammar: '기본 문법',
@@ -41,8 +42,12 @@ export const reviewLabels = {
 };
 export type ReviewKind = keyof typeof reviewLabels;
 export const coreKinds: ReviewKind[] = ['words', 'basic', 'book'];
+export const reviewOrder: ReviewKind[] = [...coreKinds, 'grammar'];
 export const optionalKinds: ReviewKind[] = ['audio', 'reverse', 'questions', 'other'];
 export interface ReviewStep {
+  // Local work only. The legacy launch label may include a mixed subtree.
+  greens?: number;
+  reds?: [number, number][];
   label: string;
   due: number;
   deckId?: number;
@@ -89,7 +94,7 @@ function quota(day: CourseDay, baseline: number, unseen: number, time: Timeline)
   const done = active && !remaining;
   const limited = !!target && active && Math.min(remaining, target.uncapped) > target.newCount;
   return {
-    active, done, limited, remaining, introduced, limit, baseline, available: day.available,
+    active, done, limited, remaining, introduced, limit, baseline, available: day.available, targets: day.targets,
     recommended: target ? Math.min(remaining, target.newCount, day.available ?? target.uncapped) : 0,
     target: active && !done ? target : undefined,
     reason: time.pause || (!active ? '새로 볼 카드가 없어요' : ''),
@@ -134,6 +139,16 @@ export function stoppingPoint(due: number, finished: number, minutes: number, ka
   return { limit, finished, days: limit ? Math.ceil(due / limit) : null };
 }
 
+// Mixed-deck launch estimates include descendants. Only the local
+// cards belong to this row, even as learning steps cross their due times.
+export function stepCount(step: ReviewStep) {
+  return step.reds ? (step.greens ?? 0) + step.reds.length : step.due + (step.later ?? 0);
+}
+
+function unfinished(row?: ReviewRow) {
+  return row?.steps?.reduce((n, step) => n + stepCount(step), 0) ?? ((row?.due ?? 0) + (row?.later ?? 0));
+}
+
 export function reviewPlan(rows: Today['reviews']) {
   const core = coreKinds.map(kind => rows[kind]);
   const due = core.reduce((n, row) => n + (row?.due ?? 0), 0);
@@ -141,12 +156,13 @@ export function reviewPlan(rows: Today['reviews']) {
   const deferred = core.some(row => row?.steps?.some(s => s.blocked || s.later || s.tomorrow));
   const incomplete = core.some(row => row?.pending || row?.retry);
   const grammar = rows.grammar?.due ?? 0;
-  const optional = optionalKinds.reduce((n, kind) => n + (rows[kind]?.due ?? 0), 0);
-  const order: ReviewKind[] = [...coreKinds, 'grammar'];
-  const current = order.find(kind => rows[kind]?.target || rows[kind]?.pending);
+  const optional = optionalKinds.reduce((n, kind) => n + unfinished(rows[kind]), 0);
+  const remaining = core.reduce((n, row) => n + unfinished(row), 0);
+  const total = remaining + unfinished(rows.grammar);
+  const current = reviewOrder.find(kind => rows[kind]?.target || rows[kind]?.pending);
   const target = current && rows[current]?.target;
   const label = current && target && reviewTitle(target);
-  return { rows, due, finished, deferred, incomplete, grammar, optional, current, target, label };
+  return { rows, due, remaining, total, finished, deferred, incomplete, grammar, optional, current, target, label };
 }
 
 export function reviewTitle(target: NonNullable<ReviewRow['target']>) {
@@ -182,10 +198,10 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const kanji = day.kanji && kanjiPlan(day.kanji, daily.kanjiWeekly);
   const reviews = reviewPlan(day.reviews);
   const sitting = kanji ? Math.min(kanji.block, kanji.studied + kanji.remaining) : 0;
-  const stop = reviews.incomplete || kanjiPending ? undefined : stoppingPoint(reviews.due, reviews.finished,
+  const stop = reviews.incomplete || kanjiPending ? undefined : stoppingPoint(reviews.remaining, reviews.finished,
     daily.minutes, sitting, words.active ? words.limit : 0, grammar.active ? grammar.limit : 0,
-    slot?.available || slot?.done ? 15 : 0, reviews.grammar);
-  const estimate = studyTime(reviews.due + reviews.grammar, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
+    slot?.available || slot?.done ? 15 : 0, reviews.total - reviews.remaining);
+  const estimate = studyTime(reviews.total, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
   const total = Number(hasPractice) + Number(!reviews.incomplete) + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
     + Number(!!(slot?.available || slot?.done));
   const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;

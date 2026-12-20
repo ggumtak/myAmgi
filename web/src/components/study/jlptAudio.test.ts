@@ -11,7 +11,7 @@ it('JLPT strips TTS and keeps recording order', () => {
   for (const face of ['q', 'a']) {
     const button = (index: number) => '[anki:play:' + face + ':' + index + ']';
     const side = { text: [0, 1, 2, 3, 4].map(button).join(''), avTags: [speech, first, missing, speech, last] };
-    for (const query of ['', 'jlpt=1', 'jlpt=review']) {
+    for (const query of ['', 'jlpt=1', 'jlpt=1&today=1', 'jlpt=review']) {
       const mode = reviewerMode(new URLSearchParams(query));
       const filtered = studyAudio(side, mode !== 'regular');
       if (!query) {

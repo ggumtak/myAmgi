@@ -85,7 +85,7 @@ async function mount(pref?: unknown) {
   return { app, events, update, hide, route, run, read, save, trace, unsubscribe };
 }
 
-// Recorded against acac143 before changing AppProvider. Each row includes
+// Replayed against the 2.0.100 provider and host (8846e7107). Each row includes
 // startup, a due hide, a same-minute return and a later hide/resume.
 for (const pref of [undefined, false, 'true', 1, {}, null]) {
   it('off preserves current hide behavior', async () => {
@@ -128,6 +128,35 @@ for (const pref of [undefined, false, 'true', 1, {}, null]) {
     }
     expect(trace.slice(12)).toEqual(['722000 status']);
     expect(read).toHaveBeenCalledTimes(11);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('off preserves current hide behavior in one-button Today at the activity threshold', async () => {
+    const { hide, route, trace, update, save } = await mount(pref);
+    update({ lastSync: start });
+    route('#/study/1?jlpt=1&today=1');
+    vi.advanceTimersByTime(59999);
+    hide(true);
+    expect(trace).toEqual(['0 status']);
+    hide(false);
+    await settle();
+
+    vi.advanceTimersByTime(1);
+    hide(true);
+    // The host must receive the run synchronously, even if the page never returns.
+    expect(trace).toEqual(['0 status', '59999 status', '60000 normal']);
+    await settle();
+    vi.advanceTimersByTime(1000);
+    hide(false);
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    route('#/jlpt?start=1');
+    hide(true);
+    vi.advanceTimersByTime(59000);
+    hide(false);
+    await settle();
+    expect(trace).toEqual(['0 status', '59999 status', '60000 normal', '60000 status',
+      '61000 status', '120000 status', '120000 normal', '120000 status']);
     expect(save).not.toHaveBeenCalled();
   });
 

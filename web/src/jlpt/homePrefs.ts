@@ -91,7 +91,7 @@ export function summary(plan: Plan) {
   const { goal, pace, time, reviews, words, grammar } = plan;
   return {
     level: goal.level, date: goal.examDate, countdown: time.dDay, status: pace.status,
-    due: reviews.due, words: words.remaining, grammar: grammar.remaining,
+    due: reviews.total, words: words.remaining, grammar: grammar.remaining,
     started: pace.words.started, count: pace.words.started + pace.words.remaining,
     next: reviews.label || '',
   };
@@ -127,7 +127,7 @@ export function dailyKey(daily: DailySettings) {
 }
 
 export function summaryId(planId: string | undefined, daily: DailySettings) {
-  return planId && planId + '/' + dailyKey(daily);
+  return planId && planId + '/session/' + dailyKey(daily);
 }
 
 /** Patch for a complete fresh summary against the newest prefs; empty when already stored. */
@@ -154,8 +154,8 @@ export const heldBase = (id: string) => id.split('/').slice(0, 5).join('/');
 export function homeView({ plan, error, id, day, cached, held, daily = DEFAULT_DAILY, retry }: {
   plan?: Plan | null; error?: string; id?: string; day: string; cached?: Summary; held?: HeldSummary; daily?: DailySettings; retry: () => void;
 }): { item?: Summary; fresh?: Summary; stale: boolean; busy: boolean; retry?: () => void } {
-  const failedReview = plan ? (['words', 'basic', 'book'] as const).map(kind => plan.reviews.rows[kind]).find(row => row?.retry) : undefined;
-  const fresh = plan && !plan.reviews.incomplete && !plan.failedCourses ? summary(plan) : undefined;
+  const failedReview = plan ? (['words', 'basic', 'book', 'grammar'] as const).map(kind => plan.reviews.rows[kind]).find(row => row?.retry) : undefined;
+  const fresh = plan && !plan.reviews.incomplete && !plan.reviews.rows.grammar?.pending && !failedReview && !plan.failedCourses ? summary(plan) : undefined;
   const failure = fresh ? undefined
     : error ? retry : plan?.failedCourses ? plan.retryCourses ?? retry : failedReview ? failedReview.retry ?? retry : undefined;
   if (fresh) return { item: fresh, fresh, stale: false, busy: false };

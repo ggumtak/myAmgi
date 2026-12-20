@@ -377,7 +377,12 @@ class AndroidPlatform(context: Context) : Platform {
     }
 
     internal val filesRoot by lazy { app.filesDir }
-    internal val updates by lazy { UiUpdateCoordinator(filesRoot, ::clearUiLocked) }
+    internal val updates by lazy {
+        UiUpdateCoordinator(filesRoot) {
+            clearUiLocked()
+            serverRef?.invalidateCardFrame()
+        }
+    }
 
     private fun admitted(work: () -> JsonObject): JsonObject = updates.tryExclusive(work)
         ?: jsonOf("started" to false, "applied" to false, "inProgress" to true)
@@ -404,7 +409,7 @@ class AndroidPlatform(context: Context) : Platform {
         isCheckingUpdates = true
         lastUpdateError = null
         try {
-            val currentUi = serverRef?.ui?.version()
+            val currentUi = updates.pending?.version ?: serverRef?.ui?.version()
             val (apkRes, uiRes) = runBlocking {
                 coroutineScope {
                     val apkDeferred = async(Dispatchers.IO) {
@@ -441,7 +446,8 @@ class AndroidPlatform(context: Context) : Platform {
 
     private fun applyLocked(): JsonObject {
         refreshCandidatesLocked()
-        if (cachedApkLatest == null && cachedUiAvailable == null) {
+        val hasUi = cachedUiAvailable != null || updates.pending != null
+        if (!AppUpdater.inProgress && UpdateInfo.needsCheckBeforeApply(cachedApkLatest, AppUpdater.current, hasUi)) {
             checkLocked()
         }
 
@@ -496,6 +502,10 @@ class AndroidPlatform(context: Context) : Platform {
             return buildUpdatePayload(started = started)
         }
 
+        updates.pending?.let {
+            return buildUpdatePayload(started = true, applied = true, reloadRequired = true,
+                overrideKind = "ui", overrideVersion = it.version)
+        }
         val uiAvail = cachedUiAvailable
         if (uiAvail != null) {
             val events = serverRef?.events
@@ -556,8 +566,10 @@ class AndroidPlatform(context: Context) : Platform {
         val currentUiVersion = serverRef?.ui?.version()
         val apkLatest = cachedApkLatest
         val apkAvailable = apkLatest != null && UpdateInfo.isNewer(apkLatest, AppUpdater.current)
+        val pending = updates.pending
         val uiAvail = cachedUiAvailable
-        val uiAvailable = uiAvail != null
+        val uiVersion = pending?.version ?: uiAvail?.version
+        val uiAvailable = uiVersion != null
         val patch = if (apkAvailable) UpdateInfo.patchFor(apkLatest, AppUpdater.current) else null
         val uiNeedsApk = cachedUiNeedsApk
 
@@ -569,11 +581,12 @@ class AndroidPlatform(context: Context) : Platform {
         val available = apkAvailable || uiAvailable
         val targetVersion = overrideVersion ?: when {
             apkAvailable -> "1.0.${apkLatest.build}"
-            uiAvail != null -> uiAvail.version
+            uiVersion != null -> uiVersion
             else -> BuildConfig.VERSION_NAME
         }
         val sizeBytes = when {
             apkAvailable -> patch?.size ?: apkLatest.size
+            pending != null -> 0L
             uiAvail != null -> uiAvail.sizeBytes
             else -> 0L
         }
@@ -586,14 +599,14 @@ class AndroidPlatform(context: Context) : Platform {
             "version" to JsonPrimitive(targetVersion),
             "currentVersion" to JsonPrimitive(BuildConfig.VERSION_NAME),
             "uiVersion" to (currentUiVersion?.let { JsonPrimitive(it) } ?: JsonNull),
-            "remoteUiVersion" to (uiAvail?.version?.let { JsonPrimitive(it) } ?: JsonNull),
+            "remoteUiVersion" to (uiVersion?.let { JsonPrimitive(it) } ?: JsonNull),
             "apkAvailable" to JsonPrimitive(apkAvailable),
             "uiAvailable" to JsonPrimitive(uiAvailable),
             "sizeBytes" to JsonPrimitive(sizeBytes.coerceAtLeast(0L)),
             "isDeltaPatch" to JsonPrimitive(patch != null),
             "started" to JsonPrimitive(started),
             "applied" to JsonPrimitive(applied),
-            "reloadRequired" to JsonPrimitive(reloadRequired),
+            "reloadRequired" to JsonPrimitive(reloadRequired || (pending != null && !apkAvailable)),
             "needsPermission" to JsonPrimitive(needsPermission),
             "inProgress" to JsonPrimitive(AppUpdater.inProgress),
             "uiNeedsApk" to JsonPrimitive(uiNeedsApk != null),

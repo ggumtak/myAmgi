@@ -143,7 +143,9 @@ class SyncService(
     private val abortRequested = AtomicBoolean(false)
 
     private val mediaRunning = AtomicBoolean(false)
-    internal val busy: Boolean get() = running.get() || mediaRunning.get()
+    internal val busy: Boolean get() = busyForRecovery(false)
+    internal fun busyForRecovery(collectionQueued: Boolean): Boolean =
+        mediaRunning.get() || (running.get() && !collectionQueued)
     private val mediaAbortRequested = AtomicBoolean(false)
     private val mediaRunId = AtomicLong(0L)
     private val mediaCacheEpoch = AtomicLong(0L)
@@ -219,6 +221,13 @@ class SyncService(
                 stateFile.setReadable(false, false)
                 stateFile.setReadable(true, true)
             }
+        }
+    }
+
+    // A local cache/credential write failure is not a transient transport exception.
+    private fun saveMediaResult(changes: Map<String, Any?>) {
+        runCatching { saveState(changes) }.onFailure {
+            log.warn("media state persistence failed: ${it.javaClass.simpleName}")
         }
     }
 
@@ -357,6 +366,20 @@ class SyncService(
         }
         val medWasRunning = synchronized(mediaLock) {
             val prevUser = state().str("user")
+            // Keep the previous account's media monitor alive if persistence fails.
+            val changed = prevUser != null && prevUser != u
+            saveState(LinkedHashMap<String, Any?>().apply {
+                put("user", u)
+                put("hkey", creds.hkey)
+                put("endpoint", creds.endpoint)
+                put("pendingServerMediaUsn", null)
+                if (changed) {
+                    put("lastMediaUsn", null)
+                    put("lastMediaDirMtime", null)
+                    put("lastMediaDbMtime", null)
+                    put("mediaComplete", false)
+                }
+            })
             // Always cancel any in-flight media sync using the previous hkey so stale SyncAuthFailed cannot clear fresh credentials.
             val wasRunning = mediaRunning.get()
             if (wasRunning) {
@@ -370,21 +393,10 @@ class SyncService(
                 mediaRemoved = null
                 mediaSkipped = false
             }
-            val updates = LinkedHashMap<String, Any?>().apply {
-                put("user", u)
-                put("hkey", creds.hkey)
-                put("endpoint", creds.endpoint)
-                put("pendingServerMediaUsn", null)
-                if (prevUser != null && prevUser != u) {
-                    mediaCacheEpoch.incrementAndGet()
-                    mediaSkipped = false
-                    put("lastMediaUsn", null)
-                    put("lastMediaDirMtime", null)
-                    put("lastMediaDbMtime", null)
-                    put("mediaComplete", false)
-                }
+            if (changed) {
+                mediaCacheEpoch.incrementAndGet()
+                mediaSkipped = false
             }
-            saveState(updates)
             mediaError = null
             wasRunning
         }
@@ -401,6 +413,18 @@ class SyncService(
 
     fun logout(): JsonObject {
         val medWasRunning = synchronized(mediaLock) {
+            saveState(
+                mapOf(
+                    "hkey" to null,
+                    "endpoint" to null,
+                    "pendingServerMediaUsn" to null,
+                    "lastMediaUsn" to null,
+                    "lastMediaDirMtime" to null,
+                    "lastMediaDbMtime" to null,
+                    "mediaLastSync" to null,
+                    "mediaComplete" to false
+                )
+            )
             val wasRunning = mediaRunning.get()
             if (wasRunning) {
                 mediaAbortRequested.set(true)
@@ -415,18 +439,6 @@ class SyncService(
             mediaRemoved = null
             mediaError = null
             mediaSkipped = false
-            saveState(
-                mapOf(
-                    "hkey" to null,
-                    "endpoint" to null,
-                    "pendingServerMediaUsn" to null,
-                    "lastMediaUsn" to null,
-                    "lastMediaDirMtime" to null,
-                    "lastMediaDbMtime" to null,
-                    "mediaLastSync" to null,
-                    "mediaComplete" to false
-                )
-            )
             wasRunning
         }
         if (medWasRunning) {
@@ -739,7 +751,7 @@ class SyncService(
         } catch (e: SyncAuthFailed) {
             val msg = "AnkiWeb 로그인이 만료되었습니다. 다시 로그인하세요."
             if (finishMediaRun(runId) {
-                    saveState(mapOf("hkey" to null))
+                    saveMediaResult(mapOf("hkey" to null))
                     mediaError = msg
                 }
             ) {
@@ -890,7 +902,7 @@ class SyncService(
                         mediaRemoved = finalRemoved
                         mediaError = null
                         mediaSkipped = false
-                        // Persist cache BEFORE clearing mediaRunning so callers observing mediaRunning == false see durable state.
+                        // On disk failure the initial incomplete marker keeps the next run from skipping media.
                         if (mediaCacheEpoch.get() == startCacheEpoch) {
                             val updates = LinkedHashMap<String, Any?>()
                             updates["mediaLastSync"] = now
@@ -902,7 +914,7 @@ class SyncService(
                                 updates["lastMediaDirMtime"] = postFingerprint.dirMtime
                                 updates["lastMediaDbMtime"] = postFingerprint.dbMtime
                             }
-                            saveState(updates)
+                            saveMediaResult(updates)
                         }
                         mediaRunning.set(false)
                         if (mediaMonitorThread === Thread.currentThread()) {
@@ -937,7 +949,7 @@ class SyncService(
             } catch (e: SyncAuthFailed) {
                 val msg = "AnkiWeb 로그인이 만료되었습니다. 다시 로그인하세요."
                 if (finishMediaRun(runId) {
-                        saveState(mapOf("hkey" to null))
+                        saveMediaResult(mapOf("hkey" to null))
                         mediaError = msg
                     }
                 ) {

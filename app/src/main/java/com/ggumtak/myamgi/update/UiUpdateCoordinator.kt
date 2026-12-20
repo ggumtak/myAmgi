@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.ggumtak.myamgi.host.DirAssetSource
 import com.ggumtak.myamgi.host.UiBundle
 import java.io.File
 import java.nio.file.Files
@@ -15,7 +16,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /** Startup owns first admission. All ordinary requests are nonblocking and nonrecursive. */
-internal class UiUpdateCoordinator(private val root: File, private val invalidate: () -> Unit = {}) {
+internal class UiUpdateCoordinator(private val root: File, private val invalidate: () -> Unit = {}) : UiBundle.ManagedOta {
     private val store = FailedUiStore(root)
 
     // Read only after admission. A broken floor blocks UI updates without disabling APK updates.
@@ -29,7 +30,29 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
     @Volatile var active: UiIdentity? = null
         private set
 
-    fun selection(): UiBundle.Selection? = active?.let { UiBundle.Selection(it.version, it.sha256) }
+    // The installed target may be newer than the document still running in the WebView.
+    @Volatile var pending: UiIdentity? = null
+        private set
+    private val files = Any()
+    private val liveFiles = DirAssetSource(target)
+    private val previousFiles = DirAssetSource(backup)
+
+    override fun beginDocument() = synchronized(files) {
+        if (pending != null && !switching) {
+            active = pending
+            pending = null
+        }
+    }
+
+    override fun open(path: String) = synchronized(files) {
+        when {
+            active == null -> null
+            pending != null -> previousFiles.open(path)
+            else -> liveFiles.open(path)
+        }
+    }
+
+    override fun selection(): UiBundle.Selection? = active?.let { UiBundle.Selection(it.version, it.sha256) }
 
     // A disposable stat index, never an authority for a different identity. Check every entry
     // (including the checksum manifest) on cold start, rehash only on a miss or a changed tree.
@@ -74,7 +97,11 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
     // Blocking filesystem calls need not observe coroutine cancellation. Race only publication,
     // never the file operations. A late worker retains admission but cannot change the page.
     @Synchronized private fun publishStartup(selected: UiIdentity?) {
-        if (uiReconciled.isCompleted) return
+        if (uiReconciled.isCompleted) {
+            // The deadline already opened built-in. Only a new document may consume this result.
+            if (selected != null) pending = selected
+            return
+        }
         active = selected
         uiReconciled.complete(Unit)
     }
@@ -125,6 +152,15 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
         File(root, "ui-ota-staging").deleteRecursively()
         File(root, "ui-ota.zip.part").delete()
         if (current != null) backup.deleteRecursively()
+        if (selected == null && failed == null) {
+            // Only remove positively identified superseded versions. Preserve unreadable/newer trees.
+            for (dir in listOf(target, backup)) {
+                val file = File(dir, UiBundle.VERSION_FILE)
+                if (file.length() !in 1..65536L) continue
+                val meta = OtaUiUpdater.parseNewerVersion(file.readBytes(), "0", installed = true) ?: continue
+                if (UiBundle.compareVersions(meta.version, baseline) <= 0) dir.deleteRecursively()
+            }
+        }
         invalidate()
         return selected
     }
@@ -135,42 +171,45 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
         private set
 
     fun installLocked(staging: File, validate: (String) -> UiIdentity) {
-        var next: UiIdentity? = null
+        check(pending == null)
+        val hash = checkNotNull(UiBundle.validatedDigest(staging)) { "화면 업데이트 파일이 손상되었습니다." }
+        val next = validate(hash)
+        check(!isBlocked(next.version, floorLocked()))
         val old = active
+        store.recordInstalled(next)
+        remember(staging, next)
         try {
-            UiBundle.install(staging, target, backup) { hash ->
-                val id = validate(hash)
-                check(!isBlocked(id.version, floorLocked()))
-                store.recordInstalled(id)
-                remember(staging, id)
-                next = id
-                switching = true
-                active = null
+            // Serialize only the rename and stream opens. Hashing and receipts never block assets.
+            synchronized(files) {
+                UiBundle.swap(staging, target, backup)
+                pending = next
             }
-            active = checkNotNull(next)
         } catch (e: Exception) {
-            if (next != null && old != null && target.isDirectory) {
-                // A failed rename can leave either the original target or its backup.
-                if (runCatching { store.recordInstalled(old) }.isSuccess) active = old
-            }
+            if (old != null && target.isDirectory) store.recordInstalled(old)
+            else active = null
             throw e
         } finally {
-            switching = false
             invalidate()
         }
     }
 
-    fun recover(expected: UiIdentity, safe: () -> Boolean = { true }): Boolean = tryExclusive {
+    fun recover(expected: UiIdentity, expectedPending: UiIdentity? = null, safe: () -> Boolean = { true }): Boolean = tryExclusive {
         switching = true
         try {
-            if (active != expected || store.installed() != expected ||
+            // A pending install has moved the displayed generation to backup. Never unlink the newer target.
+            val next = synchronized(files) { pending }
+            if (active != expected || next != expectedPending || store.installed() != (next ?: expected) ||
                 isBlocked(expected.version, store.failed()) || !safe()) return@tryExclusive false
             store.quarantine(expected, System.currentTimeMillis())
-            active = null
+            synchronized(files) {
+                active = null
+                pending = null
+            }
             invalidate()
             switching = false
             // Failure to unlink is harmless: selection and all future checks honor the durable floor.
-            runCatching { target.deleteRecursively() }
+            if (next == null) runCatching { target.deleteRecursively() }
+            runCatching { backup.deleteRecursively() }
             true
         } catch (_: Exception) {
             false

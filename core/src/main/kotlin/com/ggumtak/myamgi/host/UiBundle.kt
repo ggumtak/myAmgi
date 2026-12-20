@@ -29,10 +29,15 @@ class UiBundle(
     private val nativeBuild: Int = Int.MAX_VALUE,
     private val flavor: String? = null,
     private val requireProtocol: Boolean = false,
-    private val managedOta: (() -> Selection?)? = null
+    private val managedOta: ManagedOta? = null
 ) {
     /** Android publishes only a fully verified, compatible, non-quarantined installation. */
     data class Selection(val version: String, val digest: String)
+
+    interface ManagedOta : AssetSource {
+        fun selection(): Selection?
+        fun beginDocument()
+    }
 
     private data class OtaState(val exists: Boolean, val stamp: String, val active: Boolean, val version: String?)
 
@@ -55,8 +60,8 @@ class UiBundle(
     @Synchronized
     private fun resolveOta(): OtaState {
         val dir = otaDir ?: return INACTIVE_OTA
-        managedOta?.let { select ->
-            val current = select() ?: return INACTIVE_OTA
+        managedOta?.let { ota ->
+            val current = ota.selection() ?: return INACTIVE_OTA
             return OtaState(true, current.digest, true, current.version)
         }
         val vf = File(dir, VERSION_FILE)
@@ -98,6 +103,7 @@ class UiBundle(
     fun hasIndex(): Boolean = otaActive() || builtIn.open("index.html")?.also { it.close() } != null
 
     fun open(path: String): InputStream? {
+        if (managedOta != null) return managedOta.open(path) ?: builtIn.open(path)
         if (otaActive()) otaSource?.open(path)?.let { return it }
         return builtIn.open(path)
     }
@@ -151,13 +157,18 @@ class UiBundle(
         fun install(staging: File, target: File, previous: File, beforeSwap: (String) -> Unit = {}) {
             val hash = checkNotNull(validatedDigest(staging)) { "화면 업데이트 파일이 손상되었습니다." }
             beforeSwap(hash)
+            swap(staging, target, previous)
+            previous.deleteRecursively()
+        }
+
+        /** Android keeps the previous directory available to the open document. */
+        fun swap(staging: File, target: File, previous: File) {
             check(!previous.exists() || previous.deleteRecursively())
             check(!target.exists() || target.renameTo(previous))
             if (!staging.renameTo(target)) {
                 previous.renameTo(target)
                 error("화면 업데이트를 적용할 수 없습니다.")
             }
-            previous.deleteRecursively()
         }
 
         private val INACTIVE_OTA = OtaState(exists = false, stamp = "", active = false, version = null)

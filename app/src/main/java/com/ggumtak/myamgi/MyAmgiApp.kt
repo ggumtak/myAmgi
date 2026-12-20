@@ -59,7 +59,7 @@ class MyAmgiApp : Application() {
                     port = port,
                     collectionDir = collectionDir,
                     nativeBuild = BuildConfig.VERSION_CODE,
-                    managedOta = { hostPlatform.updates.selection() }
+                    managedOta = hostPlatform.updates
                 )
                 return try {
                     candidate.start()

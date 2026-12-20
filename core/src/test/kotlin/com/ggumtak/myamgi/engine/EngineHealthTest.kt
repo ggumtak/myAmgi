@@ -60,6 +60,14 @@ class EngineHealthTest {
         assertEquals("runDbCommand", measuredMethod("runDbCommand", byteArrayOf(42)))
     }
 
+    @Test fun profileActivityIsAReadUnlessNestedInAWrite() {
+        val monitor = EngineMonitor(Any()) {}
+        monitor.measured("profile.activity") { assertFalse(monitor.health().busyWrite) }
+        monitor.measured("transfer") {
+            monitor.measured("profile.activity") { assertTrue(monitor.health().busyWrite) }
+        }
+    }
+
     @Test fun separatesWaitAndExecution() {
         val now = AtomicLong(10)
         val warnings = LinkedBlockingQueue<String>()
@@ -81,6 +89,7 @@ class EngineHealthTest {
                         monitor.measured<Unit>("transfer") {
                             assertEquals(0, monitor.health().queued)
                             assertEquals("transfer", monitor.health().activeOp)
+                            assertTrue(monitor.health().busyWrite)
                             now.addAndGet(17)
                             error("never log input")
                         }
@@ -91,7 +100,7 @@ class EngineHealthTest {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (monitor.health().queued == 0 && System.nanoTime() < deadline) Thread.yield()
             assertEquals(1, monitor.health().queued)
-            assertTrue(monitor.health().busyWrite)
+            assertFalse(monitor.health().busyWrite)
             now.addAndGet(1001)
             waiting
         }

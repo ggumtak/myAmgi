@@ -44,6 +44,7 @@ class SyncServiceTest {
     inner class FakeTransport : SyncTransport {
         var next = CollectionSyncResult(SyncRequired.NORMAL_SYNC)
         var failAuth = false
+        var onMediaStart: () -> Unit = {}
         var block: CountDownLatch? = null
         val aborted = CountDownLatch(1)
         val mediaAborted = CountDownLatch(1)
@@ -77,6 +78,7 @@ class SyncServiceTest {
 
         override fun startMediaSync(creds: SyncCredentials) {
             calls += "media"
+            onMediaStart()
         }
 
         override fun mediaSyncStatus(): MediaSyncSnapshot {
@@ -179,6 +181,60 @@ class SyncServiceTest {
         service.mediaRun()
         waitForMediaIdle()
         assertFalse(service.busy)
+    }
+
+    private fun failMediaSave() {
+        File(stateFile.parentFile, ".sync.json.tmp").mkdir()
+    }
+
+    private fun assertMediaStopped() {
+        waitForMediaIdle()
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (runningUpdates.last().first && System.nanoTime() < end) Thread.sleep(5)
+        assertFalse(runningUpdates.last().first)
+        assertEquals(1, calls.count { it == "media" })
+    }
+
+    @Test fun failedLogoutKeepsMediaMonitored() = failedAccountSave { service.logout() }
+
+    @Test fun failedLoginKeepsMediaMonitored() = failedAccountSave { service.login("other", "pw", null) }
+
+    private fun failedAccountSave(change: () -> Unit) {
+        service.login("me", "pw", null)
+        transport.mediaPolls.set(Int.MAX_VALUE)
+        service.mediaRun()
+        try {
+            failMediaSave()
+            org.junit.Assert.assertThrows(IOException::class.java) { change() }
+            assertTrue(stateFile.readText().contains("HKEY-me"))
+            assertTrue(service.status().b("mediaRunning"))
+            assertTrue(runningUpdates.last().first)
+        } finally {
+            transport.mediaPolls.set(0)
+        }
+        assertMediaStopped()
+    }
+
+    @Test fun diskFailureOnMediaCompletionDoesNotRetryNetwork() {
+        service.login("me", "pw", null)
+        transport.mediaStatusProvider = { failMediaSave(); MediaSyncSnapshot(active = false) }
+        service.mediaRun()
+        assertMediaStopped()
+        assertFalse(stateFile.readText().contains("\"mediaComplete\":true"))
+    }
+
+    @Test fun diskFailureOnMediaAuthStillStopsNotification() {
+        service.login("me", "pw", null)
+        transport.mediaStatusProvider = { failMediaSave(); throw SyncAuthFailed("expired") }
+        service.mediaRun()
+        assertMediaStopped()
+    }
+
+    @Test fun diskFailureOnInitialMediaAuthStillStopsNotification() {
+        service.login("me", "pw", null)
+        transport.onMediaStart = { failMediaSave(); throw SyncAuthFailed("expired") }
+        expectError(401) { service.mediaRun() }
+        assertMediaStopped()
     }
 
     @Test

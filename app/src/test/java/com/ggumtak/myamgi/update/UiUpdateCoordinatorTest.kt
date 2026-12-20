@@ -78,6 +78,20 @@ class UiUpdateCoordinatorTest {
         }
         withTimeout(5000) { while (updates.inProgress) kotlinx.coroutines.delay(10) }
         assertNull(updates.active)
+        assertEquals(id.version, updates.pending?.version)
+        assertNull(updates.open("card-frame.html"))
+        updates.beginDocument()
+        updates.open("index.html")!!.close()
+        assertEquals(id.version, updates.active?.version)
+        assertNull(updates.pending)
+    }
+
+    @Test fun obsoleteLegacyInstallationsAreReclaimedOnlyWhenKnownOlder() {
+        val live = bundle("ui-ota", "2.0.88", labelled = false)
+        val backup = bundle("ui-ota-old", "2.0.90")
+        assertNull(restart().active)
+        assertFalse(live.exists())
+        assertFalse(backup.exists())
     }
 
     @Test fun startupExceptionDoesNotEscapeOrStrandFirstPage() = runBlocking {
@@ -142,11 +156,40 @@ class UiUpdateCoordinatorTest {
         assertNull(restart().active)
     }
 
+    @Test fun installedUpdateKeepsServingTheOpenDocumentUntilReload() {
+        val live = bundle("ui-ota", "2.0.98", "old")
+        val updates = restart()
+        val stage = bundle("ui-ota-staging", id.version, "new")
+        updates.tryExclusive { updates.installLocked(stage) { id.copy(sha256 = it) } }
+        assertEquals("2.0.98", updates.selection()?.version)
+        assertTrue(File(live.parentFile, "ui-ota-old/card-frame.html").isFile)
+        fun read(path: String) = updates.open(path)!!.bufferedReader().use { it.readText() }
+        assertTrue(read(UiBundle.VERSION_FILE).contains("2.0.98"))
+        // A preload/fetch must not commit a document navigation.
+        assertEquals("old", read("index.html"))
+        updates.beginDocument()
+        assertEquals("new", read("index.html"))
+        assertTrue(read(UiBundle.VERSION_FILE).contains(id.version))
+    }
+
+    @Test fun recoveryOfPinnedDocumentNeverRemovesThePendingNewerInstall() {
+        bundle("ui-ota", "2.0.98")
+        val updates = restart()
+        val displayed = updates.active!!
+        val stage = bundle("ui-ota-staging", id.version)
+        updates.tryExclusive { updates.installLocked(stage) { id.copy(sha256 = it) } }
+        assertTrue(updates.recover(displayed, updates.pending))
+        assertNull(updates.active)
+        assertNull(updates.pending)
+        assertEquals(displayed, FailedUiStore(temp.root).failed()?.bundle)
+        assertEquals(id.version, restart().active?.version)
+    }
+
     @Test fun staleRecoveryCannotDeleteNewerUi() {
         val live = bundle("ui-ota", "2.0.98", "first")
         val builtin = bundle("builtin", "2.0.90", "builtin")
         val updates = restart()
-        val ui = UiBundle(DirAssetSource(builtin), live, managedOta = updates::selection)
+        val ui = UiBundle(DirAssetSource(builtin), live, managedOta = updates)
         fun index() = ui.open("index.html")!!.bufferedReader().use { it.readText() }
         assertEquals("first", index())
         val stale = updates.active!!
@@ -154,7 +197,9 @@ class UiUpdateCoordinatorTest {
         stage.listFiles()!!.forEach { it.setLastModified(File(live, it.name).lastModified()) }
         updates.tryExclusive { updates.installLocked(stage) { id.copy(sha256 = it) } }
         assertFalse(updates.recover(stale))
+        updates.beginDocument()
         assertEquals("other", index())
+        assertFalse(updates.recover(stale))
         val current = updates.active!!
         assertFalse(updates.recover(current) {
             assertTrue(updates.switching)
