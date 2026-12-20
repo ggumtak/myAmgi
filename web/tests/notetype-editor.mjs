@@ -44,11 +44,18 @@ try {
   await page.getByRole('tab', { name: /CSS/ }).click();
   const editor = page.locator('.amgi-chunked-textarea');
   await page.waitForFunction(() => document.querySelector('.amgi-nt-preview-pane iframe')?.contentWindow?.last?.html === 'sample');
+  // Changing only CSS should update the frame without sending the template again.
+  await editor.fill('body { color: blue }');
+  await page.waitForFunction(() =>
+    document.querySelector('.amgi-nt-preview-pane iframe')?.contentWindow?.last?.css === 'body { color: blue }');
+  assert.deepEqual(renders, ['{{A}}']);
   await editor.fill('body { color: red }');
   await page.getByRole('tab', { name: /카드 템플릿/ }).click();
   // Cover the old document's 350 ms debounce as well as the immediate preview.
   await page.waitForTimeout(600);
   assert.deepEqual(renders, ['{{A}}', '{{A}}']);
+  assert.equal(await page.locator('.amgi-nt-preview-pane iframe').evaluate(el => el.contentWindow.last.css),
+    'body { color: red }');
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
   console.log('Template preview passed');

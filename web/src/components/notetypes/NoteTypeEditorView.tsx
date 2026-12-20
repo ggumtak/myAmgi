@@ -107,7 +107,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   const [sampleNote, setSampleNote] = useState<AnkiTypes.notes.Note.$Properties | null>(
     null
   );
-  const [rendered, setRendered] = useState<anki.RenderCardResponse | null>(null);
+  const [rendered, setRendered] = useState<{ question: string; answer: string } | null>(null);
   const [codeDocVersion, setCodeDocVersion] = useState(0);
   const loadRef = useRef<AbortController | null>(null);
   const renderRef = useRef<AbortController | null>(null);
@@ -248,21 +248,13 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
       const controller = new AbortController();
       renderRef.current = controller;
 
-      let nextCss = cssText;
-      let tplConfig = { ...(activeTemplate.config ?? {}) };
-      if (overrideText !== undefined) {
-        if (activeTab === 'css') nextCss = overrideText;
-        else if (activeTab === 'templates') {
-          if (templateSide === 'q') tplConfig.qFormat = overrideText;
-          else tplConfig.aFormat = overrideText;
-        }
-      } else if (codeEditorRef.current) {
-        const liveText = codeEditorRef.current.getFullText();
-        if (activeTab === 'css') nextCss = liveText;
-        else if (activeTab === 'templates') {
-          if (templateSide === 'q') tplConfig.qFormat = liveText;
-          else tplConfig.aFormat = liveText;
-        }
+      const tplConfig = { ...(activeTemplate.config ?? {}) };
+      const text = overrideText ?? codeEditorRef.current?.getFullText();
+      // Opening a mobile preview can reveal edits made while it was hidden.
+      if (text !== undefined && activeTab === 'css') setCssText(text);
+      if (text !== undefined && activeTab === 'templates') {
+        if (templateSide === 'q') tplConfig.qFormat = text;
+        else tplConfig.aFormat = text;
       }
 
       const stored = notetype.fields ?? [];
@@ -285,12 +277,9 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         ), controller.signal);
         if (controller.signal.aborted) return;
         setRendered({
-          questionNodes: res.questionNodes,
-          answerNodes: res.answerNodes,
-          css: nextCss,
-          latexSvg: res.latexSvg,
-          isEmpty: res.isEmpty,
-        } as anki.RenderCardResponse);
+          question: renderNodesToHtml(res.questionNodes),
+          answer: renderNodesToHtml(res.answerNodes),
+        });
       } catch {
         // Ignore live template syntax errors while user is typing
       }
@@ -301,7 +290,6 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
       activeTemplate,
       activeTab,
       previewVisible,
-      cssText,
       templateSide,
       fields,
       isCloze,
@@ -315,17 +303,17 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
 
   useEffect(() => {
     if (!rendered || !frameRef.current) return;
-    const qHtml = renderNodesToHtml(rendered.questionNodes);
-    const aHtml = renderNodesToHtml(rendered.answerNodes);
+    // CSS is applied by the frame. Editing it neither invalidates the HTML
+    // nor requires sending a potentially multi-megabyte template to Anki.
     frameRef.current.render({
       side: previewSide,
-      html: previewSide === 'question' ? qHtml : aHtml,
-      preloadAnswerHtml: aHtml,
-      css: rendered.css ?? '',
+      html: rendered[previewSide],
+      preloadAnswerHtml: rendered.answer,
+      css: cssText,
       theme: resolvedTheme,
       tapToFlip: true,
     });
-  }, [rendered, previewSide, resolvedTheme]);
+  }, [rendered, cssText, previewSide, resolvedTheme]);
 
   const handleSave = async () => {
     if (!notetype || !dirtyRef.current || saveRef.current) return;
@@ -882,7 +870,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
                   : '카드 템플릿 HTML 입력...'
               }
               onUserEdit={() => setDirty(true)}
-              onPreviewText={previewVisible ? liveText => void refreshLivePreview(liveText) : undefined}
+              onPreviewText={!previewVisible ? undefined : activeTab === 'css' ? setCssText : refreshLivePreview}
             />
           </div>
 
