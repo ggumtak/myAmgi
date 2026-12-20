@@ -26,9 +26,9 @@ export function reviewBoundary(rows: Today['reviews'], deck: number) {
   return { ...reviewPlan(rows), blocked, later, readyAt };
 }
 
-export async function nextReview(deck: number, signal: AbortSignal, headStillNew = false, daily?: DailySettings) {
+export async function nextReview(deck: number, signal: AbortSignal, deferDeck = false, daily?: DailySettings) {
   const [goal, root, clock] = await Promise.all([readGoal(signal), deckTree(undefined, signal), timing(signal)]);
-  const rows = await readReviews(goal.level, root, clock, signal, headStillNew ? deck : undefined);
+  const rows = await readReviews(goal.level, root, clock, signal, deferDeck ? deck : undefined);
   const result = reviewBoundary(rows, deck);
   const cutoff = clock.cutoff * 1000;
   if (result.target || !daily) return { ...result, cutoff, work: undefined };

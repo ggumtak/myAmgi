@@ -2,7 +2,7 @@ import type { DeckTreeNode } from '../anki/decks';
 import { rows } from '../anki/noteFields';
 import { groupsFor, words, grammar, questions, kanjiTypes } from './scope';
 import { LEVELS, type Level } from './settings';
-import { addReds, WINDOW, type CourseDay, type ProgressRow } from './plan';
+import { WINDOW, type CourseDay, type ProgressRow } from './plan';
 import type { Bucket, timing } from './reviewQueue';
 
 type Clock = Awaited<ReturnType<typeof timing>>;
@@ -57,7 +57,7 @@ export function readBuckets(clock: Clock, signal?: AbortSignal) {
 
 type Totals = [course: string, level: string, extra: number, did: number, total: number, fresh: number,
   available: number, suspended: number, suspendedNew: number, learning: number, mature: number,
-  introduced: number, today: number, dates: string | null, reds: number];
+  introduced: number, today: number, dates: string | null];
 
 export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
   target: (root: DeckTreeNode, did: number, label: string) => NonNullable<CourseDay['target']>, signal?: AbortSignal, savedAt = 0) {
@@ -70,15 +70,14 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
   ), course as materialized (
     select case when nt.name=? then 'words' else 'grammar' end as course, ${levelSql} as level,
       instr(char(31)||upper(d.name),char(31)||'N5'||char(31))>0 as extra,
-      c.did, c.type, c.queue, c.ivl, c.odid, c.due, r.introduced, r.first, r.days
+      c.did, c.type, c.queue, c.ivl, c.odid, r.introduced, r.first, r.days
     from cards c ${join} left join recent r on r.cid=c.id
     where (nt.name=? and t.name='어휘') or (nt.name=? and ${basic} and t.name!='음성' and t.name not like '%한국어%일본어%')
   ) select course,level,extra,did,count(*),sum(type=0),sum(queue=0 and odid=0),
     sum(queue=-1),sum(queue=-1 and type=0),sum(queue!=-1 and type in (1,3)),sum(queue!=-1 and type=2 and ivl>=21),
-    total(introduced and first>=?),total(introduced and first>=?),group_concat(distinct days),
-    total(introduced and first>=? and queue=1 and odid=0 and due<?)
+    total(introduced and first>=?),total(introduced and first>=?),group_concat(distinct days)
     from course where level!='' group by course,level,extra,did order by did)`,
-    [clock.cutoff*1000-1,since.getTime(),since.getTime(),words,wordType,grammarType,savedAt,clock.start,clock.start,clock.cutoff],signal);
+    [clock.cutoff*1000-1,since.getTime(),since.getTime(),words,wordType,grammarType,savedAt,clock.start],signal);
   const failed = new Set<string>();
   const data = await read(words,grammar).catch(async () => {
     signal?.throwIfAborted();
@@ -96,7 +95,7 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
       const {label} = group;
       const counts = { unseen: 0, learning: 0, review: 0, mature: 0, suspended: 0 };
       const row = { course, label, started: 0, remaining: 0, introduced: 0, counts };
-      for (const [kind,l,extra,did,total,fresh,available,suspended,suspendedNew,learning,mature,introduced,today,dates,reds] of data) {
+      for (const [kind,l,extra,did,total,fresh,available,suspended,suspendedNew,learning,mature,introduced,today,dates] of data) {
         if (kind!==course || l!==group.level || (kind==='words' && l==='N5' && !!extra!==label.endsWith('추가'))) continue;
         if (dates) for (const day of dates.split(',')) days.add(day);
         row.started+=total-fresh;
@@ -108,7 +107,6 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
         counts.mature+=mature;
         counts.review+=total-fresh-suspended+suspendedNew-learning-mature;
         result.introduced+=today;
-        if (reds) result.reds = addReds(result.reds, did, reds);
         if (available && !result.target?.newCount) {
           const choice = target(tree,did,label);
           if (!result.target || choice.newCount) {

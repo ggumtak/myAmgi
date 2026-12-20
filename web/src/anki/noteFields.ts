@@ -133,11 +133,11 @@ export async function characterCards(name: string, field: number, signal?: Abort
   // Anki introduced: includes non-rescheduling previews. Only a real first
   // learning grade (kind 0) counts, including after a preview on a prior day.
   return rows<[id: number, text: string, deckId: number, type: number, queue: number,
-    originalDeck: number, firstGrade: number | null, due: number]>(
+    originalDeck: number, firstGrade: number | null]>(
     `select c.id, field_at_index(n.flds, ?), c.did, c.type, c.queue, c.odid,
        case when c.type != 0 then
          (select min(r.id) from revlog r where r.cid = c.id and r.type = 0 and r.ease > 0)
-       end, c.due
+       end
      from notes n join cards c on c.nid = n.id
      where n.mid = (select id from notetypes where name = ?) order by c.due, c.id`, [field, name], signal);
 }
