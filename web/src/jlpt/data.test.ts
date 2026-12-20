@@ -71,6 +71,19 @@ it('keeps an unreadable preset local to the row that needs it', () => {
   expect(rows.book?.target?.deckId).toBe(3);
 });
 
+it('never counts a stop or a learning step as an order obstruction', () => {
+  const root = deck(1, 4, [], 2);
+  root.learnCount = 2;
+  root.intradayLearning = 1;
+  const cards: Bucket[] = [[1,'words','N5',5,1,2,0,0,123,0,1]];
+  for (const [mix, blocked] of [[1,0], [0,3], [2,4]]) {
+    const rows = reviewRows(root, cards, 'N3', () => mix, 1);
+    expect(rows.words?.steps?.[0]).toMatchObject({ due: 0, blocked });
+    expect(rows.words?.readyAt).toBe(123000);
+    expect(reviewRows(root, cards, 'N3', () => mix).words?.due).toBe(6 - blocked);
+  }
+});
+
 it('cancels pending work on release and never publishes an obsolete result', async () => {
   let first: AbortSignal | undefined;
   let finish!: (value: number) => void;

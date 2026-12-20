@@ -250,6 +250,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     plan: data && computed && {
       ...(data.failed.size ? { failedCourses: data.failed, retryCourses: reload } : {}),
       goal: data.goal, progress: data.progress, day, daily, minutes, attempts,
+      cutoff: current?.key === key && !stale && prefsHydrated ? data.clock.cutoff * 1000 : 0,
       practice, mock, readiness: readinessData,
       retryPractice: data.practice.get().failed ? data.practice.retry : undefined,
       retryMock: data.mock.get().failed ? data.mock.retry : undefined,

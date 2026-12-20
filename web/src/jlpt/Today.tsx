@@ -15,6 +15,7 @@ import { clock } from './questions/logic';
 import { Practice } from './Practice';
 import { MockCard } from './MockCard';
 import type { Plan } from './usePlan';
+import { plannedNew, plannedPath } from './continuation';
 
 function Check({ done }: { done: boolean }) {
   return (
@@ -29,7 +30,7 @@ function Task({ title, done, detail, deckId, optional, children }: {
 }) {
   const { navigate } = useApp();
   return (
-    <li className="jlpt-task">
+    <li className="jlpt-task" data-course={title}>
       <div className="jlpt-line">
         <div className="jlpt-task-name">
           <Check done={done} />
@@ -61,8 +62,9 @@ function Reviews({ reviews }: Pick<Plan, 'reviews'>) {
       const target = (step.deckId ? item.target?.deckId === step.deckId && item.target.label === step.label : item.target?.label === step.label)
         ? item.target : undefined;
       const now = current === kind && !!target;
+      const blocked = step.later ? 0 : step.blocked;
       const status = step.due ? step.later === step.due && !step.deckId ? '나중에' : now ? '지금' : '다음'
-        : step.blocked ? '순서 확인' : step.later ? '나중에' : step.limited ? '한도 도달' : step.tomorrow ? '내일' : step.finished ? '완료' : '';
+        : blocked ? '순서 확인' : step.later ? '나중에' : step.limited ? '한도 도달' : step.tomorrow ? '내일' : step.finished ? '완료' : '';
       if (!status) return null;
       return (
         <div className="jlpt-line jlpt-step" key={step.label + step.deckId} aria-current={now ? 'step' : undefined}>
@@ -72,10 +74,10 @@ function Reviews({ reviews }: Pick<Plan, 'reviews'>) {
             {!!step.later && step.deckId && ` · ${status === '나중에' ? '' : '나중에 '}${step.later.toLocaleString()}장`}
             {!!step.limited && ` · ${status === '한도 도달' ? '' : '한도 도달 '}${step.limited}장`}
             {!!step.tomorrow && step.tomorrow > (step.limited ?? 0) && ` · ${status === '내일' ? '' : '내일 '}${step.tomorrow - (step.limited ?? 0)}장`}
-            {!!step.blocked && ` · 새 카드 뒤 ${step.blocked.toLocaleString()}장`}
+            {!!blocked && ` · 새 카드 뒤 ${blocked.toLocaleString()}장`}
             {(step.mixed || target?.mixed) && !!step.due && ' · 다른 복습 포함'}
           </span>
-          {!!step.blocked && !step.due && <button type="button" className="amgi-btn amgi-btn-secondary"
+          {!!blocked && !step.due && <button type="button" className="amgi-btn amgi-btn-secondary"
             onClick={() => navigate(`#/deck-options/${step.deckId}`)}>덱 설정</button>}
           {target && <button type="button" className="amgi-btn amgi-btn-secondary" aria-label={reviewTitle(target) + ' 복습 시작'}
             onClick={() => navigate(studyPath(target.deckId, 'jlpt-review'))}>시작</button>}
@@ -104,7 +106,7 @@ function Reviews({ reviews }: Pick<Plan, 'reviews'>) {
 }
 
 export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: ReactNode }) {
-  const { navigate } = useApp();
+  const { navigate, collectionVersion } = useApp();
   const [customDeck, setCustomDeck] = useState<number>();
   const { daily, reviews, kanji, words, grammar, done, total, time, next } = plan;
   const course = next === '새 한자' ? kanji : next === '새 단어' ? words : next === '기본 문법' ? grammar : undefined;
@@ -117,7 +119,17 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
     if (reviews.target) navigate(studyPath(reviews.target.deckId, 'jlpt-review'));
     else if (course?.target) {
       if (checkLimit) setCustomDeck(course.target.deckId);
-      else navigate(studyPath(course.target.deckId, 'jlpt'));
+      else {
+        const work = plannedNew(plan, plan.cutoff);
+        if (work && !plan.kanjiPending && !plan.kanjiError && !plan.failedCourses && Date.now() < work.cutoff) {
+          navigate(plannedPath(work, collectionVersion));
+        } else {
+          // Keep manual study available on Today for mixed or unverified decks.
+          const row = document.querySelector<HTMLElement>(`[data-course="${next}"]`);
+          row?.scrollIntoView({ block: 'center' });
+          row?.querySelector('button')?.focus();
+        }
+      }
     } else if (next === '덱 문제') navigate('#/jlpt/questions?set=daily');
     else {
       const row = document.getElementById('jlpt-practice');

@@ -2,12 +2,10 @@ import * as anki from '../../anki';
 import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 
 /**
- * Reads for an empty queue. A JLPT review-only session ends on ReviewEnd, which only needs
- * congratsInfo for the learning wait, so it skips the deck and whole-collection graphs and the
- * deck tree. The daily streak is kept current per answer (`addDailyReview`).
+ * ReviewEnd reads the actual learning deadlines across decks in its own batch.
  */
 export async function queueEndReads(reviewsOnly: boolean, deckName?: string) {
-  if (reviewsOnly) return { cg: await anki.congratsInfo().catch(() => null) };
+  if (reviewsOnly) return { cg: null };
   const [cg, g, allDecks, tree] = await Promise.all([
     anki.congratsInfo().catch(() => null),
     anki
