@@ -34,6 +34,7 @@ export interface CourseDay {
   introduced: number;
   target?: DeckTarget;
   available?: number;
+  targets?: (DeckTarget & { available: number })[];
 }
 export const reviewLabels = {
   words: '어휘', basic: '기초 한자', book: '상용 한자', grammar: '기본 문법',
@@ -43,6 +44,9 @@ export type ReviewKind = keyof typeof reviewLabels;
 export const coreKinds: ReviewKind[] = ['words', 'basic', 'book'];
 export const optionalKinds: ReviewKind[] = ['audio', 'reverse', 'questions', 'other'];
 export interface ReviewStep {
+  // Local work only. The legacy launch label may include a mixed subtree.
+  greens?: number;
+  reds?: [number, number][];
   label: string;
   due: number;
   deckId?: number;
@@ -89,7 +93,7 @@ function quota(day: CourseDay, baseline: number, unseen: number, time: Timeline)
   const done = active && !remaining;
   const limited = !!target && active && Math.min(remaining, target.uncapped) > target.newCount;
   return {
-    active, done, limited, remaining, introduced, limit, baseline, available: day.available,
+    active, done, limited, remaining, introduced, limit, baseline, available: day.available, targets: day.targets,
     recommended: target ? Math.min(remaining, target.newCount, day.available ?? target.uncapped) : 0,
     target: active && !done ? target : undefined,
     reason: time.pause || (!active ? '새로 볼 카드가 없어요' : ''),

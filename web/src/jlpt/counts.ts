@@ -29,7 +29,7 @@ export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
     select cid from revlog where id>=? and ease>0 and type in (0,1,2)
     group by cid having min(type)>0 or exists(select 1 from revlog old where old.cid=revlog.cid and old.id<? and old.ease>0)
   ), classified as materialized (
-    select c.did, c.due, c.queue, case when nt.name=? then 'basic' when nt.name=? then 'book'
+    select c.id, c.did, c.due, c.queue, case when nt.name=? then 'basic' when nt.name=? then 'book'
       when nt.name=? then 'questions'
       when nt.name not in (?,?) then ''
       when t.name='음성' then 'audio' when t.name like '%한국어%일본어%' then 'reverse'
@@ -49,7 +49,7 @@ export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
     where c.odid=0 and c.queue!=-1 and
       ((c.queue in (2,3,-2,-3) and c.due<=?) or (c.queue in (1,-2,-3) and c.due<?) or c.id in rated)
   ) select cast(did as text),kind,level,sum(state=1),sum(state=2),sum(state=3),sum(state=4),sum(state=5),min(case when state=3 then due end),sum(ratedToday),
-    sum(state=1 and queue=3)
+    sum(state=1 and queue=3),group_concat(case when state in (2,3) then id||':'||due end)
     from classified where state is not null group by did,kind,level)`,
     [clock.start,clock.start,kanjiTypes.basic,kanjiTypes.book,questions,words,grammar,words,grammar,
       kanjiTypes.basic,kanjiTypes.book,questions,clock.today,now,clock.cutoff,clock.today,clock.cutoff,clock.today,clock.cutoff],signal);
@@ -115,10 +115,11 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
         counts.mature+=mature;
         counts.review+=total-fresh-suspended+suspendedNew-learning-mature;
         result.introduced+=today;
-        if (available && !result.target?.newCount) {
+        if (available) {
           const choice = target(tree,Number(did),label);
           if (!choice) { failed.add(course); continue; }
-          if (!result.target || choice.newCount) {
+          (result.targets ??= []).push({ ...choice, available });
+          if (!result.target || (!result.target.newCount && choice.newCount)) {
             result.target = choice;
             result.available = available;
           }

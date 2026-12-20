@@ -86,7 +86,7 @@ export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query
 
 export type Bucket = [deck: string | number, kind: ReviewKind | '', level: string, review: number,
   learning: number, later: number, buried: number, finished: number, readyAt?: number | null, rated?: number,
-  dayLearning?: number];
+  dayLearning?: number, intraday?: string | null];
 
 export function beforeNew(reviews: number, fresh: number, mix: number) {
   if (!fresh || mix === 1) return reviews;
@@ -182,6 +182,10 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         const prefix = day + beforeNew(all - day, node.newCount, mix ?? 0);
         const accessible = Math.min(available, prefix);
         const blocked = mix === 1 ? 0 : available - accessible;
+        const reds = local.flatMap(b => b[11]?.split(',').map(pair => {
+          const [id, due] = pair.split(':');
+          return [Number(id), Number(due)] as [number, number];
+        }) ?? []);
         const ownReady = did === stopped ? 0 : accessible + learn;
         dueTotal += ownReady;
         // A mixed session will also serve other due cards. Count those on the
@@ -189,7 +193,8 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         const mixed = deck.tier !== undefined && deck.tier !== tier(kind, level);
         const due = ownReady && mixed ? prefix + deck.learning : ownReady;
         const label = (level + ' ' + reviewLabels[kind]).trim();
-        if (own || learn || tomorrow || sum(5) || sum(7)) group.push({
+        if (own || learn || tomorrow || sum(5) || sum(7) || reds.length) group.push({
+          greens: accessible, reds,
           deckId: did, label, level, due, mixed, tomorrow, finished: sum(7), later: sum(5),
           limited, blocked,
         });

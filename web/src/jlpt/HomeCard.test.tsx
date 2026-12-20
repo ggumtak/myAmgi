@@ -80,12 +80,12 @@ describe('JLPT home entry', () => {
     };
     try {
       // A matching host summary paints before the plan, also on a new origin with empty localStorage.
-      expect(show(stored)).toContain('핵심 복습</dt><dd>3<');
+      expect(show(stored)).toContain('핵심 복습</dt><dd>38<');
       // A failed refresh keeps the good summary visible as stale with a retry, and writes nothing.
       const failed = show(stored, { error: 'failed' });
       expect(failed).toContain(copy['read.stale']);
       expect(failed).toContain('다시 시도');
-      expect(failed).toContain('핵심 복습</dt><dd>3<');
+      expect(failed).toContain('핵심 복습</dt><dd>38<');
       // Changed day, goal or daily settings are a miss: the identity differs.
       for (const other of [planId.replace(day, '2026-12-20'), planId.replace('N3', 'N2'), planId.replace('2027-07-04', '2027-12-05')]) {
         expect(readSummary(stored, summaryId(other, readDaily({}))!)).toBeUndefined();
@@ -205,7 +205,7 @@ describe('JLPT home entry', () => {
     vi.mocked(usePlan).mockReturnValue({ plan, error: undefined, stale: false, retry: vi.fn() });
     const html = render();
     expect(html.match(/오늘의 JLPT 시작하기/g)).toHaveLength(1);
-    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '어휘 · 기본 문법', '다음 · N5 어휘', '오늘 남은 양', '핵심 복습</dt><dd>3<']) {
+    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '어휘 · 기본 문법', '다음 · N5 어휘', '오늘 남은 양', '핵심 복습</dt><dd>38<']) {
       expect(html).toContain(text);
     }
   });
@@ -310,7 +310,7 @@ describe('JLPT home entry', () => {
       { basic: { due: 0, later: 2, steps: [{ label: 'A', deckId: 4, due: 0, later: 2 }] } });
     expect(pending.kanji?.done).toBe(true);
     expect(pending.done).toBe(finished.done);
-    expect(summary(pending)).toEqual(summary(finished));
+    expect(summary(pending)).toEqual({ ...summary(finished), due: 2 });
     const html = renderToStaticMarkup(<Today plan={pending} />);
     expect(html).toContain('나중에</strong>A · 2장');
     expect(html).toContain('aria-label="새 한자 시작"');
