@@ -12,7 +12,7 @@ import { levelSql } from './counts';
 import { readiness } from './companion';
 import { records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
-import { duringRefresh, optionalDeadline, optionalRead, returnRefresh } from './optionalRead';
+import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS } from './optionalRead';
 import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
 import { planJournals } from './planJournals';
@@ -40,8 +40,8 @@ type ClockWriter = ReturnType<typeof goalClock>['writer'];
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
   source: NonNullable<Awaited<ReturnType<typeof identity>>>, signal: AbortSignal) {
   const base = await loadSnapshot(tree, signal, source.goal);
-  const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, s);
   const hour = new Date(base.clock.start).getHours();
+  const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, s, hour);
   // loadSnapshot already submitted both review reads. Publish even a failed
   // result immediately and only dispatch another pair on explicit retry.
   const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s), base.reviews ?? null);
@@ -53,6 +53,17 @@ async function load(version: number, day: string, tree: DeckTreeNode | undefined
 type Result = Awaited<ReturnType<typeof load>>;
 type State<T = Result> = { key: string; id?: string; data?: T | null; error?: string; at?: number; clock?: ClockWriter };
 let cache: State | undefined;
+const planKey = (version: number, day: string) => [version, planRevision, day].join('/');
+
+// On the common Home -> Today transition, the all-deck graph and Anki's
+// scheduler have just agreed on this boundary. Direct links and sync recheck it.
+export function recentPlanHour(version: number, home: { dayKey: string; rolloverHour: number } | null) {
+  if (!home || !cache?.data || !cache.at || cache.key !== planKey(version, home.dayKey)) return;
+  const now = Date.now();
+  const { start, cutoff } = cache.data.clock;
+  if (now < cache.at || now - cache.at >= RETURN_REFRESH_GAP_MS || now < start || now >= cutoff * 1000) return;
+  if (new Date(start).getHours() === home.rolloverHour) return home.rolloverHour;
+}
 
 // While identity is pending keep same-day forms mounted. Once the identity
 // is known a different collection, goal or measurement start owns its own plan.
@@ -113,7 +124,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, retryPrefs, patchPrefsFromLatest } = useApp();
   const latestPrefs = useRef(prefs);
   latestPrefs.current = prefs;
-  const key = [collectionVersion, planRevision, day].join('/');
+  const key = planKey(collectionVersion, day);
   const [request, retry] = useState(0);
   const [result, setResult] = useState<State>();
   const reading = useRef(false);

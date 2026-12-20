@@ -55,7 +55,8 @@ function getIndex(version: number, level: Level, signal?: AbortSignal) {
   return cached.index;
 }
 
-export async function loadKanji(version: number, level: Level, day: string, tree: DeckTreeNode, signal?: AbortSignal): Promise<KanjiDay | null> {
+export async function loadKanji(version: number, level: Level, day: string, tree: DeckTreeNode,
+  signal?: AbortSignal, rollover?: number): Promise<KanjiDay | null> {
   const indexRequest = getIndex(version, level, signal);
   const found = await indexRequest;
   if (!found) {
@@ -63,11 +64,10 @@ export async function loadKanji(version: number, level: Level, day: string, tree
     return null;
   }
   const { valid, query, index } = found;
-  const [groups, prefs] = await Promise.all([
+  const [groups, hour] = await Promise.all([
     Promise.all(valid.map(s => characterCards(s.name, s.ordinal, signal))),
-    getPreferences(signal),
+    rollover ?? getPreferences(signal).then(prefs => prefs.scheduling?.rollover ?? 4),
   ]);
-  const hour = prefs.scheduling?.rollover ?? 4;
   const cards: Character[] = [];
   let target: KanjiDay['target'];
   let available = 0;

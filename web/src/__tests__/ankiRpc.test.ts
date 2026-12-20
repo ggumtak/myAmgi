@@ -982,8 +982,15 @@ describe('Live desktop host RPC integration', () => {
     const after = await read();
     expect(after).toMatchObject({ introduced: 1, upcoming: 3, target: { deckId: book },
       history: { counts: [1, 0, 0, 0, 0, 0, 0] }, stats: { basicStarted: 1, started: 1, recent: 0 } });
-    const compact = await dailyKanji(await decks.deckTree(), day, (await tools.getPreferences()).scheduling?.rollover ?? 4,
-      'N3', new AbortController().signal);
+    const hour = (await tools.getPreferences()).scheduling?.rollover ?? 4;
+    const tree = await decks.deckTree();
+    const prefs = vi.spyOn(tools, 'getPreferences');
+    try {
+      const detail = await loadKanji(1, 'N3', day, tree, undefined, hour);
+      expect(detail?.history).toEqual(after.history);
+      expect(prefs).not.toHaveBeenCalled();
+    } finally { prefs.mockRestore(); }
+    const compact = await dailyKanji(tree, day, hour, 'N3', new AbortController().signal);
     expect(compact?.related).toEqual(after.related);
     expect(compact?.upcoming).toBe(after.upcoming);
     expect(after.related[0].glyph).toBe(glyphs[0]);

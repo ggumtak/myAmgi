@@ -20,7 +20,7 @@ import { QuestionRunner } from './questions/QuestionRunner';
 import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
 import { Today } from './Today';
-import { usePlan, type Plan } from './usePlan';
+import { recentPlanHour, usePlan, type Plan } from './usePlan';
 import './jlpt.css';
 
 const sections = ['오늘', '진도', '실전'] as const;
@@ -38,6 +38,11 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   const [now, setNow] = useState(() => new Date());
   useStudyRollover(hour, () => setNow(new Date()));
   useEffect(() => {
+    const known = recentPlanHour(collectionVersion, getHomeStreak());
+    if (known !== undefined) {
+      setHour(known);
+      return;
+    }
     const controller = new AbortController();
     // Direct links have no home statistics. A sync can change the rollover time.
     void Promise.resolve().then(() => {
