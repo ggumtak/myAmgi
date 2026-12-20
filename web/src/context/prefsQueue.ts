@@ -23,6 +23,7 @@ export function createPrefsQueue(publish: (prefs: HostPrefs, ready?: boolean) =>
   let confirmed: HostPrefs | undefined;
   let ready: boolean | undefined;
   let revision = 0;
+  let retrying: Promise<void> | undefined;
   let tail = Promise.resolve();
   const pending: HostPrefs[] = [];
   const show = () => publish(apply(confirmed ?? {}, pending), ready);
@@ -41,6 +42,12 @@ export function createPrefsQueue(publish: (prefs: HostPrefs, ready?: boolean) =>
       ready = false;
       show();
     }
+  }
+
+  function retryPrefs() {
+    if (ready !== false) return Promise.resolve();
+    return retrying ??= host.prefsGet().catch(() => null).then(hydrate)
+      .finally(() => { retrying = undefined; });
   }
 
   function enqueue(work: () => Promise<boolean>) {
@@ -92,5 +99,5 @@ export function createPrefsQueue(publish: (prefs: HostPrefs, ready?: boolean) =>
     }).catch(() => false);
   }
 
-  return { hydrate, setPrefs, patchPrefsFromLatest };
+  return { hydrate, retryPrefs, setPrefs, patchPrefsFromLatest };
 }

@@ -167,7 +167,7 @@ function childIndentPx(depth: number): number {
 
 export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckId, onShowStreak }) => {
   const {
-    info,
+    prefsHydrated,
     prefs,
     setPref,
     setPrefs,
@@ -483,7 +483,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     () => topLevelNodes.reduce((sum, n) => sum + (n.totalIncludingChildren ?? 0), 0),
     [topLevelNodes]
   );
-  const showJlpt = (!!info && prefs[HOME_PREF] !== false && treeLoaded &&
+  const showJlpt = (prefsHydrated !== undefined && prefs[HOME_PREF] !== false && treeLoaded &&
     treeVersion === collectionVersion && !!streak && totalCardsAll > 0);
   const showStatsRetry = treeLoaded && treeVersion === collectionVersion && statsFailed && totalCardsAll > 0;
 

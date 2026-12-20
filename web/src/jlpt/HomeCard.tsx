@@ -46,7 +46,7 @@ export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNod
   if (!daily.showHome || (plan && !plan.daily.showHome)) return null;
   // A failed or partial read never implies zero work: show the matching cached summary as stale, or only a retry.
   if (!item) return view.retry ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
-    <InlineRetry message={copy['jlpt.readFailed']} retry={view.retry} /></section> : null;
+    <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={view.retry} /></section> : null;
   const { level, date, countdown, status, due, words, grammar, started, count, next } = item;
   const percent = count ? started * 100 / count : 0;
   return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={status}

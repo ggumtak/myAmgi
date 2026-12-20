@@ -47,6 +47,7 @@ export interface AppContextValue {
   setPrefs: (patch: Record<string, unknown>) => Promise<boolean>;
   /** True after host prefs loaded or were written successfully, false when the first load failed. */
   prefsHydrated: boolean | undefined;
+  retryPrefs: () => void;
   /**
    * Read-modify-write through the same serialized queue as `setPrefs`. `make` sees the newest
    * prefs after earlier queued writes; an empty patch writes nothing. Resolves false without
@@ -385,7 +386,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       'error'
     );
   }));
-  const { setPrefs, patchPrefsFromLatest } = prefsQueue;
+  const { setPrefs, patchPrefsFromLatest, retryPrefs } = prefsQueue;
 
   const gameState = useGameState(prefsReady === undefined ? undefined : prefsReady ? info : null, setPrefsState);
 
@@ -1055,6 +1056,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPref,
       setPrefs,
       prefsHydrated: prefsReady,
+      retryPrefs,
       patchPrefsFromLatest,
       refreshSyncStatus,
       startBackgroundSync,
@@ -1088,6 +1090,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPref,
       setPrefs,
       prefsReady,
+      retryPrefs,
       patchPrefsFromLatest,
       refreshSyncStatus,
       startBackgroundSync,

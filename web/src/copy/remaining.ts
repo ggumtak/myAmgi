@@ -4,6 +4,7 @@ export const copy = {
   'read.retry': '다시 시도',
   'read.timeout': '응답이 늦어 불러오지 못했어요.',
   'read.stale': '이전에 불러온 내용이에요.',
+  'jlpt.prefsFailed': '학습 설정을 불러오지 못했어요.',
   'jlpt.readFailed': 'JLPT 학습 기록을 불러오지 못했어요.',
   'jlpt.clockSaveFailed': '속도 측정 시작일을 저장하지 못했어요.',
   'jlpt.historyRetry': '달성 기록을 확인하지 못했어요.',

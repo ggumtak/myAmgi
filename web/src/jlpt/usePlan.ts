@@ -128,7 +128,7 @@ function usePreviousRead<T>(value: T | undefined, pending?: boolean, id?: string
 }
 
 export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
-  const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, patchPrefsFromLatest } = useApp();
+  const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, retryPrefs, patchPrefsFromLatest } = useApp();
   const latestPrefs = useRef(prefs);
   latestPrefs.current = prefs;
   const [clockFailed, setClockFailed] = useState<NonNullable<UnsavedClock>>();
@@ -137,19 +137,19 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   const [result, setResult] = useState<State>();
   const previous = useRef<State | undefined>(undefined);
   useEffect(() => {
-    // The goal clock reads host prefs, so wait until they loaded or failed to load.
-    if (!day || cache?.key === key || prefsHydrated === undefined) return;
+    // Unavailable settings can hide a higher kanji target and an earlier goal clock.
+    if (!day || cache?.key === key || !prefsHydrated) return;
     const controller = new AbortController();
     const { signal } = controller;
     let id: string | undefined;
     // Each read gets the optional deadline. A failure keeps the proven identity so a
     // matching cached summary can stay visible as stale.
     async function refresh() {
-      const source = await optionalDeadline(s => identity(day, s, prefsHydrated ? latestPrefs.current : undefined), signal);
+      const source = await optionalDeadline(s => identity(day, s, latestPrefs.current), signal);
       if (signal.aborted) return;
       id = source?.id;
       const unsaved = source?.unsaved;
-      if (unsaved && prefsHydrated) void saveClock(unsaved, patchPrefsFromLatest).then(ok => { if (!ok) setClockFailed(unsaved); });
+      if (unsaved) void saveClock(unsaved, patchPrefsFromLatest).then(ok => { if (!ok) setClockFailed(unsaved); });
       if (tree && source) setResult({ key, id: source.id });
       const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, s), signal);
       if (signal.aborted) return;
@@ -179,7 +179,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   }, [tree, section, key, day, collectionVersion]);
   const update = cache?.key === key ? cache : result?.key === key ? result : undefined;
   if (update?.data !== undefined) previous.current = update;
-  const current = tree || update?.data !== undefined ? update : previous.current ?? update;
+  const current = !prefsHydrated ? undefined : tree || update?.data !== undefined ? update : previous.current ?? update;
   // A failed refresh behind an earlier plan shows that plan as stale with a retry.
   const stale = !!update?.error && current !== update;
   const data = current?.data;
@@ -257,9 +257,9 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       retryKanji: kanji?.retry ?? data.kanji.retry,
       ...computed,
     },
-    error: current?.error,
+    error: prefsHydrated === false ? copy['jlpt.prefsFailed'] : current?.error,
     stale,
-    retry: reload,
+    retry: prefsHydrated === false ? retryPrefs : reload,
     ...(clockFailed && { retryClock: () => {
       setClockFailed(undefined);
       void saveClock(clockFailed, patchPrefsFromLatest).then(ok => { if (!ok) setClockFailed(clockFailed); });

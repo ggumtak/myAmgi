@@ -19,6 +19,23 @@ function callbacks() {
 
 afterEach(() => vi.restoreAllMocks());
 
+it('shares a manual retry of failed prefs and prefers an edit that completed in the meantime', async () => {
+  const publish = vi.fn();
+  const queue = createPrefsQueue(publish, vi.fn());
+  queue.hydrate(null);
+  let finish!: (value: HostPrefs) => void;
+  const get = vi.spyOn(host, 'prefsGet').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const set = vi.spyOn(host, 'prefsSet').mockResolvedValue({ 'jlpt.kanjiWeekly': 210 });
+  const first = queue.retryPrefs(), second = queue.retryPrefs();
+  expect(get).toHaveBeenCalledOnce();
+  expect(set).not.toHaveBeenCalled();
+  expect(await queue.setPrefs({ 'jlpt.kanjiWeekly': 210 })).toBe(true);
+  finish({ 'jlpt.kanjiWeekly': 105 });
+  await Promise.all([first, second, queue.retryPrefs()]);
+  expect(publish).toHaveBeenLastCalledWith({ 'jlpt.kanjiWeekly': 210 }, true);
+  expect(get).toHaveBeenCalledOnce();
+});
+
 it('keeps newer sync events when the startup status arrives late or fails', () => {
   const initial = { loggedIn: true, running: false, needsFullSync: false } as SyncStatus;
   const prefs = { 'sync.auto': true };
