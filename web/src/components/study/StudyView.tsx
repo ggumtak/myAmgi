@@ -569,7 +569,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           if (token.aborted) break;
           if (tag.soundOrVideo) {
             const url = recordedAudioOnly
-              ? resolveVoice(tag.soundOrVideo)?.url
+              ? resolveVoice(tag.soundOrVideo, 'avTag')?.url
               : `/media/${encodeURIComponent(tag.soundOrVideo)}`;
             if (!url) continue;
             await new Promise<void>((resolve) => {

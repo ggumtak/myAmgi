@@ -89,7 +89,7 @@ async function mount(pref?: unknown) {
 // startup, a due hide, a same-minute return and a later hide/resume.
 for (const pref of [undefined, false, 'true', 1, {}, null]) {
   it('off preserves current hide behavior', async () => {
-    const { hide, route, trace, save } = await mount(pref);
+    const { hide, route, trace, save, read, update } = await mount(pref);
     for (const hash of ['#/study/1?jlpt=review', '#/decks']) {
       route(hash);
       hide(true);
@@ -115,11 +115,25 @@ for (const pref of [undefined, false, 'true', 1, {}, null]) {
     expect(trace).toEqual(['0 status', '0 normal', '0 status', '1000 status', '60000 status',
       '61000 status', '61000 normal', '61000 status', '120000 status',
       '661000 normal', '661000 status', '662000 status']);
+    // Resume is due. Neither a newer event nor a failed read
+    // should turn the route change into a new sync trigger with deferral off.
+    for (const outcome of ['event', 'failure']) {
+      vi.advanceTimersByTime(60000);
+      route('#/study/1/?jlpt=review');
+      if (outcome === 'failure') read.mockRejectedValueOnce(new TypeError('offline'));
+      window.dispatchEvent(new Event('focus'));
+      route('#/decks');
+      if (outcome === 'event') update({});
+      await settle();
+    }
+    expect(trace.slice(12)).toEqual(['722000 status']);
+    expect(read).toHaveBeenCalledTimes(11);
     expect(save).not.toHaveBeenCalled();
   });
 }
 
 const study = ['#/study/1', '#/study/9007199254740993?jlpt=1&loop=1', '#/study/2?jlpt=review',
+  '#/study/1/', '#/study/2/?jlpt=review',
   '#/jlpt/questions', '#/jlpt/questions?set=daily', '#/jlpt/questions?set=retry'];
 
 it('coalesces and flushes once on a safe screen', async () => {
@@ -183,6 +197,31 @@ it('shares the resume read with a route change and never starts a second in-flig
   route('#/decks');
   await settle();
   expect(run).toHaveBeenCalledTimes(2);
+});
+
+it.each(['event', 'failure'])('flushes once after leaving study during a resume read overtaken by %s', async outcome => {
+  const { hide, route, run, read, update } = await mount(true);
+  if (outcome === 'failure') read.mockRejectedValueOnce(new TypeError('offline'));
+  hide(true);
+  hide(false);
+  route('#/decks');
+  if (outcome === 'event') update({ mediaRunning: true });
+  expect(run).not.toHaveBeenCalled();
+  await settle();
+  expect(run).toHaveBeenCalledExactlyOnceWith('normal');
+  vi.advanceTimersByTime(60000);
+  route('#/jlpt');
+  expect(run).toHaveBeenCalledOnce();
+});
+
+it('does not use a cancelled read to flush after unmount on a safe screen', async () => {
+  const { hide, route, run } = await mount(true);
+  hide(true);
+  hide(false);
+  route('#/decks');
+  unmount();
+  await settle();
+  expect(run).not.toHaveBeenCalled();
 });
 
 it('does not flush an old login while a late resume is being superseded', async () => {
@@ -275,6 +314,28 @@ it.each(['logout', 'account', 'full', 'import', 'restore', 'success', 'manual', 
     expect(run).not.toHaveBeenCalled();
   }
 );
+
+it('observes transfer promises without a history guard and excludes ordinary sync and imports', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ok":true}')));
+  const observe = vi.fn();
+  const stop = api.watchCollectionTransfer(observe);
+  try {
+    const { host } = api;
+    const operations = [
+      host.transferPreview({ path: 'test' }), host.transferExport(),
+      host.transferApply({ id: 'test', replace: true }), host.backupRestore('test'),
+      host.importFile({ path: 'test', replace: true }), host.syncRun('download'),
+    ];
+    await Promise.all([...operations, host.syncRun('normal'), host.importFile({ path: 'test' })]);
+    expect(observe).toHaveBeenCalledTimes(operations.length);
+    operations.forEach((operation, i) => {
+      expect(observe.mock.calls[i][0]).toBe(operation);
+      expect(observe.mock.calls[i][1]).toBe(i >= 2);
+    });
+  } finally {
+    stop();
+  }
+});
 
 it('blocks deferred work during an offline transfer and drops it on replacement', async () => {
   const { hide, route, run } = await mount(true);

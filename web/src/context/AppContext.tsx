@@ -147,19 +147,21 @@ export function resumeStatusReader(current: () => SyncStatus | null, apply: (sta
   let pending: AbortController | undefined;
   return {
     get reading() { return !!pending; },
-    async refresh() {
+    async refresh(onSkipped?: () => void) {
       pending?.abort();
       const request = new AbortController();
       pending = request;
       const before = current();
       try {
         const status = await host.syncStatus(request.signal);
-        if (!request.signal.aborted && current() === before) apply(status);
+        if (!request.signal.aborted && current() === before) return apply(status);
       } catch {
         // Keep the last known state until an event or the next resume.
       } finally {
         if (pending === request) pending = undefined;
       }
+      // A newer event or a failed read may have overtaken a route change.
+      if (!request.signal.aborted) onSkipped?.();
     },
     cancel: () => pending?.abort(),
   };
@@ -646,7 +648,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const age = now - lastResumeAtRef.current;
       if (age >= 0 && age < 1000) return;
       lastResumeAtRef.current = now;
-      void reader.refresh();
+      void reader.refresh(onRoute);
     };
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);

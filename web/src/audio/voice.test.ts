@@ -6,7 +6,7 @@ it('resolves only encoded deck media', () => {
     kind: 'deck', url: '/media/%EC%86%8C%EB%A6%AC%20%E6%97%A5%E6%9C%AC%2B1.wav',
   });
   for (const file of [undefined, '', '  ', '.', '..', ' .. ', './a', '../x.wav', 'x\\a.mp3',
-    'C:\\a.wav', '/media/a.wav', '//host/a.mp3', '%2e%2e%2fx.mp3', '..%5Cx', '%2E.',
+    'C:\\a.wav', '/media/a.wav', '//host/a.mp3',
     'a\u0000.wav', '\na.wav', 'a\r.wav', 'a\t.wav', '\x7f', '\x85', '\ud800.wav', 'a\udfff',
     'https://example.org/b.mp3', '  HTTP:x', 'data:text/plain,abc.mp3', 'javascript:bad.mp3',
     'file:clip.wav', 'blob:a', 'custom+1.a-b:x']) {
@@ -23,6 +23,8 @@ const files = [
   'seed_tone_a.wav', 'seed_tone_b.wav', 'seed_tone_c.wav', '소리 a+b.mp3', 'other.mp3',
   '日本語 例文.m4a', 'a+b.mp3', '  앞뒤 공백 .wav ', '𠮷・か\u3099.opus', 'a..b.wav',
   "A (1) !'*,#?&=[];@$.aac", '100% raw%20name.wav',
+  '来る%2F行く.mp3', '100%2fast.mp3', '10%5cards.mp3', 'A%5CB.wav',
+  '%2e%2e%2fx.mp3', '..%5Cx', '%2E.', '%2e', '%2E%2e', '%252F.wav',
 ];
 
 it.each(files)('matches the old listening and reviewer URLs for %s', file => {
@@ -32,4 +34,13 @@ it.each(files)('matches the old listening and reviewer URLs for %s', file => {
   expect(voice?.url).toBe(listening);
   expect(voice?.url).toBe(reviewer);
   expect(decodeURIComponent(voice!.url.slice('/media/'.length))).toBe(file);
+});
+
+it('preserves raw AV tag filenames up to the media server boundary', () => {
+  for (const file of ['A:1.mp3', 'file:clip.wav', 'a\tb.mp3', 'a\x85.wav', ' .. ', '  ']) {
+    expect(resolveVoice(file, 'avTag')?.url).toBe('/media/' + encodeURIComponent(file));
+  }
+  for (const file of [undefined, '', '.', '..', 'a/b', 'a\\b', 'https://host/x', '\0', '\ud800']) {
+    expect(resolveVoice(file, 'avTag')).toBeNull();
+  }
 });

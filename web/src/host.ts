@@ -268,7 +268,7 @@ export function watchCollectionTransfer(observer: TransferObserver) {
 function postHost<TReq extends object | undefined, TRes>(
   fn: string, args?: TReq, signal?: AbortSignal
 ): Promise<TRes> {
-  if (historyGuard) {
+  if (historyGuard || transferObserver) {
     const { mode, replace } = (args ?? {}) as { mode?: string; replace?: boolean };
     const kind = fn === 'backup.restore' || (fn === 'import.file' && replace)
       || (fn === 'sync.run' && mode === 'download') ? 'replace'
@@ -276,7 +276,8 @@ function postHost<TReq extends object | undefined, TRes>(
       : fn === 'transfer.preview' || fn === 'transfer.export' ? 'snapshot'
       : fn === 'transfer.apply' ? 'transfer' : null;
     if (kind) {
-      const operation = historyGuard(kind, () => sendHost<TReq, TRes>(fn, args, signal));
+      const run = () => sendHost<TReq, TRes>(fn, args, signal);
+      const operation = historyGuard ? historyGuard(kind, run) : run();
       if (kind !== 'sync') transferObserver?.(operation, kind !== 'snapshot');
       return operation;
     }

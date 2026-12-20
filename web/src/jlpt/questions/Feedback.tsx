@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { KanjiText, useKanjiOpen } from '../KanjiSheet';
 import { useToast } from '../../ui/Toast';
+import { resolveVoice } from '../../audio/voice';
 import { byType, clock, summarize } from './logic';
 import { basicContent, type Question } from './parser';
 import { grammar } from '../scope';
@@ -19,12 +20,15 @@ function Recording({ file }: { file: string }) {
   useEffect(() => { if (sheet) playing.current?.pause(); }, [sheet]);
   async function play() {
     playing.current?.pause();
-    const audio = new Audio('/media/' + encodeURIComponent(file));
+    const voice = resolveVoice(file);
+    const unavailable = () => showToast('음성을 재생할 수 없어요. 덱 미디어를 확인해 주세요.', 'error');
+    if (!voice) return unavailable();
+    const audio = new Audio(voice.url);
     playing.current = audio;
     try {
       await audio.play();
     } catch {
-      if (playing.current === audio) showToast('음성을 재생할 수 없어요. 덱 미디어를 확인해 주세요.', 'error');
+      if (playing.current === audio) unavailable();
     }
   }
   return <button type="button" className="amgi-btn amgi-btn-secondary" onClick={play}>정답 음성 듣기</button>;

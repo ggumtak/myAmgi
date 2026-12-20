@@ -2,7 +2,7 @@ export type HideDecision = 'ignore' | 'defer' | 'run';
 
 export function decideHidden(eligible: boolean, hash: string, defer: boolean): HideDecision {
   if (!eligible) return 'ignore';
-  if (defer === true && /^#\/(?:study\/\d+|jlpt\/questions)(?:\?.*)?$/.test(hash)) return 'defer';
+  if (defer === true && /^#\/(?:study\/\d+\/?|jlpt\/questions)(?:\?.*)?$/.test(hash)) return 'defer';
   return 'run';
 }
 
