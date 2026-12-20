@@ -77,8 +77,15 @@ try {
       }
       const child = page.locator('[data-deck-id="5"]');
       await child.waitFor();
-      await page.locator('.amgi-deck-chevron').click();
+      // A second finger can collapse the branch before the original touch ends.
+      await child.evaluate(el => {
+        const touch = new Touch({ identifier: 1, target: el, clientX: 48, clientY: 32 });
+        el.dispatchEvent(new TouchEvent('touchstart', { touches: [touch], bubbles: true }));
+        document.querySelector('.amgi-deck-chevron').click();
+      });
       await child.waitFor({ state: 'detached' });
+      await page.waitForTimeout(550);
+      assert.equal(await page.getByRole('dialog').count(), 0);
       await page.locator('.amgi-deck-search input').fill('D');
       await child.waitFor();
       assert.equal(await page.locator('.amgi-deck-row--search').count(), 1);
