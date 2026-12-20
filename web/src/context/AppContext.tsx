@@ -23,7 +23,8 @@ import {
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs } from './autoSyncRetry';
-import { GameContext, isGamePref, mergeSettings, useGameState } from '../gameGate';
+import { GameContext, mergeSettings, useGameState } from '../gameGate';
+import { createPrefsQueue } from './prefsQueue';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -257,9 +258,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [showToast]);
   const ankiPageSubscribersRef = useRef<Set<(ev: AnkiPageEvent) => void>>(new Set());
   const prefsRef = useRef<HostPrefs>({});
-  prefsRef.current = prefs;
-  const prefsReadyRef = useRef<boolean | undefined>(undefined);
-  prefsReadyRef.current = prefsReady;
   const syncStatusRef = useRef<SyncStatus | null>(null);
   syncStatusRef.current = syncStatus;
 
@@ -364,82 +362,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Each prefs write gets a sequence number; only the newest request's response
-  // (or recovery fetch) may replace the optimistic state.
-  const prefsSeqRef = useRef(0);
-  const prefsWriteTail = useRef(Promise.resolve());
-  const writePrefs = useCallback((patch: HostPrefs) => {
-    const write = prefsWriteTail.current.then(() => host.prefsSet(patch));
-    prefsWriteTail.current = write.then(() => undefined, () => undefined);
-    return write;
-  }, []);
+  const [prefsQueue] = useState(() => createPrefsQueue((next, ready) => {
+    prefsRef.current = next;
+    setPrefsState(prev => mergeSettings(prev, next));
+    setPrefsReady(ready);
+  }, err => {
+    showToast(
+      err instanceof Error && err.message
+        ? `설정을 저장하지 못했습니다: ${err.message}`
+        : '설정을 저장하지 못했습니다.',
+      'error'
+    );
+  }));
+  const { setPrefs, patchPrefsFromLatest } = prefsQueue;
 
   const gameState = useGameState(prefsReady === undefined ? undefined : prefsReady ? info : null, setPrefsState);
-
-  const setPrefs = useCallback(
-    async (patch: Record<string, unknown>) => {
-      if (Object.keys(patch).some(isGamePref)) return false;
-      const seq = ++prefsSeqRef.current;
-      setPrefsState((prev) => {
-        const next: HostPrefs = { ...prev };
-        for (const [k, v] of Object.entries(patch)) {
-          if (v === null) {
-            delete next[k];
-          } else {
-            next[k] = v;
-          }
-        }
-        return next;
-      });
-      try {
-        const updated = await writePrefs(patch);
-        if (seq === prefsSeqRef.current && updated) {
-          setPrefsState(prev => mergeSettings(prev, updated));
-          setPrefsReady(true);
-        }
-        return true;
-      } catch (err) {
-        // Never reject: callers use `void setPref(...)`. Roll back to the host's state.
-        showToast(
-          err instanceof Error && err.message
-            ? `설정을 저장하지 못했습니다: ${err.message}`
-            : '설정을 저장하지 못했습니다.',
-          'error'
-        );
-        try {
-          const fresh = await host.prefsGet();
-          if (seq === prefsSeqRef.current && fresh) {
-            setPrefsState(prev => mergeSettings(prev, fresh));
-            setPrefsReady(true);
-          }
-        } catch {
-          // Host unreachable: keep the optimistic state until the next successful write.
-          // Never leave hydration undecided: screens gated on it would wait forever.
-          setPrefsReady(ready => ready ?? false);
-        }
-        return false;
-      }
-    },
-    [showToast, writePrefs]
-  );
-
-  // Runs inside the write queue, so it must not call writePrefs (that would wait on itself).
-  // It applies only its own keys locally: a full-prefs response could drop an optimistic
-  // setPrefs value whose write is queued behind this one.
-  const patchPrefsFromLatest = useCallback((make: (prefs: HostPrefs) => HostPrefs) => {
-    const run = prefsWriteTail.current.then(async () => {
-      if (prefsReadyRef.current !== true) return false;
-      const patch = make(prefsRef.current);
-      if (!Object.keys(patch).length) return true;
-      if (Object.keys(patch).some(isGamePref)) return false;
-      await host.prefsSet(patch);
-      prefsRef.current = { ...prefsRef.current, ...patch };
-      setPrefsState(prev => ({ ...prev, ...patch }));
-      return true;
-    });
-    prefsWriteTail.current = run.then(() => undefined, () => undefined);
-    return run.catch(() => false);
-  }, []);
 
   const setPref = useCallback(
     async (key: string, value: unknown) => {
@@ -932,12 +869,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ]).then(([loadedInfo, loadedPrefs]) => {
       if (cancelled) return;
       if (loadedInfo) setInfo(loadedInfo);
-      if (!loadedPrefs) setPrefsReady(ready => ready ?? false);
-      if (loadedPrefs && prefsSeqRef.current === 0) {
-        setPrefsState(loadedPrefs);
-        setPrefsReady(true);
-        prefsRef.current = loadedPrefs;
-      }
+      prefsQueue.hydrate(loadedPrefs);
     });
     Promise.all([
       hydrated,
@@ -957,7 +889,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       controller.abort();
     };
-  }, [applySyncStatus, maybeStartupAutoSync, showToast]);
+  }, [applySyncStatus, maybeStartupAutoSync, prefsQueue, showToast]);
 
   // Studying counts as local activity for the hide-time auto-sync heuristic.
   useEffect(() => {

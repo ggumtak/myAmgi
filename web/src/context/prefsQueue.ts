@@ -1,0 +1,96 @@
+import { isGamePref } from '../gameGate';
+import { host, type HostPrefs } from '../host';
+
+const snapshot = (value: unknown): value is HostPrefs =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function apply(prefs: HostPrefs, patches: HostPrefs[]) {
+  if (!patches.length) return prefs;
+  const next = { ...prefs };
+  for (const patch of patches) {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete next[key];
+      else next[key] = value;
+    }
+  }
+  return next;
+}
+
+// Only confirmed values may feed a read-modify-write. The UI also sees
+// queued user edits, including deletions, until their own response arrives.
+export function createPrefsQueue(publish: (prefs: HostPrefs, ready?: boolean) => void,
+  report: (error: unknown) => void) {
+  let confirmed: HostPrefs | undefined;
+  let ready: boolean | undefined;
+  let revision = 0;
+  let tail = Promise.resolve();
+  const pending: HostPrefs[] = [];
+  const show = () => publish(apply(confirmed ?? {}, pending), ready);
+
+  function accept(prefs: HostPrefs) {
+    revision++;
+    confirmed = prefs;
+    ready = true;
+    show();
+  }
+
+  function hydrate(prefs: HostPrefs | null) {
+    if (confirmed) return; // A successful write already returned a newer snapshot.
+    if (snapshot(prefs)) accept(prefs);
+    else {
+      ready = false;
+      show();
+    }
+  }
+
+  function enqueue(work: () => Promise<boolean>) {
+    const run = tail.then(work);
+    tail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  async function setPrefs(patch: HostPrefs) {
+    if (Object.keys(patch).some(isGamePref)) return false;
+    pending.push(patch);
+    show();
+    return enqueue(async () => {
+      let updated: HostPrefs;
+      try {
+        updated = await host.prefsSet(patch);
+        if (!snapshot(updated)) throw new Error();
+      } finally {
+        pending.shift();
+      }
+      accept(updated);
+      return true;
+    }).catch(async error => {
+      report(error);
+      // Recovery must neither block later writes nor undo one that completed
+      // while prefs.get was in flight. A later user write returns all prefs.
+      const before = revision;
+      const fresh = pending.length ? null : await host.prefsGet().catch(() => null);
+      if (before !== revision) return false;
+      if (snapshot(fresh)) accept(fresh);
+      else {
+        if (!pending.length) ready ??= false;
+        show();
+      }
+      return false;
+    });
+  }
+
+  function patchPrefsFromLatest(make: (prefs: HostPrefs) => HostPrefs) {
+    return enqueue(async () => {
+      if (!confirmed) return false;
+      const patch = make(confirmed);
+      const keys = Object.keys(patch);
+      if (!keys.length) return true;
+      if (keys.some(isGamePref)) return false;
+      if (!snapshot(await host.prefsSet(patch))) return false;
+      accept(apply(confirmed, [patch]));
+      return true;
+    }).catch(() => false);
+  }
+
+  return { hydrate, setPrefs, patchPrefsFromLatest };
+}
