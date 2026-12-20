@@ -636,7 +636,7 @@ object AnkiEngine {
             val live = liveBackend()
             if (live != null) return invokeRaw(live, methodName, body)
         }
-        return withBackend(methodName) { b -> invokeRaw(b, methodName, body) }
+        return withBackend(measuredMethod(methodName, body)) { b -> invokeRaw(b, methodName, body) }
     }
 
     private fun invokeRaw(b: Backend, methodName: String, body: ByteArray): ByteArray {

@@ -43,6 +43,23 @@ class EngineHealthTest {
         assertEquals(EngineHealth(waitMs = 0, execMs = 0), monitor.health())
     }
 
+    @Test fun onlySingleSelectQueriesFromTheWebReaderAreSafe() {
+        val monitor = EngineMonitor(Any()) {}
+        fun busy(sql: String, kind: String = "query"): Boolean {
+            val payload = """{"kind":"$kind","sql":"$sql","args":[1],"first_row_only":false}"""
+            val body = anki.generic.Json.newBuilder().setJson(com.google.protobuf.ByteString.copyFromUtf8(payload))
+                .build().toByteArray()
+            val method = measuredMethod("runDbCommand", body)
+            assertFalse(method.contains(sql))
+            return monitor.measured(method) { monitor.health().busyWrite }
+        }
+        assertFalse(busy("select * from (with recent as (select ?) select * from recent)"))
+        assertTrue(busy("select 1", "execute"))
+        assertTrue(busy("select 1; delete from cards"))
+        assertTrue(busy("update cards set due=?"))
+        assertEquals("runDbCommand", measuredMethod("runDbCommand", byteArrayOf(42)))
+    }
+
     @Test fun separatesWaitAndExecution() {
         val now = AtomicLong(10)
         val warnings = LinkedBlockingQueue<String>()

@@ -1,5 +1,9 @@
 package com.ggumtak.myamgi.engine
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -17,8 +21,25 @@ data class EngineHealth(
     val busyWrite: Boolean get() = unsafe > 0
 }
 
-// Only proven reads. In particular, a raw DB command could be a mutation.
+// noteFields.rows sends the slow aggregate reads as a query, including on older OTA pages.
+// Keep all ambiguous commands unsafe. Never include the SQL or bindings in health or logs.
+private const val DB_READ = "runDbCommand.read"
+internal fun measuredMethod(method: String, body: ByteArray): String {
+    if (method != "runDbCommand" || body.size > 65536) return method
+    return runCatching {
+        val text = anki.generic.Json.parseFrom(body).json.toStringUtf8()
+        val command = Json.parseToJsonElement(text) as? JsonObject ?: return method
+        val sql = command["sql"] as? JsonPrimitive ?: return method
+        if (command.size == 4 && command["kind"] == JsonPrimitive("query") &&
+            command["args"] is JsonArray && command["first_row_only"] == JsonPrimitive(false) &&
+            sql.isString && sql.content.trimStart().startsWith("select ", ignoreCase = true) &&
+            ';' !in sql.content && '\u0000' !in sql.content && command.toString() == text
+        ) DB_READ else method
+    }.getOrDefault(method)
+}
+
 private val reads = setOf(
+    DB_READ,
     "schedTimingToday", "deckTree", "getCurrentDeck", "getPreferences", "getConfigJson",
     "getConfigBool", "getConfigString", "getAllConfig", "searchCards", "searchNotes",
     "getNotetypeNames", "getNotetype", "getDeckNames", "getDeck", "getCard", "getNote",
