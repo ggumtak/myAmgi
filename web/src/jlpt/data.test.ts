@@ -38,6 +38,32 @@ it('uses the prefix the engine offers before the first new card', () => {
   expect(beforeNew(9,0,2)).toBe(9);
 });
 
+it('collects learning totals once per active deck even with many parent recommendations', () => {
+  const cards: Bucket[] = [];
+  let reads = 0;
+  function branch(id: number): DeckTreeNode {
+    const node = deck(id, 2, id < 20 ? [branch(id + 1)] : []);
+    Object.defineProperty(node, 'intradayLearning', { get: () => { reads++; return 1; } });
+    cards.push([id, 'words', id === 20 ? 'N4' : 'N5', 1, 1, 0, 0, 0]);
+    return node;
+  }
+  const tree = branch(1);
+  const result = reviewRows(tree, cards, 'N3', () => 1).words!;
+  expect(result.due).toBe(20);
+  expect(result.steps?.find(s => s.deckId === 1)).toMatchObject({ mixed: true, due: 22 });
+  expect(result.steps?.find(s => s.deckId === 20)).toMatchObject({ mixed: false, due: 1 });
+  expect(reads).toBe(20);
+});
+
+it('mixes different graded levels but keeps ungraded tiers together across levels', () => {
+  const root = deck(1, 3, [deck(2, 1), deck(3, 1)]);
+  const buckets: Bucket[] = [[1, 'audio', 'N3', 1, 0, 0, 0, 0], [2, 'audio', 'N5', 1, 0, 0, 0, 0],
+    [3, 'basic', '', 0, 0, 1, 0, 0]];
+  expect(reviewRows(root, buckets, 'N3', () => 1).audio?.steps?.find(s => s.deckId === 1)?.mixed).toBe(false);
+  buckets[2][3] = 1;
+  expect(reviewRows(root, buckets, 'N3', () => 1).audio?.steps?.find(s => s.deckId === 1)?.mixed).toBe(true);
+});
+
 it('splits pure children before mixed parents, isolates other tiers and skips unavailable cards', () => {
   const tree = deck(1,18,[deck(2,4),deck(3,3),deck(4,9),deck(5,1)]);
   const cards: Bucket[] = [

@@ -59,21 +59,56 @@ export function beforeNew(reviews: number, fresh: number, mix: number) {
   return Math.floor((reviews + 1) / (fresh + 1));
 }
 
+// undefined means no active cards, null means more than one review tier.
+type Tier = string | null | undefined;
+type ReviewDeck = { node: DeckTreeNode; cards: Bucket[]; tier: Tier; intraday: number; learning: number };
+const tier = (kind: Bucket[1], level: string) =>
+  kind === 'words' || kind === 'grammar' ? kind + '/' + level : kind;
+
+function combine(a: Tier, b: Tier): Tier {
+  if (a === undefined) return b;
+  if (b === undefined || a === b) return a;
+  return null;
+}
+
+// Keep tree order for ties. Each deck contributes its own cards once, then
+// passes the learning counts and mix of the whole subtree to its parent.
+function reviewDecks(root: DeckTreeNode, buckets: Bucket[]) {
+  const byId = new Map<string, Bucket[]>();
+  for (const row of buckets) {
+    const id = String(row[0]);
+    const cards = byId.get(id);
+    if (cards) cards.push(row);
+    else byId.set(id, [row]);
+  }
+  const decks = new Map<string, ReviewDeck>();
+  function visit(node: DeckTreeNode): ReviewDeck {
+    const id = String(node.deckId);
+    const cards = byId.get(id) ?? [];
+    const deck: ReviewDeck = { node, cards, tier: undefined, intraday: 0, learning: 0 };
+    if (cards.length) decks.set(id, deck);
+    for (const row of cards) {
+      if (!row[3] && !row[4]) continue;
+      deck.tier = combine(deck.tier, tier(row[1], row[2]));
+      deck.learning += row[4];
+    }
+    if (deck.tier !== undefined) deck.intraday = node.intradayLearning;
+    for (const child of node.children) {
+      const group = visit(child as DeckTreeNode);
+      deck.intraday += group.intraday;
+      deck.learning += group.learning;
+      deck.tier = combine(deck.tier, group.tier);
+    }
+    return deck;
+  }
+  visit(root);
+  return decks;
+}
+
 export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
   order: (id: number) => number | undefined, stopped?: number) {
   const levels = levelsThrough(goal);
-  const decks = new Map<string, { node: DeckTreeNode; path: string; cards: Bucket[] }>();
-  function visit(node: DeckTreeNode, path: string) {
-    decks.set(String(node.deckId), { node, path, cards: [] });
-    for (const child of node.children) visit(child as DeckTreeNode, path + '/' + child.deckId + '/');
-  }
-  visit(root, '/');
-  for (const item of buckets) {
-    const deck = decks.get(String(item[0]));
-    if (!deck) continue;
-    deck.cards.push(item);
-  }
-  const active = [...decks.values()].filter(d => d.cards.some(b => b[3] || b[4]));
+  const decks = reviewDecks(root, buckets);
   const result: Partial<Record<ReviewKind, ReviewRow>> = {};
   for (const kind of Object.keys(reviewLabels) as ReviewKind[]) {
     const steps: ReviewStep[] = [];
@@ -97,9 +132,7 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
           if (row[9]) reviewed = true;
         }
         const own = sum(3), learn = Math.min(node.learnCount, sum(4));
-        const children = active.filter(d => d.path.startsWith(deck.path));
-        const intraday = children.reduce((n,d) => n + d.node.intradayLearning, 0);
-        const all = node.reviewCount + Math.max(0, node.learnCount - intraday);
+        const all = node.reviewCount + Math.max(0, node.learnCount - deck.intraday);
         const available = Math.min(own, all);
         const limited = own - available + sum(4) - learn;
         const tomorrow = sum(6) + limited;
@@ -113,10 +146,8 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         dueTotal += ownReady;
         // A mixed session will also serve other due cards. Count those on the
         // button, but never charge them to this tier's checklist a second time.
-        const mixed = children.some(d => d.cards.some(b =>
-          (b[3] || b[4]) && (b[1] !== kind || (graded && b[2] !== level))));
-        const learning = children.reduce((n,d) => n + d.cards.reduce((m,b) => m+b[4],0),0);
-        const due = ownReady && mixed ? prefix + learning : ownReady;
+        const mixed = deck.tier !== undefined && deck.tier !== tier(kind, level);
+        const due = ownReady && mixed ? prefix + deck.learning : ownReady;
         const label = (level + ' ' + reviewLabels[kind]).trim();
         if (own || learn || tomorrow || sum(5) || sum(7)) group.push({
           deckId: did, label, level, due, mixed, tomorrow, finished: sum(7), later: sum(5),
