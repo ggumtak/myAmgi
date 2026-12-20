@@ -68,7 +68,8 @@ export function goalClock(stamp: string, goal: Goal, prefs?: HostPrefs, now = Da
   return { at, hosted: false };
 }
 
-// AnkiWeb synchronizes collection configuration as a whole. The last writer wins.
+// AnkiWeb synchronizes collection configuration as a whole: the more recently modified collection wins,
+// so a goal saved on one device can be replaced by the other device's collection.
 export async function saveGoal(previous: Goal, next: Goal): Promise<boolean> {
   const { level, examDate } = next;
   if (level === previous.level && examDate === previous.examDate) return false;

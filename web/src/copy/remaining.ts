@@ -8,4 +8,6 @@ export const copy = {
   'jlpt.readFailed': 'JLPT 학습 기록을 불러오지 못했어요.',
   'jlpt.clockSaveFailed': '속도 측정 시작일을 저장하지 못했어요.',
   'jlpt.historyRetry': '달성 기록을 확인하지 못했어요.',
+  // Anki sync keeps the config of whichever collection changed more recently, not the newest goal.
+  'jlpt.goalSyncHelp': '목표는 동기화할 때 더 최근에 바뀐 기기의 기록을 따라가요. 목표를 바꾼 뒤에는 이 기기에서 먼저 동기화해 주세요.',
 } as const;

@@ -6,6 +6,7 @@ import HomeCard from './HomeCard';
 import { PaceSummary } from './PaceSummary';
 import { Today } from './Today';
 import { Progress } from './Progress';
+import { SettingsSheet } from './SettingsSheet';
 import { QuestionRunner } from './questions/QuestionRunner';
 import { questionSlot } from './questions/logic';
 import type { KanjiDay } from './kanji';
@@ -157,6 +158,13 @@ describe('JLPT home entry', () => {
     expect(homeView({ plan: null, id: planId, day, held, retry }).item).toBeUndefined();
     // A fresh complete plan replaces it.
     expect(homeView({ plan, id: planId, day, held: { ...held, item: { ...item, due: 99 } }, retry })).toMatchObject({ item, stale: false });
+  });
+
+  it('explains that goal sync follows the more recently changed collection', () => {
+    const html = renderToStaticMarkup(<ToastProvider><SettingsSheet goal={DEFAULT_GOAL} daily={DEFAULT_DAILY}
+      close={vi.fn()} /></ToastProvider>);
+    expect(html).toContain(copy['jlpt.goalSyncHelp']);
+    expect(html).not.toContain('나중에 저장한 설정이 남아요');
   });
 
   it('shows a single entry with the date, countdown, progress and next activity', () => {

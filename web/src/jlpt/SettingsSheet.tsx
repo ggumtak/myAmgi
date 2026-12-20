@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { SheetOrDialog, Switch, useToast } from '../ui';
 import { sittingSize } from './plan';
+import { copy } from '../copy/remaining';
 import { dailyFields, dailyPatch, LEVELS, openGoalDraft, saveSettings, syncGoalDraft, type DailySettings, type Goal } from './settings';
 
 interface Props {
@@ -65,7 +66,7 @@ export function SettingsSheet({ goal, daily, close }: Props) {
               min="0001-01-01" max="9999-12-31" />
           </label>
         </div>
-        <div className="jlpt-muted">등급과 목표일은 AnkiWeb으로 동기화돼요. 두 기기에서 바꾸면 나중에 저장한 설정이 남아요.</div>
+        <div className="jlpt-muted">{copy['jlpt.goalSyncHelp']}</div>
         <h3 className="jlpt-title">이 기기 설정</h3>
         <div className="jlpt-muted">단어와 문법은 하루 최소량이에요. 목표까지 필요한 양이 더 많으면 그만큼 추천해요. 한자는 복습 기간에도 계속해요.</div>
         <div className="jlpt-fields">
