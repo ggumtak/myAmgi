@@ -31,10 +31,8 @@ import {
   IconUpload,
   LoadingState,
   SheetOrDialog,
-  deckToneClass,
   useToast,
 } from '../../ui';
-import { DeckTile } from './DeckBadge';
 import { useDeckActions } from './DeckActions';
 import {
   filterAndSortDeckGroups,
@@ -79,12 +77,6 @@ function groupFlatDeckRows(rows: FlatDeckRow[]): DeckGroup[] {
     }
   }
   return groups;
-}
-
-function getParentBreadcrumb(fullName: string): string | null {
-  const parts = fullName.split('::');
-  if (parts.length <= 1) return null;
-  return parts.slice(0, -1).join(' › ');
 }
 
 function pickInitialSelectedDeck(
@@ -1057,7 +1049,18 @@ export const DeckRows = React.memo(function DeckRows({
     </button>
   );
 
-  const renderDeckCard = (group: DeckGroup, reserveChevron: boolean) => {
+  const renderRowContent = (row: FlatDeckRow, mode: 'root' | 'child' | 'search') => (
+    <>
+      <span className={mode === 'root' ? 'amgi-deck-name' : 'amgi-deck-row-name'} title={row.fullName}>
+        {row.shortName}
+      </span>
+      {mode !== 'search' && row.hasChildren && renderChevron(row)}
+      <DeckCounts counts={row} />
+      {!isWide && renderMobileMoreButton(row)}
+    </>
+  );
+
+  const renderDeckCard = (group: DeckGroup) => {
     const row = group.root;
     const isSelected = isWide && selectedDeckId === row.deckId;
     const hasVisibleChildren = group.descendants.length > 0;
@@ -1066,7 +1069,7 @@ export const DeckRows = React.memo(function DeckRows({
       <div
         key={row.deckId}
         role="listitem"
-        className={`amgi-card amgi-deck-card ${deckToneClass(row.fullName)} ${
+        className={`amgi-card amgi-deck-card ${
           hasVisibleChildren ? 'has-children' : 'amgi-card-pressable'
         } ${isSelected ? 'is-selected' : ''} ${row.filtered ? 'is-filtered' : ''}`}
       >
@@ -1075,22 +1078,7 @@ export const DeckRows = React.memo(function DeckRows({
           aria-current={isSelected ? 'true' : undefined}
           {...deckTargetHandlers(row)}
         >
-          <DeckTile name={row.fullName} filtered={row.filtered} />
-          <div className="amgi-deck-text-col">
-            <span className="amgi-deck-name-wrap">
-              <span className="amgi-deck-name">{row.shortName}</span>
-              {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
-            </span>
-          </div>
-          <DeckCounts counts={row} />
-          <span className="amgi-deck-end">
-            {row.hasChildren ? (
-              renderChevron(row)
-            ) : isWide && reserveChevron ? (
-              <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
-            ) : null}
-            {!isWide && renderMobileMoreButton(row)}
-          </span>
+          {renderRowContent(row, 'root')}
         </div>
 
         {hasVisibleChildren && (
@@ -1105,7 +1093,6 @@ export const DeckRows = React.memo(function DeckRows({
   // A subdeck row inside its root's card, or a search result row.
   const renderChildRow = (row: FlatDeckRow, mode: 'child' | 'search') => {
     const isSelected = isWide && selectedDeckId === row.deckId;
-    const breadcrumb = mode === 'search' ? getParentBreadcrumb(row.fullName) : null;
     const indentStyle =
       mode === 'child'
         ? ({ '--deck-indent': `${childIndentPx(row.depth)}px` } as React.CSSProperties)
@@ -1121,30 +1108,13 @@ export const DeckRows = React.memo(function DeckRows({
         aria-current={isSelected ? 'true' : undefined}
         {...deckTargetHandlers(row)}
       >
-        {mode === 'search' && <DeckTile name={row.fullName} filtered={row.filtered} small />}
-        <span className="amgi-deck-row-text">
-          {breadcrumb && <span className="amgi-deck-breadcrumb">{breadcrumb}</span>}
-          <span className="amgi-deck-row-name-wrap">
-            <span className="amgi-deck-row-name">{row.shortName}</span>
-            {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
-          </span>
-        </span>
-        <DeckCounts counts={row} />
-        <span className="amgi-deck-end">
-          {mode === 'child' && row.hasChildren ? (
-            renderChevron(row)
-          ) : isWide ? (
-            <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
-          ) : null}
-          {!isWide && renderMobileMoreButton(row)}
-        </span>
+        {renderRowContent(row, mode)}
       </div>
     );
   };
 
   if (matches) return matches.map(row => renderChildRow(row, 'search'));
-  const reserveChevron = isWide && groups.some(group => group.root.hasChildren);
-  return groups.map(group => renderDeckCard(group, reserveChevron));
+  return groups.map(renderDeckCard);
 });
 
 export default DeckListView;

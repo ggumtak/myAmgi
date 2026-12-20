@@ -66,9 +66,21 @@ try {
     assert.deepEqual({ trees, current, graphs }, { trees: 1, current: 1, graphs: 2 });
     assert.equal(await page.evaluate(() => window.rowFormats), 1);
     assert.equal(await page.locator('.amgi-goal-copy strong').textContent(), copy['home.scheduled'](319));
-    assert.equal(await page.locator('.amgi-home-answers').textContent(), copy['home.answers'](1, '0분 0초'));
+    assert.equal(await page.locator('.amgi-home-answers').textContent(), copy['home.answers'](1, '0초'));
     assert.equal(await page.locator('[data-deck-id="5"]').getAttribute('aria-label'),
       copy['home.deckCounts']('C::D', 0, 0, 0));
+    const columns = await page.locator('.amgi-deck-list [data-deck-id]').evaluateAll(rows => rows.map(row => {
+      const name = row.querySelector('.amgi-deck-name, .amgi-deck-row-name').getBoundingClientRect();
+      return Array.from(row.querySelectorAll('.amgi-deck-counts b'), number => {
+        const rect = number.getBoundingClientRect();
+        return rect.top < name.bottom && rect.bottom > name.top && rect.left >= name.right ? rect.right : null;
+      });
+    }));
+    for (const row of columns) {
+      assert.equal(row.length, 3);
+      assert(!row.includes(null));
+      assert.deepEqual(row, columns[0]);
+    }
     if (!showHome) {
       for (const trigger of ['.amgi-home-goal', '.amgi-deck-more-btn']) {
         const button = page.locator(trigger).first();

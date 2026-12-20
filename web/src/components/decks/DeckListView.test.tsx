@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../ui/Toast';
-import { DeckListView } from './DeckListView';
+import { DeckListView, DeckRows } from './DeckListView';
+import type { FlatDeckRow } from './deckTree';
 
 const sheet = vi.hoisted(() => vi.fn(() => <></>));
 vi.mock(import('../../ui'), async original => ({ ...await original(), SheetOrDialog: sheet, ActionMenu: sheet }));
@@ -13,4 +14,29 @@ it('renders the first Home shell without mounting any closed deck menus or dialo
   </ToastProvider>);
   expect(html).toContain('amgi-decks-page');
   expect(sheet.mock.calls.length).toBe(0);
+});
+
+it.each([false, true])('keeps full accessible names and numeric rows in the list and search (wide=%s)', isWide => {
+  const root: FlatDeckRow = {
+    deckId: 1, shortName: 'A', fullName: 'A', depth: 0, hasChildren: true, collapsed: false,
+    filtered: false, totalInDeck: 0, totalIncludingChildren: 2000, newCount: 3, learnCount: 1, reviewCount: 1234,
+  };
+  const child = {
+    ...root, deckId: 2, shortName: 'B', fullName: 'A::B', depth: 1, hasChildren: false,
+    filtered: true, newCount: 0, learnCount: 0, reviewCount: 0,
+  };
+  const props = { groups: [{ root, descendants: [child] }], isWide, selectedDeckId: 1, collectionVersion: 1,
+    openMenu() {}, handleRowTap() {}, handleToggleCollapse() {} };
+  const list = renderToStaticMarkup(<DeckRows {...props} />);
+  const search = renderToStaticMarkup(<DeckRows {...props} matches={[child]} />);
+  expect(list).toContain('aria-label="A, 새 카드 3장, 학습 중 1장, 복습 1234장"');
+  expect(list.match(/class="amgi-deck-counts/g)).toHaveLength(2);
+  expect(list).toContain('aria-expanded="true"');
+  for (const html of [list, search]) {
+    expect(html).toContain('aria-label="A::B, 새 카드 0장, 학습 중 0장, 복습 0장"');
+    expect(html).toContain('is-filtered');
+    expect(html.match(/>0<\/b>/g)).toHaveLength(3);
+    expect(html).not.toMatch(/amgi-chip|amgi-deck-breadcrumb/);
+  }
+  expect(search.replace(/<[^>]+>/g, '')).toBe('B000');
 });
