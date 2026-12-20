@@ -247,8 +247,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       historyPending: detail && (!practiceRead || !mockRead || !questions?.value || questions.pending
         || questions.failed || !!review?.pending || !!review?.failed),
       practice, mock, readiness: readinessData,
-      retryPractice: journals?.failed ? data.journals.retry : undefined,
-      retryMock: journals?.failed ? data.journals.retry : undefined,
+      retryJournals: journals?.failed ? data.journals.retry : undefined,
       questions: pool, questionsPending: !pool && !journals?.failed && ((today ? preview : questions)?.pending ?? true),
       ...(log && (restored === log.collection || log.restored) && { questionsRestored: true }),
       ...(preview?.value && !questions?.failed && { previewReady: true }),

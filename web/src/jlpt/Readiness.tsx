@@ -50,7 +50,7 @@ export function Readiness({ plan, open }: { plan: Plan; open?: (exam: boolean) =
   const exam = action === 'mock' || (action === 'section' && language);
   const ready = !r?.latest ? '준비 단계' : r.strict ? '최근 3회 목표 달성' : '실전 연습 중';
   const waiting = pending || plan.kanjiPending || plan.reviews.incomplete || plan.questionsPending || !r;
-  if (!open && (waiting || retry || plan.failedCourses || plan.kanjiError || !plan.previewReady || plan.retryPractice || !plan.practice
+  if (!open && (waiting || retry || plan.failedCourses || plan.kanjiError || !plan.previewReady || plan.retryJournals || !plan.practice
     || Object.values(plan.reviews.rows).some(row => row?.retry || row?.pending))) return null;
   return <section className="amgi-card jlpt-card jlpt-ready">
     <div className="jlpt-line"><h2 className="jlpt-title">JLPT 합격 준비도</h2><strong>{plan.goal.level}</strong></div>
@@ -64,9 +64,9 @@ export function Readiness({ plan, open }: { plan: Plan; open?: (exam: boolean) =
         {plan.stop?.days ? `약 ${plan.stop.days}일이면 정리` : plan.stop ? '복습 시간 필요' : '안정'}
       </div>}
     </div>}
-    <div className="jlpt-line"><span>실전 준비도</span>
-      {plan.retryMock ? <InlineRetry retry={plan.retryMock} /> : <strong>{r ? ready : '…'}</strong>}
-    </div>
+    {!plan.retryJournals && <div className="jlpt-line"><span>실전 준비도</span>
+      <strong>{r ? ready : '…'}</strong>
+    </div>}
     {open && r && <div className="jlpt-muted">
       {r.latest ? '최근 첫 응시 3회 연속 평균 75% 이상, 영역별 70% 이상, 독해 시간 준수'
         : <>{typeof first === 'number' ? `처음 푼 문제 정답률 ${first}% · 유형별 5문제부터` : '처음 푼 문제는 유형별 5문제부터 표시'}

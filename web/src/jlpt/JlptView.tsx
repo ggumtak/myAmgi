@@ -53,7 +53,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
     !refreshing && !questions && section === '진도' && !!plan && completeHistory(plan));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
-  const questionRetry = plan && !plan.questionsPending && ((!plan.questions && !plan.previewReady) || plan.questions?.partial)
+  const questionRetry = plan && !plan.retryJournals && !plan.questionsPending && ((!plan.questions && !plan.previewReady) || plan.questions?.partial)
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
   return (
     <KanjiProvider level={plan?.goal.level ?? 'N3'}>
@@ -88,6 +88,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
                     onClick={() => setSection(name)}>{name}</button>
                 ))}
               </div>
+              {plan.retryJournals && <InlineRetry message={copy['jlpt.journalsFailed']} retry={plan.retryJournals} />}
               {(plan.questionsRestored || plan.practice?.restored || plan.mock?.restored) && (
                 <div className="jlpt-muted" role="status">이 기기의 기록을 복원했어요. 여기서 한 번 더 동기화한 뒤 다른 기기에서도 동기화해 주세요.</div>
               )}

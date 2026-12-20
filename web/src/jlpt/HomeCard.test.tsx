@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { DeckTreeNode } from '../anki/decks';
 import HomeCard from './HomeCard';
+import JlptView from './JlptView';
 import { PaceSummary } from './PaceSummary';
 import { Today } from './Today';
 import { Progress } from './Progress';
@@ -38,7 +39,7 @@ function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate, kanji?: Kanj
   const daily = kanji ? { ...DEFAULT_DAILY, minutes: 65 } : DEFAULT_DAILY;
   return {
     day, daily, goal, minutes: 0, progress, attempts: [], questions: undefined,
-    practice: undefined, mock: undefined, readiness: undefined, retryPractice: undefined, retryMock: undefined,
+    practice: undefined, mock: undefined, readiness: undefined, retryJournals: undefined,
     historyPending: false, kanjiPending: false, kanjiError: undefined, retryKanji: vi.fn(), questionsPending: false, retryQuestions: vi.fn(),
     ...checklist({ ...today, reviews, kanji }, day, goal, daily, 0, progress, slot),
   };
@@ -222,6 +223,17 @@ describe('JLPT home entry', () => {
     for (const markup of [today, progress, runner]) {
       expect(markup).toContain('다시 시도');
       expect(markup).not.toContain('문제가 발생했습니다');
+    }
+  });
+
+  it('offers one retry per screen when the shared journal read fails', () => {
+    const retry = vi.fn();
+    const failed = { ...plan, retryJournals: retry, retryQuestions: retry };
+    vi.mocked(usePlan).mockReturnValue({ plan: failed, error: undefined, stale: false, retry: vi.fn() });
+    for (const view of [<JlptView />, <JlptView progress />, <JlptView questions />]) {
+      const markup = renderToStaticMarkup(<ToastProvider>{view}</ToastProvider>);
+      expect(markup.match(/\bjlpt-retry\b/g)).toHaveLength(1);
+      if (!view.props.questions) expect(markup).toContain(copy['jlpt.journalsFailed']);
     }
   });
 

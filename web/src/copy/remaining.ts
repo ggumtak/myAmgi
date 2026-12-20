@@ -6,6 +6,7 @@ export const copy = {
   'read.stale': '이전에 불러온 내용이에요.',
   'deck.largeId': '번호가 너무 큰 덱은 여기서 열 수 없어요.',
   'jlpt.prefsFailed': '학습 설정을 불러오지 못했어요.',
+  'jlpt.journalsFailed': '교재·모의고사·문제 기록을 불러오지 못했어요.',
   'jlpt.pace.warming': '측정 중',
   'jlpt.pace.unknown': '측정 필요',
   'jlpt.pace.onTrack': '순조로움',
