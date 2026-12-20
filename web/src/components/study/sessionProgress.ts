@@ -1,6 +1,7 @@
 export type SessionRating = 'again' | 'hard' | 'good' | 'easy';
 
 export interface RecordAnswerOptions {
+  newCardId?: string;
   rating?: SessionRating;
   msTaken?: number;
 }
@@ -24,6 +25,7 @@ export interface FocusRoundStats {
 }
 
 interface Answer {
+  introduction?: { ids: Set<string>; id: string };
   cardId: number;
   passed: boolean;
   rating: SessionRating;
@@ -41,6 +43,26 @@ function clampAnswerMs(msTaken: number | undefined): number {
 
 /** Session-only feedback. Anki's scheduler and daily queue counts stay authoritative. */
 export class SessionProgress {
+  private allowance?: { cap: number; cutoff: number; version: number; ids: Set<string> };
+
+  // The live plan already subtracts earlier answers. Start a fresh delta
+  // without clearing the session or its inverse history.
+  startNew(cap: number, cutoff: number, version: number) {
+    this.allowance = Number.isSafeInteger(cap) && cap > 0 && Number.isFinite(cutoff)
+      ? { cap, cutoff, version, ids: new Set() } : undefined;
+  }
+
+  remainingNew(version: number, now = Date.now()) {
+    const a = this.allowance;
+    if (!a || a.version !== version || now >= a.cutoff) return 0;
+    return Math.max(0, a.cap - a.ids.size);
+  }
+
+  stopNew() { this.allowance = undefined; }
+
+  get capReached() {
+    return !!this.allowance && this.allowance.ids.size >= this.allowance.cap;
+  }
   private readonly latest = new Map<number, boolean>();
   private readonly answers: Answer[] = [];
   private readonly undone: Answer[] = [];
@@ -63,6 +85,7 @@ export class SessionProgress {
   }
 
   reset() {
+    this.stopNew();
     this.latest.clear();
     this.answers.length = 0;
     this.undone.length = 0;
@@ -76,7 +99,10 @@ export class SessionProgress {
     this.undone.length = 0;
     const rating: SessionRating = opts?.rating ?? (passed ? 'good' : 'again');
     const msTaken = clampAnswerMs(opts?.msTaken);
-    this.apply(cardId, passed, rating, msTaken, step);
+    const id = opts?.newCardId;
+    const ids = this.allowance?.ids;
+    if (id && step === undefined) this.stopNew();
+    this.apply(cardId, passed, rating, msTaken, step, id && ids && !ids.has(id) ? { id, ids } : undefined);
   }
 
   private apply(
@@ -84,10 +110,12 @@ export class SessionProgress {
     passed: boolean,
     rating: SessionRating,
     msTaken: number,
-    step?: number
+    step?: number,
+    introduction?: Answer['introduction']
   ) {
     const previous = this.latest.get(cardId);
-    this.answers.push({ cardId, passed, rating, msTaken, step, previous });
+    introduction?.ids.add(introduction.id);
+    this.answers.push({ cardId, passed, rating, msTaken, step, previous, introduction });
     this.latest.set(cardId, passed);
     this.passed += Number(passed) - Number(previous === true);
     this.cachedStats = null;
@@ -97,6 +125,10 @@ export class SessionProgress {
     const answer = this.answers[this.answers.length - 1];
     if (!answer || answer.step !== step) return undefined;
     this.answers.pop();
+    if (answer.introduction) {
+      if (inverseStep === undefined) this.stopNew();
+      answer.introduction.ids.delete(answer.introduction.id);
+    }
     this.undone.push({ ...answer, step: inverseStep });
     if (answer.previous === undefined) this.latest.delete(answer.cardId);
     else this.latest.set(answer.cardId, answer.previous);
@@ -112,7 +144,8 @@ export class SessionProgress {
     const answer = this.undone[this.undone.length - 1];
     if (!answer || answer.step !== step) return;
     this.undone.pop();
-    this.apply(answer.cardId, answer.passed, answer.rating, answer.msTaken, inverseStep);
+    if (answer.introduction && (inverseStep === undefined || answer.introduction.ids !== this.allowance?.ids)) this.stopNew();
+    this.apply(answer.cardId, answer.passed, answer.rating, answer.msTaken, inverseStep, answer.introduction);
   }
 
   snapshot() {
