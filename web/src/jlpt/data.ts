@@ -1,4 +1,6 @@
 import { deckTree, type DeckTreeNode } from '../anki/decks';
+import { singleRead, scheduleRead, nextGeneration } from '../anki/readScheduler';
+import { rows } from '../anki/noteFields';
 import { deckTarget } from './deckTarget';
 import { courses, readBuckets } from './counts';
 import { readOrder, reviewRows, timing } from './reviewQueue';
@@ -10,9 +12,19 @@ import { plannedNew } from './continuation';
 
 export { deckTarget } from './deckTarget';
 
+// Only the plan's audited SELECTs use this path. Queue each actual query,
+// including the two independent reads used to isolate a malformed course.
+export function planQueries(identity?: string): typeof rows {
+  const generation = nextGeneration();
+  return <T>(sql: string, args: (string | number)[], signal?: AbortSignal) =>
+    scheduleRead({ key: JSON.stringify(['runDbCommand', sql, args, identity ?? generation]),
+      generation, priority: 'background', signal: signal ?? new AbortController().signal,
+      read: s => rows<T>(sql, args, s) });
+}
+
 export async function readReviews(level: Level, root: DeckTreeNode, clock: Awaited<ReturnType<typeof timing>>,
-  signal?: AbortSignal, stopped?: number) {
-  const [buckets, order] = await Promise.all([readBuckets(clock, signal), readOrder(signal, root).catch(() => () => undefined)]);
+  signal?: AbortSignal, stopped?: number, query = rows) {
+  const [buckets, order] = await Promise.all([readBuckets(clock, signal, query), readOrder(signal, root, query).catch(() => () => undefined)]);
   signal?.throwIfAborted();
   return reviewRows(root, buckets, level, order, stopped);
 }
@@ -45,12 +57,20 @@ export async function nextReview(deck: number, signal: AbortSignal, deferDeck = 
   return { ...result, cutoff, work: plannedNew(plan, cutoff) };
 }
 
-export async function loadSnapshot(tree?: DeckTreeNode, signal?: AbortSignal, knownGoal?: Awaited<ReturnType<typeof readGoal>>) {
-  const [goal, root, clock] = await Promise.all([knownGoal ?? readGoal(signal), tree ?? deckTree(undefined, signal), timing(signal)]);
+export type PlanClock = Awaited<ReturnType<typeof timing>>;
+
+export async function loadSnapshot(tree?: DeckTreeNode, signal?: AbortSignal, knownGoal?: Awaited<ReturnType<typeof readGoal>>,
+  knownClock?: PlanClock, identity?: string) {
+  const query = planQueries(identity);
+  const [goal, root, clock] = await Promise.all([
+    knownGoal ?? singleRead('getConfigJson', 'background', signal, readGoal),
+    tree ?? singleRead('deckTree', 'visible', signal, s => deckTree(undefined, s)),
+    knownClock ?? singleRead('schedTimingToday', 'background', signal, timing),
+  ]);
   signal?.throwIfAborted();
   const [base, reviews] = await Promise.all([
-    courses(goal.level, clock, root, deckTarget, signal, goal.savedAt),
-    readReviews(goal.level, root, clock, signal).catch(() => undefined),
+    courses(goal.level, clock, root, deckTarget, signal, goal.savedAt, query),
+    readReviews(goal.level, root, clock, signal, undefined, query).catch(() => undefined),
   ]);
   signal?.throwIfAborted();
   return { goal, ...base, reviews, root, clock };

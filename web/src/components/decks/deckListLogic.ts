@@ -130,6 +130,11 @@ export function formatEstimatedMinutesKo(
   return rem > 0 ? `약 ${hrs}시간 ${rem}분` : `약 ${hrs}시간`;
 }
 
+// Each top-level cap already accounts for that deck's own cards and descendants.
+export function scheduledTotal(root: anki.DeckTreeNode): number {
+  return root.children.reduce((n, d) => n + (d.newCount ?? 0) + (d.learnCount ?? 0) + (d.reviewCount ?? 0), 0);
+}
+
 export function rowDueCount(row: Pick<FlatDeckRow, 'newCount' | 'learnCount' | 'reviewCount'>): number {
   return row.newCount + row.learnCount + row.reviewCount;
 }

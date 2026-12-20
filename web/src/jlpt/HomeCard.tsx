@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { IconChevronRight } from '../ui';
-import { usePlan } from './usePlan';
+import { usePlan, type HomePlan } from './usePlan';
 import { prepareToday } from './availability';
 import { InlineRetry } from './InlineRetry';
 import { copy } from '../copy/remaining';
@@ -21,9 +21,11 @@ function legacySummary(id?: string): Summary | undefined {
   } catch { /* Storage may be unavailable in a WebView. */ }
 }
 
-export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNode }) {
+export default function HomeCard({ day, tree, prepared, onDeadline }: { day: string; tree: DeckTreeNode; prepared?: HomePlan; onDeadline?: (at: number) => void }) {
   const { navigate, prefs, prefsHydrated, patchPrefsFromLatest } = useApp();
-  const { id, plan, error, retry } = usePlan(day, tree);
+  const { id, plan, error, retry } = usePlan(day, tree, '오늘', prepared);
+  const deadline = Math.min(...Object.values(plan?.reviews.rows ?? {}).map(row => row?.readyAt ?? Infinity));
+  useEffect(() => { onDeadline?.(deadline); }, [deadline, onDeadline]);
   const daily = readDaily(prefs);
   const cacheId = summaryId(id, daily);
   const quotas = dailyKey(daily);
@@ -43,7 +45,9 @@ export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNod
   }, [id, day, quotas, item]);
   useEffect(() => {
     if (!cacheId || !complete || prefsHydrated !== true) return;
-    void patchPrefsFromLatest(latest => summaryWrite(latest, cacheId, complete));
+    let live = true;
+    void patchPrefsFromLatest(latest => live ? summaryWrite(latest, cacheId, complete) : {});
+    return () => { live = false; };
   }, [cacheId, prefsHydrated, complete?.due, complete?.words, complete?.grammar, complete?.started, complete?.count,
     complete?.next, complete?.status, complete?.countdown]);
   useEffect(() => {

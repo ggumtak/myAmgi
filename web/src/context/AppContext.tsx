@@ -1,3 +1,5 @@
+import { invalidateHome } from '../home/snapshot';
+import { setHomeStreak } from '../ui/homeStreak';
 import {
   createContext,
   useCallback,
@@ -217,6 +219,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [fullSyncOpen, setFullSyncOpen] = useState(false);
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [collectionVersion, setCollectionVersion] = useState(0);
+  const collectionChanged = useCallback(() => {
+    invalidateHome();
+    setHomeStreak(null);
+    setCollectionVersion(v => v + 1);
+  }, []);
   const [pendingColpkg, setPendingColpkg] = useState<OpenFileEvent | null>(null);
   const [colpkgReplacing, setColpkgReplacing] = useState(false);
 
@@ -300,7 +307,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const bumpCollection = useCallback(() => {
     localActivityRef.current = true;
-    setCollectionVersion((v) => v + 1);
+    collectionChanged();
   }, []);
 
   const markLocalActivity = useCallback(() => {
@@ -329,7 +336,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (cur !== null && (prev === null || cur > prev)) {
       lastSyncSeenRef.current = cur;
       localActivityRef.current = false;
-      setCollectionVersion((v) => v + 1);
+      collectionChanged();
     }
   }, []);
 
@@ -985,7 +992,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setUpdateProgress(ev);
         } else if (ev.op === 'import' || ev.op === 'restore') {
           if (ev.phase === 'done') {
-            setCollectionVersion((v) => v + 1);
+            collectionChanged();
           }
         }
       },
@@ -1002,7 +1009,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ankiPage: (ev) => {
         if (ev.close) {
           localActivityRef.current = true;
-          setCollectionVersion((v) => v + 1);
+          collectionChanged();
           // Sent for our own deck options screen and for Anki's official page alike.
           if (ev.method === 'updateDeckConfigs') deckOptions.request();
         }

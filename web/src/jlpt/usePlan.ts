@@ -4,7 +4,10 @@ import { useApp } from '../context/AppContext';
 import { host, type HostPrefs } from '../host';
 import { heldBase } from './homePrefs';
 import { invalidatePlan, planRevision } from './availability';
-import { loadSnapshot, readReviews } from './data';
+import { loadSnapshot, planQueries, readReviews } from './data';
+import { singleRead } from '../anki/readScheduler';
+import { timing } from './reviewQueue';
+import { studyDayKey } from '../components/decks/deckListLogic';
 import { rows } from '../anki/noteFields';
 import { dailyKanji } from './dailyExtras';
 import { words, grammar, questions as questionType } from './scope';
@@ -21,29 +24,45 @@ import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
 import { bookMinutes, readDaily, readGoal, goalClock } from './settings';
 
-async function identity(day: string, signal: AbortSignal, prefs?: HostPrefs) {
-  const [goal, [source]] = await Promise.all([readGoal(signal), rows<[string, string]>(
+async function identity(day: string | undefined, signal: AbortSignal, prefs?: HostPrefs) {
+  const [goal, [source]] = await Promise.all([
+    singleRead('getConfigJson', 'background', signal, readGoal),
+    singleRead('runDbCommand', 'background', signal, s => rows<[string, string]>(
     `select cast(crt as text),mod||'/'||usn from col where exists(
       select 1 from notetypes nt join notes n on n.mid=nt.id join cards c on c.nid=n.id join decks d on d.id=c.did
       where nt.name in (?,?,?) and ((${levelSql})!='' or (nt.name=? and field_at_index(n.flds,
         (select ord from fields where ntid=n.mid and name='JLPT')) glob 'N[1-5]')))`,
-    [words,grammar,questionType,questionType],signal)]);
+    [words,grammar,questionType,questionType],s))]);
   if (!source) return null;
+  // Absent material needs no day RPC. On Home get the scheduler boundary
+  // here and carry it through to loadSnapshot, independently of graphs.
+  const timingToday = day ? undefined : await singleRead('schedTimingToday', 'background', signal, timing);
+  if (timingToday) {
+    const start = new Date(timingToday.start);
+    day = studyDayKey(start, start.getHours());
+  }
+  signal.throwIfAborted();
+  if (!day) throw Error('Missing study day');
   const clock = goalClock(source[0], goal, prefs);
   const dated = { ...goal, savedAt: clock.at };
-  return { stamp: source[0], goal: dated, clock: clock.writer,
+  return { stamp: source[0], revision: source[1], timingToday, day, goal: dated, clock: clock.writer,
     id: [source[0], day, dated.savedAt, goal.level, goal.examDate, source[1]].join('/') };
+}
+
+export type HomePlan = NonNullable<Awaited<ReturnType<typeof identity>>>;
+export function prepareHomePlan(signal: AbortSignal, prefs: HostPrefs) {
+  return optionalDeadline(s => identity(undefined, s, prefs), signal);
 }
 
 type ClockWriter = ReturnType<typeof goalClock>['writer'];
 
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
   source: NonNullable<Awaited<ReturnType<typeof identity>>>, signal: AbortSignal) {
-  const base = await loadSnapshot(tree, signal, source.goal);
+  const base = await loadSnapshot(tree, signal, source.goal, source.timingToday, planKey(version, day) + '/' + source.id);
   const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, base.clock, s);
   // loadSnapshot already submitted both review reads. Publish even a failed
   // result immediately and only dispatch another pair on explicit retry.
-  const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s), base.reviews ?? null);
+  const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s, undefined, planQueries()), base.reviews ?? null);
   return { ...base, reviews, kanji: optionalRead(detailed),
     dailyKanji: optionalRead(s => dailyKanji(base.root, day, base.clock, base.goal.level, s)),
     journals: planJournals(source.stamp, base.goal.level) };
@@ -119,7 +138,7 @@ function usePreviousRead<T>(value: T | undefined, pending?: boolean, id?: string
   return duringRefresh(value, pending, stamp, last.current);
 }
 
-export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
+export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', prepared?: HomePlan) {
   const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, retryPrefs, patchPrefsFromLatest } = useApp();
   const latestPrefs = useRef(prefs);
   latestPrefs.current = prefs;
@@ -130,7 +149,8 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   const previous = useRef<State | undefined>(undefined);
   useEffect(() => {
     // Unavailable settings can hide a higher kanji target and an earlier goal clock.
-    if (!day || cache?.key === key || !prefsHydrated) return;
+    if (!day || !prefsHydrated) return;
+    if (cache?.key === key && (!prepared || cache.id === prepared.id)) return;
     const controller = new AbortController();
     reading.current = true;
     const { signal } = controller;
@@ -139,7 +159,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     // Each read gets the optional deadline. A failure keeps the proven identity so a
     // matching cached summary can stay visible as stale.
     async function refresh() {
-      const source = await optionalDeadline(s => identity(day, s, latestPrefs.current), signal);
+      const source = (request ? undefined : prepared) ?? await optionalDeadline(s => identity(day, s, latestPrefs.current), signal);
       if (signal.aborted) return;
       id = source?.id;
       clock = source?.clock;
@@ -161,7 +181,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       controller.abort();
       reading.current = false;
     };
-  }, [key, day, tree, collectionVersion, request, prefsHydrated, patchPrefsFromLatest]);
+  }, [key, day, tree, collectionVersion, request, prefsHydrated, patchPrefsFromLatest, prepared]);
   useEffect(() => {
     if (tree || section === '문제' || !day || !prefsHydrated) return;
     const { handler: refresh, cancel } = returnRefresh(() => {
@@ -177,7 +197,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [tree, section, key, day, prefsHydrated]);
-  const update = cache?.key === key ? cache : result?.key === key ? result : undefined;
+  const update = cache?.key === key && (!prepared || cache.id === prepared.id) ? cache : result?.key === key ? result : undefined;
   const current = !prefsHydrated ? undefined : tree ? update : planDuringRefresh(key, update, previous.current);
   useEffect(() => {
     previous.current = current?.data ? current : undefined;

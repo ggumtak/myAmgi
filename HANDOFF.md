@@ -1,5 +1,14 @@
 # myAmgi 인수인계
 
+## 2026-12-20 · M5 홈 예정 수와 읽기 순서 (로컬, 미배포)
+
+- Codex, `codex/home-counts`, 기준 `origin/main`의 `040e3df`(PR #54). 연결된 Git 인덱스에 쓰지 못해 `.proof/m5.git`의 같은 이름 브랜치에 다섯 단계로 커밋했다. 전달본은 `.proof/m5.bundle`, 영문 결과는 `.proof/m5-report.md`다. 원래 작업 트리는 기준 커밋 위에 같은 파일 변경을 유지한다. 푸시·병합·배포 없음.
+- 덱 트리의 한도 적용 값으로 모든 단계의 세 열과 최상위 합계를 표시한다. 단일 통계 응답으로 목록 아래에 반복을 포함한 답변 횟수·시간을 표시한다. 통계와 현재 덱이 늦어도 목록을 사용할 수 있다. JLPT 자료가 있을 때만 기존 학습일 조회를 공유한다. 홈 표시용 요약은 호스트 설정에 최대 256행만 유지한다.
+- 학습 읽기를 우선하며 선택 변경·채점·실행 취소는 기존 경로를 유지한다. JLPT 마지막 초록색 카드 뒤 즉시 완료, 새 카드 한도, 빨간 카드의 예정 시각과 목표·한자 분량은 그대로다.
+- JDK 21, web에서 매 단계 `npm test -- --configLoader native`, `npx tsc -b`, `npm run build -- --configLoader native`로 확인했다. 최종 72파일 851건(ankiRpc 30건 포함), 건너뜀 0건. 4만 장 검사와 SQL 형태 검사 유지. 합성 JLPT 홈의 엔진 요청은 전후 9건이며 트리·통계·학습일 각 1건이다. 기존 청크 크기 경고가 있다.
+- `node tests/home.mjs`, 합성 데스크톱 호스트의 통계 지연·실패와 재시도, 400×900 및 320×900 글자 175%에서 밝은·어두운·흑백 화면을 점검했다. 실제 자료 성능 게이트는 오프라인 사본 미지정으로 미확인이다.
+- 기기에서는 큰 덱의 한도와 합계, 좁은 화면·태블릿, 글자 175%, 세 테마와 TalkBack, 새로고침 중 학습 시작, 실행 취소·다시 실행·동기화·학습일 변경 뒤 숫자, JLPT 마지막 복습과 새 카드 종료를 확인한다.
+
 ## 2026-12-20 · UI 2.0.91과 웹 재검토 통합 (작업 트리)
 
 - `codex/review-on-main-1220`에서 `79d5d4c`와 `origin/main` `f149974`의 충돌을 정리했다. 스테이징·커밋·푸시·배포는 하지 않았다.
@@ -37,6 +46,7 @@
 
 Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 쌓는다. 한도가 풀리면 gpt-6.3-astra persistent로 검토·개선하고, 최적화·안정성 점검을 따로 한 번 더 한다.
 
+- M5 문구 커밋 (Claude Opus 5.5, "홈 숫자 문구 다듬기 (네온)"): 네온 문구 `home.scheduled` "예정된 카드 {count}장", `home.answers` "오늘 {count}번 답했어요 · {duration}", `DeckCounts.tsx`의 `answerDuration`(18초 / 12분 5초 / 1시간 15분). 위험: 문구·표시만. 확인: web 72파일 851건, tsc, 빌드. 상태: Codex persistent 재검토 대기.
 - `d8ae121` (Claude Opus 5.5): `web/src/jlpt/ReviewEnd.tsx`가 prefs 전체 대신 JLPT 하루 설정 값이 바뀔 때만 다음 학습을 다시 읽게 함(게임 저장마다 courses/kanjiQuota 재조회 방지). 확인: ReviewEnd 테스트, tsc. 상태: Codex persistent 재검토 대기.
 - `aea1c51` (Claude Opus 5.5): 복습 끝 문구 다듬기(네온): `loop.reviewDone`, `loop.orderHelp`(실제 설정 경로와 선택지 이름). 상태: Codex persistent 재검토 대기.
 
