@@ -891,11 +891,21 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         prefetchedQueued?: anki.QueuedCards;
       }
     ): Promise<'stopped' | void> => {
-      if (flow) {
-        flow.prepareRefresh(version.current);
-        // A quiet refresh owns no queue generation, even during entry.
-        if (mode === 'quiet') return;
+      if (flow && mode === 'quiet') {
+        // Observe the current load without cancelling it or overwriting a
+        // subsequent grade, history navigation or newer sync.
+        const gen = loadGenRef.current;
+        const revision = version.current;
+        setCanUndo(false);
+        setCanRedo(false);
+        const available = await flow.quietRefresh(revision);
+        if (gen === loadGenRef.current && revision === version.current) {
+          setCanUndo(available.undo);
+          setCanRedo(available.redo);
+        }
+        return;
       }
+      flow?.prepareRefresh(version.current);
       const gen = ++loadGenRef.current;
       const isStale = () => gen !== loadGenRef.current;
       if (!preserveCurrentCache) {
@@ -1650,11 +1660,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (flow ? !flow.canUndo(beforeStatus) : beforeStatus && !canUndoInStudy(beforeStatus)) {
         setCanUndo(false);
         setCanRedo(flow ? flow.canRedo(beforeStatus) : Boolean(beforeStatus?.redo));
-        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+        if (!flow) showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
         return;
       }
       const result = flow ? await flow.undo(beforeStatus) : await anki.undo();
-      if (!result) return;
+      if (!result) { setCanUndo(false); return; }
       invalidatePlan();
       void reloadDailyReviews();
       const undoneCardId = session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
@@ -1671,7 +1681,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       const message = err instanceof Error ? err.message : '';
       if (/undoempty/i.test(message)) {
         setCanUndo(false);
-        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+        if (!flow) showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
       } else {
         showToast(message || '되돌릴 수 있는 작업이 없습니다.', 'error');
       }

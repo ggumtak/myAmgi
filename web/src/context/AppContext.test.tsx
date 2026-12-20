@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { host, type HostPrefs, type SyncStatus } from '../host';
 import { ToastProvider } from '../ui';
-import { AppProvider, resumeStatusReader, startupSync, useApp, type AppContextValue } from './AppContext';
+import { AppProvider, deferHiddenSync, resumeStatusReader, startupSync, useApp, type AppContextValue } from './AppContext';
 import { createPrefsQueue } from './prefsQueue';
 
 // Hold the callbacks from a single render. A promise in the preference queue
@@ -74,6 +74,14 @@ it('ignores a late resume status after a logout, a second resume or unmount', as
   responses[3](loggedIn);
   await late;
   expect(apply).toHaveBeenCalledExactlyOnceWith(loggedOut);
+});
+
+it('defers hide-time sync only in the one-button reviewer', () => {
+  expect(deferHiddenSync('#/study/42?jlpt=1&today=1')).toBe(true);
+  expect(deferHiddenSync('#/study/42?today=1&jlpt=1')).toBe(true);
+  for (const hash of ['#/study/42', '#/study/42?jlpt=review', '#/study/42?jlpt=1&loop=1', '#/jlpt']) {
+    expect(deferHiddenSync(hash)).toBe(false);
+  }
 });
 
 it('rechecks the active screen and current preferences before a late startup sync', () => {

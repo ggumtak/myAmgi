@@ -126,6 +126,14 @@ export class TodayStudy {
     return this.pending.read;
   }
 
+  async quietRefresh(version: number) {
+    this.prepareRefresh(version);
+    // A sync can drop history without changing the shown card. Never select
+    // a deck or advance the history baseline from this asynchronous read.
+    const s = await status().catch(() => null);
+    return { undo: this.canUndo(s), redo: this.canRedo(s) };
+  }
+
   // The tree and grouped counts may straddle a write. Discard both together.
   // Allow one background retry per sync. If another grade overtakes that
   // read, keep the live counters and reconcile once at the stage boundary.
@@ -443,6 +451,17 @@ export class TodayStudy {
           continue;
         }
       }
+      // Rebuilding a dropped queue here can leave the restored card in it
+      // after Redo, with a stale mtime. Only the exact card is needed.
+      if (this.restored) {
+        const card = this.restored;
+        const exact = await this.specific(empty(), anki.toNumber(card.id), card);
+        if (stale()) break;
+        this.restored = undefined;
+        if (exact) return this.offer(exact, start);
+        this.undone = [];
+        prefetched = undefined;
+      }
       let q = prefetched ?? await queue();
       prefetched = undefined;
       if (stale() || this.expired()) break;
@@ -454,14 +473,6 @@ export class TodayStudy {
           q = await queue();
           if (q.cards[0]?.card && !await this.belongs(q.cards[0].card)) throw Error(copy['loop.unknown']);
         }
-      }
-      if (this.restored) {
-        const card = this.restored;
-        const exact = await this.specific(q, anki.toNumber(card.id), card);
-        this.restored = undefined;
-        if (exact) return this.offer(exact, start);
-        this.undone = [];
-        q = await queue();
       }
       const newBlocked = q.cards[0]?.card?.queue === 0 && (stage.course === 'review' || !stage.slots);
       if (newBlocked && stage.reds.size) q = await queue(true);

@@ -2249,6 +2249,41 @@ describe('Today study reconciliation', () => {
     });
   }
 
+  it('quietly disables lost history without changing the question and accepts the next grade', async ctx => {
+    if (!proc) return ctx.skip();
+    const deckId = await newLearningDeck('LostHistory', 2);
+    const next = await newLearningDeck('AfterLoss', 1);
+    const flow = await make(stage(deckId, 2), stage(next));
+    await answer(flow, await head(flow));
+    const shown = await head(flow);
+    const before = flow.counts;
+    expect(await flow.quietRefresh(2)).toEqual({ undo: true, redo: false });
+    await scheduler.resetStudyQueue();
+    const queue = vi.spyOn(scheduler, 'getQueuedCards');
+    try {
+      expect(await flow.quietRefresh(3)).toEqual({ undo: false, redo: false });
+      expect(queue).not.toHaveBeenCalled();
+      expect(flow.counts).toEqual(before);
+    } finally { queue.mockRestore(); }
+    flow.observeStatus(await scheduler.undoStatus());
+    await answer(flow, { ...shown, states: await checkedStates(shown.card!, () => 3) });
+    expect(toNumber((await head(flow)).card!.deckId)).toBe(next);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    const rebuild = vi.spyOn(scheduler, 'getQueuedCards');
+    try {
+      expect((await head(flow)).card!.id).toEqual(shown.card!.id);
+      expect(rebuild).not.toHaveBeenCalled();
+    } finally { rebuild.mockRestore(); }
+    expect(await flow.quietRefresh(4)).toEqual({ undo: false, redo: true });
+    expect(await flow.redo()).toBeTruthy();
+    expect(toNumber((await head(flow)).card!.deckId)).toBe(next);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    expect((await head(flow)).card!.id).toEqual(shown.card!.id);
+    await scheduler.resetStudyQueue();
+    expect(await flow.quietRefresh(5)).toEqual({ undo: false, redo: false });
+    await flow.refresh(5);
+  });
+
   it('documents the non-atomic engine gap between checked states and answer submission', async ctx => {
     if (!proc) return ctx.skip();
     const flow = await make(stage(await newLearningDeck('LastGap', 1)));
