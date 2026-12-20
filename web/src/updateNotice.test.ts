@@ -10,6 +10,12 @@ describe('update notice', () => {
     expect(uiApplyResult({ available: false, applied: false })).toBe('dismiss');
     expect(uiApplyResult({ available: false, applied: true, reloadRequired: true })).toBe('reload');
   });
+  it('does not reload over edits opened during download', () => {
+    const installed = { available: false, applied: true, reloadRequired: true };
+    expect(uiApplyResult(installed, false)).toBe('dismiss');
+    expect(uiApplyResult(installed, true)).toBe('reload');
+    expect(uiApplyResult({ inProgress: true })).toBe('dismiss');
+  });
   it('only advances the automatic check clock for a successful response', () => {
     expect(checkSucceeded(undefined)).toBe(false);
     expect(checkSucceeded({ error: 'offline' })).toBe(false);

@@ -20,9 +20,10 @@ export function noticeFromCheck(res: UpdateStatusResponse | null | undefined): U
 }
 
 /** A stale check result must not recreate the banner after admission was refused. */
-export function uiApplyResult(res: UpdateStatusResponse) {
+export function uiApplyResult(res: UpdateStatusResponse, safeToReload = true) {
   if (res?.inProgress || (res?.available === false && !res.applied && !res.error)) return 'dismiss';
-  return res?.applied && res.reloadRequired ? 'reload' : 'failed';
+  if (!res?.applied || !res.reloadRequired) return 'failed';
+  return safeToReload ? 'reload' : 'dismiss';
 }
 
 export function noticeKey(notice: UpdateNotice): string {

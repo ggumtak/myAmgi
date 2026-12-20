@@ -283,6 +283,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       .updateStatus()
       .then((upd) => {
         if (cancelled) return;
+        if (upd?.inProgress) return;
         setUpdateStatus(upd);
         setUpdateUnsupported(upd?.supported === false);
       })
@@ -692,7 +693,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     try {
       const res = await host.updateCheck();
       setUpdateStatus(res);
-      if (res?.supported === false) {
+      if (res?.inProgress) {
+        setUpdateStatus(null);
+        setUpdateMessage(null);
+        setUpdateSheetOpen(false);
+      } else if (res?.supported === false) {
         setUpdateUnsupported(true);
         setUpdateMessage('최신 버전은 GitHub 릴리스에서 확인할 수 있습니다.');
       } else if (res?.available) {
@@ -749,6 +754,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     let reloading = false;
     try {
       const res = await host.updateApply();
+      if (res?.inProgress && !(res.started && res.kind === 'apk')) {
+        setUpdateStatus(null);
+        setUpdateMessage(null);
+        setUpdateSheetOpen(false);
+        return;
+      }
       setUpdateStatus(res);
       if (res?.applied && res.reloadRequired) {
         // UI bundle written to the OTA directory: reload to use it.

@@ -80,7 +80,8 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         }
         return false;
       }
-      const result = uiApplyResult(applied);
+      // A download can outlive the root tab. Never discard a newly opened editor or sheet.
+      const result = uiApplyResult(applied, canReloadRef.current() && !hasOpenModal());
       if (result === 'dismiss') {
         setNotice(null);
         return 'dismiss';
@@ -91,7 +92,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         }
         return false;
       }
-      sessionSet(SESSION_APPLIED_UI, version || '최신');
+      sessionSet(SESSION_APPLIED_UI, applied.version || version || '최신');
       window.location.reload();
       return true;
     },
@@ -100,7 +101,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
 
   const check = useCallback(
     async (trigger: 'launch' | 'resume') => {
-      if (checkingRef.current) return;
+      if (checkingRef.current || busy) return;
       const now = Date.now();
       if (!isCheckDue(trigger, prefsRef.current[UPDATE_LAST_AUTO_CHECK_PREF], now)) return;
       checkingRef.current = true;
@@ -136,7 +137,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         checkingRef.current = false;
       }
     },
-    [applyUi, setPref]
+    [applyUi, busy, setPref]
   );
 
   // Launch: `info` and `prefs` arrive together from the initial load.
@@ -215,10 +216,11 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         }
         setBusy(false);
         setStatus(null);
-        if (res?.inProgress) {
+        if (res?.inProgress || (res?.applied && res.reloadRequired)) {
           setNotice(null);
-        } else if (res?.applied && res.reloadRequired) {
-          window.location.reload();
+          if (uiApplyResult(res, canReloadRef.current() && !hasOpenModal()) === 'reload') {
+            window.location.reload();
+          }
         } else if (res?.needsPermission) {
           showToast(
             res.message || "'출처를 알 수 없는 앱 설치' 권한을 허용한 뒤 다시 눌러 주세요.",
