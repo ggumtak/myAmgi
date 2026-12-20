@@ -1,12 +1,14 @@
 # myAmgi 인수인계
 
-## 2026-12-20 · M2 네이티브 안정성과 JLPT 이전 (로컬, 미배포)
+## 2026-12-20 · M2 네이티브 안정성과 JLPT 이전 재검토 (로컬, 미배포)
 
-- Codex, `codex/native-reliability`, 기준 `origin/main`의 `040e3df`. 연결된 Git 인덱스와 FETCH_HEAD 권한 제한으로 별도 Git 디렉터리에서 6개 커밋을 만들었다. 전달본은 `.proof/m2.bundle`, 결과는 `.proof/m2-report.md`에 있다. 푸시·병합·배포 없음. APK 76은 APK 75 이후의 첫 네이티브 릴리스를 뜻한다. CI 번호가 확정되면 README의 수신 최소 버전을 실제 번호로 명시한다.
-- OTA 중복 실행 차단, 설치본 검증·중단 복구·영구 격리, 인증된 엔진 상태와 요청별 대기·실행 시간, 전경 응답 감시를 추가했다. JLPT 기기 설정과 기록 13개 키를 검증해 이전하고 헤더 초과나 손상 시 교체 전에 중단한다. 게임·학습 흐름·목표 저장은 그대로다.
-- JDK 21과 로컬 가상 빌드 번호 92로 `:core:test` 99건, `:app:testProDebugUnitTest` 49건 통과(별도 한자 앱·APK가 필요한 2건 건너뜀), `:app:assembleProDebug`, `:desktop:installDist`, web의 `npm test -- --configLoader native` 844건(엔진 29건 포함), `npx tsc -b`, `npm run build -- --configLoader native`, `python -m unittest -v tools/test_tools.py` 15건을 확인했다. 기존 청크 크기 경고가 있다.
-- 로컬에는 SDK 37만 있어 Git에서 제외되는 `.proof/sdk.gradle`로 API 37·빌드 도구 36을 사용했다. 샌드박스의 JAR 접근 제한 때문에 생성된 BuildConfig의 javac 클래스 경로를 비웠다. 디버그 키 잠금이 거부돼 해당 검증 태스크를 제외하고 keytool과 apksigner로 따로 검사했다. 배포 전 CI 표준 API 36 빌드와 서명·내장 UI·update-files 확인이 필요하다.
-- M0 합성 검사 5건 통과. 오프라인 스냅숏이 지정되지 않아 실제 자료 5쌍 검증은 보류했다. 실기기에서는 APK 75 위에 업데이트, 적용 두 번 빠르게 누르기, 손상된 합성 OTA → 기본 화면 복구 → 재시작 → 더 높은 OTA 적용, 일시 정지·복귀 뒤 감시, 동기화 중 기다리기만 표시, 폐기 가능한 프로필에서 구형·신형 파일 이전과 안전 백업 복원을 확인한다.
+- Codex, `codex/native-reliability`, 기준 `040e3df`, 검토 시작 `9abce30`. 연결된 Git 인덱스 잠금 권한이 없어 `.proof/m2-fix.git`에 커밋했다. 기존 6개 커밋과 후속 수정은 `.proof/m2-fix.bundle`, 영문 결과는 `.proof/m2-fix-report.md`에 있다. 원격 main `73ad6a8`은 통합하지 않았다. 푸시·병합·배포 없음.
+- 화면이 응답하면 긴 동기화·쓰기 중 경고하지 않는다. 전경에서 15초 동안 응답이 없을 때 쓰기 중에는 기다리기만 제공한다. 웹의 단일 SELECT 집계 등 긴 읽기는 복구를 제안한다. 진단 기록을 엔진과 분리했고 동기화 상태 저장 실패 시 대기 상태가 남지 않게 했다.
+- 첫 로드 전에 OTA 검사 기회를 보장한다. 8초 안에 끝나지 않거나 실패하면 내장판으로 열고 늦은 판정은 버린다. 격리·교체 중 화면 재생성과 복귀, 중복 업데이트, 다운로드 도중 열린 편집 화면을 보호한다. APK 75의 표기 없는 기존 Pro 설치본은 규약·버전·파일 검사를 거친다.
+- 이전 대상 13개 키의 빈 값, 구형 풀이 행, 교재 링크, 기기 시차를 확인했다. 관찰 시각은 보존하며 사용 여부는 웹에서 판단한다. UTF-8 헤더 1MiB 한도와 교체 전 검증, 구형 파일 가져오기·안전 사본 복구를 유지한다. 컬렉션 목표·게임·학습 흐름 변경 없음.
+- JDK 21로 `:core:test` 105건, `:desktop:installDist` 통과. web의 `npm test -- --configLoader native` 845건(엔진 29건), `npx tsc -b`, `npm run build -- --configLoader native` 통과. 기존 청크 크기 경고가 있다.
+- SDK 36과 Build Tools 35.0.0이 없어 표준 `:app:testProDebugUnitTest`와 `:app:assembleProDebug`를 실행하지 못했다. 설정 변경 없이 캐시된 JVM 테스트 의존성과 기존 생성 클래스, Git의 LF 한자 스크립트로 Android Kotlin을 따로 컴파일하고 JUnit 56건 통과, 외부 한자 저장소·APK 필요 2건 건너뜀. 합성 600파일 약 30MiB 첫 검사 1,906ms. 이전 실행의 디버그 APK에는 이번 수정이 없다.
+- 배포 전 표준 빌드와 서명·내장 UI·update-files 확인, README의 실제 수신 최소 빌드 번호 확인 필요. 실기기에서는 활성 OTA가 있는 APK 75 위에 서명된 Pro 업데이트, 빠른 두 번 적용, 손상 OTA → 기본 화면 복구 → 재시작 → 더 높은 OTA, 회전·백그라운드·렌더러 종료 중 복구, 긴 읽기와 동기화 시 응답 유무별 경고, 폐기 가능한 프로필에서 구형·신형 파일과 안전 사본 복원을 확인한다. 실제 자료 성능 검증은 보류했다.
 
 ## 2026-12-20 · UI 2.0.91과 웹 재검토 통합 (작업 트리)
 
