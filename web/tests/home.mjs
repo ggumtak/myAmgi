@@ -90,6 +90,23 @@ try {
       await retry.waitFor();
       assert.equal(await retry.locator('[role=status]').textContent(), copy['read.stale']);
       await page.waitForFunction(() => document.querySelector('.amgi-home-start-deck')?.textContent === 'A');
+      // Returning to a cached list restores the page after the shell has switched routes.
+      // The settings screen should still open at its own top.
+      await page.setViewportSize({ width: 400, height: 520 });
+      const main = page.locator('.amgi-main');
+      await main.evaluate(el => { el.scrollTop = 144; });
+      const frame = () => page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await frame();
+      assert.equal(await main.evaluate(el => el.scrollTop), 144);
+      await page.evaluate(() => { window.location.hash = '#/settings'; });
+      await page.locator('.amgi-settings-page').waitFor();
+      await frame();
+      assert.equal(await main.evaluate(el => el.scrollTop), 0);
+      await page.evaluate(() => { window.location.hash = '#/decks'; });
+      await page.locator('.amgi-deck-card-main').first().waitFor();
+      await frame();
+      assert.equal(await main.evaluate(el => el.scrollTop), 144);
       // On the first switch to a wide layout the overview should match the most recent selection.
       await page.setViewportSize({ width: 1200, height: 900 });
       const selected = page.locator('.amgi-deck-card-main[aria-current=true]');

@@ -720,15 +720,15 @@ function AppShell() {
     };
   }, [toastLayout]);
 
-  // <main> is the scroll container: start a different screen at the top. Selecting a
-  // deck in the ≥1024px split keeps the same screen (and its scroll position).
+  // The deck list has a separate scroll container and restores it in useKeptScroll.
+  // Resetting it in a later effect would undo the restore on a cached return.
   const screenKey = isDecksRoot
     ? 'decks'
     : route.kind === 'settings'
       ? `settings/${parseSettingsSubPath(route.sub).page ?? ''}`
       : route.kind;
   useEffect(() => {
-    mainRef.current?.scrollTo({ top: 0 });
+    if (screenKey !== 'decks') mainRef.current?.scrollTo({ top: 0 });
   }, [screenKey]);
 
   const topbarMeta = useMemo((): { title: string; showBack: boolean; backFallback?: string } => {
@@ -1085,7 +1085,7 @@ function AppShell() {
           </nav>
         )}
 
-        <main ref={mainRef} className="amgi-main">
+        <main key={isDecksRoot ? 'decks' : 'other'} ref={mainRef} className="amgi-main">
           <div
             className={[
               'amgi-main-inner',

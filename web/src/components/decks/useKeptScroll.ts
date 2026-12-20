@@ -25,7 +25,9 @@ export function useKeptScroll(
     if (!container) return;
 
     const target = kept.get(key) ?? 0;
-    let tracking = false;
+    // A newly mounted container starts at the top. Even a redundant scrollTop
+    // assignment forces layout of the entire list before the browser can paint.
+    let tracking = target === 0;
     let observer: ResizeObserver | null = null;
     let timer: number | undefined;
 
