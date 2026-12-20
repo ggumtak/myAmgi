@@ -10,29 +10,35 @@ const sources = {
   ...import.meta.glob('../anki/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }),
 } as Record<string, string>;
 
-const blobTables = 'templates|notetypes';
-const notAlias = /^(on|where|join|left|inner|cross|outer|natural|group|order|limit|union|using|and|or)$/;
-
-// Normalize quoting, schema prefixes and whitespace, then report every read
-// that can pull a template/notetype config blob once per row.
+// Admit just the small, uncorrelated template projections used here so a
+// flattened CTE cannot become a card join. Dynamic SQL also needs engine tests.
 function sqlProblems(text: string) {
   const sql = text.toLowerCase()
-    .replace(/["`[]?\b(templates|notetypes|config)\b["`\]]?/g, '$1')
+    .replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, ' ')
+    .replace(/["\x60\[\]]/g, '')
+    .replace(/\s*([.,=])\s*/g, '$1')
     .replace(/\bmain\.(templates|notetypes)\b/g, '$1')
     .replace(/\s+/g, ' ');
   const problems: string[] = [];
-  if (/\bjoin (templates)\b/.test(sql) || /, ?templates (as )?[a-z_]\w* (on|where|join)\b/.test(sql))
-    problems.push('per-row templates join');
-  if (/\bfrom templates\b[^()]*?\bntid\s*=\s*\w+\s*\./.test(sql))
-    problems.push('correlated template lookup');
-  const names = new Set(blobTables.split('|'));
-  for (const m of sql.matchAll(new RegExp(`\\b(?:from|join) (${blobTables})(?: as)?(?: ([a-z_]\\w*))?`, 'g')))
-    if (m[2] && !notAlias.test(m[2])) names.add(m[2]);
-  for (const name of names) {
-    if (new RegExp(`\\b${name}\\.(\\*|config)\\b|\\b${name}\\.\\*`).test(sql)) problems.push(`blob column via ${name}`);
+  const rest = sql
+    .replace(/\bas materialized\s*\(\s*select ntid,ord,name from templates\s*\)/g, '')
+    .replace(/\(select id from notetypes where name=\?\)/g, '?')
+    .replace(/\bselect (?:1,ord,name|ord) from templates where ntid=\?(?: and name=(?:'[^']*'|\?))?(?=\s*(?:\)|order by\b|;|$))/g, '');
+  if (/\b(?:from|join) templates\b|\bfrom [^;()]*,templates\b/.test(rest))
+    problems.push('unbounded templates read');
+
+  const aliases = new Set(['notetypes']);
+  for (const m of sql.matchAll(/(?:\b(?:from|join) |,)notetypes(?: as)? ([a-z_]\w*)/g)) {
+    if (!/^(on|where|join|left|inner|cross|outer|natural|group|order|limit|union|using|and|or)$/.test(m[1])) aliases.add(m[1]);
   }
-  for (const m of sql.matchAll(new RegExp(`select (?:distinct )?([^()]*?) from (${blobTables})\\b`, 'g')))
-    if (/(^|[\s,.])(\*|config)($|[\s,])/.test(m[1])) problems.push(`blob projection from ${m[2]}`);
+  for (const name of aliases) {
+    if (new RegExp('\\b' + name + '\\.(?:\\*|config\\b)').test(sql)) problems.push('blob column via ' + name);
+  }
+  // Catch unqualified config, including hex(config), and a bare * on either
+  // side of a join. count(*) and the outer SELECT * FROM (WITH ...) are safe.
+  for (const m of sql.matchAll(/\bselect (?:distinct )?((?:(?!\b(?:select|from)\b)[^;])+?) from (?:notetypes\b|[^();]*?(?:\bjoin |,)notetypes\b)/g)) {
+    if (/(?:^|,)\s*\*\s*(?:,|$)|(?:^|[^\w.])config\b/.test(m[1])) problems.push('notetype blob projection');
+  }
   return problems;
 }
 
@@ -62,6 +68,20 @@ describe('JLPT SQL shape', () => {
       'select n.id, "notetypes".config from notes n join notetypes on notetypes.id = n.mid',
       'select ntid, ord, name, config from templates',
       "c.ord=(select ord from templates where ntid=nt.id and name='어휘')",
+      'select 1 from cards c left join /* ord */ "main" . [templates] as [t] on [t].ord=c.ord',
+      'select 1 from cards, main.templates where ntid=mid',
+      'select t.ord from templates t join cards c on c.ord=t.ord',
+      'select ord from templates where n.mid=ntid',
+      'select t.ord from templates t where t.ntid=? and t.ord=c.ord',
+      'with tpl as (select ntid,ord,name from templates) select t.ord from cards c join tpl t on t.ord=c.ord',
+      'select nt . [config] from notes n join "notetypes" as "nt" on nt.id=n.mid',
+      'select [t].* from [main].[notetypes] [t]',
+      'select hex(config) from notetypes',
+      'select distinct n.id, * from notes n join notetypes nt on nt.id=n.mid',
+      'select n.id, config from notes n left join notetypes nt on nt.id=n.mid',
+      'select n.id, nt.* from notes n, notetypes nt where n.mid=nt.id',
+      'select * from notes n,notetypes nt where n.mid=nt.id',
+      'select n.id from notes n join -- metadata\n main . `templates` t on t.ntid=n.mid',
     ];
     const accepted = [
       'with tpl as materialized (select ntid,ord,name from templates) select c.id from cards c left join tpl t on t.ntid=c.mid and t.ord=c.ord',
@@ -69,10 +89,13 @@ describe('JLPT SQL shape', () => {
       "c.ord=(select ord from templates where ntid=(select id from notetypes where name=?) and name='어휘')",
       'select n.id from notes n where n.mid = (select id from notetypes where name = ?)',
       'select 1 from notetypes nt join notes n on n.mid=nt.id join fields f on f.ntid=nt.id',
+      'select count(*), max(nt.name) from notetypes nt',
+      'select n.*, nt.id from notes n join notetypes nt on nt.id=n.mid',
+      'select * from (with tpl as materialized (select ntid,ord,name from templates) select ord from tpl)',
       "select c.crt||'/'||nt.id from col c cross join notetypes nt where nt.name = ?",
       "import { getNotetype } from './notetypes'; const t = type.templates.findIndex(x => x.config)",
     ];
-    for (const sql of rejected) expect(sqlProblems(sql), sql).not.toEqual([]);
-    for (const sql of accepted) expect(sqlProblems(sql), sql).toEqual([]);
+    expect(rejected.filter(sql => !sqlProblems(sql).length)).toEqual([]);
+    expect(accepted.filter(sql => sqlProblems(sql).length)).toEqual([]);
   });
 });
