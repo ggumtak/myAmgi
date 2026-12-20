@@ -125,7 +125,7 @@ type ParsedRoute =
   | { kind: 'settings'; sub: string }
   | { kind: 'ankiIframe'; path: string; title: string };
 
-function parseHashRoute(rawHash: string): ParsedRoute {
+export function parseHashRoute(rawHash: string): ParsedRoute {
   const cleaned = rawHash.trim().replace(/^#/, '');
   if (!cleaned || cleaned === '/') {
     return { kind: 'decks' };
@@ -147,12 +147,14 @@ function parseHashRoute(rawHash: string): ParsedRoute {
 
   const deckMatch = /^\/deck\/(\d+)\/?$/.exec(pathname);
   if (deckMatch) {
-    return { kind: 'deck', deckId: Number(deckMatch[1]) };
+    const deckId = Number(deckMatch[1]);
+    return Number.isSafeInteger(deckId) ? { kind: 'deck', deckId } : { kind: 'decks' };
   }
 
   const studyMatch = /^\/study\/(\d+)\/?$/.exec(pathname);
   if (studyMatch) {
-    return { kind: 'study', deckId: Number(studyMatch[1]), mode: reviewerMode(params) };
+    const deckId = Number(studyMatch[1]);
+    return Number.isSafeInteger(deckId) ? { kind: 'study', deckId, mode: reviewerMode(params) } : { kind: 'decks' };
   }
 
   if (pathname === '/browse' || pathname === '/browse/') {
@@ -163,12 +165,14 @@ function parseHashRoute(rawHash: string): ParsedRoute {
   if (pathname === '/note/new' || pathname === '/note/new/') {
     const deckRaw = params.get('deck');
     const deckId = deckRaw && /^\d+$/.test(deckRaw) ? Number(deckRaw) : undefined;
+    if (deckId !== undefined && !Number.isSafeInteger(deckId)) return { kind: 'decks' };
     return { kind: 'noteNew', deckId };
   }
 
   const noteMatch = /^\/note\/(\d+)\/?$/.exec(pathname);
   if (noteMatch) {
-    return { kind: 'noteEdit', noteId: Number(noteMatch[1]) };
+    const noteId = Number(noteMatch[1]);
+    return Number.isSafeInteger(noteId) ? { kind: 'noteEdit', noteId } : { kind: 'decks' };
   }
 
   if (pathname === '/notetypes' || pathname === '/notetypes/') {
@@ -186,7 +190,8 @@ function parseHashRoute(rawHash: string): ParsedRoute {
 
   const optsMatch = /^\/deck-options\/(\d+)\/?$/.exec(pathname);
   if (optsMatch) {
-    return { kind: 'deckOptions', deckId: Number(optsMatch[1]) };
+    const deckId = Number(optsMatch[1]);
+    return Number.isSafeInteger(deckId) ? { kind: 'deckOptions', deckId } : { kind: 'decks' };
   }
 
   if (pathname === '/settings' || pathname.startsWith('/settings/')) {

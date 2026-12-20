@@ -48,7 +48,7 @@ import {
   type DeckGroup,
   type DeckSortMode,
 } from './deckListLogic';
-import { type FlatDeckRow, flattenDeckTree } from './deckTree';
+import { type FlatDeckRow, homeDeckRows } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
 import { readHomeStats, readHomeTree, todayStreak } from './homeReads';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
@@ -446,15 +446,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     });
   }, [emptyCreateOpen, colpkgConfirm, goalSheetOpen, busyModal, savingGoal, registerBackHandler]);
 
-  const rows = useMemo(
-    () => (treeRoot ? flattenDeckTree(treeRoot, 0, '', [], false) : []),
-    [treeRoot]
-  );
-
-  const allRows = useMemo(
-    () => (treeRoot ? flattenDeckTree(treeRoot, 0, '', [], true) : []),
-    [treeRoot]
-  );
+  const { rows, allRows, unsupported } = useMemo(() => homeDeckRows(treeRoot), [treeRoot]);
 
   // Maintain selectedDeckId for wide 2-pane layout
   useEffect(() => {
@@ -905,6 +897,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     }
 
     if (rows.length === 0) {
+      if (unsupported) return <EmptyState title={copy['deck.largeId']} />;
       return (
         <EmptyState
           className="amgi-home-empty"
@@ -1090,6 +1083,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         </div>
       )}
 
+      {unsupported && rows.length > 0 && <p role="status" className="amgi-card">{copy['deck.largeId']}</p>}
       {renderGoal()}
       {showStatsRetry && (
         <div className="amgi-card">
