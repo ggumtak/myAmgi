@@ -9,6 +9,7 @@ import { Today } from './Today';
 import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
 import { QuestionRunner } from './questions/QuestionRunner';
+import { SetupAction } from './questions/QuestionSetup';
 import { questionSlot } from './questions/logic';
 import type { KanjiDay } from './kanji';
 import { ToastProvider } from '../ui/Toast';
@@ -245,6 +246,17 @@ describe('JLPT home entry', () => {
     </ToastProvider>);
     expect(show()).toContain('data-history');
     for (const path of ['daily', 'retry'] as const) expect(show(path)).not.toContain('data-history');
+  });
+
+  it('does not restart history reads when preparation times out and the retry button returns', () => {
+    const show = (state: Parameters<typeof SetupAction>[0]['state']) => renderToStaticMarkup(
+      <SetupAction state={state} mode="practice" begin={vi.fn()}><span data-history /></SetupAction>);
+    expect(show('busy')).not.toContain('data-history');
+    const failed = show({ text: 'timeout', failed: true });
+    expect(failed).toContain(copy['read.retry']);
+    expect(failed).not.toContain('disabled');
+    expect(failed).not.toContain('data-history');
+    expect(show({ text: 'empty' })).toContain('data-history');
   });
 
   it('discloses mixed study on the main button and keeps failed review rows local', () => {
