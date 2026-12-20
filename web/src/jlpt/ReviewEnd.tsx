@@ -37,12 +37,14 @@ export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: 
   const [request, retry] = useState(0);
   const busy = useRef(false);
   const stillNew = useRef(false);
+  // Only the daily settings matter here: game and other pref writes must not re-run these reads.
+  const dailyKey = prefsHydrated ? JSON.stringify(readDaily(prefs)) : '';
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     let cancel: (() => void) | undefined;
     setResult(undefined);
-    const daily = prefsHydrated ? readDaily(prefs) : undefined;
+    const daily = dailyKey ? JSON.parse(dailyKey) as ReturnType<typeof readDaily> : undefined;
     void optionalDeadline(s => nextReview(deckId, s, stillNew.current, daily), signal).then(data => {
       if (signal.aborted) return;
       stillNew.current = false;
@@ -56,7 +58,7 @@ export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: 
       }
     });
     return () => { controller.abort(); cancel?.(); };
-  }, [collectionVersion, deckId, request, prefsHydrated, prefs]);
+  }, [collectionVersion, deckId, request, dailyKey]);
 
   async function start() {
     if (busy.current) return;
