@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { studyDayKey } from '../../components/decks/deckListLogic';
 import { host } from '../../host';
 import { useApp } from '../../context/AppContext';
@@ -30,8 +30,6 @@ interface Props {
   retry: () => void;
   leave: () => void;
   celebration: ReactNode;
-  /** True while the setup or results screen shows, where the celebration can appear. */
-  onIdle?: (idle: boolean) => void;
 }
 
 function Timer({ elapsed, seconds }: { elapsed: () => number; seconds: number }) {
@@ -43,7 +41,7 @@ function Timer({ elapsed, seconds }: { elapsed: () => number; seconds: number })
   return <span role="timer" className="jlpt-muted">{clock(ms)} / 권장 {clock(seconds * 1000)}</span>;
 }
 
-export function QuestionRunner({ path, plan, hour, error, retry, leave, celebration, onIdle }: Props) {
+export function QuestionRunner({ path, plan, hour, error, retry, leave, celebration }: Props) {
   const { prefs, setPrefs, markLocalActivity } = useApp();
   const { showToast } = useToast();
   const [set, setSession] = useState<QuestionSet>();
@@ -74,9 +72,6 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   }
   const answer = answers[index];
   const practice = set?.mode === 'practice';
-  // The milestone history read waits for these screens so it does not queue behind set preparation or answers.
-  const idle = set ? !item : !path;
-  useEffect(() => { onIdle?.(idle); }, [idle, onIdle]);
   const sessionData = useRef(plan?.questions);
   const data = plan?.questions ?? (set ? sessionData.current : undefined);
   const visible = !!data && !!plan && (!set || origin.current === data.log.collection);
@@ -110,7 +105,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
     return total + (start ? performance.now() - start : 0);
   }
 
-  function start(session: QuestionSet) {
+  const start = useCallback((session: QuestionSet) => {
     if (!data) return;
     timedItem.current = undefined;
     sessionData.current = data;
@@ -120,7 +115,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
     setAnswers([]);
     setChoice(undefined);
     setPlaced([]);
-  }
+  }, [data]);
 
   function advance() {
     setChoice(undefined);
@@ -184,13 +179,11 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   if (!plan || !data || (set && origin.current !== data.log.collection)) {
     return <EmptyState title="덱 문제가 없어요" body="JLPT MAX덱에 어휘·문법 문제가 있는지 확인해 주세요." />;
   }
-  if (!set) return (
-    <>
-      {path ? <QuickSet path={path} target={plan.goal.level} day={plan.day} attempts={plan.attempts} data={data} start={start} />
-        : <QuestionSetup key={plan.goal.level} target={plan.goal.level} attempts={plan.attempts} data={data} start={start} />}
-      {celebration}
-    </>
-  );
+  if (!set) return path
+    ? <QuickSet path={path} target={plan.goal.level} day={plan.day} attempts={plan.attempts} data={data} start={start} />
+    : <QuestionSetup key={plan.goal.level} target={plan.goal.level} attempts={plan.attempts} data={data} start={start}>
+        {celebration}
+      </QuestionSetup>;
   const last = index + 1 === set.items.length;
   return (
     <div className="jlpt-section jlpt-q-run" tabIndex={-1} ref={anchor}

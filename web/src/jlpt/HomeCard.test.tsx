@@ -3,11 +3,16 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { DeckTreeNode } from '../anki/decks';
 import HomeCard from './HomeCard';
+import JlptView from './JlptView';
 import { PaceSummary } from './PaceSummary';
 import { Today } from './Today';
+import { EndActions } from './ReviewEnd';
+import { reviewBoundary } from './data';
+import { reviewRows } from './reviewQueue';
 import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
 import { QuestionRunner } from './questions/QuestionRunner';
+import { SetupAction } from './questions/QuestionSetup';
 import { questionSlot } from './questions/logic';
 import type { KanjiDay } from './kanji';
 import { ToastProvider } from '../ui/Toast';
@@ -15,7 +20,7 @@ import { checklist, type ProgressRow, type Today as DayData } from './plan';
 import { levelsThrough } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL, type Level } from './settings';
 import { usePlan } from './usePlan';
-import { heldBase, homeView, readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF } from './homePrefs';
+import { dailyKey, heldBase, homeView, readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF } from './homePrefs';
 import { readDaily } from './settings';
 
 const app = vi.hoisted(() => ({ prefs: {} as Record<string, unknown> }));
@@ -38,8 +43,8 @@ function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate, kanji?: Kanj
   const daily = kanji ? { ...DEFAULT_DAILY, minutes: 65 } : DEFAULT_DAILY;
   return {
     day, daily, goal, minutes: 0, progress, attempts: [], questions: undefined, cutoff: Date.parse(day) + 86400000,
-    practice: undefined, mock: undefined, readiness: undefined, retryPractice: undefined, retryMock: undefined,
-    kanjiPending: false, kanjiError: undefined, retryKanji: vi.fn(), questionsPending: false, retryQuestions: vi.fn(),
+    practice: undefined, mock: undefined, readiness: undefined, retryJournals: undefined,
+    historyPending: false, kanjiPending: false, kanjiError: undefined, retryKanji: vi.fn(), questionsPending: false, retryQuestions: vi.fn(),
     ...checklist({ ...today, reviews, kanji }, day, goal, daily, 0, progress, slot),
   };
 }
@@ -136,11 +141,40 @@ describe('JLPT home entry', () => {
     }
   });
 
+  it('rejects mismatched goal fields and never revives legacy amounts after a quota change', () => {
+    const planId = '1700000000/' + day + '/1/N3/2027-07-04/5/-1';
+    const id = summaryId(planId, DEFAULT_DAILY)!;
+    const good = summary(plan);
+    for (const bad of [{ level: 'N2' }, { date: '2027-12-05' }, { countdown: 'D-12' }, { status: 'unknown' }]) {
+      expect(readSummary({ [SUMMARY_PREF]: { id, summary: { ...good, ...bad } } }, id)).toBeUndefined();
+    }
+    const changed = { 'jlpt.words': 31 };
+    expect(summaryWrite(changed, id, good)).toEqual({});
+    const legacy = vi.fn(() => JSON.stringify({ id: planId, summary: good }));
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('localStorage', { getItem: legacy });
+    try {
+      vi.mocked(usePlan).mockReturnValue({ id: planId, plan: undefined, error: undefined, stale: false, retry: vi.fn() });
+      app.prefs = changed;
+      expect(render()).toBe('');
+      app.prefs = { [SUMMARY_PREF]: { id: id + '/old', summary: good } };
+      expect(render()).toBe('');
+      expect(legacy).not.toHaveBeenCalled();
+      app.prefs = {};
+      expect(render()).toContain('data-stale');
+      expect(legacy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      app.prefs = {};
+    }
+  });
+
   it('keeps the previous summary visible as stale while a reload after study is in flight', () => {
     const planId = '1700000000/' + day + '/1/N3/2027-07-04/5/-1';
     const item = summary(plan);
-    const held = { base: heldBase(planId), day, item };
+    const held = { base: heldBase(planId), day, quotas: dailyKey(DEFAULT_DAILY), item };
     const retry = vi.fn();
+    expect(homeView({ day, held, retry, daily: { ...DEFAULT_DAILY, words: 31 } }).item).toBeUndefined();
     // Plan id changes with col.mod/usn after a study session. Before and after identity resolves.
     for (const id of [undefined, planId.replace('/5/-1', '/9/-1')]) {
       const view = homeView({ plan: undefined, id, day, held, retry });
@@ -196,6 +230,38 @@ describe('JLPT home entry', () => {
     }
   });
 
+  it('offers one retry per screen when the shared journal read fails', () => {
+    const retry = vi.fn();
+    const failed = { ...plan, retryJournals: retry, retryQuestions: retry };
+    vi.mocked(usePlan).mockReturnValue({ plan: failed, error: undefined, stale: false, retry: vi.fn() });
+    for (const view of [<JlptView />, <JlptView progress />, <JlptView questions />]) {
+      const markup = renderToStaticMarkup(<ToastProvider>{view}</ToastProvider>);
+      expect(markup.match(/\bjlpt-retry\b/g)).toHaveLength(1);
+      if (!view.props.questions) expect(markup).toContain(copy['jlpt.journalsFailed']);
+    }
+  });
+
+  it('mounts milestone history on setup and keeps it out of daily and retry preparation', () => {
+    const questions = { log: { collection: 'test' } } as NonNullable<import('./usePlan').Plan['questions']>;
+    const show = (path?: 'daily' | 'retry') => renderToStaticMarkup(<ToastProvider>
+      <QuestionRunner plan={{ ...plan, questions }} path={path} hour={4} retry={vi.fn()} leave={vi.fn()}
+        celebration={<span data-history />} />
+    </ToastProvider>);
+    expect(show()).toContain('data-history');
+    for (const path of ['daily', 'retry'] as const) expect(show(path)).not.toContain('data-history');
+  });
+
+  it('does not restart history reads when preparation times out and the retry button returns', () => {
+    const show = (state: Parameters<typeof SetupAction>[0]['state']) => renderToStaticMarkup(
+      <SetupAction state={state} mode="practice" begin={vi.fn()}><span data-history /></SetupAction>);
+    expect(show('busy')).not.toContain('data-history');
+    const failed = show({ text: 'timeout', failed: true });
+    expect(failed).toContain(copy['read.retry']);
+    expect(failed).not.toContain('disabled');
+    expect(failed).not.toContain('data-history');
+    expect(show({ text: 'empty' })).toContain('data-history');
+  });
+
   it('discloses mixed study on the main button and keeps failed review rows local', () => {
     const reviews = {
       words: { due: 3, target: { deckId: 1, label: 'N5 어휘', mixed: true } },
@@ -211,6 +277,24 @@ describe('JLPT home entry', () => {
     }
     expect(html).not.toContain('핵심 복습 · 완료');
     expect(html.match(/다시 시도/g)).toHaveLength(1);
+  });
+
+  it('offers the same learning deck from Today and the end screen only once it is due', () => {
+    const tree = { deckId: 7, children: [], reviewCount: 0, learnCount: 1, intradayLearning: 1,
+      newCount: 0 } as unknown as DeckTreeNode;
+    const later = Math.floor(Date.now() / 1000) + 60;
+    for (const due of [0, 1]) {
+      const rows = reviewRows(tree, [['7', 'words', 'N5', 0, due, 1 - due, 0, 0, due ? null : later]], 'N3', () => 1);
+      const plan = targetPlan('N3', DEFAULT_GOAL.examDate, undefined, undefined, rows);
+      const boundary = reviewBoundary(rows, 7);
+      const today = renderToStaticMarkup(<Today plan={plan} />);
+      const end = renderToStaticMarkup(<EndActions deckId={7} atNew={false} leave={vi.fn()} start={vi.fn()}
+        retry={vi.fn()} result={{ ...boundary, cutoff: Infinity, work: undefined }} />);
+      expect(today.includes('aria-label="N5 어휘 복습 시작"')).toBe(!!due);
+      expect(end.includes('다음 복습 · N5 어휘 1장')).toBe(!!due);
+      expect(plan.reviews.target?.deckId).toBe(due ? 7 : undefined);
+      expect(boundary.target?.deckId).toBe(due ? 7 : undefined);
+    }
   });
 
   it('keeps a completed kanji sitting checked when the previous volume has pending learning', () => {

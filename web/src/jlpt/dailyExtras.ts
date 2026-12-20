@@ -15,8 +15,8 @@ type Clock = Awaited<ReturnType<typeof timing>>;
 // Today's quota needs neither the full word index nor the next level.
 export async function kanjiQuota(tree: DeckTreeNode, day: string, clock: Clock, signal: AbortSignal) {
   const hour = new Date(clock.start).getHours();
-  const data = await rows<[string,string,number,number,number,number,number | null]>(
-    `select nt.name,field_at_index(n.flds,f.ord),c.did,c.type,c.queue,c.odid,
+  const data = await rows<[string,string,string,number,number,number,number | null]>(
+    `select nt.name,field_at_index(n.flds,f.ord),cast(c.did as text),c.type,c.queue,c.odid!=0,
        case when c.type!=0 then (select min(id) from revlog where cid=c.id and type=0 and ease>0) end
      from notetypes nt join fields f on f.ntid=nt.id join notes n on n.mid=nt.id join cards c on c.nid=n.id
      where (nt.name=? and f.name='Front') or (nt.name=? and f.name='Expression')
@@ -24,15 +24,17 @@ export async function kanjiQuota(tree: DeckTreeNode, day: string, clock: Clock, 
   const cards: Character[] = [];
   let target: KanjiDay['target'];
   let available = 0;
-  for (const [name, text, did, type, queue, original, first] of data) {
+  for (const [name, text, id, type, queue, filtered, first] of data) {
     const chars = glyphs(text);
     if (chars.length !== 1) continue;
     const basic = name === kanjiTypes.basic;
     const firstDay = first ? studyDayKey(new Date(first), hour) : undefined;
     cards.push({ glyph: chars[0], source: basic ? 'basic' : 'book', suspended: queue === -1, started: type!==0, firstDay, firstAt:first ?? undefined });
-    if (!queue && !type && !original) {
+    if (!queue && !type && !filtered) {
+      const did = Number(id);
       if (!target || (!target.newCount && target.deckId !== did)) {
         const candidate = deckTarget(tree,did,basic ? '기초' : '상용');
+        if (!candidate) continue;
         if (!target || candidate.newCount) { target = candidate; available = 0; }
       }
       if (target.deckId===did) available++;
@@ -51,34 +53,34 @@ export async function dailyKanji(tree: DeckTreeNode, day: string, clock: Clock, 
   const { base, learnedToday } = quota;
   if (!learnedToday.size) return base;
   // Only return words containing a glyph actually learned today.
-  const matches = await rows<[number,string,string,number,number]>(`select n.id,field_at_index(n.flds,f.ord),
+  const matches = await rows<[string,string,string,number,number]>(`select cast(n.id as text),field_at_index(n.flds,f.ord),
     coalesce(field_at_index(n.flds,r.ord),''), c.type!=0,
     c.queue=0 and c.odid=0 and (${levelSql})=?
     from notetypes nt join fields f on f.ntid=nt.id and f.name='Word'
     left join fields r on r.ntid=nt.id and r.name='Reading'
     join notes n on n.mid=nt.id join cards c on c.nid=n.id join decks d on d.id=c.did
-    where nt.name=? and c.ord=(select ord from templates where ntid=nt.id and name='어휘') and field_at_index(n.flds,f.ord) glob ? order by n.id`,
-    [level, words, '*[' + [...learnedToday].join('') + ']*'], signal);
+    where nt.name=? and c.ord=(select ord from templates where ntid=(select id from notetypes where name=?) and name='어휘')
+      and field_at_index(n.flds,f.ord) glob ? order by n.id`,
+    [level, words, words, '*[' + [...learnedToday].join('') + ']*'], signal);
   const index = vocabularyIndex(matches.map(([id,word,reading]) => [id,word,reading]), new Set());
   const studied = new Set(matches.filter(m => m[3]).map(m => m[0]));
   const upcoming = new Set(matches.filter(m => m[4]).map(m => m[0]));
   return { ...base, ...relatedWords(index, learnedToday, studied, upcoming) };
 }
 
-export async function dailyQuestions(level: Level, signal: AbortSignal) {
-  const source = await questionSource(questions,signal) ?? await questionSource(grammar,signal);
-  if (!source) return null;
+export async function dailyQuestions(level: Level, signal: AbortSignal, journal = readLog) {
   const levels = levelsThrough(level);
-  const [match,log] = await Promise.all([
-    rows<[number]>(`select 1 from notetypes nt join notes n on n.mid=nt.id
+  const source = await questionSource(questions, grammar, signal, {
+    sql: `select 1 from notetypes nt join notes n on n.mid=nt.id
       join fields f on f.ntid=nt.id and f.name=case when nt.name=? then 'JLPT' else 'Level' end
       join fields k on k.ntid=nt.id and k.name=case when nt.name=? then 'QuestionType' else 'UnitID' end
       where nt.name in (?,?) and field_at_index(n.flds,f.ord) in (${levels.map(()=>'?')})
       and (field_at_index(n.flds,k.ord) in (${vocabularyTypes.map(()=>'?')})
         or (nt.name=? and (field_at_index(n.flds,k.ord) glob 'form-gr-*'
           or field_at_index(n.flds,k.ord) glob 'arrangement-gr-*' or field_at_index(n.flds,k.ord) glob 'passage-blank-*')))
-      limit 1`,[questions,questions,questions,grammar,...levels,...vocabularyTypes,grammar],signal),
-    readLog(source.collection, signal),
-  ]);
-  return { available: !!match.length, log };
+      limit 1`,
+    args: [questions, questions, questions, grammar, ...levels, ...vocabularyTypes, grammar],
+  });
+  if (!source) return null;
+  return { available: source.available, log: await journal(source.collection, signal) };
 }

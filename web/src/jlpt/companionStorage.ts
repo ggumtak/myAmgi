@@ -62,9 +62,9 @@ function clean(input: unknown, domain: Domain): Records {
   };
 }
 
-export async function readRecords(domain: Domain, signal?: AbortSignal, knownStamp?: string) {
+export async function readRecords(domain: Domain, signal?: AbortSignal, knownStamp?: string, config?: Record<string, unknown>) {
   const start = prefix(domain);
-  const [stamp, values] = await Promise.all([knownStamp ?? collectionStamp(signal), configByPrefix(start, signal)]);
+  const [stamp, values] = await Promise.all([knownStamp ?? collectionStamp(signal), config ?? configByPrefix(start, signal)]);
   const parts = new Map<string, Records>();
   for (const [key, value] of Object.entries(values)) {
     if (!key.startsWith(start)) continue;

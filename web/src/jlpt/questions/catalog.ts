@@ -1,5 +1,6 @@
 import { questionIndex, questionReader, questionSource } from '../../anki/noteFields';
 import { grammar, levelsThrough, questions } from '../scope';
+import { optionalDeadline } from '../optionalRead';
 import type { Level } from '../settings';
 import { shuffle } from './logic';
 import { parseGrammar, parseQuestion, type Question } from './parser';
@@ -7,12 +8,12 @@ import { grammarIndex, ordered, reserve, vocabIndex, type Block, type Path } fro
 import { readLog } from './storage';
 import { vocabularyTypes, type Attempt, type QuestionType } from './types';
 
-export async function loadQuestions(target: Level, signal?: AbortSignal) {
+export async function loadQuestions(target: Level, signal?: AbortSignal, journal = readLog) {
   // Preserve the exact collection identity used by existing v1 journals.
-  const source = await questionSource(questions, signal) ?? await questionSource(grammar, signal);
+  const source = await questionSource(questions, grammar, signal);
   if (!source) return null;
   const [log, [vocab, rules]] = await Promise.all([
-    readLog(source.collection, signal),
+    journal(source.collection, signal),
     Promise.allSettled([
       questionIndex(questions, ['JLPT', 'QuestionType'], signal).then(vocabIndex),
       questionIndex(grammar, ['Level', 'UnitID', 'IsBasic', 'IsGrammarForm', 'IsSentenceArrangement', 'IsPassageBlank'], signal)
@@ -44,23 +45,31 @@ export function completeBlock(block: Block, items: (Question | null)[]) {
 // Read small batches on demand. Invalid or incomplete passages are excluded as a unit.
 export async function buildSet(data: QuestionData, levels: Level[], type: QuestionType | 'mixed',
   count: number, attempts: readonly Attempt[], signal?: AbortSignal, path: Path = 'custom', day = '') {
+  signal?.throwIfAborted();
   const pool = data.blocks.filter(b => levels.includes(b.level) && (type === 'mixed' || b.type === type)
     && !b.ids.some(id => data.excluded.has(id)));
   const queue = ordered(pool, attempts, path, day);
+  return optionalDeadline(s => readSet(data, queue, count, s), signal);
+}
+
+async function readSet(data: QuestionData, queue: Block[], count: number, signal: AbortSignal) {
   const selected: Question[] = [];
   let excluded = 0;
   const readers = new Map<string, Awaited<ReturnType<typeof questionReader>>>();
   for (let i = 0; i < queue.length && selected.length < count; i += 16) {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     const batch = queue.slice(i, i + 16);
     const name = (b: Block) => vocabularyTypes.some(t => t === b.type) ? questions : grammar;
     const fields = new Map<number, Record<string, string>>();
     await Promise.all([...new Set(batch.map(name))].map(async source => {
       const read = readers.get(source) ?? await questionReader(source, signal);
+      signal.throwIfAborted();
       readers.set(source, read);
       const ids = batch.filter(b => name(b) === source && b.ids.length <= 5).flatMap(b => b.ids);
       if (ids.length) for (const [id, note] of await read(ids)) fields.set(id, note);
     }));
+    // The catalog is shared with later attempts. A late read must not change it.
+    signal.throwIfAborted();
     for (const b of batch) {
       if (selected.length >= count) break;
       const group = completeBlock(b, b.ids.map(id => {

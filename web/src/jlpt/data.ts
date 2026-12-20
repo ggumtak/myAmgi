@@ -12,7 +12,7 @@ export { deckTarget } from './deckTarget';
 
 export async function readReviews(level: Level, root: DeckTreeNode, clock: Awaited<ReturnType<typeof timing>>,
   signal?: AbortSignal, stopped?: number) {
-  const [buckets, order] = await Promise.all([readBuckets(clock, signal), readOrder(signal).catch(() => () => undefined)]);
+  const [buckets, order] = await Promise.all([readBuckets(clock, signal), readOrder(signal, root).catch(() => () => undefined)]);
   signal?.throwIfAborted();
   return reviewRows(root, buckets, level, order, stopped);
 }

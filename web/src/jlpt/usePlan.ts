@@ -2,19 +2,20 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { host, type HostPrefs } from '../host';
-import { clockPatch } from './homePrefs';
+import { heldBase } from './homePrefs';
 import { invalidatePlan, planRevision } from './availability';
 import { loadSnapshot, readReviews } from './data';
 import { rows } from '../anki/noteFields';
-import { dailyKanji, dailyQuestions } from './dailyExtras';
+import { dailyKanji } from './dailyExtras';
 import { words, grammar, questions as questionType } from './scope';
 import { levelSql } from './counts';
 import { readiness } from './companion';
-import { readRecords, records, repair, saveRecord, type Store } from './companionStorage';
+import { records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
-import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, type ReadState } from './optionalRead';
+import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS, snapshotExpiry } from './optionalRead';
+import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
-import { loadQuestions } from './questions/catalog';
+import { planJournals } from './planJournals';
 import { checklist, timeline, reviewLabels, type ReviewKind, type Today } from './plan';
 import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
@@ -30,73 +31,58 @@ async function identity(day: string, signal: AbortSignal, prefs?: HostPrefs) {
   if (!source) return null;
   const clock = goalClock(source[0], goal, prefs);
   const dated = { ...goal, savedAt: clock.at };
-  return { stamp: source[0], goal: dated, unsaved: clock.hosted ? undefined : { stamp: source[0], goal, at: clock.at },
+  return { stamp: source[0], goal: dated, clock: clock.writer,
     id: [source[0], day, dated.savedAt, goal.level, goal.examDate, source[1]].join('/') };
 }
 
-// A first observation is written to host prefs once per triple. A failed write keeps the
-// in-memory clock and waits for an explicit retry.
-const savingClocks = new Set<string>();
-type UnsavedClock = NonNullable<Awaited<ReturnType<typeof identity>>>['unsaved'];
-function saveClock(clock: NonNullable<UnsavedClock>, patch: (make: (prefs: HostPrefs) => HostPrefs) => Promise<boolean>) {
-  const key = [clock.stamp, clock.goal.level, clock.goal.examDate].join('/');
-  if (savingClocks.has(key)) return Promise.resolve(true);
-  savingClocks.add(key);
-  return patch(prefs => clockPatch(prefs, clock.stamp, clock.goal, clock.at)).then(ok => {
-    if (!ok) savingClocks.delete(key);
-    return ok;
-  });
-}
+type ClockWriter = ReturnType<typeof goalClock>['writer'];
 
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
   source: NonNullable<Awaited<ReturnType<typeof identity>>>, signal: AbortSignal) {
   const base = await loadSnapshot(tree, signal, source.goal);
   const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, base.clock, s);
-  let initial = base.reviews;
-  const reviews = optionalRead(async s => {
-    const result = initial ?? await readReviews(base.goal.level, base.root, base.clock, s);
-    initial = undefined;
-    return result;
-  });
-  function journal(domain: 'practice' | 'mock') {
-    return optionalRead(s => readRecords(domain, s, source.stamp));
-  }
+  // loadSnapshot already submitted both review reads. Publish even a failed
+  // result immediately and only dispatch another pair on explicit retry.
+  const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s), base.reviews ?? null);
   return { ...base, reviews, kanji: optionalRead(detailed),
     dailyKanji: optionalRead(s => dailyKanji(base.root, day, base.clock, base.goal.level, s)),
-    questions: optionalRead(s => loadQuestions(base.goal.level, s)),
-    dailyQuestions: optionalRead(s => dailyQuestions(base.goal.level, s)),
-    practice: journal('practice'), mock: journal('mock') };
+    journals: planJournals(source.stamp, base.goal.level) };
 }
 
 type Result = Awaited<ReturnType<typeof load>>;
-type State = { key: string; id?: string; data?: Result | null; error?: string; at?: number };
+type State<T = Result> = { key: string; id?: string; data?: T | null; error?: string; at?: number; clock?: ClockWriter };
 let cache: State | undefined;
+const planKey = (version: number, day: string) => [version, planRevision, day].join('/');
+
+// On the common Home -> Today transition, the all-deck graph and Anki's
+// scheduler have just agreed on this boundary. Direct links and sync recheck it.
+export function recentPlanHour(version: number, home: { dayKey: string; rolloverHour: number } | null) {
+  if (!home || !cache?.data || !cache.at || cache.key !== planKey(version, home.dayKey)) return;
+  const now = Date.now();
+  const { start, cutoff } = cache.data.clock;
+  if (now < cache.at || now - cache.at >= RETURN_REFRESH_GAP_MS || now < start || now >= cutoff * 1000) return;
+  if (new Date(start).getHours() === home.rolloverHour) return home.rolloverHour;
+}
+
+// While identity is pending keep same-day forms mounted. Once the identity
+// is known a different collection, goal or measurement start owns its own plan.
+export function planDuringRefresh<T>(key: string, update: State<T> | undefined, prior: State<T> | undefined) {
+  if (update?.data !== undefined || prior?.data == null || !prior.id) return update;
+  const [version, , day] = key.split('/');
+  if (prior.id.split('/')[1] !== day) return update;
+  if (update?.id) return heldBase(update.id) === heldBase(prior.id) ? prior : update;
+  if (update?.error && prior.key.split('/')[0] !== version) return update;
+  return prior;
+}
 
 const noSubscription = () => () => {};
-const empty = () => undefined;
-
-export function useOptional<T>(source?: ReturnType<typeof optionalRead<T>>, idle = false) {
-  const state = useSyncExternalStore<ReadState<T> | undefined>(source?.subscribe ?? noSubscription, source?.get ?? empty, empty);
-  useEffect(() => {
-    if (!source) return;
-    const start = () => { void source.load(); };
-    const id = idle && typeof window.requestIdleCallback === 'function'
-      ? window.requestIdleCallback(start, { timeout: 500 }) : undefined;
-    const timer = id === undefined ? window.setTimeout(start, 0) : undefined;
-    return () => {
-      if (id !== undefined) window.cancelIdleCallback(id);
-      window.clearTimeout(timer);
-      source.cancel();
-    };
-  }, [source, idle]);
-  return state;
-}
+const noFailure = () => false;
+export { useOptional };
 
 const kanjiFailure = '한자 기록을 불러오지 못했어요.';
 
-function useJournal(source?: ReturnType<typeof optionalRead<Store>>) {
+function useJournal(store?: Store) {
   const { prefs, setPrefs, markLocalActivity } = useApp();
-  const store = useOptional(source)?.value;
   const [unsynced, setUnsynced] = useState<Store>();
   const [restored, setRestored] = useState<Store>();
   const device = useMemo(() => ({ read: host.prefsGet, write: setPrefs, dirty: markLocalActivity }), [setPrefs, markLocalActivity]);
@@ -126,52 +112,63 @@ function useJournal(source?: ReturnType<typeof optionalRead<Store>>) {
 function usePreviousRead<T>(value: T | undefined, pending?: boolean, id?: string) {
   const last = useRef<{ stamp: string; value: T } | undefined>(undefined);
   const stamp = id?.split('/')[0];
-  if (stamp && value) last.current = { stamp, value };
+  useEffect(() => {
+    if (stamp && value !== undefined) last.current = { stamp, value };
+    else if (!pending || last.current?.stamp !== stamp) last.current = undefined;
+  }, [stamp, value, pending]);
   return duringRefresh(value, pending, stamp, last.current);
 }
 
 export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
-  const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, patchPrefsFromLatest } = useApp();
+  const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, retryPrefs, patchPrefsFromLatest } = useApp();
   const latestPrefs = useRef(prefs);
   latestPrefs.current = prefs;
-  const [clockFailed, setClockFailed] = useState<NonNullable<UnsavedClock>>();
-  const key = [collectionVersion, planRevision, day].join('/');
+  const key = planKey(collectionVersion, day);
   const [request, retry] = useState(0);
   const [result, setResult] = useState<State>();
+  const reading = useRef(false);
   const previous = useRef<State | undefined>(undefined);
   useEffect(() => {
-    // The goal clock reads host prefs, so wait until they loaded or failed to load.
-    if (!day || cache?.key === key || prefsHydrated === undefined) return;
+    // Unavailable settings can hide a higher kanji target and an earlier goal clock.
+    if (!day || cache?.key === key || !prefsHydrated) return;
     const controller = new AbortController();
+    reading.current = true;
     const { signal } = controller;
     let id: string | undefined;
+    let clock: ClockWriter;
     // Each read gets the optional deadline. A failure keeps the proven identity so a
     // matching cached summary can stay visible as stale.
     async function refresh() {
-      const source = await optionalDeadline(s => identity(day, s, prefsHydrated ? latestPrefs.current : undefined), signal);
+      const source = await optionalDeadline(s => identity(day, s, latestPrefs.current), signal);
       if (signal.aborted) return;
       id = source?.id;
-      const unsaved = source?.unsaved;
-      if (unsaved && prefsHydrated) void saveClock(unsaved, patchPrefsFromLatest).then(ok => { if (!ok) setClockFailed(unsaved); });
-      if (tree && source) setResult({ key, id: source.id });
+      clock = source?.clock;
+      void clock?.save(patchPrefsFromLatest);
+      if (source && (tree || (previous.current?.id && previous.current.id.split('/')[0] !== source.stamp))) {
+        setResult({ key, id, clock });
+      }
       const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, s), signal);
       if (signal.aborted) return;
-      cache = { key, data, id: source?.id, at: Date.now() };
+      cache = { key, data, id, clock, at: Date.now() };
       setResult(cache);
     }
     void Promise.resolve().then(() => signal.aborted ? undefined : refresh()).catch(() => {
-      if (!signal.aborted) setResult({ key, id, error: copy['jlpt.readFailed'] });
+      if (!signal.aborted) setResult({ key, id, clock, error: copy['jlpt.readFailed'] });
+    }).finally(() => {
+      if (!signal.aborted) reading.current = false;
     });
-    return () => controller.abort();
-  }, [key, day, tree, collectionVersion, request, prefsHydrated]);
+    return () => {
+      controller.abort();
+      reading.current = false;
+    };
+  }, [key, day, tree, collectionVersion, request, prefsHydrated, patchPrefsFromLatest]);
   useEffect(() => {
-    if (tree || section === '문제') return;
+    if (tree || section === '문제' || !day || !prefsHydrated) return;
     const { handler: refresh, cancel } = returnRefresh(() => {
+      reading.current = true;
       invalidatePlan();
-      const previous = cache;
-      if (previous?.key === key) setResult({ ...previous, key: [collectionVersion, planRevision, day].join('/') });
       retry(n => n + 1);
-    }, () => cache?.key === key ? cache.at : undefined);
+    }, () => reading.current ? null : cache?.key === key ? cache.at : undefined);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
@@ -179,42 +176,48 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [tree, section, key, day, collectionVersion]);
+  }, [tree, section, key, day, prefsHydrated]);
   const update = cache?.key === key ? cache : result?.key === key ? result : undefined;
-  if (update?.data !== undefined) previous.current = update;
-  const current = tree || update?.data !== undefined ? update : previous.current ?? update;
+  const current = !prefsHydrated ? undefined : tree ? update : planDuringRefresh(key, update, previous.current);
+  useEffect(() => {
+    previous.current = current?.data ? current : undefined;
+  }, [current]);
   // A failed refresh behind an earlier plan shows that plan as stale with a retry.
   const stale = !!update?.error && current !== update;
   const data = current?.data;
+  const clock = tree ? undefined : current?.clock;
+  const clockFailed = useSyncExternalStore(clock?.subscribe ?? noSubscription, clock?.failed ?? noFailure, noFailure);
   const review = useOptional(data?.reviews);
   const reviews = useMemo<Today['reviews']>(() => Object.fromEntries((Object.keys(reviewLabels) as ReviewKind[]).map(kind => {
     const row = review?.value?.[kind];
-    if (row?.failed) return [kind, { due: 0, retry: data?.reviews.refresh }];
+    if (row?.failed) return [kind, review?.pending ? { due: 0, pending: true } : { due: 0, retry: data?.reviews.refresh }];
     return [kind, row ?? { due: 0, pending: review?.pending, retry: review?.failed ? data?.reviews.retry : undefined }];
   })), [data, review]);
+  const expire = useMemo(snapshotExpiry, [collectionVersion, day]);
   const readyAt = Math.min(...Object.values(reviews).map(row => row?.readyAt ?? Infinity));
   useEffect(() => {
     if (tree || section !== '오늘' || !Number.isFinite(readyAt) || current?.key !== key) return;
-    const timer = window.setTimeout(() => {
+    return expire(readyAt + 100, () => {
       invalidatePlan();
       retry(n => n + 1);
-    }, Math.max(250, readyAt - Date.now() + 100));
-    return () => window.clearTimeout(timer);
-  }, [tree, section, readyAt, current, key]);
+    }, 250);
+  }, [tree, section, readyAt, current, key, expire]);
   const today = !tree && (section === '오늘' || section === 'stats');
   const detail = !tree && !today;
   const kanji = tree || section === '실전' ? undefined : today ? data?.dailyKanji : data?.kanji;
   const characters = useOptional(kanji, true);
-  const preview = useOptional(today ? data?.dailyQuestions : undefined, true);
+  const journals = useOptional(tree ? undefined : data?.journals);
+  const logs = journals?.value;
+  const preview = useOptional(today ? logs?.dailyQuestions : undefined, true);
   const needsIndex = section === '오늘' && !!preview?.value?.available
     && (!!prefs[journalKey] || Object.keys(preview.value.log.shards).length > 0);
-  const questions = useOptional(detail || needsIndex ? data?.questions : undefined, true);
-  const practiceRead = useJournal(!tree && section !== '실전' ? data?.practice : undefined);
+  const questions = useOptional(detail || needsIndex ? logs?.questions : undefined, true);
+  const practiceRead = useJournal(section !== '실전' ? logs?.practice : undefined);
   // Keep a draft open even if the background refresh fails. Its retry stays inline.
-  const practice = usePreviousRead(practiceRead, data?.practice.get().pending || data?.practice.get().failed, current?.id);
-  const mockRead = useJournal(!tree ? data?.mock : undefined);
-  const mock = usePreviousRead(mockRead, data?.mock.get().pending, current?.id);
-  const pool = usePreviousRead(questions?.value, questions?.pending, current?.id);
+  const practice = usePreviousRead(practiceRead, journals?.pending || journals?.failed, current?.id);
+  const mockRead = useJournal(logs?.mock);
+  const mock = usePreviousRead(mockRead, journals?.pending, current?.id);
+  const pool = usePreviousRead(questions?.value, journals?.pending || questions?.pending, current?.id);
   const log = pool?.log ?? preview?.value?.log;
   const journal = prefs[journalKey];
   const attempts = useMemo(() => log ? allAttempts(log, { [journalKey]: journal }) : [], [log, journal]);
@@ -250,24 +253,26 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       ...(data.failed.size ? { failedCourses: data.failed, retryCourses: reload } : {}),
       goal: data.goal, progress: data.progress, day, daily, minutes, attempts,
       cutoff: current?.key === key && !stale && prefsHydrated ? data.clock.cutoff * 1000 : 0,
+      // Held forms and question sets are usable while their replacement loads,
+      // but they must never establish the baseline for a new achievement.
+      historyPending: detail && (!practiceRead || !mockRead || !questions?.value || questions.pending
+        || questions.failed || !!review?.pending || !!review?.failed),
       practice, mock, readiness: readinessData,
-      retryPractice: data.practice.get().failed ? data.practice.retry : undefined,
-      retryMock: data.mock.get().failed ? data.mock.retry : undefined,
-      questions: pool, questionsPending: !pool && ((today ? preview : questions)?.pending ?? true),
+      retryJournals: journals?.failed ? data.journals.retry : undefined,
+      questions: pool, questionsPending: !pool && !journals?.failed && ((today ? preview : questions)?.pending ?? true),
       ...(log && (restored === log.collection || log.restored) && { questionsRestored: true }),
       ...(preview?.value && !questions?.failed && { previewReady: true }),
-      retryQuestions: today && !needsIndex ? data.dailyQuestions.retry : pool?.partial ? data.questions.refresh : data.questions.retry,
+      retryQuestions: !logs ? data.journals.retry : today && !needsIndex ? logs.dailyQuestions.retry
+        : pool?.partial ? logs.questions.refresh : logs.questions.retry,
       kanjiPending: characters?.pending ?? true, kanjiError: characters?.failed ? kanjiFailure : undefined,
       retryKanji: kanji?.retry ?? data.kanji.retry,
       ...computed,
     },
-    error: current?.error,
+    error: prefsHydrated === false ? copy['jlpt.prefsFailed'] : current?.error,
     stale,
-    retry: reload,
-    ...(clockFailed && { retryClock: () => {
-      setClockFailed(undefined);
-      void saveClock(clockFailed, patchPrefsFromLatest).then(ok => { if (!ok) setClockFailed(clockFailed); });
-    } }),
+    ...(current && current !== update && { refreshing: true }),
+    retry: prefsHydrated === false ? retryPrefs : reload,
+    ...(clockFailed && clock && { retryClock: () => { void clock.save(patchPrefsFromLatest, true); } }),
   };
 }
 

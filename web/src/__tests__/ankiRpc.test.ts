@@ -13,7 +13,8 @@ import {
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
-import { notetypeByName, questionReader, rows, wordRows } from '../anki/noteFields';
+import { notetypeByName, questionReader, questionSource, rows, wordRows } from '../anki/noteFields';
+import { previewFields, previewNote } from '../components/notetypes/notetypePreview';
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
 import { readRetention } from '../jlpt/readinessLogic';
@@ -29,9 +30,9 @@ import { buildSet, loadQuestions } from '../jlpt/questions/catalog';
 import { grade } from '../jlpt/questions/logic';
 import { allAttempts, readLog, repairLog, storeAttempt } from '../jlpt/questions/storage';
 import type { HostPrefs } from '../host';
-import { detectMaterial } from '../jlpt/scope';
+import { detectMaterial, questions, grammar } from '../jlpt/scope';
 import { loadSnapshot, nextReview, readReviews } from '../jlpt/data';
-import { dailyKanji } from '../jlpt/dailyExtras';
+import { dailyKanji, dailyQuestions } from '../jlpt/dailyExtras';
 import { timing } from '../jlpt/reviewQueue';
 import type { ReviewKind } from '../jlpt/plan';
 import type { Level } from '../jlpt/settings';
@@ -930,6 +931,19 @@ describe('Live desktop host RPC integration', () => {
       });
     }
     const wordType = await notetypes.getNotetype(Long.fromString('9007199254740993'));
+    const sample = await previewNote('9007199254740993', new AbortController().signal);
+    expect(sample?.notetypeId.toString()).toBe('9007199254740993');
+    const source = await notes.getNote(sample!.id);
+    expect(sample?.fields).toEqual(source.fields);
+    expect(sample?.tags).toEqual(source.tags);
+    // The renderer still resolves field names against the persisted type before a save.
+    const stored = wordType.fields;
+    const draft = [stored[1], stored[0], ...stored.slice(2)];
+    const values = stored.map((_, i) => 'synthetic-field-' + i);
+    const preview = await scheduler.renderUncommittedCard({
+      ...sample!, fields: previewFields(values, stored, draft),
+    }, 0, { name: 'T', config: { qFormat: '{{' + stored[0].name + '}}', aFormat: '{{FrontSide}}' } }, true);
+    expect(preview.questionNodes.map(n => n.text).join('')).toContain('synthetic-field-0');
     expect(wordType.name).toBe('JLPT MAX덱 어휘');
     const [base, extra, audio, reverse, other, later, grammar, tomorrow, interday] = await Promise.all([
       'Word:W1 card:어휘', 'Word:W2 card:어휘', 'Word:W1 card:음성', 'Word:W1 "card:어휘(한국어→일본어)"',
@@ -1077,6 +1091,17 @@ describe('Live desktop host RPC integration', () => {
     const ids = await seedQuestions();
     const data = (await loadQuestions('N3'))!;
     expect(data.ids).toHaveLength(14);
+    const primary = (await notetypes.getNotetypeNames()).find(nt => nt.name === questions);
+    expect(data.log.collection.split('/')[1]).toBe(primary?.id?.toString());
+    const probe = vi.spyOn(globalThis, 'fetch');
+    try {
+      const preview = await dailyQuestions('N3', new AbortController().signal, async collection => {
+        expect(collection).toBe(data.log.collection);
+        return data.log;
+      });
+      expect(preview).toEqual({ available: true, log: data.log });
+      expect(probe).toHaveBeenCalledOnce();
+    } finally { probe.mockRestore(); }
     const { selected, excluded } = await buildSet(data, ['N3'], 'mixed', 20, [], undefined, 'exam');
     expect(excluded).toBe(1);
     expect(selected.map(q => q.noteId).sort()).toEqual(ids.slice(0, 12).sort());
@@ -1130,6 +1155,9 @@ describe('Live desktop host RPC integration', () => {
       });
     }
     expect((await notetypes.getNotetype(Long.fromString('9007199254740995'))).name).toBe(name);
+    const fallback = await questionSource('absent', grammar);
+    expect(fallback?.collection.split('/')[1]).toBe('9007199254740995');
+    expect(await questionSource('absent', 'missing')).toBeNull();
     const pool = (await loadQuestions('N3'))!;
     const build = (t: 'grammar_form' | 'sentence_arrangement' | 'passage_blank') => buildSet(pool, ['N3'], t, 1, []);
     const form = (await build('grammar_form')).selected[0];
@@ -1214,7 +1242,14 @@ describe('Live desktop host RPC integration', () => {
     const after = await read();
     expect(after).toMatchObject({ introduced: 1, upcoming: 3, target: { deckId: book },
       history: { counts: [1, 0, 0, 0, 0, 0, 0] }, stats: { basicStarted: 1, started: 1, recent: 0 } });
-    const compact = await dailyKanji(await decks.deckTree(), day, clock, 'N3', new AbortController().signal);
+    const tree = await decks.deckTree();
+    const prefs = vi.spyOn(tools, 'getPreferences');
+    try {
+      const detail = await loadKanji(1, 'N3', day, tree, clock);
+      expect(detail?.history).toEqual(after.history);
+      expect(prefs).not.toHaveBeenCalled();
+    } finally { prefs.mockRestore(); }
+    const compact = await dailyKanji(tree, day, clock, 'N3', new AbortController().signal);
     expect(compact?.introduced).toBe(1);
     expect((await loadReview('N3', 'basic')).later).toBe(1);
     expect(compact?.related).toEqual(after.related);
@@ -1346,6 +1381,10 @@ describe('Live desktop host RPC integration', () => {
 
     const before = await scheduler.undoStatus();
     try {
+      const snapshot = await loadSnapshot(undefined, undefined, { ...DEFAULT_GOAL, level: 'N2' });
+      expect(snapshot.failed.size).toBe(0);
+      expect(snapshot.progress.rows.find(row => row.course === 'words' && row.label === 'N2')?.remaining)
+        .toBe(pending.length);
       const recent = await wordRows('JLPT MAX덱 어휘', '어휘', levels, 'recent');
       expect(recent.find(r => r.id === noteA)).toMatchObject({ started: true, last: t + 1, priority: t });
       expect(recent.find(r => r.id === noteB)).toMatchObject({ started: true, last: t + 3, priority: t + 2 });

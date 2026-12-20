@@ -66,7 +66,7 @@ export function callRaw(
   signal?: AbortSignal,
   read = false
 ): Promise<Uint8Array> {
-  return read || AUDITED_READS.has(method)
+  return (method === 'runDbCommand' && read) || AUDITED_READS.has(method)
     ? withReadTimeout(signal, s => fetchRaw(method, body, s))
     : fetchRaw(method, body, signal);
 }

@@ -1,6 +1,6 @@
 import { getNotetypeNames } from '../anki/notetypes';
 import { searchNotes } from '../anki/search';
-import { LEVELS, type Level } from './settings';
+import { LEVELS, type Level } from './constants';
 
 export const words = 'JLPT MAX덱 어휘';
 export const grammar = 'JLPT MAX덱 문법';

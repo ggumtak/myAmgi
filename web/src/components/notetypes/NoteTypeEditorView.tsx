@@ -19,6 +19,9 @@ import {
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { ChunkedCodeEditor, type ChunkedCodeEditorHandle } from './ChunkedCodeEditor';
 import { copy } from '../../copy/remaining';
+import { editorBack, saveAndReadBack } from './notetypeSave';
+import { previewFields, previewNote } from './notetypePreview';
+import { optionalDeadline } from '../../jlpt/optionalRead';
 import {
   adoptSavedOrds,
   changesSchema,
@@ -57,6 +60,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const saveRef = useRef<AbortController | null>(null);
+  useEffect(() => () => saveRef.current?.abort(), []);
   // Ref-backed so the back handler and save/discard paths never read a stale value.
   const dirtyRef = useRef(false);
   const [dirty, setDirtyState] = useState(false);
@@ -102,14 +107,22 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   const [sampleNote, setSampleNote] = useState<AnkiTypes.notes.Note.$Properties | null>(
     null
   );
-  const [rendered, setRendered] = useState<anki.RenderCardResponse | null>(null);
+  const [rendered, setRendered] = useState<{ question: string; answer: string } | null>(null);
   const [codeDocVersion, setCodeDocVersion] = useState(0);
+  const loadRef = useRef<AbortController | null>(null);
+  const renderRef = useRef<AbortController | null>(null);
 
   const loadNotetype = useCallback(async () => {
+    loadRef.current?.abort();
+    const controller = new AbortController();
+    loadRef.current = controller;
     setLoading(true);
     setError(null);
+    setSampleNote(null);
+    setRendered(null);
     try {
-      const nt = await anki.getNotetype(anki.notetypeLong(notetypeId));
+      const nt = await anki.getNotetype(anki.notetypeLong(notetypeId), controller.signal);
+      if (controller.signal.aborted) return;
       setNotetype(nt);
       setFields(
         withKeys(
@@ -135,41 +148,19 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
       setSelectedTplIdx(0);
       setDirty(false);
       setCodeDocVersion((v) => v + 1);
-
-      // Load one real sample note of this notetype for live preview if available
-      const nids = await anki.searchNotes(`mid:${notetypeId}`).catch(() => []);
-      if (nids.length > 0) {
-        const realNote = await anki.getNote(nids[0]).catch(() => null);
-        if (realNote) {
-          setSampleNote(realNote);
-          return;
-        }
-      }
-      const isCloze = nt.config?.kind === anki.NotetypeKind.KIND_CLOZE;
-      setSampleNote({
-        id: 0,
-        guid: 'sample',
-        notetypeId: nt.id,
-        mtimeSecs: 0,
-        usn: 0,
-        tags: ['예시'],
-        fields: (nt.fields ?? []).map((f, idx) =>
-          isCloze && idx === 0
-            ? '예시 {{c1::빈칸}} 문장입니다.'
-            : `${f.name || `필드 ${idx + 1}`} 예시 내용`
-        ),
-      });
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(
         err instanceof Error ? err.message : '노트 유형을 불러오지 못했습니다.'
       );
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [notetypeId, setDirty]);
 
   useEffect(() => {
     void loadNotetype();
+    return () => loadRef.current?.abort();
   }, [loadNotetype]);
 
   // Flush current ChunkedCodeEditor buffer back into React state before switching tabs/cards or saving
@@ -215,17 +206,26 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
 
   // Open sheets take Android back first via SheetOrDialog; this only guards unsaved edits.
   useEffect(() => {
-    return registerBackHandler(() => {
-      if (dirtyRef.current) {
-        setDiscardOpen(true);
-        return true;
-      }
-      return false;
-    });
+    return registerBackHandler(() =>
+      editorBack(dirtyRef.current, !!saveRef.current, () => setDiscardOpen(true)));
   }, [registerBackHandler]);
 
   const isCloze = notetype?.config?.kind === anki.NotetypeKind.KIND_CLOZE;
   const activeTemplate = templates[selectedTplIdx] ?? templates[0];
+  const previewVisible = !loading && !error && ((isWide && activeTab !== 'fields') || showMobilePreview);
+  useEffect(() => {
+    if (!previewVisible || !notetype || sampleNote) return;
+    const controller = new AbortController();
+    void optionalDeadline(s => previewNote(notetypeId, s), controller.signal).catch(() => undefined).then(note => {
+      if (controller.signal.aborted) return;
+      setSampleNote(note ?? {
+        id: 0, guid: 'sample', notetypeId: notetype.id, mtimeSecs: 0, usn: 0, tags: ['예시'],
+        fields: (notetype.fields ?? []).map((f, idx) => isCloze && idx === 0
+          ? '예시 {{c1::빈칸}} 문장입니다.' : `${f.name || `필드 ${idx + 1}`} 예시 내용`),
+      });
+    });
+    return () => controller.abort();
+  }, [previewVisible, notetype, notetypeId, sampleNote, isCloze]);
 
   const currentEditorKey = useMemo(() => {
     if (activeTab === 'css') return `css:${notetypeId}:${codeDocVersion}`;
@@ -243,51 +243,43 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   const refreshLivePreview = useCallback(
     async (overrideText?: string) => {
       if (!notetype || !sampleNote || !activeTemplate) return;
-      const shouldShow =
-        (isWide && (activeTab === 'templates' || activeTab === 'css')) ||
-        showMobilePreview;
-      if (!shouldShow) return;
+      if (!previewVisible) return;
+      renderRef.current?.abort();
+      const controller = new AbortController();
+      renderRef.current = controller;
 
-      let nextCss = cssText;
-      let tplConfig = { ...(activeTemplate.config ?? {}) };
-      if (overrideText !== undefined) {
-        if (activeTab === 'css') nextCss = overrideText;
-        else if (activeTab === 'templates') {
-          if (templateSide === 'q') tplConfig.qFormat = overrideText;
-          else tplConfig.aFormat = overrideText;
-        }
-      } else if (codeEditorRef.current) {
-        const liveText = codeEditorRef.current.getFullText();
-        if (activeTab === 'css') nextCss = liveText;
-        else if (activeTab === 'templates') {
-          if (templateSide === 'q') tplConfig.qFormat = liveText;
-          else tplConfig.aFormat = liveText;
-        }
+      const tplConfig = { ...(activeTemplate.config ?? {}) };
+      const text = overrideText ?? codeEditorRef.current?.getFullText();
+      // Opening a mobile preview can reveal edits made while it was hidden.
+      if (text !== undefined && activeTab === 'css') setCssText(text);
+      if (text !== undefined && activeTab === 'templates') {
+        if (templateSide === 'q') tplConfig.qFormat = text;
+        else tplConfig.aFormat = text;
       }
 
-      const hydratedFields = (fields ?? []).map((f, idx) => {
-        const existing = sampleNote.fields?.[idx];
+      const stored = notetype.fields ?? [];
+      const hydratedFields = previewFields(sampleNote.fields, stored, fields).map((existing, idx) => {
         if (existing && existing.trim()) return existing;
+        const f = stored[idx];
         return isCloze && idx === 0
           ? '예시 {{c1::빈칸}} 문장입니다.'
           : `${f.name || `필드 ${idx + 1}`} 예시`;
       });
 
       try {
-        const res = await anki.renderUncommittedCard(
+        const res = await optionalDeadline(s => anki.renderUncommittedCard(
           { ...sampleNote, fields: hydratedFields },
           0,
           { ...activeTemplate, config: tplConfig },
           true,
-          false
-        );
+          false,
+          s
+        ), controller.signal);
+        if (controller.signal.aborted) return;
         setRendered({
-          questionNodes: res.questionNodes,
-          answerNodes: res.answerNodes,
-          css: nextCss,
-          latexSvg: res.latexSvg,
-          isEmpty: res.isEmpty,
-        } as anki.RenderCardResponse);
+          question: renderNodesToHtml(res.questionNodes),
+          answer: renderNodesToHtml(res.answerNodes),
+        });
       } catch {
         // Ignore live template syntax errors while user is typing
       }
@@ -296,10 +288,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
       notetype,
       sampleNote,
       activeTemplate,
-      isWide,
       activeTab,
-      showMobilePreview,
-      cssText,
+      previewVisible,
       templateSide,
       fields,
       isCloze,
@@ -308,24 +298,27 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
 
   useEffect(() => {
     void refreshLivePreview();
+    return () => renderRef.current?.abort();
   }, [refreshLivePreview]);
 
   useEffect(() => {
     if (!rendered || !frameRef.current) return;
-    const qHtml = renderNodesToHtml(rendered.questionNodes);
-    const aHtml = renderNodesToHtml(rendered.answerNodes);
+    // CSS is applied by the frame. Editing it neither invalidates the HTML
+    // nor requires sending a potentially multi-megabyte template to Anki.
     frameRef.current.render({
       side: previewSide,
-      html: previewSide === 'question' ? qHtml : aHtml,
-      preloadAnswerHtml: aHtml,
-      css: rendered.css ?? '',
+      html: rendered[previewSide],
+      preloadAnswerHtml: rendered.answer,
+      css: cssText,
       theme: resolvedTheme,
       tapToFlip: true,
     });
-  }, [rendered, previewSide, resolvedTheme]);
+  }, [rendered, cssText, previewSide, resolvedTheme]);
 
   const handleSave = async () => {
-    if (!notetype || saving) return;
+    if (!notetype || !dirtyRef.current || saveRef.current) return;
+    const controller = new AbortController();
+    saveRef.current = controller;
     setSaving(true);
     try {
       let nextCss = cssText;
@@ -359,12 +352,18 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         fields: toPayloadItems(fields),
         templates: toPayloadItems(nextTemplates),
       };
-      await anki.updateNotetype(payload);
-      bumpCollection();
-      showToast('노트 유형 변경 사항을 저장했습니다.', 'success');
       // Refresh mtime/usn and the engine-assigned ords quietly, keeping the selected
       // template, the code editor's caret/scroll and the current tab.
-      const fresh = await anki.getNotetype(anki.notetypeLong(notetypeId));
+      const fresh = await saveAndReadBack(payload, () => {
+        bumpCollection();
+        if (!controller.signal.aborted) setDirty(false);
+      }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!fresh) {
+        setError(copy['notetype.savedReloadFailed']);
+        return;
+      }
+      showToast('노트 유형 변경 사항을 저장했습니다.', 'success');
       const nextFields = adoptSavedOrds(fields, fresh.fields ?? []);
       const savedTemplates = adoptSavedOrds(nextTemplates, fresh.templates ?? []);
       if (nextFields && savedTemplates) {
@@ -378,11 +377,11 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
             (templateSide === 'q'
               ? sentTpl?.qFormat !== savedTpl?.qFormat
               : sentTpl?.aFormat !== savedTpl?.aFormat));
+        if (changesSchema(notetype.fields ?? [], fields)) setSampleNote(null);
         setNotetype(fresh);
         setFields(nextFields);
         setTemplates(savedTemplates);
         setCssText(freshCss);
-        setDirty(false);
         if (editorChanged) setCodeDocVersion((v) => v + 1);
       } else {
         await loadNotetype();
@@ -393,14 +392,15 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         'error'
       );
     } finally {
-      setSaving(false);
+      saveRef.current = null;
+      if (!controller.signal.aborted) setSaving(false);
     }
   };
 
   // Adding, removing or reordering fields or templates forces a full sync on the next sync.
   // Ask first; renames and template text edits save directly.
   const requestSave = () => {
-    if (!notetype || saving) return;
+    if (!notetype || !dirtyRef.current || saveRef.current) return;
     if (changesSchema(notetype.fields ?? [], fields) || changesSchema(notetype.templates ?? [], templates)) {
       setSchemaWarnOpen(true);
       return;
@@ -567,13 +567,14 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
     optionFieldIdx !== null ? fields[optionFieldIdx] ?? null : null;
 
   return (
-    <div className="amgi-nt-editor-root" data-testid="notetype-editor-view">
+    <div className="amgi-nt-editor-root" data-testid="notetype-editor-view" aria-busy={saving}>
       <header className="amgi-topbar has-back">
         <div className="amgi-topbar-left">
           <button
             type="button"
             className="amgi-btn amgi-btn-ghost amgi-btn-icon"
             aria-label="뒤로 가기"
+            disabled={saving && dirty}
             onClick={() => goBack('#/notetypes')}
           >
             <IconArrowLeft size={20} />
@@ -584,15 +585,12 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
           </span>
         </div>
 
-        <div className="amgi-topbar-right amgi-topbar-actions">
+        <div className="amgi-topbar-right amgi-topbar-actions" inert={saving}>
           {!isWide && activeTab !== 'fields' && (
             <button
               type="button"
               className="amgi-btn amgi-btn-secondary amgi-btn-sm"
-              onClick={() => {
-                setShowMobilePreview(true);
-                void refreshLivePreview();
-              }}
+              onClick={() => setShowMobilePreview(true)}
             >
               <IconEye size={16} />
               <span>미리보기</span>
@@ -600,7 +598,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
           )}
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !dirty}
             className="amgi-btn amgi-btn-primary amgi-btn-sm"
             onClick={requestSave}
           >
@@ -610,7 +608,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         </div>
       </header>
 
-      <div className="amgi-nt-tabs-bar">
+      <div className="amgi-nt-tabs-bar" inert={saving}>
         <div className="amgi-seg amgi-seg-block" role="tablist" aria-label="노트 유형 편집 탭">
         <button
           type="button"
@@ -640,7 +638,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
       </div>
 
       {activeTab === 'fields' ? (
-        <div className="amgi-nt-fields-wrap">
+        <div className="amgi-nt-fields-wrap" inert={saving}>
           <div className="amgi-nt-header-bar">
             <span className="amgi-nt-hint">
               필드 순서를 바꾸거나 옵션을 설정한 뒤 상단 ‘저장’을 누르세요.
@@ -724,7 +722,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
           </div>
         </div>
       ) : (
-        <div className={`amgi-nt-split ${isWide ? 'with-preview' : ''}`}>
+        <div className={`amgi-nt-split ${isWide ? 'with-preview' : ''}`} inert={saving}>
           <div className="amgi-nt-template-pane">
             {activeTab === 'templates' && (
               <>
@@ -872,7 +870,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
                   : '카드 템플릿 HTML 입력...'
               }
               onUserEdit={() => setDirty(true)}
-              onPreviewText={(liveText) => void refreshLivePreview(liveText)}
+              onPreviewText={!previewVisible ? undefined : activeTab === 'css' ? setCssText : refreshLivePreview}
             />
           </div>
 

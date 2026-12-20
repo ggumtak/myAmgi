@@ -11,6 +11,47 @@ vi.mock('../anki/config', () => ({ getConfigJson: vi.fn(), setConfigJson: vi.fn(
 beforeEach(() => vi.resetAllMocks());
 
 describe('JLPT settings', () => {
+  it('shares a failed home clock with Today until one explicit retry succeeds', async () => {
+    const now = Date.now() - 1000;
+    const home = goalClock('2001', DEFAULT_GOAL, {}, now).writer!;
+    let finish!: (ok: boolean) => void;
+    const patch = vi.fn().mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }))
+      .mockResolvedValue(true);
+    const first = home.save(patch);
+    const today = goalClock('2001', DEFAULT_GOAL, {}, now + 100).writer!;
+    const changed = vi.fn();
+    const unsubscribe = today.subscribe(changed);
+    const second = today.save(patch);
+    finish(false);
+    expect(await Promise.all([first, second])).toEqual([false, false]);
+    expect(today.failed()).toBe(true);
+    expect(await today.save(patch)).toBe(false);
+    expect(patch).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledOnce();
+    unsubscribe();
+    expect(await today.save(patch, true)).toBe(true);
+    expect(home.failed()).toBe(false);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(await today.save(patch, true)).toBe(true);
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(readClock(patch.mock.calls[1][0]({}), '2001', DEFAULT_GOAL, now)).toBe(now);
+    expect(setConfigJson).not.toHaveBeenCalled();
+  });
+
+  it('bounds the memory fallback to 32 recent clocks and rejects time travel', () => {
+    const now = Date.now() - 1000;
+    const active = goalClock('3001', DEFAULT_GOAL, {}, now);
+    goalClock('3002', DEFAULT_GOAL, {}, now);
+    for (let i = 3; i < 33; i++) goalClock(String(3000 + i), DEFAULT_GOAL, {}, now);
+    expect(goalClock('3001', DEFAULT_GOAL, {}, now + 10).at).toBe(active.at);
+    goalClock('3033', DEFAULT_GOAL, {}, now);
+    expect(goalClock('3002', DEFAULT_GOAL, {}, now + 20).at).toBe(now + 20);
+    expect(goalClock('3001', DEFAULT_GOAL, {}, now - 50).at).toBe(now - 50);
+    const future = { [CLOCK_PREF]: { entries: [{ ...DEFAULT_GOAL, stamp: '3001', at: Date.now() + 60000 }] } };
+    expect(readClock(clockPatch(future, '3001', DEFAULT_GOAL, now), '3001', DEFAULT_GOAL, now)).toBe(now);
+    expect(setConfigJson).not.toHaveBeenCalled();
+  });
+
   it('leaves local preferences untouched if the goal cannot be written', async () => {
     const write = vi.fn();
     vi.mocked(setConfigJson).mockRejectedValueOnce(new Error('offline'));
@@ -36,13 +77,46 @@ describe('JLPT settings', () => {
     expect(refreshed).toEqual({ opened: synced, level: 'N1', examDate: '2027-12-05' });
     expect(await saveSettings(synced, refreshed, {}, bump, write, refreshed.opened)).toBe(true);
     expect(setConfigJson).not.toHaveBeenCalled();
-    // A level the user picked survives the sync and is a deliberate change that is written.
+    // Only the level was edited. The new exam date belongs to the synced goal.
     const edited = { ...draft, level: 'N3' } as const;
-    expect(syncGoalDraft(edited, synced)).toBe(edited);
+    expect(syncGoalDraft(edited, synced)).toEqual({ opened: synced, level: 'N3', examDate: synced.examDate });
+    vi.mocked(getConfigJson).mockResolvedValueOnce(synced);
     await saveSettings(synced, edited, {}, bump, write, edited.opened);
     expect(setConfigJson).toHaveBeenCalledExactlyOnceWith('myamgi.jlpt.v1',
-      { level: 'N3', examDate: '2027-07-04', savedAt: expect.any(Number) });
+      { level: 'N3', examDate: synced.examDate, savedAt: expect.any(Number) });
     expect(bump).toHaveBeenCalledOnce();
+  });
+
+  it('preserves a synced level even if the prop is still refreshing when a date edit is saved', async () => {
+    const opened = { level: 'N1', examDate: '2027-07-04' } as const;
+    const latest = { ...opened, level: 'N2', savedAt: 123 } as const;
+    const dateOnly = { ...openGoalDraft(opened), examDate: '2027-12-05' };
+    const rebased = syncGoalDraft(dateOnly, latest);
+    expect(rebased).toEqual({ ...dateOnly, opened: latest, level: 'N2' });
+    expect(syncGoalDraft(rebased, latest)).toBe(rebased);
+    const bump = vi.fn();
+    vi.mocked(getConfigJson).mockResolvedValueOnce(latest);
+    await saveSettings(opened, dateOnly, {}, bump, vi.fn());
+    expect(setConfigJson).toHaveBeenCalledExactlyOnceWith('myamgi.jlpt.v1',
+      { level: 'N2', examDate: dateOnly.examDate, savedAt: expect.any(Number) });
+    expect(bump).toHaveBeenCalledOnce();
+  });
+
+  it('does not reset savedAt on a repeated save or read the goal for a daily-only edit', async () => {
+    const opened = { level: 'N3', examDate: '2027-07-04' } as const;
+    const selected = { ...opened, level: 'N2' } as const;
+    const bump = vi.fn();
+    const write = vi.fn().mockResolvedValue(true);
+    await saveSettings(opened, opened, { 'jlpt.minutes': 90 }, bump, write);
+    expect(getConfigJson).not.toHaveBeenCalled();
+    // A sync (or the preceding save before a device prefs failure) already stored the edit.
+    vi.mocked(getConfigJson).mockResolvedValueOnce({ ...selected, savedAt: 123 });
+    await saveSettings(opened, selected, {}, bump, write);
+    expect(setConfigJson).not.toHaveBeenCalled();
+    expect(bump).not.toHaveBeenCalled();
+    vi.mocked(getConfigJson).mockRejectedValueOnce(Error('read failed'));
+    await expect(saveSettings(opened, selected, {}, bump, write)).rejects.toThrow('read failed');
+    expect(setConfigJson).not.toHaveBeenCalled();
   });
 
   it('only writes goal fields and their timestamp on a real change and reads them back', async () => {
@@ -79,7 +153,7 @@ describe('JLPT settings', () => {
       // Origin A: legacy local observation is imported once into host prefs.
       localStorage.setItem(legacyKey, String(now - 5000));
       const first = goalClock(stamp, goal, unrelated, now);
-      expect(first).toEqual({ at: now - 5000, hosted: false });
+      expect(first).toMatchObject({ at: now - 5000, hosted: false });
       const patch = clockPatch(unrelated, stamp, goal, first.at);
       const prefs = { ...unrelated, ...patch };
       expect(readClock(prefs, stamp, goal, now)).toBe(now - 5000);
@@ -91,7 +165,7 @@ describe('JLPT settings', () => {
       expect(localStorage.getItem(legacyKey)).toBeNull();
       // A collection savedAt still takes precedence, and a new triple starts at its own first observation.
       expect(goalClock(stamp, { ...goal, savedAt: 42 }, prefs).at).toBe(42);
-      expect(goalClock(stamp, other, prefs, now + 2000)).toEqual({ at: now + 2000, hosted: false });
+      expect(goalClock(stamp, other, prefs, now + 2000)).toMatchObject({ at: now + 2000, hosted: false });
       // A failed host write leaves the in-memory clock stable for the session.
       expect(goalClock(stamp, other, prefs, now + 9000).at).toBe(now + 2000);
       // Corrupt, future, duplicate and extra-field entries are ignored, never repaired by a reset.
@@ -143,6 +217,15 @@ describe('JLPT settings', () => {
       .toEqual(DEFAULT_DAILY);
     expect(dailyPatch(next, next)).toEqual({});
     expect(setConfigJson).not.toHaveBeenCalled();
+  });
+
+  it('saves only edited device fields when a higher weekly pace arrives while the sheet is open', () => {
+    const latest = { ...DEFAULT_DAILY, kanjiWeekly: 210, showHome: false };
+    expect(dailyPatch(latest, {})).toStrictEqual({});
+    expect(dailyPatch(latest, { minutes: 180, words: 0 })).toStrictEqual({
+      'jlpt.minutes': 180, 'jlpt.words': 0,
+    });
+    expect(dailyPatch(latest, { showHome: true })).toStrictEqual({ 'jlpt.showHome': true });
   });
 
   it('can check and undo one study day independently of earlier book checks', () => {

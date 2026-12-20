@@ -12,7 +12,7 @@ it('does not blank an active form on refresh or carry it over to another collect
 it('defers the first visit until all sources are available', () => {
   const ok = { questions: {}, mock: {}, practice: {}, reviews: { rows: {} } } as Plan;
   expect(completeHistory(ok)).toBe(true);
-  for (const patch of [{ questions: { partial: true } }, { mock: undefined }, { practice: undefined },
+  for (const patch of [{ historyPending: true }, { questions: { partial: true } }, { mock: undefined }, { practice: undefined },
     { kanjiError: 'x' }, { failedCourses: new Set(['words']) }, { reviews: { rows: { basic: { pending: true } } } }]) {
     expect(completeHistory({ ...ok, ...patch } as Plan)).toBe(false);
   }
@@ -20,6 +20,7 @@ it('defers the first visit until all sources are available', () => {
 
 import { expect, it } from 'vitest';
 import type { DeckTreeNode } from '../anki/decks';
+import { deckTarget } from './data';
 import { beforeNew, reviewRows, type Bucket } from './reviewQueue';
 import { reviewPlan } from './plan';
 import { optionalRead } from './optionalRead';
@@ -35,6 +36,32 @@ it('uses the prefix the engine offers before the first new card', () => {
   expect(beforeNew(9,10,1)).toBe(9);
   expect(beforeNew(9,10,2)).toBe(0);
   expect(beforeNew(9,0,2)).toBe(9);
+});
+
+it('collects learning totals once per active deck even with many parent recommendations', () => {
+  const cards: Bucket[] = [];
+  let reads = 0;
+  function branch(id: number): DeckTreeNode {
+    const node = deck(id, 2, id < 20 ? [branch(id + 1)] : []);
+    Object.defineProperty(node, 'intradayLearning', { get: () => { reads++; return 1; } });
+    cards.push([id, 'words', id === 20 ? 'N4' : 'N5', 1, 1, 0, 0, 0]);
+    return node;
+  }
+  const tree = branch(1);
+  const result = reviewRows(tree, cards, 'N3', () => 1).words!;
+  expect(result.due).toBe(20);
+  expect(result.steps?.find(s => s.deckId === 1)).toMatchObject({ mixed: true, due: 22 });
+  expect(result.steps?.find(s => s.deckId === 20)).toMatchObject({ mixed: false, due: 1 });
+  expect(reads).toBe(20);
+});
+
+it('mixes different graded levels but keeps ungraded tiers together across levels', () => {
+  const root = deck(1, 3, [deck(2, 1), deck(3, 1)]);
+  const buckets: Bucket[] = [[1, 'audio', 'N3', 1, 0, 0, 0, 0], [2, 'audio', 'N5', 1, 0, 0, 0, 0],
+    [3, 'basic', '', 0, 0, 1, 0, 0]];
+  expect(reviewRows(root, buckets, 'N3', () => 1).audio?.steps?.find(s => s.deckId === 1)?.mixed).toBe(false);
+  buckets[2][3] = 1;
+  expect(reviewRows(root, buckets, 'N3', () => 1).audio?.steps?.find(s => s.deckId === 1)?.mixed).toBe(true);
 });
 
 it('splits pure children before mixed parents, isolates other tiers and skips unavailable cards', () => {
@@ -69,6 +96,18 @@ it('keeps an unreadable preset local to the row that needs it', () => {
   const rows = reviewRows(tree, [[2,'words','N5',1,0,0,0,0], [3,'book','',2,0,0,0,0]], 'N3', () => undefined);
   expect(rows.words?.failed).toBe(true);
   expect(rows.book?.target?.deckId).toBe(3);
+});
+
+it('never opens a rounded deck or combines adjacent large decks in JLPT suggestions', () => {
+  const a = '9007199254740992', b = '9007199254740993';
+  const child = (id: string) => ({ ...deck(0, 2, [], 1), deckId: id } as unknown as DeckTreeNode);
+  const tree = deck(1, 5, [child(a), child(b), deck(3, 1)]);
+  expect(deckTarget(tree, Number(b), 'A')).toBeUndefined();
+  const rows = reviewRows(tree, [[a,'words','N5',2,0,0,0,0], [b,'grammar','N5',2,0,0,0,0],
+    [3,'book','',1,0,0,0,0]], 'N3', () => 1);
+  expect(rows.words).toEqual({ due: 0, failed: true });
+  expect(rows.grammar).toEqual({ due: 0, failed: true });
+  expect(reviewPlan(rows).target?.deckId).toBe(3);
 });
 
 it('never counts a stop or a learning step as an order obstruction', () => {

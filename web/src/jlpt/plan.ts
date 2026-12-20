@@ -1,4 +1,5 @@
 import type { Course, Group } from './scope';
+import { copy } from '../copy/remaining';
 import type { KanjiDay } from './kanji';
 import type { questionSlot } from './questions/logic';
 import type { DailySettings, Goal } from './settings';
@@ -237,6 +238,11 @@ export function totals(rows: ProgressRow[], course: Course) {
   return { started: sum('started'), remaining: sum('remaining'), introduced: sum('introduced') };
 }
 
+export const paceStatus = {
+  warming: copy['jlpt.pace.warming'], unknown: copy['jlpt.pace.unknown'], onTrack: copy['jlpt.pace.onTrack'],
+  behind: copy['jlpt.pace.behind'], caution: copy['jlpt.pace.caution'],
+} as const;
+
 export function forecast(rows: ProgressRow[], today: string, studyDays: number, recordedDays: number, elapsed?: number) {
   const window = Math.min(WINDOW, Math.max(1, (elapsed ?? WINDOW) + 1));
   const warming = elapsed !== undefined && elapsed < MIN_DAYS;
@@ -257,8 +263,9 @@ export function forecast(rows: ProgressRow[], today: string, studyDays: number, 
   const ratio = Math.min(words.ratio, grammar.ratio);
   const complete = rows.some(r => r.started > 0) && days === 0;
   const empty = !complete && !days;
-  const status = warming ? '측정 중' : !Number.isFinite(days) ? '측정 필요' : complete ? '순조로움' : empty ? '측정 필요' : !studyDays ? '지연'
-    : !measured ? '측정 필요' : ratio >= 1 ? '순조로움' : ratio >= 0.8 ? '주의' : '지연';
+  const status = warming ? paceStatus.warming : !Number.isFinite(days) ? paceStatus.unknown
+    : complete ? paceStatus.onTrack : empty ? paceStatus.unknown : !studyDays ? paceStatus.behind
+    : !measured ? paceStatus.unknown : ratio >= 1 ? paceStatus.onTrack : ratio >= 0.8 ? paceStatus.caution : paceStatus.behind;
   const estimate = complete ? '완료' : empty || !measured ? '측정 중'
     : !Number.isFinite(days) ? '새 학습 기록 부족' : offsetDate(today, days);
   return { status, estimate, words, grammar, measured, window, gap: words.gap + grammar.gap } as const;

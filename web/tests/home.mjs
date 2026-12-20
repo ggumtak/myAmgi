@@ -1,0 +1,129 @@
+// Run after the web build with Chrome installed. Requests never leave Playwright.
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
+import root from '../src/anki/generated/anki-json.js';
+import { copy } from '../src/copy/remaining.ts';
+
+const dist = fileURLToPath(new URL('../dist/', import.meta.url));
+const origin = 'http://127.0.0.1:45678';
+const browser = await chromium.launch({ channel: 'chrome' });
+try {
+  for (const showHome of [true, false]) {
+    const page = await browser.newPage({ viewport: { width: 400, height: 900 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    let trees = 0, current = 0, graphs = 0;
+    // C's count is unique. Neither a stats failure nor a retry changes that row.
+    await page.addInitScript(() => {
+      const format = Number.prototype.toLocaleString;
+      window.rowFormats = 0;
+      Number.prototype.toLocaleString = function (...args) {
+        if (Number(this) === 317) window.rowFormats++;
+        return format.apply(this, args);
+      };
+    });
+    page.on('pageerror', error => errors.push(error.name));
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
+      if (path === '/') return route.fulfill({ path: dist + 'index.html' });
+      if (/^\/assets\/[\w.-]+$/.test(path)) return route.fulfill({ path: dist + path.slice(1) });
+      if (path === '/api/host/events') return route.fulfill({ contentType: 'text/event-stream', body: '' });
+      if (path === '/api/host/prefs.get') return route.fulfill({ json: { 'jlpt.showHome': showHome } });
+      if (path.startsWith('/api/host/')) return route.fulfill({ json: {} });
+      const respond = (type, data) =>
+        route.fulfill({ body: Buffer.from(root.lookupType('anki.' + type).encode(data).finish()) });
+      if (path === '/_anki/deckTree') {
+        trees++;
+        return respond('decks.DeckTreeNode', { children: [
+          { deckId: 2, level: 1, name: 'A', reviewCount: 1, totalIncludingChildren: 1 },
+          { deckId: 3, level: 1, name: 'B', reviewCount: 1, totalIncludingChildren: 1 },
+          { deckId: 4, level: 1, name: 'C', reviewCount: 317, totalIncludingChildren: 317, children: [
+            { deckId: 5, level: 2, name: 'D' }, { deckId: 6, level: 2, name: 'E' }, { deckId: 7, level: 2, name: 'F' },
+          ] },
+        ] });
+      }
+      if (path === '/_anki/setDeckCollapsed') return respond('collection.OpChanges', {});
+      if (path === '/_anki/getCurrentDeck') {
+        current++;
+        return respond('decks.Deck', { id: current === 1 ? 3 : 2 });
+      }
+      if (path === '/_anki/graphs') {
+        graphs++;
+        return graphs === 2 ? respond('stats.GraphsResponse', { today: { answerCount: 1 } }) : route.abort();
+      }
+      return route.abort();
+    });
+    await page.goto(origin);
+    const retry = page.locator('.jlpt-retry');
+    await retry.waitFor();
+    assert.equal(await retry.locator('[role=status]').textContent(), copy['home.statsFailed']);
+    assert.equal(await page.locator('.amgi-home-start-deck').textContent(), 'B');
+    await retry.locator('button').click();
+    await page.locator('.amgi-week-link').waitFor();
+    assert.deepEqual({ trees, current, graphs }, { trees: 1, current: 1, graphs: 2 });
+    assert.equal(await page.evaluate(() => window.rowFormats), 1);
+    if (!showHome) {
+      for (const trigger of ['.amgi-home-goal', '.amgi-deck-more-btn']) {
+        const button = page.locator(trigger).first();
+        await button.click();
+        await page.getByRole('dialog').waitFor();
+        await page.keyboard.press('Escape');
+        await page.getByRole('dialog').waitFor({ state: 'detached' });
+        await page.waitForFunction(() => document.body.style.overflow !== 'hidden');
+        assert.equal(await button.evaluate(el => el === document.activeElement), true);
+      }
+      const child = page.locator('[data-deck-id="5"]');
+      await child.waitFor();
+      // A second finger can collapse the branch before the original touch ends.
+      await child.evaluate(el => {
+        const touch = new Touch({ identifier: 1, target: el, clientX: 48, clientY: 32 });
+        el.dispatchEvent(new TouchEvent('touchstart', { touches: [touch], bubbles: true }));
+        document.querySelector('.amgi-deck-chevron').click();
+      });
+      await child.waitFor({ state: 'detached' });
+      await page.waitForTimeout(550);
+      assert.equal(await page.getByRole('dialog').count(), 0);
+      await page.locator('.amgi-deck-search input').fill('D');
+      await child.waitFor();
+      assert.equal(await page.locator('.amgi-deck-row--search').count(), 1);
+      await page.locator('.amgi-search-clear').click();
+      await child.waitFor({ state: 'detached' });
+      await page.locator('.amgi-deck-chevron').click();
+      await child.waitFor();
+      await page.keyboard.press('F5');
+      await retry.waitFor();
+      assert.equal(await retry.locator('[role=status]').textContent(), copy['read.stale']);
+      await page.waitForFunction(() => document.querySelector('.amgi-home-start-deck')?.textContent === 'A');
+      // Returning to a cached list restores the page after the shell has switched routes.
+      // The settings screen should still open at its own top.
+      await page.setViewportSize({ width: 400, height: 520 });
+      const main = page.locator('.amgi-main');
+      await main.evaluate(el => { el.scrollTop = 144; });
+      const frame = () => page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await frame();
+      assert.equal(await main.evaluate(el => el.scrollTop), 144);
+      await page.evaluate(() => { window.location.hash = '#/settings'; });
+      await page.locator('.amgi-settings-page').waitFor();
+      await frame();
+      assert.equal(await main.evaluate(el => el.scrollTop), 0);
+      await page.evaluate(() => { window.location.hash = '#/decks'; });
+      await page.locator('.amgi-deck-card-main').first().waitFor();
+      await frame();
+      assert.equal(await main.evaluate(el => el.scrollTop), 144);
+      // On the first switch to a wide layout the overview should match the most recent selection.
+      await page.setViewportSize({ width: 1200, height: 900 });
+      const selected = page.locator('.amgi-deck-card-main[aria-current=true]');
+      await selected.waitFor();
+      assert.match(await selected.getAttribute('aria-label'), /^A,/);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log('Home statistics passed');
+} finally {
+  await browser.close();
+}

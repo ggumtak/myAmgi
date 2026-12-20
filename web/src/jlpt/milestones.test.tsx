@@ -1,15 +1,15 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { graphs } from '../anki/stats';
-import { searchNotes } from '../anki/search';
-import { historyUpdate, loadReviews, MilestoneHistory, MilestoneSheet } from './Milestones';
+import { searchNoteIds } from '../anki/search';
+import { historyRead, historyUpdate, MilestoneHistory, MilestoneSheet, otherLevels } from './Milestones';
 import { OPTIONAL_DEADLINE_MS } from './optionalRead';
 import { earnedMilestones, longestStudyStreak, milestoneUpdate } from './milestoneLogic';
 import { bookPatch } from './settings';
 import type { ProgressRow } from './plan';
 
 vi.mock('../anki/stats', () => ({ graphs: vi.fn() }));
-vi.mock('../anki/search', () => ({ searchNotes: vi.fn() }));
+vi.mock('../anki/search', () => ({ searchNoteIds: vi.fn() }));
 
 const row = (label: string, started: number, remaining: number, course: ProgressRow['course'] = 'words'): ProgressRow => ({
   label, course, started, remaining, introduced: 0,
@@ -107,6 +107,31 @@ describe('JLPT milestones', () => {
     expect(newRecord.fresh.map(m => m.id)).toEqual(['streak7']);
   });
 
+  it('does not queue another level search after leaving progress', async () => {
+    const controller = new AbortController();
+    vi.mocked(searchNoteIds).mockReset().mockResolvedValue([]);
+    const reading = otherLevels('N2', controller.signal);
+    expect(searchNoteIds).toHaveBeenCalledTimes(2);
+    controller.abort();
+    await expect(reading).rejects.toBe(controller.signal.reason);
+    expect(searchNoteIds).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps concurrent history screens and their cancellation independent', async () => {
+    vi.mocked(graphs).mockReset().mockResolvedValue({ reviews: { count: {} } } as never);
+    vi.mocked(searchNoteIds).mockReset().mockResolvedValue([]);
+    const progress = { rows: [], days: 0 };
+    const first = historyRead(progress, 'N2', 'A');
+    const second = historyRead(progress, 'N1', 'B');
+    const leave = first.subscribe(() => {});
+    const both = Promise.all([first.load(), second.load()]);
+    leave();
+    await both;
+    expect(first.get().value).toBeUndefined();
+    expect(second.get().value).toEqual({ progress, counts: {}, other: [] });
+    expect(graphs).toHaveBeenCalledTimes(2);
+  });
+
   it('partial history cannot award or persist', async () => {
     const progress = { rows: [row('N5', 50, 0), row('N4', 300, 0)], days: 10 };
     const base = { progress, goal: 'N3' as const, day: '2026-12-19', attempts: [], prefs: {} };
@@ -120,17 +145,17 @@ describe('JLPT milestones', () => {
     try {
       // One slow level search fails the whole history at the deadline. No partial counts resolve.
       vi.mocked(graphs).mockResolvedValue({ reviews: { count: {} } } as never);
-      vi.mocked(searchNotes).mockImplementation(query => String(query).includes('N1')
+      vi.mocked(searchNoteIds).mockImplementation(query => String(query).includes('N1')
         ? new Promise(() => {}) : Promise.resolve([] as never));
-      const key = {};
-      const slow = loadReviews(key, 'N3', new AbortController().signal);
-      const check = expect(slow).rejects.toThrow();
+      const source = historyRead(progress, 'N3');
+      const slow = source.load();
       await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS);
-      await check;
+      await slow;
+      expect(source.get()).toEqual({ pending: false, failed: true, reason: 'timeout' });
       // Retry reads again instead of reusing the failed promise.
-      vi.mocked(searchNotes).mockResolvedValue([] as never);
-      await vi.advanceTimersByTimeAsync(0);
-      await expect(loadReviews(key, 'N3', new AbortController().signal)).resolves.toEqual({ counts: {}, other: [] });
+      vi.mocked(searchNoteIds).mockResolvedValue([] as never);
+      await source.retry();
+      expect(source.get().value).toEqual({ progress, counts: {}, other: [] });
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

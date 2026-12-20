@@ -1,6 +1,6 @@
 import { Reader } from 'protobufjs/light.js';
 import anki from '../anki/generated';
-import { callRaw, toNumber } from '../anki/rpc';
+import { callRaw } from '../anki/rpc';
 import type { DeckTreeNode } from '../anki/decks';
 import { rows } from '../anki/noteFields';
 import { reviewLabels, type ReviewKind, type ReviewRow, type ReviewStep } from './plan';
@@ -24,17 +24,51 @@ export async function timing(signal?: AbortSignal) {
   return { today, cutoff, start: start.getTime() };
 }
 
-function bytes(hex: string) {
-  return Uint8Array.from(hex.match(/../g) ?? [], x => parseInt(x, 16));
+function digit(code: number) {
+  if (code >= 48 && code <= 57) return code - 48; // 0–9
+  if (code >= 65 && code <= 70) return code - 55; // A–F
+  if (code >= 97 && code <= 102) return code - 87; // a–f
+  throw new Error('Invalid hex digit');
 }
 
-// Deck.KindContainer wraps the same Normal message used by getDeck. Reading
-// all presets together avoids selecting decks (which changes undo history).
-export async function readOrder(signal?: AbortSignal) {
-  const data = await rows<[number, string, string]>(
-    "select id,'preset',hex(config) from deck_config union all select id,'deck',hex(kind) from decks", [], signal);
-  const presets = new Map<number, number>();
-  const decks = new Map<number, number>();
+// Decode SQLite hex directly. A description can be hundreds of KB, so
+// materializing a separate two-character string for each byte is expensive.
+function bytes(hex: string) {
+  if (hex.length % 2) throw new Error('Incomplete hex byte');
+  const result = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < hex.length; i += 2) {
+    result[i / 2] = digit(hex.charCodeAt(i)) * 16 + digit(hex.charCodeAt(i + 1));
+  }
+  return result;
+}
+
+// Only a deck with both new and due cards can have its review prefix cut
+// short by the preset. A parent's limits need not apply to a child opened
+// directly. Skip the virtual root, and stay below older SQLite bind limits.
+function orderDecks(root: DeckTreeNode) {
+  const ids: string[] = [];
+  function visit(node: DeckTreeNode) {
+    if (node.newCount && (node.reviewCount || node.learnCount)) {
+      const id = String(node.deckId);
+      if (id !== '0') ids.push(id);
+    }
+    for (const child of node.children) visit(child as DeckTreeNode);
+  }
+  visit(root);
+  return ids.length <= 900 ? ids : undefined;
+}
+
+// Deck.KindContainer also includes the deck description. Avoid transmitting
+// unrelated blobs and never select a deck to read its preset (clears undo).
+export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode) {
+  const ids = root && orderDecks(root);
+  if (ids?.length === 0) return () => undefined;
+  const filter = ids ? ' where id in (' + ids.map(() => '?').join(',') + ')' : '';
+  const data = await rows<[string, string, string]>(
+    "select cast(id as text),'preset',hex(config) from deck_config union all select cast(id as text),'deck',hex(kind) from decks" + filter,
+    ids ?? [], signal);
+  const presets = new Map<string, number>();
+  const decks = new Map<string, string>();
   for (const [id, kind, hex] of data) {
     try {
       if (kind === 'preset') presets.set(id, anki.deck_config.DeckConfig.Config.decode(bytes(hex)).newMix);
@@ -42,14 +76,15 @@ export async function readOrder(signal?: AbortSignal) {
         const reader = Reader.create(bytes(hex));
         if (reader.uint32() !== 10) continue;
         const normal = anki.decks.Deck.Normal.decode(reader.bytes());
-        decks.set(id, toNumber(normal.configId));
+        decks.set(id, normal.configId.toString());
       }
     } catch { /* A malformed preset must not hide unrelated decks. */ }
   }
-  return (did: number) => presets.get(decks.get(did) ?? -1);
+  return (did: number | string) => typeof did === 'number' && !Number.isSafeInteger(did)
+    ? undefined : presets.get(decks.get(String(did)) ?? '');
 }
 
-export type Bucket = [deck: number, kind: ReviewKind | '', level: string, review: number,
+export type Bucket = [deck: string | number, kind: ReviewKind | '', level: string, review: number,
   learning: number, later: number, buried: number, finished: number, readyAt?: number | null, rated?: number,
   dayLearning?: number];
 
@@ -59,21 +94,56 @@ export function beforeNew(reviews: number, fresh: number, mix: number) {
   return Math.floor((reviews + 1) / (fresh + 1));
 }
 
+// undefined means no active cards, null means more than one review tier.
+type Tier = string | null | undefined;
+type ReviewDeck = { node: DeckTreeNode; cards: Bucket[]; tier: Tier; intraday: number; learning: number };
+const tier = (kind: Bucket[1], level: string) =>
+  kind === 'words' || kind === 'grammar' ? kind + '/' + level : kind;
+
+function combine(a: Tier, b: Tier): Tier {
+  if (a === undefined) return b;
+  if (b === undefined || a === b) return a;
+  return null;
+}
+
+// Keep tree order for ties. Each deck contributes its own cards once, then
+// passes the learning counts and mix of the whole subtree to its parent.
+function reviewDecks(root: DeckTreeNode, buckets: Bucket[]) {
+  const byId = new Map<string, Bucket[]>();
+  for (const row of buckets) {
+    const id = String(row[0]);
+    const cards = byId.get(id);
+    if (cards) cards.push(row);
+    else byId.set(id, [row]);
+  }
+  const decks = new Map<string, ReviewDeck>();
+  function visit(node: DeckTreeNode): ReviewDeck {
+    const id = String(node.deckId);
+    const cards = byId.get(id) ?? [];
+    const deck: ReviewDeck = { node, cards, tier: undefined, intraday: 0, learning: 0 };
+    if (cards.length) decks.set(id, deck);
+    for (const row of cards) {
+      if (!row[3] && !row[4]) continue;
+      deck.tier = combine(deck.tier, tier(row[1], row[2]));
+      deck.learning += row[4];
+    }
+    if (deck.tier !== undefined) deck.intraday = node.intradayLearning;
+    for (const child of node.children) {
+      const group = visit(child as DeckTreeNode);
+      deck.intraday += group.intraday;
+      deck.learning += group.learning;
+      deck.tier = combine(deck.tier, group.tier);
+    }
+    return deck;
+  }
+  visit(root);
+  return decks;
+}
+
 export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
   order: (id: number) => number | undefined, stopped?: number) {
   const levels = levelsThrough(goal);
-  const decks = new Map<number, { node: DeckTreeNode; path: string; cards: Bucket[] }>();
-  function visit(node: DeckTreeNode, path: string) {
-    decks.set(toNumber(node.deckId), { node, path, cards: [] });
-    for (const child of node.children) visit(child as DeckTreeNode, path + '/' + child.deckId + '/');
-  }
-  visit(root, '/');
-  for (const item of buckets) {
-    const deck = decks.get(item[0]);
-    if (!deck) continue;
-    deck.cards.push(item);
-  }
-  const active = [...decks.values()].filter(d => d.cards.some(b => b[3] || b[4]));
+  const decks = reviewDecks(root, buckets);
   const result: Partial<Record<ReviewKind, ReviewRow>> = {};
   for (const kind of Object.keys(reviewLabels) as ReviewKind[]) {
     const steps: ReviewStep[] = [];
@@ -81,9 +151,15 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
     const graded = kind === 'words' || kind === 'grammar';
     for (const level of graded ? levels : ['']) {
       const group: ReviewStep[] = [];
-      for (const [did, deck] of decks) {
+      for (const [id, deck] of decks) {
         const local = deck.cards.filter(b => b[1] === kind && (graded ? b[2] === level : kind === 'basic' || kind === 'book' || levels.includes(b[2] as Level)));
         if (!local.length) continue;
+        // Navigation and custom study still require a safe numeric deck id.
+        const did = Number(id);
+        if (!Number.isSafeInteger(did)) {
+          result[kind] = { due: 0, failed: true };
+          continue;
+        }
         const { node } = deck;
         const sum = (index: 3 | 4 | 5 | 6 | 7) => local.reduce((n, b) => n + b[index], 0);
         for (const row of local) {
@@ -91,9 +167,7 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
           if (row[9]) reviewed = true;
         }
         const own = sum(3), learn = Math.min(node.learnCount, sum(4));
-        const children = active.filter(d => d.path.startsWith(deck.path));
-        const intraday = children.reduce((n,d) => n + d.node.intradayLearning, 0);
-        const all = node.reviewCount + Math.max(0, node.learnCount - intraday);
+        const all = node.reviewCount + Math.max(0, node.learnCount - deck.intraday);
         const available = Math.min(own, all);
         const limited = own - available + sum(4) - learn;
         const tomorrow = sum(6) + limited;
@@ -112,10 +186,8 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         dueTotal += ownReady;
         // A mixed session will also serve other due cards. Count those on the
         // button, but never charge them to this tier's checklist a second time.
-        const mixed = children.some(d => d.cards.some(b =>
-          (b[3] || b[4]) && (b[1] !== kind || (graded && b[2] !== level))));
-        const learning = children.reduce((n,d) => n + d.cards.reduce((m,b) => m+b[4],0),0);
-        const due = ownReady && mixed ? prefix + learning : ownReady;
+        const mixed = deck.tier !== undefined && deck.tier !== tier(kind, level);
+        const due = ownReady && mixed ? prefix + deck.learning : ownReady;
         const label = (level + ' ' + reviewLabels[kind]).trim();
         if (own || learn || tomorrow || sum(5) || sum(7)) group.push({
           deckId: did, label, level, due, mixed, tomorrow, finished: sum(7), later: sum(5),
@@ -124,8 +196,8 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
       }
       // A parent may contain cards of its own. Drain leaf decks first.
       group.sort((a,b) => Number(a.mixed) - Number(b.mixed) ||
-        decks.get(b.deckId!)!.node.level - decks.get(a.deckId!)!.node.level);
-      if (group.length > 1) for (const step of group) step.label += ' · ' + decks.get(step.deckId!)!.node.name;
+        decks.get(String(b.deckId))!.node.level - decks.get(String(a.deckId))!.node.level);
+      if (group.length > 1) for (const step of group) step.label += ' · ' + decks.get(String(step.deckId))!.node.name;
       steps.push(...group);
     }
     const first = steps.find(s => s.due);

@@ -1,9 +1,9 @@
 import { getConfigJson, setConfigJson } from '../anki/config';
 import type { HostPrefs } from '../host';
-import { readClock } from './homePrefs';
+import { clockWriter, MAX_CLOCKS, readClock } from './homePrefs';
+import { HOME_PREF, LEVELS, type Level } from './constants';
 
-export const LEVELS = ['N5', 'N4', 'N3', 'N2', 'N1'] as const;
-export type Level = typeof LEVELS[number];
+export { HOME_PREF, LEVELS, type Level };
 export interface Goal {
   level: Level;
   examDate: string;
@@ -19,7 +19,6 @@ export interface DailySettings {
 }
 
 const GOAL_KEY = 'myamgi.jlpt.v1';
-export const HOME_PREF = 'jlpt.showHome';
 const BOOK_PREF = 'jlpt.bookMinutes.v1';
 export const DEFAULT_GOAL: Goal = { level: 'N3', examDate: '2027-07-04' };
 export const DEFAULT_DAILY: DailySettings = {
@@ -47,25 +46,31 @@ export async function readGoal(signal?: AbortSignal): Promise<Goal> {
 // Legacy goals have no savedAt. Their measurement start is the first observation of the
 // (collection, level, date) triple: the host copy first because it survives a port change,
 // then this origin's legacy key, then now. Callers persist a non-host result once.
-const firstSeen = new Map<string, number>();
-export function goalClock(stamp: string, goal: Goal, prefs?: HostPrefs, now = Date.now()) {
+type Observation = { at: number; hosted: boolean; writer?: ReturnType<typeof clockWriter> };
+const firstSeen = new Map<string, Observation>();
+export function goalClock(stamp: string, goal: Goal, prefs?: HostPrefs, now = Date.now()): Observation {
   if (goal.savedAt) return { at: goal.savedAt, hosted: true };
   const key = ['jlpt.goalClock', stamp, goal.level, goal.examDate].join('/');
   const hosted = prefs && readClock(prefs, stamp, goal, now);
-  if (hosted) {
-    firstSeen.set(key, hosted);
-    return { at: hosted, hosted: true };
-  }
   const cached = firstSeen.get(key);
-  if (cached) return { at: cached, hosted: false };
-  let at = now;
-  try {
-    const saved = Number(localStorage.getItem(key));
-    if (Number.isSafeInteger(saved) && saved > 0 && saved <= now) at = saved;
-    else localStorage.setItem(key, String(at));
-  } catch { /* Memory fallback when WebView storage is unavailable. */ }
-  firstSeen.set(key, at);
-  return { at, hosted: false };
+  firstSeen.delete(key);
+  let entry: Observation;
+  if (hosted) entry = { at: hosted, hosted: true };
+  else if (cached && cached.at <= now && cached.writer) entry = cached;
+  else {
+    let at = cached && cached.at <= now ? cached.at : now;
+    if (!cached || cached.at > now) {
+      try {
+        const saved = Number(localStorage.getItem(key));
+        if (Number.isSafeInteger(saved) && saved > 0 && saved <= now) at = saved;
+        else localStorage.setItem(key, String(at));
+      } catch { /* Memory fallback when WebView storage is unavailable. */ }
+    }
+    entry = { at, hosted: false, writer: clockWriter(stamp, goal, at) };
+  }
+  firstSeen.set(key, entry);
+  if (firstSeen.size > MAX_CLOCKS) firstSeen.delete(firstSeen.keys().next().value!);
+  return entry;
 }
 
 // AnkiWeb synchronizes collection configuration as a whole: the more recently modified collection wins,
@@ -80,21 +85,31 @@ export async function saveGoal(previous: Goal, next: Goal): Promise<boolean> {
 
 const sameGoal = (a: Goal, b: Goal) => a.level === b.level && a.examDate === b.examDate;
 
-/** The goal fields of an open settings sheet: the goal it opened with and the user's picks. */
+/** The most recent unedited baseline and the values shown in the open sheet. */
 export type GoalDraft = { opened: Goal; level: Level; examDate: string };
 export const openGoalDraft = (goal: Goal): GoalDraft => ({ opened: goal, level: goal.level, examDate: goal.examDate });
 
 /** A goal synced in while the sheet is open replaces untouched fields; the user's own edits stay. */
 export function syncGoalDraft(draft: GoalDraft, goal: Goal): GoalDraft {
   if (sameGoal(draft.opened, goal)) return draft;
-  return sameGoal(draft, draft.opened) ? openGoalDraft(goal) : draft;
+  return {
+    opened: goal,
+    level: draft.level === draft.opened.level ? goal.level : draft.level,
+    examDate: draft.examDate === draft.opened.examDate ? goal.examDate : draft.examDate,
+  };
 }
 
 // Only a level or date the user changed in this sheet is written. Saving other settings never
 // writes back the goal the sheet opened with over one that synced in meanwhile.
 export async function saveSettings(goal: Goal, next: Goal, patch: HostPrefs,
   bump: () => void, write: (patch: HostPrefs) => Promise<boolean>, opened: Goal = goal) {
-  if (!sameGoal(next, opened) && await saveGoal(goal, next)) bump();
+  if (!sameGoal(next, opened)) {
+    // A sync or a previous successful goal write can precede the next plan render.
+    // Recheck only on an explicit edit and preserve the other field as stored.
+    const latest = await readGoal();
+    const edited = syncGoalDraft({ ...next, opened }, latest);
+    if (await saveGoal(latest, edited)) bump();
+  }
   return !Object.keys(patch).length || await write(patch);
 }
 
@@ -117,12 +132,12 @@ export function readDaily(prefs: HostPrefs): DailySettings {
   return daily;
 }
 
-export function dailyPatch(before: DailySettings, after: DailySettings): HostPrefs {
+export function dailyPatch(before: DailySettings, after: Partial<DailySettings>): HostPrefs {
   const patch: HostPrefs = {};
   for (const { key } of dailyFields) {
-    if (before[key] !== after[key]) patch['jlpt.' + key] = after[key];
+    if (after[key] !== undefined && before[key] !== after[key]) patch['jlpt.' + key] = after[key];
   }
-  if (before.showHome !== after.showHome) patch[HOME_PREF] = after.showHome;
+  if (after.showHome !== undefined && before.showHome !== after.showHome) patch[HOME_PREF] = after.showHome;
   return patch;
 }
 

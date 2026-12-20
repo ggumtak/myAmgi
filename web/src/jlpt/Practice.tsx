@@ -210,10 +210,10 @@ export function Practice({ plan }: { plan: Plan }) {
     setFailed(ok ? undefined : t);
     setShow(ok);
   }
+  if (plan.retryJournals && !practice && !plan.minutes) return null;
   return (
     <li id="jlpt-practice" className="jlpt-task jlpt-section" tabIndex={-1}>
       <div className="jlpt-line"><h3>독해·청해</h3>{plan.minutes > 0 && <strong className="jlpt-done">오늘 {plan.minutes}분 · 완료</strong>}</div>
-      {plan.retryPractice && <InlineRetry message="독해·청해 기록을 불러오지 못했어요." retry={plan.retryPractice} />}
       {practice && <>
         {practice.unsynced && <InlineRetry message="이 기기에 저장했어요. 동기화를 다시 시도해 주세요." retry={practice.retry} />}
         {failed && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => start(failed)}>{retryLabel}</button>}

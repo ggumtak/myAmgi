@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import anki from './generated';
-import { READ_TIMEOUT_MS, ReadTimeoutError } from './readDeadline';
+import { READ_TIMEOUT_MS, ReadTimeoutError, withReadTimeout } from './readDeadline';
+import { copy } from '../copy/remaining';
 import { callRaw, rpc } from './rpc';
 import { rows } from './noteFields';
 import { host, sendHost } from '../host';
@@ -35,13 +36,14 @@ describe('withReadTimeout', () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
   it('times out only opted-in reads', async () => {
-    // Opted-in Anki read: pending just before 10 s, typed timeout at 10 s, transport aborted.
+    // Opted-in Anki read: pending just before the deadline, then a typed error and transport abort.
     let calls = hangingFetch('headers');
     let state = await outcome(callRaw('getDeck', new Uint8Array()));
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
     expect(state()).toBe('pending');
     await vi.advanceTimersByTimeAsync(1);
     expect(state()).toBeInstanceOf(ReadTimeoutError);
+    expect((state() as Error).message).toBe(copy['read.timeout']);
     expect(calls[0].signal?.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
 
@@ -89,6 +91,38 @@ describe('withReadTimeout', () => {
     expect(pending.map(s => s())).toEqual(Array(8).fill('pending'));
     expect(calls).toHaveLength(8);
     expect(calls.every(c => !c.signal)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not dispatch a cancelled read and stops even an uncooperative body on caller abort', async () => {
+    const calls = hangingFetch('body-ignores-abort');
+    const caller = new AbortController();
+    const reason = new Error('left');
+    const remove = vi.spyOn(caller.signal, 'removeEventListener');
+    const raw = await outcome(callRaw('searchCards', new Uint8Array(), caller.signal));
+    const info = await outcome(host.info(caller.signal));
+    caller.abort(reason);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(raw()).toBe(reason);
+    expect(info()).toBe(reason);
+    expect(calls.every(c => c.signal?.aborted)).toBe(true);
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    await expect(host.prefsGet(caller.signal)).rejects.toBe(reason);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('never dispatches an already aborted loader or times out a mutation marked read by mistake', async () => {
+    const caller = new AbortController();
+    caller.abort();
+    const read = vi.fn(async () => 1);
+    await expect(withReadTimeout(caller.signal, read)).rejects.toBe(caller.signal.reason);
+    expect(read).not.toHaveBeenCalled();
+    const calls = hangingFetch('headers');
+    const write = await outcome(callRaw('answerCard', new Uint8Array(), undefined, true));
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+    expect(write()).toBe('pending');
+    expect(calls[0].signal).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

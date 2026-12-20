@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { reviewBoundary } from './data';
+import { snapshotExpiry } from './optionalRead';
 import { EndActions, watchBoundary } from './ReviewEnd';
 
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ navigate: vi.fn() }) }));
@@ -59,6 +60,34 @@ it('rechecks once on maturity or foreground and cancels on unmount', () => {
     arm()();
     window.dispatchEvent(new Event('focus'));
     expect(check).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('does not poll if a refresh returns the same expired snapshot', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('document', new EventTarget());
+  try {
+    const expire = snapshotExpiry();
+    const check = vi.fn();
+    const at = Date.now() + 1000;
+    watchBoundary(at, check, expire);
+    vi.advanceTimersByTime(1000);
+    expect(check).toHaveBeenCalledOnce();
+    const cancel = watchBoundary(at, check, expire);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(600000);
+    expect(check).toHaveBeenCalledOnce();
+    window.dispatchEvent(new Event('focus'));
+    expect(check).toHaveBeenCalledTimes(2);
+    cancel();
+    watchBoundary(Date.now() + 1000, check, expire);
+    vi.advanceTimersByTime(1000);
+    expect(check).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.unstubAllGlobals();

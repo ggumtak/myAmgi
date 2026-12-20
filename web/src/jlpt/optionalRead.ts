@@ -1,3 +1,5 @@
+import { withReadDeadline } from '../anki/readDeadline';
+
 // Keep an active form mounted across a refresh of the same collection.
 export function duringRefresh<T>(value: T | undefined, pending: boolean | undefined,
   stamp: string | undefined, last?: { stamp: string; value: T }) {
@@ -19,26 +21,8 @@ export class DeadlineError extends Error {
 
 // Settles within the deadline even if `work` ignores its signal. The child signal
 // aborts on the deadline or when the parent aborts. A late result is dropped.
-export function optionalDeadline<T>(work: (signal: AbortSignal) => Promise<T>, parent: AbortSignal): Promise<T> {
-  const controller = new AbortController();
-  const forward = () => controller.abort(parent.reason);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const stopped = new Promise<never>((_, reject) => {
-    const fail = () => reject(controller.signal.reason);
-    if (parent.aborted) {
-      forward();
-      fail();
-      return;
-    }
-    parent.addEventListener('abort', forward, { once: true });
-    controller.signal.addEventListener('abort', fail, { once: true });
-    timer = setTimeout(() => controller.abort(new DeadlineError()), OPTIONAL_DEADLINE_MS);
-  });
-  const run = controller.signal.aborted ? stopped : Promise.race([work(controller.signal), stopped]);
-  return run.finally(() => {
-    clearTimeout(timer);
-    parent.removeEventListener('abort', forward);
-  });
+export function optionalDeadline<T>(work: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T> {
+  return withReadDeadline(parent, work, OPTIONAL_DEADLINE_MS, DeadlineError);
 }
 
 // `failed` covers every unusable outcome; `reason` tells them apart. A failed
@@ -50,10 +34,16 @@ export type ReadState<T> = {
 
 // A snapshot owns one read per feature. Share results across routes, including
 // failures, until the user retries or the collection or study day changes.
-export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>) {
+export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>, initial?: T | null) {
   const listeners = new Set<() => void>();
-  let state: ReadState<T> = { pending: true, failed: false };
-  let started = false;
+  // undefined means unread. A supplied null is a completed, unsuccessful read.
+  function settled(value: T | null): ReadState<T> {
+    return value === null
+      ? { pending: false, failed: true, reason: 'empty' }
+      : { pending: false, failed: false, value };
+  }
+  let state: ReadState<T> = initial === undefined ? { pending: true, failed: false } : settled(initial);
+  let started = initial !== undefined;
   let generation = 0;
   let pending: AbortController | undefined;
 
@@ -67,15 +57,13 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
     started = true;
     const id = ++generation;
     const previous = state.value;
-    if (state.failed) publish({ pending: true, failed: false, ...(previous !== undefined && { value: previous, stale: true }) });
     const controller = new AbortController();
     pending = controller;
+    if (!state.pending) publish({ pending: true, failed: false, ...(previous !== undefined && { value: previous, stale: true }) });
     try {
       const value = await optionalDeadline(read, controller.signal);
       if (id !== generation) return;
-      publish(value === null
-        ? { pending: false, failed: true, reason: 'empty' }
-        : { pending: false, failed: false, value });
+      publish(settled(value));
     } catch (error) {
       if (id !== generation) return;
       publish({ pending: false, failed: true, reason: error instanceof DeadlineError ? 'timeout' : 'error',
@@ -85,21 +73,25 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
     }
   }
 
+  function cancel() {
+    if (!pending) return;
+    generation++;
+    pending.abort();
+    pending = undefined;
+    started = false;
+  }
+
   return {
     get: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size && state.pending) cancel();
+      };
     },
     load,
-    // Supersedes the running read. Its state stays as it was until the next load.
-    cancel() {
-      if (!pending) return;
-      generation++;
-      pending.abort();
-      pending = undefined;
-      started = false;
-    },
+    cancel,
     refresh() {
       if (state.pending) return;
       started = false;
@@ -113,20 +105,40 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
   };
 }
 
+// Invalidate visible data once per expiry. If the engine returns the same
+// expired snapshot again, do not keep submitting another read.
+export function snapshotExpiry() {
+  let expired: number | undefined;
+  return (at: number, invalidate: () => void, minimumDelay = 0) => {
+    if (!Number.isFinite(at) || (at === expired && at <= Date.now())) return;
+    const timer = setTimeout(() => {
+      expired = at;
+      invalidate();
+    }, Math.max(minimumDelay, at - Date.now()));
+    return () => clearTimeout(timer);
+  };
+}
+
 // Returning to the app fires focus and visibilitychange together. Both go through one handler
 // that runs a single refresh on the next task, and none while the last successful load is
 // younger than `gap`. Collection, plan and day changes reload through their own keys.
 export const RETURN_REFRESH_GAP_MS = 30_000;
-export function returnRefresh(run: () => void, loadedAt: () => number | undefined,
+// A null timestamp marks a live request, undefined a missing or failed one.
+export function returnRefresh(run: () => void, loadedAt: () => number | null | undefined,
   hidden = () => typeof document !== 'undefined' && document.hidden, gap = RETURN_REFRESH_GAP_MS) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const handler = () => {
-    if (hidden() || timer !== undefined) return;
+  const needed = () => {
+    if (hidden()) return false;
     const at = loadedAt();
-    if (at !== undefined && Date.now() - at < gap) return;
+    if (at == null) return at === undefined;
+    const age = Date.now() - at;
+    return age < 0 || age >= gap;
+  };
+  const handler = () => {
+    if (timer !== undefined || !needed()) return;
     timer = setTimeout(() => {
       timer = undefined;
-      if (!hidden()) run();
+      if (needed()) run();
     }, 0);
   };
   const cancel = () => {

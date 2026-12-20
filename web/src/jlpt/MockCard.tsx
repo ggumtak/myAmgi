@@ -81,8 +81,7 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
   const [editing, setEditing] = useState(false);
   const { mock, readiness: r, goal } = plan;
   const focus = weekly(plan, cachedRetention(plan));
-  if (!r || !mock) return plan.retryMock
-    ? <InlineRetry message="모의고사 기록을 불러오지 못했어요." retry={plan.retryMock} /> : null;
+  if (!r || !mock) return null;
   const { latest, last, previous, review } = r;
   const names = sections(goal.level);
   const weak = last && names[last.weakest];

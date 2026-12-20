@@ -125,7 +125,7 @@ type ParsedRoute =
   | { kind: 'settings'; sub: string }
   | { kind: 'ankiIframe'; path: string; title: string };
 
-function parseHashRoute(rawHash: string): ParsedRoute {
+export function parseHashRoute(rawHash: string): ParsedRoute {
   const cleaned = rawHash.trim().replace(/^#/, '');
   if (!cleaned || cleaned === '/') {
     return { kind: 'decks' };
@@ -147,12 +147,15 @@ function parseHashRoute(rawHash: string): ParsedRoute {
 
   const deckMatch = /^\/deck\/(\d+)\/?$/.exec(pathname);
   if (deckMatch) {
-    return { kind: 'deck', deckId: Number(deckMatch[1]) };
+    const deckId = Number(deckMatch[1]);
+    return Number.isSafeInteger(deckId) ? { kind: 'deck', deckId } : { kind: 'decks' };
   }
 
   const studyMatch = /^\/study\/(\d+)\/?$/.exec(pathname);
   if (studyMatch) {
-    return { kind: 'study', deckId: Number(studyMatch[1]), mode: reviewerMode(params),
+    const deckId = Number(studyMatch[1]);
+    if (!Number.isSafeInteger(deckId)) return { kind: 'decks' };
+    return { kind: 'study', deckId, mode: reviewerMode(params),
       planned: params.get('jlpt') === '1' && params.has('loop') };
   }
 
@@ -164,12 +167,14 @@ function parseHashRoute(rawHash: string): ParsedRoute {
   if (pathname === '/note/new' || pathname === '/note/new/') {
     const deckRaw = params.get('deck');
     const deckId = deckRaw && /^\d+$/.test(deckRaw) ? Number(deckRaw) : undefined;
+    if (deckId !== undefined && !Number.isSafeInteger(deckId)) return { kind: 'decks' };
     return { kind: 'noteNew', deckId };
   }
 
   const noteMatch = /^\/note\/(\d+)\/?$/.exec(pathname);
   if (noteMatch) {
-    return { kind: 'noteEdit', noteId: Number(noteMatch[1]) };
+    const noteId = Number(noteMatch[1]);
+    return Number.isSafeInteger(noteId) ? { kind: 'noteEdit', noteId } : { kind: 'decks' };
   }
 
   if (pathname === '/notetypes' || pathname === '/notetypes/') {
@@ -187,7 +192,8 @@ function parseHashRoute(rawHash: string): ParsedRoute {
 
   const optsMatch = /^\/deck-options\/(\d+)\/?$/.exec(pathname);
   if (optsMatch) {
-    return { kind: 'deckOptions', deckId: Number(optsMatch[1]) };
+    const deckId = Number(optsMatch[1]);
+    return Number.isSafeInteger(deckId) ? { kind: 'deckOptions', deckId } : { kind: 'decks' };
   }
 
   if (pathname === '/settings' || pathname.startsWith('/settings/')) {
@@ -716,15 +722,15 @@ function AppShell() {
     };
   }, [toastLayout]);
 
-  // <main> is the scroll container: start a different screen at the top. Selecting a
-  // deck in the ≥1024px split keeps the same screen (and its scroll position).
+  // The deck list has a separate scroll container and restores it in useKeptScroll.
+  // Resetting it in a later effect would undo the restore on a cached return.
   const screenKey = isDecksRoot
     ? 'decks'
     : route.kind === 'settings'
       ? `settings/${parseSettingsSubPath(route.sub).page ?? ''}`
       : route.kind;
   useEffect(() => {
-    mainRef.current?.scrollTo({ top: 0 });
+    if (screenKey !== 'decks') mainRef.current?.scrollTo({ top: 0 });
   }, [screenKey]);
 
   const topbarMeta = useMemo((): { title: string; showBack: boolean; backFallback?: string } => {
@@ -923,7 +929,7 @@ function AppShell() {
       case 'notetypes':
         return <NoteTypeListView />;
       case 'notetypeEdit':
-        return <NoteTypeEditorView notetypeId={route.notetypeId} />;
+        return <NoteTypeEditorView key={route.notetypeId} notetypeId={route.notetypeId} />;
       case 'stats':
         return <StatsView />;
       case 'deckOptions':
@@ -1082,7 +1088,7 @@ function AppShell() {
           </nav>
         )}
 
-        <main ref={mainRef} className="amgi-main">
+        <main key={isDecksRoot ? 'decks' : 'other'} ref={mainRef} className="amgi-main">
           <div
             className={[
               'amgi-main-inner',

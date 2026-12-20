@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import * as anki from '../../anki';
 import { useApp, useAppSync, type PrefTheme } from '../../context/AppContext';
 import { useMaterial } from '../../jlpt/availability';
-import { HOME_PREF } from '../../jlpt/settings';
+import { HOME_PREF } from '../../jlpt/constants';
 import { useStudyGame } from '../../gameGate';
 import {
   host,

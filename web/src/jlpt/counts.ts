@@ -18,8 +18,6 @@ const basic = `(instr(lower(n.tags),' grammar::basic ') or
 // minute on a 40k-card collection, with the engine lock held), so copy the
 // three small columns once.
 export const templateNames = 'tpl as materialized (select ntid,ord,name from templates)';
-const join = `join notes n on n.id=c.nid join notetypes nt on nt.id=n.mid
-  join decks d on d.id=c.did left join tpl t on t.ntid=n.mid and t.ord=c.ord`;
 
 // The engine treats commands without a leading SELECT as writes and clears
 // undo history. Keep the outer SELECT even when using a read-only CTE.
@@ -46,34 +44,43 @@ export function readBuckets(clock: Clock, signal?: AbortSignal) {
         when c.queue=1 and c.due<? then 3
         when c.queue in (-2,-3) and c.type!=0 and (c.due<=? or (c.due>100000000 and c.due<?)) then 4
         when c.id in rated then 5 end as state
-    from cards c ${join} where c.odid=0 and c.queue!=-1 and
+    from cards c join notes n on n.id=c.nid join notetypes nt on nt.id=n.mid
+    join decks d on d.id=c.did left join tpl t on t.ntid=n.mid and t.ord=c.ord
+    where c.odid=0 and c.queue!=-1 and
       ((c.queue in (2,3,-2,-3) and c.due<=?) or (c.queue in (1,-2,-3) and c.due<?) or c.id in rated)
-  ) select did,kind,level,sum(state=1),sum(state=2),sum(state=3),sum(state=4),sum(state=5),min(case when state=3 then due end),sum(ratedToday),
+  ) select cast(did as text),kind,level,sum(state=1),sum(state=2),sum(state=3),sum(state=4),sum(state=5),min(case when state=3 then due end),sum(ratedToday),
     sum(state=1 and queue=3)
     from classified where state is not null group by did,kind,level)`,
     [clock.start,clock.start,kanjiTypes.basic,kanjiTypes.book,questions,words,grammar,words,grammar,
       kanjiTypes.basic,kanjiTypes.book,questions,clock.today,now,clock.cutoff,clock.today,clock.cutoff,clock.today,clock.cutoff],signal);
 }
 
-type Totals = [course: string, level: string, extra: number, did: number, total: number, fresh: number,
+type Totals = [course: string, level: string, extra: number, did: string, total: number, fresh: number,
   available: number, suspended: number, suspendedNew: number, learning: number, mature: number,
   introduced: number, today: number, dates: string | null];
 
 export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
-  target: (root: DeckTreeNode, did: number, label: string) => NonNullable<CourseDay['target']>, signal?: AbortSignal, savedAt = 0) {
+  target: (root: DeckTreeNode, did: number, label: string) => CourseDay['target'], signal?: AbortSignal, savedAt = 0) {
   const since = new Date(clock.start);
   since.setDate(since.getDate() - WINDOW + 1);
+  // Unlike the due buckets this scan includes every new card. Build the two
+  // eligible (type, ordinal) sets once, keeping both parts of the key in SQL.
   const read = (wordType: string, grammarType: string) => rows<Totals>(`select * from (with ${templateNames}, recent as materialized (
     select cid,min(id) as first, group_concat(distinct cast((?-id)/86400000 as integer)) as days,
       min(type)=0 and not exists(select 1 from revlog old where old.cid=revlog.cid and old.id<? and old.ease>0) as introduced
     from revlog where id>=? and ease>0 and type in (0,1,2) group by cid
   ), course as materialized (
-    select case when nt.name=? then 'words' else 'grammar' end as course, ${levelSql} as level,
+    select case when n.mid=(select id from notetypes where name=?) then 'words' else 'grammar' end as course,
+      ${levelSql} as level,
       instr(char(31)||upper(d.name),char(31)||'N5'||char(31))>0 as extra,
       c.did, c.type, c.queue, c.ivl, c.odid, r.introduced, r.first, r.days
-    from cards c ${join} left join recent r on r.cid=c.id
-    where (nt.name=? and t.name='어휘') or (nt.name=? and ${basic} and t.name!='음성' and t.name not like '%한국어%일본어%')
-  ) select course,level,extra,did,count(*),sum(type=0),sum(queue=0 and odid=0),
+    from cards c join notes n on n.id=c.nid join decks d on d.id=c.did left join recent r on r.cid=c.id
+    where (n.mid,c.ord) in (select ntid,ord from tpl
+        where ntid=(select id from notetypes where name=?) and name='어휘')
+      or ((n.mid,c.ord) in (select ntid,ord from tpl
+        where ntid=(select id from notetypes where name=?) and name!='음성' and name not like '%한국어%일본어%')
+        and ${basic})
+  ) select course,level,extra,cast(did as text),count(*),sum(type=0),sum(queue=0 and odid=0),
     sum(queue=-1),sum(queue=-1 and type=0),sum(queue!=-1 and type in (1,3)),sum(queue!=-1 and type=2 and ivl>=21),
     total(introduced and first>=?),total(introduced and first>=?),group_concat(distinct days)
     from course where level!='' group by course,level,extra,did order by did)`,
@@ -108,7 +115,8 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
         counts.review+=total-fresh-suspended+suspendedNew-learning-mature;
         result.introduced+=today;
         if (available && !result.target?.newCount) {
-          const choice = target(tree,did,label);
+          const choice = target(tree,Number(did),label);
+          if (!choice) { failed.add(course); continue; }
           if (!result.target || choice.newCount) {
             result.target = choice;
             result.available = available;

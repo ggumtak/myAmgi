@@ -1,3 +1,5 @@
+import { copy } from '../copy/remaining';
+
 // Transport bound for audited, side-effect-free reads only. Writes, answers,
 // history operations, sync, import, export and recovery never pass through here.
 // The engine keeps running a timed-out request; this only frees the caller.
@@ -6,33 +8,46 @@ export const READ_TIMEOUT_MS = 30_000;
 
 export class ReadTimeoutError extends Error {
   constructor() {
-    super('응답이 늦어 불러오지 못했어요.');
+    super(copy['read.timeout']);
     this.name = 'ReadTimeoutError';
   }
 }
 
 // Races the read, including its body consumption, against the timeout so a
 // reader that ignores the signal still settles. Caller aborts pass through.
-export async function withReadTimeout<T>(signal: AbortSignal | undefined,
+export function withReadTimeout<T>(signal: AbortSignal | undefined,
   read: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const timeout = new ReadTimeoutError();
+  return withReadDeadline(signal, read, READ_TIMEOUT_MS, ReadTimeoutError);
+}
+
+// Reject independently of the transport: a body reader can ignore abort or
+// replace the reason with a generic error. Do not allocate errors on success.
+export async function withReadDeadline<T>(parent: AbortSignal | undefined,
+  read: (signal: AbortSignal) => Promise<T>, ms: number, Timeout: new () => Error): Promise<T> {
+  if (parent?.aborted) throw parent.reason;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const forward = () => controller.abort(signal?.reason);
-  if (signal?.aborted) forward();
-  else signal?.addEventListener('abort', forward, { once: true });
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort(timeout);
-      reject(timeout);
-    }, READ_TIMEOUT_MS);
-  });
+  let forward: (() => void) | undefined;
   try {
-    return await Promise.race([read(controller.signal), expired]);
-  } catch (error) {
-    throw controller.signal.reason === timeout ? timeout : error;
+    return await new Promise<T>((resolve, reject) => {
+      const controller = new AbortController();
+      const stop = (reason: unknown) => {
+        reject(reason);
+        controller.abort(reason);
+      };
+      if (parent) {
+        forward = () => stop(parent.reason);
+        parent.addEventListener('abort', forward, { once: true });
+      }
+      timer = setTimeout(() => stop(new Timeout()), ms);
+      // A failed Promise.all can leave other readers queuing work on the engine.
+      try {
+        read(controller.signal).then(resolve, stop);
+      } catch (error) {
+        stop(error);
+      }
+    });
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener('abort', forward);
+    if (forward) parent?.removeEventListener('abort', forward);
   }
 }

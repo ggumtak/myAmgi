@@ -998,7 +998,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           setActiveFlag(0);
           setIsMarked(false);
           setCongratsData(cg);
-          // ReviewEnd (JLPT review-only) shows none of these, so it skips their reads.
+          // ReviewEnd (JLPT continuation) shows none of these, so it skips their reads.
           if (full) {
             const { g, allDecks, tree } = full;
             // The end screen may be reached without ever visiting Home, or after a sync/undo.
@@ -1283,9 +1283,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     };
   }, [shouldKeepAwake]);
 
-  // Live 1-second countdown for `congratsData.secsUntilNextLearn` -> auto-reload at 0
+  // Outside JLPT continuation only. Live 1-second countdown for `congratsData.secsUntilNextLearn` -> auto-reload at 0
   useEffect(() => {
-    if (activeCard || loading || error || nextLearnTargetMs === null) return;
+    if (loop || activeCard || loading || error || nextLearnTargetMs === null) return;
     const tickWait = () => {
       const remaining = Math.max(0, Math.ceil((nextLearnTargetMs - Date.now()) / 1000));
       setWaitSecsLeft(remaining);
@@ -1297,7 +1297,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     tickWait();
     const id = window.setInterval(tickWait, 1000);
     return () => window.clearInterval(id);
-  }, [activeCard, loading, error, nextLearnTargetMs, loadQueueAndActiveCard]);
+  }, [loop, activeCard, loading, error, nextLearnTargetMs, loadQueueAndActiveCard]);
 
   const showTimer = Boolean(prepared?.deckConfig?.showTimer);
 

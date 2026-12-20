@@ -1,12 +1,13 @@
 import type { HostPrefs } from '../host';
-import { LEVELS, validDate, type DailySettings, type Goal, type Level } from './settings';
+import { DEFAULT_DAILY, LEVELS, readDaily, validDate, type DailySettings, type Goal, type Level } from './settings';
+import { paceStatus, timeline } from './plan';
 import type { Plan } from './usePlan';
 
 // Host-backed copies of display state that used to live only in origin-bound localStorage.
 // A changed loopback port is a new origin, so these survive it. Both are validated on read.
 export const CLOCK_PREF = 'jlpt.goalClock.v1';
 export const SUMMARY_PREF = 'jlpt.home.summary.v1';
-const MAX_CLOCKS = 32;
+export const MAX_CLOCKS = 32;
 const MAX_LABEL = 64;
 
 type ClockEntry = { stamp: string; level: Level; examDate: string; at: number };
@@ -21,34 +22,69 @@ const validAt = (at: unknown, now: number): at is number =>
 const sameTriple = (a: ClockEntry, stamp: string, goal: Goal) =>
   a.stamp === stamp && a.level === goal.level && a.examDate === goal.examDate;
 
-function clockEntries(prefs: HostPrefs, now: number): ClockEntry[] {
+function* clockEntries(prefs: HostPrefs, now: number): Generator<ClockEntry> {
   const stored = prefs[CLOCK_PREF];
-  if (!isObject(stored) || !Array.isArray(stored.entries)) return [];
-  const kept: ClockEntry[] = [];
+  if (!isObject(stored) || !Array.isArray(stored.entries)) return;
   for (const entry of stored.entries) {
     if (!isObject(entry) || !exactKeys(entry, ['stamp', 'level', 'examDate', 'at'])) continue;
     const { stamp, level, examDate, at } = entry;
     if (!validStamp(stamp) || !LEVELS.includes(level as Level) || typeof examDate !== 'string'
       || !validDate(examDate) || !validAt(at, now)) continue;
-    const valid = { stamp, level: level as Level, examDate, at };
-    if (!kept.some(k => sameTriple(k, stamp, valid))) kept.push(valid);
+    yield { stamp, level: level as Level, examDate, at };
   }
-  return kept;
 }
 
 export function readClock(prefs: HostPrefs, stamp: string, goal: Goal, now: number): number | undefined {
-  return clockEntries(prefs, now).find(e => sameTriple(e, stamp, goal))?.at;
+  for (const entry of clockEntries(prefs, now)) {
+    if (sameTriple(entry, stamp, goal)) return entry.at;
+  }
 }
 
 /** Empty when the triple already has a clock: an existing observation is never reset. */
 export function clockPatch(prefs: HostPrefs, stamp: string, goal: Goal, at: number): HostPrefs {
-  if (!validStamp(stamp) || !validDate(goal.examDate) || !validAt(at, Date.now())) return {};
-  const entries = clockEntries(prefs, Number.MAX_SAFE_INTEGER);
-  if (entries.some(e => sameTriple(e, stamp, goal))) return {};
-  const newest = [...entries].sort((a, b) => b.at - a.at).slice(0, MAX_CLOCKS - 1);
-  const next = entries.filter(e => newest.includes(e));
+  const now = Date.now();
+  if (!validStamp(stamp) || !LEVELS.includes(goal.level) || !validDate(goal.examDate) || !validAt(at, now)) return {};
+  const next: ClockEntry[] = [];
+  for (const entry of clockEntries(prefs, now)) {
+    if (sameTriple(entry, stamp, goal)) return {};
+    if (next.some(e => sameTriple(e, entry.stamp, entry))) continue;
+    next.push(entry);
+    if (next.length === MAX_CLOCKS) {
+      const oldest = next.reduce((a, b) => a.at < b.at ? a : b);
+      next.splice(next.indexOf(oldest), 1);
+    }
+  }
   next.push({ stamp, level: goal.level, examDate: goal.examDate, at });
   return { [CLOCK_PREF]: { entries: next } };
+}
+
+// One shared result per first observation, including failures. A new screen
+// subscribes to the existing write and only the retry button submits it again.
+export function clockWriter(stamp: string, goal: Goal, at: number) {
+  const listeners = new Set<() => void>();
+  let result: Promise<boolean> | undefined;
+  let failed = false;
+  function publish(value: boolean) {
+    if (failed === value) return;
+    failed = value;
+    listeners.forEach(listener => listener());
+  }
+  return {
+    failed: () => failed,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    save(patch: (make: (prefs: HostPrefs) => HostPrefs) => Promise<boolean>, retry = false) {
+      if (result && !(retry && failed)) return result;
+      result = patch(prefs => clockPatch(prefs, stamp, goal, at)).catch(() => false).then(ok => {
+        publish(!ok);
+        return ok;
+      });
+      publish(false);
+      return result;
+    },
+  };
 }
 
 export function summary(plan: Plan) {
@@ -63,10 +99,13 @@ export function summary(plan: Plan) {
 export type Summary = ReturnType<typeof summary>;
 const summaryKeys: (keyof Summary)[] = ['level', 'date', 'countdown', 'status', 'due', 'words', 'grammar', 'started', 'count', 'next'];
 
-export function validSummary(value: unknown): value is Summary {
+export function validSummary(value: unknown, id: string): value is Summary {
   if (!isObject(value) || !exactKeys(value, summaryKeys)) return false;
   const s = value as Summary;
+  const [, day, , level, date] = id.split('/');
   return LEVELS.includes(s.level) && typeof s.date === 'string' && validDate(s.date)
+    && s.level === level && s.date === date && validDate(day) && timeline(day, date, 0).dDay === s.countdown
+    && Object.values(paceStatus).includes(s.status)
     && [s.countdown, s.status, s.next].every(x => typeof x === 'string' && x.length <= MAX_LABEL)
     && [s.due, s.words, s.grammar, s.started, s.count].every(x => Number.isSafeInteger(x) && x >= 0)
     && s.started <= s.count;
@@ -75,7 +114,7 @@ export function validSummary(value: unknown): value is Summary {
 export function readSummary(prefs: HostPrefs, id: string): Summary | undefined {
   const stored = prefs[SUMMARY_PREF];
   if (!isObject(stored) || !exactKeys(stored, ['id', 'summary']) || stored.id !== id) return;
-  return validSummary(stored.summary) ? stored.summary : undefined;
+  return validSummary(stored.summary, id) ? stored.summary : undefined;
 }
 
 export function summaryPatch(id: string, value: Summary): HostPrefs {
@@ -83,18 +122,25 @@ export function summaryPatch(id: string, value: Summary): HostPrefs {
 }
 
 /** Daily quotas change the remaining amounts, so they belong to the cache identity. */
+export function dailyKey(daily: DailySettings) {
+  return [daily.kanjiWeekly, daily.words, daily.grammar, daily.minutes, daily.weeks].join('/');
+}
+
 export function summaryId(planId: string | undefined, daily: DailySettings) {
-  return planId && [planId, daily.kanjiWeekly, daily.words, daily.grammar, daily.minutes, daily.weeks].join('/');
+  return planId && planId + '/' + dailyKey(daily);
 }
 
 /** Patch for a complete fresh summary against the newest prefs; empty when already stored. */
 export function summaryWrite(latest: HostPrefs, id: string, value: Summary): HostPrefs {
+  // A queued settings edit may have finished since this summary was computed.
+  const daily = readDaily(latest);
+  if (!daily.showHome || !id.endsWith('/' + dailyKey(daily)) || !validSummary(value, id)) return {};
   const stored = readSummary(latest, id);
   return stored && summaryKeys.every(k => stored[k] === value[k]) ? {} : summaryPatch(id, value);
 }
 
 /** The last summary this Home card showed, kept so a reload after study does not unmount it. */
-export type HeldSummary = { base: string; day: string; item: Summary };
+export type HeldSummary = { base: string; day: string; quotas: string; item: Summary };
 // Collection, study day, goal clock, level and date. The collection mod/usn part is left out
 // because it changes after every study session.
 export const heldBase = (id: string) => id.split('/').slice(0, 5).join('/');
@@ -105,8 +151,8 @@ export const heldBase = (id: string) => id.split('/').slice(0, 5).join('/');
  * then, only while a reload is in flight, to the previous summary on the same day and goal.
  * A failure without any usable summary is a retry only.
  */
-export function homeView({ plan, error, id, day, cached, held, retry }: {
-  plan?: Plan | null; error?: string; id?: string; day: string; cached?: Summary; held?: HeldSummary; retry: () => void;
+export function homeView({ plan, error, id, day, cached, held, daily = DEFAULT_DAILY, retry }: {
+  plan?: Plan | null; error?: string; id?: string; day: string; cached?: Summary; held?: HeldSummary; daily?: DailySettings; retry: () => void;
 }): { item?: Summary; fresh?: Summary; stale: boolean; busy: boolean; retry?: () => void } {
   const failedReview = plan ? (['words', 'basic', 'book'] as const).map(kind => plan.reviews.rows[kind]).find(row => row?.retry) : undefined;
   const fresh = plan && !plan.reviews.incomplete && !plan.failedCourses ? summary(plan) : undefined;
@@ -115,7 +161,7 @@ export function homeView({ plan, error, id, day, cached, held, retry }: {
   if (fresh) return { item: fresh, fresh, stale: false, busy: false };
   if (cached) return { item: cached, stale: true, busy: !failure, retry: failure };
   const pending = !failure && plan !== null;
-  const same = held && held.day === day && (!id || heldBase(id) === held.base);
+  const same = held && held.day === day && dailyKey(daily) === held.quotas && (!id || heldBase(id) === held.base);
   if (pending && same) return { item: held.item, stale: true, busy: true };
   return { stale: false, busy: pending, retry: failure };
 }

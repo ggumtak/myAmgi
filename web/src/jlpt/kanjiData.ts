@@ -1,6 +1,6 @@
 import type { DeckTreeNode } from '../anki/decks';
 import { characterCards, notetypeByName, vocabularyFields } from '../anki/noteFields';
-import { searchNotes } from '../anki/search';
+import { searchNoteIds } from '../anki/search';
 import type { timing } from './reviewQueue';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { deckTarget } from './data';
@@ -35,11 +35,11 @@ async function buildIndex(level: Level, signal?: AbortSignal) {
   const next = LEVELS[LEVELS.indexOf(level) + 1];
   const [rows, ids, extra] = await Promise.all([
     vocabularyFields(words, template, word, wordType.fields.indexOf('Reading'), signal),
-    searchNotes(courseQuery(level, 'words'), undefined, signal),
-    next ? searchNotes(curriculum.words + ' ' + levelTerm(next), undefined, signal) : [],
+    searchNoteIds(courseQuery(level, 'words'), undefined, signal),
+    next ? searchNoteIds(curriculum.words + ' ' + levelTerm(next), undefined, signal) : [],
   ]);
-  const following = extra.length ? { level: next, ids: new Set(extra) } : undefined;
-  return { valid, query, index: vocabularyIndex(rows, new Set(ids), following) };
+  const following = extra.length ? { level: next, ids: new Set(extra.map(String)) } : undefined;
+  return { valid, query, index: vocabularyIndex(rows, new Set(ids.map(String)), following) };
 }
 
 // Ratings invalidate the day snapshot. The text index survives those refreshes
@@ -71,16 +71,18 @@ export async function loadKanji(version: number, level: Level, day: string, tree
   let available = 0;
   for (const [i, rows] of groups.entries()) {
     const { source, label } = valid[i];
-    for (const [, text, deckId, type, queue, originalDeck, first] of rows) {
+    for (const [text, id, type, queue, filtered, first] of rows) {
       const chars = glyphs(text);
       if (chars.length !== 1) continue;
       const firstDay = first ? studyDayKey(new Date(first), hour) : undefined;
       cards.push({ glyph: chars[0], source, suspended: queue === -1, started: type !== 0, firstAt: first ?? undefined, firstDay });
       // Respect active custom study sessions, suspension and burial.
-      if (originalDeck || queue < 0) continue;
+      if (filtered || queue < 0) continue;
       if (type === 0 && queue === 0) {
+        const deckId = Number(id);
         if (!target || (!target.newCount && target.deckId !== deckId)) {
           const candidate = deckTarget(tree, deckId, label);
+          if (!candidate) continue;
           if (!target || candidate.newCount) { target = candidate; available = 0; }
         }
         if (target.deckId === deckId) available++;
@@ -90,11 +92,11 @@ export async function loadKanji(version: number, level: Level, day: string, tree
   if (!cards.length) return null;
   const { stats, learnedToday, history } = summarizeKanji(cards, index, day);
   const [studied, upcoming] = learnedToday.size ? await Promise.all([
-    searchNotes(curriculum.words + ' -is:new', undefined, signal),
-    searchNotes(curriculum.words + ' ' + levelTerm(level) + ' is:new -is:suspended -is:buried -deck:filtered', undefined, signal),
+    searchNoteIds(curriculum.words + ' -is:new', undefined, signal),
+    searchNoteIds(curriculum.words + ' ' + levelTerm(level) + ' is:new -is:suspended -is:buried -deck:filtered', undefined, signal),
   ]) : [[], []];
   return {
     query, stats, target, available, introduced: history.counts[0], history,
-    ...relatedWords(index, learnedToday, new Set(studied), new Set(upcoming)),
+    ...relatedWords(index, learnedToday, new Set(studied.map(String)), new Set(upcoming.map(String))),
   };
 }

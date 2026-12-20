@@ -31,6 +31,12 @@ export async function searchNotes(
   order: SortOrder = { none: {} },
   signal?: AbortSignal
 ): Promise<number[]> {
+  const ids = await searchNoteIds(query, order, signal);
+  return ids.map(id => toNumber(id));
+}
+
+// Keep protobuf int64s intact for joins with exact SQL ids and distinct counts.
+export async function searchNoteIds(query: string, order: SortOrder = { none: {} }, signal?: AbortSignal) {
   const res = await rpc(
     'searchNotes',
     anki.search.SearchRequest,
@@ -38,7 +44,7 @@ export async function searchNotes(
     { search: query, order },
     signal
   );
-  return (res.ids ?? []).map((id) => toNumber(id));
+  return res.ids ?? [];
 }
 
 export async function getCard(cid: number | Long): Promise<Card> {

@@ -118,13 +118,15 @@ export async function renderUncommittedCard(
   cardOrd: number,
   template: AnkiTypes.notetypes.Notetype.Template.$Properties,
   fillEmpty = false,
-  partialRender = false
+  partialRender = false,
+  signal?: AbortSignal
 ): Promise<RenderCardResponse> {
   return rpc(
     'renderUncommittedCard',
     anki.card_rendering.RenderUncommittedCardRequest,
     anki.card_rendering.RenderCardResponse,
-    { note, cardOrd, template, fillEmpty, partialRender }
+    { note, cardOrd, template, fillEmpty, partialRender },
+    signal
   );
 }
 

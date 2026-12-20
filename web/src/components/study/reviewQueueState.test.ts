@@ -25,6 +25,20 @@ it('keeps only prepared cards in the new queue', () => {
 const red = (due: number, deckId = 3, originalDeckId = 0) =>
   ({ queue: 1, card: { id: 8, queue: 1, deckId, originalDeckId, due } });
 
+it('stops at a new head without waiting or retrying even if the learning time is missing', () => {
+  vi.useFakeTimers({ now: 60000 });
+  try {
+    const fresh = { queue: 0, card: { queue: 0, ctype: 0, id: 1, deckId: 3 } };
+    const unknown = { queue: 1, card: { queue: 1, id: 8, deckId: 3 } };
+    for (const cards of [[fresh, red(88)], [fresh, unknown], [fresh], [unknown]]) {
+      expect(studyPrefix(cards, 0, 3)).toEqual([]);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('ends after the last green even when a red is already due, including on redo', () => {
   const batch = new ReviewBatch();
   const green = { queue: 2, card: { queue: 2, id: 1, deckId: 3 } };

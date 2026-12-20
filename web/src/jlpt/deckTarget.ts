@@ -1,9 +1,8 @@
 import type { DeckTreeNode } from '../anki/decks';
-import { toNumber } from '../anki/rpc';
 import type { DeckTarget } from './plan';
 
 function findDeck(root: DeckTreeNode, id: number): DeckTreeNode | undefined {
-  if (toNumber(root.deckId) === id) return root;
+  if (String(root.deckId) === String(id)) return root;
   for (const child of root.children) {
     const match = findDeck(child as DeckTreeNode, id);
     if (match) return match;
@@ -15,7 +14,8 @@ function availableNew(deck: DeckTreeNode): number {
   return deck.children.reduce((sum, child) => sum + availableNew(child as DeckTreeNode), deck.newUncapped);
 }
 
-export function deckTarget(tree: DeckTreeNode, deckId: number, label: string): DeckTarget {
+export function deckTarget(tree: DeckTreeNode, deckId: number, label: string): DeckTarget | undefined {
+  if (!Number.isSafeInteger(deckId)) return;
   const deck = findDeck(tree, deckId);
   return { deckId, label, newCount: deck?.newCount ?? 0, uncapped: deck ? availableNew(deck) : 0,
     leaf: deck?.filtered === false && deck.children.length === 0 };

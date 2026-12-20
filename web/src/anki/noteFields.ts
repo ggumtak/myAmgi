@@ -12,8 +12,15 @@ export async function notetypeByName(name: string, signal?: AbortSignal): Promis
     `select 0, ord, name from fields where ntid = (select id from notetypes where name = ?)
      union all select 1, ord, name from templates where ntid = (select id from notetypes where name = ?)
      order by 1, 2`, [name, name], signal);
-  const fields = found.filter(r => r[0] === 0).map(r => ({ name: r[2] }));
-  return fields.length ? { fields, templates: found.filter(r => r[0] === 1).map(r => ({ name: r[2] })) } : undefined;
+  const shape: NotetypeShape = { fields: [], templates: [] };
+  for (const [kind, ord, label] of found) {
+    const list = kind === 0 ? shape.fields : shape.templates;
+    // Callers use the array index as the engine ordinal. Compacting a gap
+    // would silently read the wrong field or another card template.
+    if (ord !== list.length) throw new Error('Invalid notetype ordinal');
+    list.push({ name: label });
+  }
+  return shape.fields.length ? shape : undefined;
 }
 
 // The note RPC is single-note only. Keep batch queries read-only and bind all values.
@@ -75,10 +82,15 @@ export async function collectionStamp(signal?: AbortSignal) {
   return stamp;
 }
 
-export async function questionSource(name: string, signal?: AbortSignal) {
-  const [row] = await rows<[string]>(
-    "select c.crt||'/'||nt.id from col c cross join notetypes nt where nt.name = ?", [name], signal);
-  return row ? { collection: row[0], name } : null;
+// Preserve the v1 journal key even when both types exist. Today's availability
+// probe uses the same snapshot, without a second trip through the engine.
+export async function questionSource(primary: string, fallback: string, signal?: AbortSignal,
+  probe?: { sql: string; args: string[] }) {
+  const [row] = await rows<[string | null, number]>(
+    `select crt||'/'||coalesce((select id from notetypes where name=?),
+      (select id from notetypes where name=?)), ${probe ? 'exists(' + probe.sql + ')' : '0'} from col`,
+    [primary, fallback, ...(probe?.args ?? [])], signal);
+  return row?.[0] ? { collection: row[0], available: !!row[1] } : null;
 }
 
 // Return only index fields until the runner requests a batch. Anki note IDs
@@ -123,8 +135,8 @@ export async function questionReader(name: string, signal?: AbortSignal) {
 
 // Project only the requested fields. Full vocabulary notes also contain large media fields.
 export async function vocabularyFields(name: string, ordinal: number, word: number, reading: number, signal?: AbortSignal) {
-  return rows<[id: number, word: string, reading: string]>(
-    `select n.id, field_at_index(n.flds, ?), case when ? < 0 then '' else field_at_index(n.flds, ?) end
+  return rows<[id: string, word: string, reading: string]>(
+    `select cast(n.id as text), field_at_index(n.flds, ?), case when ? < 0 then '' else field_at_index(n.flds, ?) end
      from notes n join cards c on c.nid = n.id
      where n.mid = (select id from notetypes where name = ?) and c.ord = ? order by n.id`, [word, reading, reading, name, ordinal], signal);
 }
@@ -132,9 +144,9 @@ export async function vocabularyFields(name: string, ordinal: number, word: numb
 export async function characterCards(name: string, field: number, signal?: AbortSignal) {
   // Anki introduced: includes non-rescheduling previews. Only a real first
   // learning grade (kind 0) counts, including after a preview on a prior day.
-  return rows<[id: number, text: string, deckId: number, type: number, queue: number,
-    originalDeck: number, firstGrade: number | null]>(
-    `select c.id, field_at_index(n.flds, ?), c.did, c.type, c.queue, c.odid,
+  return rows<[text: string, deckId: string, type: number, queue: number,
+    filtered: number, firstGrade: number | null]>(
+    `select field_at_index(n.flds, ?), cast(c.did as text), c.type, c.queue, c.odid!=0,
        case when c.type != 0 then
          (select min(r.id) from revlog r where r.cid = c.id and r.type = 0 and r.ease > 0)
        end

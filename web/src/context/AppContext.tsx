@@ -22,8 +22,9 @@ import {
 } from '../host';
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
-import { autoSyncRetryDelayMs } from './autoSyncRetry';
-import { GameContext, isGamePref, mergeSettings, useGameState } from '../gameGate';
+import { autoSyncRetryDelayMs, deckOptionsSync } from './autoSyncRetry';
+import { GameContext, mergeSettings, useGameState } from '../gameGate';
+import { createPrefsQueue } from './prefsQueue';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -46,6 +47,7 @@ export interface AppContextValue {
   setPrefs: (patch: Record<string, unknown>) => Promise<boolean>;
   /** True after host prefs loaded or were written successfully, false when the first load failed. */
   prefsHydrated: boolean | undefined;
+  retryPrefs: () => void;
   /**
    * Read-modify-write through the same serialized queue as `setPrefs`. `make` sees the newest
    * prefs after earlier queued writes; an empty patch writes nothing. Resolves false without
@@ -122,6 +124,39 @@ const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
  */
 function isResumeSyncScreen(hash: string): boolean {
   return /^(#\/?|#\/decks|#\/deck\/\d+|#\/jlpt(?:\?.*)?)?$/.test(hash);
+}
+
+// An SSE event or an explicit status refresh can finish before startup.
+// The initial response must never sign the UI back in after a logout.
+export function startupSync(current: SyncStatus | null, loaded: SyncStatus | null, prefs: HostPrefs, hash: string) {
+  const status = current ?? loaded;
+  if (!status) return null;
+  const start = prefs['sync.auto'] === true && status.loggedIn && !status.running &&
+    !status.needsFullSync && isResumeSyncScreen(hash);
+  return { status, start };
+}
+
+// Resume status is advisory. An intervening sync event, logout or later return
+// takes precedence even when a transport ignores our abort signal.
+export function resumeStatusReader(current: () => SyncStatus | null, apply: (status: SyncStatus) => void) {
+  let pending: AbortController | undefined;
+  return {
+    async refresh() {
+      pending?.abort();
+      const request = new AbortController();
+      pending = request;
+      const before = current();
+      try {
+        const status = await host.syncStatus(request.signal);
+        if (!request.signal.aborted && current() === before) apply(status);
+      } catch {
+        // Keep the last known state until an event or the next resume.
+      } finally {
+        if (pending === request) pending = undefined;
+      }
+    },
+    cancel: () => pending?.abort(),
+  };
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -257,9 +292,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [showToast]);
   const ankiPageSubscribersRef = useRef<Set<(ev: AnkiPageEvent) => void>>(new Set());
   const prefsRef = useRef<HostPrefs>({});
-  prefsRef.current = prefs;
-  const prefsReadyRef = useRef<boolean | undefined>(undefined);
-  prefsReadyRef.current = prefsReady;
   const syncStatusRef = useRef<SyncStatus | null>(null);
   syncStatusRef.current = syncStatus;
 
@@ -303,6 +335,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const applySyncStatus = useCallback(
     (st: SyncStatus) => {
+      syncStatusRef.current = st;
       setSyncStatus(st);
       observeLastSync(st.lastSync);
     },
@@ -364,82 +397,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Each prefs write gets a sequence number; only the newest request's response
-  // (or recovery fetch) may replace the optimistic state.
-  const prefsSeqRef = useRef(0);
-  const prefsWriteTail = useRef(Promise.resolve());
-  const writePrefs = useCallback((patch: HostPrefs) => {
-    const write = prefsWriteTail.current.then(() => host.prefsSet(patch));
-    prefsWriteTail.current = write.then(() => undefined, () => undefined);
-    return write;
-  }, []);
+  const [prefsQueue] = useState(() => createPrefsQueue((next, ready) => {
+    prefsRef.current = next;
+    setPrefsState(prev => mergeSettings(prev, next));
+    setPrefsReady(ready);
+  }, err => {
+    showToast(
+      err instanceof Error && err.message
+        ? `설정을 저장하지 못했습니다: ${err.message}`
+        : '설정을 저장하지 못했습니다.',
+      'error'
+    );
+  }));
+  const { setPrefs, patchPrefsFromLatest, retryPrefs } = prefsQueue;
 
   const gameState = useGameState(prefsReady === undefined ? undefined : prefsReady ? info : null, setPrefsState);
-
-  const setPrefs = useCallback(
-    async (patch: Record<string, unknown>) => {
-      if (Object.keys(patch).some(isGamePref)) return false;
-      const seq = ++prefsSeqRef.current;
-      setPrefsState((prev) => {
-        const next: HostPrefs = { ...prev };
-        for (const [k, v] of Object.entries(patch)) {
-          if (v === null) {
-            delete next[k];
-          } else {
-            next[k] = v;
-          }
-        }
-        return next;
-      });
-      try {
-        const updated = await writePrefs(patch);
-        if (seq === prefsSeqRef.current && updated) {
-          setPrefsState(prev => mergeSettings(prev, updated));
-          setPrefsReady(true);
-        }
-        return true;
-      } catch (err) {
-        // Never reject: callers use `void setPref(...)`. Roll back to the host's state.
-        showToast(
-          err instanceof Error && err.message
-            ? `설정을 저장하지 못했습니다: ${err.message}`
-            : '설정을 저장하지 못했습니다.',
-          'error'
-        );
-        try {
-          const fresh = await host.prefsGet();
-          if (seq === prefsSeqRef.current && fresh) {
-            setPrefsState(prev => mergeSettings(prev, fresh));
-            setPrefsReady(true);
-          }
-        } catch {
-          // Host unreachable: keep the optimistic state until the next successful write.
-          // Never leave hydration undecided: screens gated on it would wait forever.
-          setPrefsReady(ready => ready ?? false);
-        }
-        return false;
-      }
-    },
-    [showToast, writePrefs]
-  );
-
-  // Runs inside the write queue, so it must not call writePrefs (that would wait on itself).
-  // It applies only its own keys locally: a full-prefs response could drop an optimistic
-  // setPrefs value whose write is queued behind this one.
-  const patchPrefsFromLatest = useCallback((make: (prefs: HostPrefs) => HostPrefs) => {
-    const run = prefsWriteTail.current.then(async () => {
-      if (prefsReadyRef.current !== true) return false;
-      const patch = make(prefsRef.current);
-      if (!Object.keys(patch).length) return true;
-      if (Object.keys(patch).some(isGamePref)) return false;
-      await host.prefsSet(patch);
-      prefsRef.current = { ...prefsRef.current, ...patch };
-      setPrefsState(prev => ({ ...prev, ...patch }));
-      return true;
-    });
-    prefsWriteTail.current = run.then(() => undefined, () => undefined);
-    return run.catch(() => false);
-  }, []);
 
   const setPref = useCallback(
     async (key: string, value: unknown) => {
@@ -634,23 +606,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const resumeSyncRef = useRef<(st: SyncStatus) => void>(() => undefined);
   const lastResumeAtRef = useRef(0);
   useEffect(() => {
+    const reader = resumeStatusReader(() => syncStatusRef.current, st => {
+      applySyncStatus(st);
+      reconcileSyncTransition(st);
+      if (!document.hidden) resumeSyncRef.current(st);
+    });
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
       const now = Date.now();
-      if (now - lastResumeAtRef.current < 1000) return;
+      const age = now - lastResumeAtRef.current;
+      if (age >= 0 && age < 1000) return;
       lastResumeAtRef.current = now;
-      void host
-        .syncStatus()
-        .then((st) => {
-          applySyncStatus(st);
-          reconcileSyncTransition(st);
-          resumeSyncRef.current(st);
-        })
-        .catch(() => undefined);
+      void reader.refresh();
     };
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);
     return () => {
+      reader.cancel();
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };
@@ -846,19 +818,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * - Coming back to an app that was left running fetches what the other devices changed
    *   ("sync.auto" only). Until now a running app synced only when it was hidden.
    */
-  const syncDeckOptionsNow = useCallback(
-    (attempt = 0) => {
-      const st = syncStatusRef.current;
-      if (!st || !st.loggedIn || st.needsFullSync) return;
-      if (st.running || syncInFlightRef.current) {
-        // A sync that started before the save may not carry it: go again once it is done.
-        if (attempt < 10) window.setTimeout(() => syncDeckOptionsNow(attempt + 1), 3000);
-        return;
-      }
-      runAutoSync();
-    },
-    [runAutoSync]
-  );
+  const deckOptions = useMemo(() => deckOptionsSync(
+    () => syncStatusRef.current, () => syncInFlightRef.current, runAutoSync
+  ), [runAutoSync]);
+  useEffect(() => deckOptions.cancel, [deckOptions]);
 
   resumeSyncRef.current = (st: SyncStatus) => {
     if (prefsRef.current['sync.auto'] !== true) return;
@@ -873,22 +836,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     runAutoSync();
   };
 
-  const maybeStartupAutoSync = useCallback(
-    (st: SyncStatus, loadedPrefs: HostPrefs) => {
-      if (autoSyncAttemptedRef.current) return;
+  const finishStartupSync = useCallback((loaded: SyncStatus | null) => {
+    const current = syncStatusRef.current;
+    const decision = startupSync(current, loaded, prefsRef.current, window.location.hash);
+    if (!decision) return false;
+    if (!current) applySyncStatus(decision.status);
+    if (!autoSyncAttemptedRef.current) {
       autoSyncAttemptedRef.current = true;
-      if (
-        !syncInFlightRef.current &&
-        st.loggedIn &&
-        loadedPrefs['sync.auto'] === true &&
-        !st.running &&
-        !st.needsFullSync
-      ) {
-        runAutoSync();
-      }
-    },
-    [runAutoSync]
-  );
+      // A resume may have finished a sync while the initial request was pending.
+      if (decision.start && !syncInFlightRef.current && !lastAutoSyncAtRef.current &&
+          !autoSyncRetryRef.current.pending && !document.hidden) runAutoSync();
+    }
+    return true;
+  }, [applySyncStatus, runAutoSync]);
 
   // Initial load: info, prefs, syncStatus (+ conditional auto-sync)
   useEffect(() => {
@@ -902,21 +862,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const delay = Math.min(30_000, 1000 * 2 ** attempt);
       retryTimer = window.setTimeout(() => {
         if (cancelled) return;
-        if (syncStatusRef.current) {
-          // Loaded meanwhile (e.g. the user tapped sync, or an SSE sync-state arrived)
-          maybeStartupAutoSync(syncStatusRef.current, prefsRef.current);
-          return;
-        }
-        host
-          .syncStatus(controller.signal)
-          .then((st) => {
-            if (cancelled) return;
-            applySyncStatus(st);
-            maybeStartupAutoSync(st, prefsRef.current);
-          })
-          .catch(() => {
-            if (!cancelled) retrySyncStatus(attempt + 1);
-          });
+        if (finishStartupSync(null)) return;
+        void host.syncStatus(controller.signal).catch(() => null).then(st => {
+          if (!cancelled && !finishStartupSync(st)) retrySyncStatus(attempt + 1);
+        });
       }, delay);
     };
 
@@ -932,24 +881,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ]).then(([loadedInfo, loadedPrefs]) => {
       if (cancelled) return;
       if (loadedInfo) setInfo(loadedInfo);
-      if (!loadedPrefs) setPrefsReady(ready => ready ?? false);
-      if (loadedPrefs && prefsSeqRef.current === 0) {
-        setPrefsState(loadedPrefs);
-        setPrefsReady(true);
-        prefsRef.current = loadedPrefs;
-      }
+      prefsQueue.hydrate(loadedPrefs);
     });
     Promise.all([
       hydrated,
       host.syncStatus(controller.signal).catch(() => null),
     ]).then(([, loadedSync]) => {
       if (cancelled) return;
-      if (loadedSync) {
-        applySyncStatus(loadedSync);
-        maybeStartupAutoSync(loadedSync, prefsRef.current);
-      } else {
-        retrySyncStatus(0);
-      }
+      if (!finishStartupSync(loadedSync)) retrySyncStatus(0);
     });
 
     return () => {
@@ -957,7 +896,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       controller.abort();
     };
-  }, [applySyncStatus, maybeStartupAutoSync, showToast]);
+  }, [finishStartupSync, prefsQueue, showToast]);
 
   // Studying counts as local activity for the hide-time auto-sync heuristic.
   useEffect(() => {
@@ -1065,7 +1004,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           localActivityRef.current = true;
           setCollectionVersion((v) => v + 1);
           // Sent for our own deck options screen and for Anki's official page alike.
-          if (ev.method === 'updateDeckConfigs') syncDeckOptionsNow();
+          if (ev.method === 'updateDeckConfigs') deckOptions.request();
         }
         for (const fn of Array.from(ankiPageSubscribersRef.current)) {
           try {
@@ -1096,7 +1035,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     navigate,
     reconcileSyncTransition,
     refreshSyncStatus,
-    syncDeckOptionsNow,
+    deckOptions,
   ]);
 
   const handleConfirmColpkg = async () => {
@@ -1131,6 +1070,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPref,
       setPrefs,
       prefsHydrated: prefsReady,
+      retryPrefs,
       patchPrefsFromLatest,
       refreshSyncStatus,
       startBackgroundSync,
@@ -1164,6 +1104,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPref,
       setPrefs,
       prefsReady,
+      retryPrefs,
       patchPrefsFromLatest,
       refreshSyncStatus,
       startBackgroundSync,

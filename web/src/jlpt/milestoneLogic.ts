@@ -116,8 +116,8 @@ export function earnedMilestones(
 
 // Only a complete snapshot can establish which achievements predate this visit.
 export function completeHistory(plan: import('./usePlan').Plan) {
-  return !plan.questionsPending && !plan.kanjiPending && !plan.failedCourses && !plan.kanjiError
-    && !!plan.questions && !plan.questions.partial && !!plan.practice && !!plan.mock && !plan.retryPractice && !plan.retryMock
+  return !plan.historyPending && !plan.questionsPending && !plan.kanjiPending && !plan.failedCourses && !plan.kanjiError
+    && !!plan.questions && !plan.questions.partial && !!plan.practice && !!plan.mock && !plan.retryJournals
     && Object.values(plan.reviews.rows).every(row => !row?.retry && !row?.pending);
 }
 

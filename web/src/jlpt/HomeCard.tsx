@@ -6,9 +6,9 @@ import { usePlan } from './usePlan';
 import { prepareToday } from './availability';
 import { InlineRetry } from './InlineRetry';
 import { copy } from '../copy/remaining';
-import { heldBase, homeView, readSummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary, type HeldSummary,
+import { dailyKey, heldBase, homeView, readSummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary, type HeldSummary,
   type Summary } from './homePrefs';
-import { readDaily } from './settings';
+import { DEFAULT_DAILY, readDaily } from './settings';
 import './jlpt.css';
 
 // Same-origin cache from 2.0.85 and earlier. Read once for an exact identity match, never written,
@@ -17,7 +17,7 @@ function legacySummary(id?: string): Summary | undefined {
   if (!id || typeof window === 'undefined') return;
   try {
     const cached = JSON.parse(localStorage.getItem(SUMMARY_PREF) ?? 'null');
-    if (cached?.id === id && validSummary(cached.summary)) return cached.summary;
+    if (cached?.id === id && validSummary(cached.summary, id)) return cached.summary;
   } catch { /* Storage may be unavailable in a WebView. */ }
 }
 
@@ -26,13 +26,21 @@ export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNod
   const { id, plan, error, retry } = usePlan(day, tree);
   const daily = readDaily(prefs);
   const cacheId = summaryId(id, daily);
+  const quotas = dailyKey(daily);
   const hosted = prefs[SUMMARY_PREF];
-  const previous = useMemo(() => cacheId ? readSummary({ [SUMMARY_PREF]: hosted }, cacheId) ?? legacySummary(id) : undefined,
-    [cacheId, hosted, id]);
+  const previous = useMemo(() => {
+    if (!cacheId) return;
+    if (hosted !== undefined) return readSummary({ [SUMMARY_PREF]: hosted }, cacheId);
+    // Legacy keys omit quotas. Never let a legacy entry override a host cache miss.
+    if (quotas === dailyKey(DEFAULT_DAILY)) return legacySummary(id);
+  }, [cacheId, hosted, id, quotas]);
   const held = useRef<HeldSummary | undefined>(undefined);
-  const view = homeView({ plan, error, id, day, cached: previous, held: held.current, retry });
+  const view = homeView({ plan, error, id, day, daily, cached: previous, held: held.current, retry });
   const { item, fresh: complete } = view;
-  if (id && item && item !== held.current?.item) held.current = { base: heldBase(id), day, item };
+  useEffect(() => {
+    if (id && item) held.current = { base: heldBase(id), day, quotas, item };
+    else if (!item) held.current = undefined;
+  }, [id, day, quotas, item]);
   useEffect(() => {
     if (!cacheId || !complete || prefsHydrated !== true) return;
     void patchPrefsFromLatest(latest => summaryWrite(latest, cacheId, complete));
@@ -46,7 +54,7 @@ export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNod
   if (!daily.showHome || (plan && !plan.daily.showHome)) return null;
   // A failed or partial read never implies zero work: show the matching cached summary as stale, or only a retry.
   if (!item) return view.retry ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
-    <InlineRetry message={copy['jlpt.readFailed']} retry={view.retry} /></section> : null;
+    <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={view.retry} /></section> : null;
   const { level, date, countdown, status, due, words, grammar, started, count, next } = item;
   const percent = count ? started * 100 / count : 0;
   return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={status}

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
 import { copy } from '../copy/remaining';
 import { EmptyState } from '../ui';
 import { nextReview } from './data';
-import { optionalDeadline } from './optionalRead';
+import { optionalRead, snapshotExpiry } from './optionalRead';
 import { plannedPath, type NewWork } from './continuation';
 import { readDaily } from './settings';
 
@@ -12,11 +12,30 @@ type Result = Awaited<ReturnType<typeof nextReview>>;
 type Props = { deckId: number; atNew: boolean; capReached?: boolean; leave: () => void;
   resume: (work?: NewWork) => Promise<boolean> };
 
-// One wake-up, even when Android sends focus and visibilitychange together.
-export function watchBoundary(at: number, refresh: () => void) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+export function reviewEndRead(deckId: number, daily?: ReturnType<typeof readDaily>) {
+  let deferDeck = false;
+  const read = optionalRead(async signal => {
+    const result = await nextReview(deckId, signal, deferDeck, daily);
+    signal.throwIfAborted();
+    deferDeck = false;
+    return result;
+  });
+  return {
+    ...read,
+    expire: snapshotExpiry(),
+    deferCurrent() {
+      deferDeck = true;
+      return read.refresh();
+    },
+  };
+}
+
+// Invalidate an already usable result once. Never start a session on expiry.
+// Android can send focus and visibilitychange together.
+export function watchBoundary(at: number, refresh: () => void, expire = snapshotExpiry()) {
+  const cancelExpiry = expire(at, wake);
   function cancel() {
-    clearTimeout(timer);
+    cancelExpiry?.();
     window.removeEventListener('focus', wake);
     document.removeEventListener('visibilitychange', wake);
   }
@@ -25,7 +44,6 @@ export function watchBoundary(at: number, refresh: () => void) {
     cancel();
     refresh();
   }
-  if (Number.isFinite(at)) timer = setTimeout(wake, Math.max(0, at - Date.now()));
   window.addEventListener('focus', wake);
   document.addEventListener('visibilitychange', wake);
   return cancel;
@@ -33,39 +51,31 @@ export function watchBoundary(at: number, refresh: () => void) {
 
 export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: Props) {
   const { collectionVersion, prefs, prefsHydrated } = useApp();
-  const [result, setResult] = useState<Result | null>();
-  const [request, retry] = useState(0);
   const busy = useRef(false);
-  const deferDeck = useRef(false);
-  // Only the daily settings matter here: game and other pref writes must not re-run these reads.
+  // Only changes to daily settings affect the recommendation.
   const dailyKey = prefsHydrated ? JSON.stringify(readDaily(prefs)) : '';
+  const source = useMemo(() => reviewEndRead(deckId, dailyKey ? JSON.parse(dailyKey) : undefined),
+    [collectionVersion, deckId, dailyKey]);
+  const state = useSyncExternalStore(source.subscribe, source.get, source.get);
+  const result = state.pending ? undefined : state.failed ? null : state.value;
+  const current = useRef<typeof source | null>(null);
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    let cancel: (() => void) | undefined;
-    setResult(undefined);
-    const daily = dailyKey ? JSON.parse(dailyKey) as ReturnType<typeof readDaily> : undefined;
-    void optionalDeadline(s => nextReview(deckId, s, deferDeck.current, daily), signal).then(data => {
-      if (signal.aborted) return;
-      deferDeck.current = false;
-      busy.current = false;
-      setResult(data);
-      cancel = watchBoundary(Math.min(data.readyAt, data.cutoff), () => retry(n => n + 1));
-    }).catch(() => {
-      if (!signal.aborted) {
-        busy.current = false;
-        setResult(null);
-      }
-    });
-    return () => { controller.abort(); cancel?.(); };
-  }, [collectionVersion, deckId, request, dailyKey]);
+    current.current = source;
+    void source.load();
+    return () => { current.current = null; };
+  }, [source]);
+  useEffect(() => {
+    if (result === undefined) return;
+    busy.current = false;
+    if (result) return watchBoundary(Math.min(result.readyAt, result.cutoff), source.refresh, source.expire);
+  }, [source, result]);
 
   async function start() {
-    if (busy.current) return;
+    if (busy.current || source.get() !== state) return;
     const next = result?.target ?? result?.work;
     if (!result || !next) return;
     if (Date.now() >= Math.min(result.readyAt, result.cutoff)) {
-      retry(n => n + 1);
+      void source.refresh();
       return;
     }
     busy.current = true;
@@ -75,13 +85,13 @@ export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: 
     }
     // An idle queue can stay empty or show a new card even after a step is due.
     // Only defer this deck for that specific read. Never reset Anki's history.
-    if (await resume(result.work)) {
-      deferDeck.current = true;
-      retry(n => n + 1);
-    } else busy.current = false;
+    const stopped = await resume(result.work);
+    if (current.current !== source || source.get() !== state) return;
+    if (stopped) void source.deferCurrent();
+    else busy.current = false;
   }
   return <EndActions result={result} atNew={atNew} capReached={capReached} deckId={deckId} leave={leave}
-    start={start} retry={() => retry(n => n + 1)} />;
+    start={start} retry={source.retry} />;
 }
 
 export function EndActions({ result, deckId, atNew, capReached, leave, start, retry }: Omit<Props, 'resume'> & {

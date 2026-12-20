@@ -226,6 +226,15 @@ describe('notetype editor items', () => {
       ])
     ).toBeNull();
   });
+
+  it('adopts assigned field config and rejects missing or duplicated saved ords', () => {
+    const local = [newFieldItem('A'), newFieldItem('B')];
+    const first = { name: 'A', ord: { val: 0 }, config: { fontSize: 28 } };
+    const second = { name: 'B', ord: { val: 1 } };
+    expect(adoptSavedOrds(local, [first, second])?.[0].config?.fontSize).toBe(28);
+    expect(adoptSavedOrds(local, [first, { name: 'B' }])).toBeNull();
+    expect(adoptSavedOrds(local, [first, { ...second, ord: { val: 0 } }])).toBeNull();
+  });
 });
 
 describe('notetype editor full-sync warning', () => {
