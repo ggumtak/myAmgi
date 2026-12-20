@@ -23,9 +23,9 @@ export const templateNames = 'tpl as materialized (select ntid,ord,name from tem
 // undo history. Keep the outer SELECT even when using a read-only CTE.
 // Only due or rated cards need a tier. Include non-JLPT cards in the deck
 // totals so the UI can disclose unavoidable mixed queues.
-export function readBuckets(clock: Clock, signal?: AbortSignal) {
+export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
   const now = Math.floor(Date.now()/1000);
-  return rows<Bucket>(`select * from (with ${templateNames}, rated as materialized (
+  return query<Bucket>(`select * from (with ${templateNames}, rated as materialized (
     select cid from revlog where id>=? and ease>0 and type in (0,1,2)
     group by cid having min(type)>0 or exists(select 1 from revlog old where old.cid=revlog.cid and old.id<? and old.ease>0)
   ), classified as materialized (
@@ -60,12 +60,12 @@ type Totals = [course: string, level: string, extra: number, did: string, total:
   introduced: number, today: number, dates: string | null];
 
 export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
-  target: (root: DeckTreeNode, did: number, label: string) => CourseDay['target'], signal?: AbortSignal, savedAt = 0) {
+  target: (root: DeckTreeNode, did: number, label: string) => CourseDay['target'], signal?: AbortSignal, savedAt = 0, query = rows) {
   const since = new Date(clock.start);
   since.setDate(since.getDate() - WINDOW + 1);
   // Unlike the due buckets this scan includes every new card. Build the two
   // eligible (type, ordinal) sets once, keeping both parts of the key in SQL.
-  const read = (wordType: string, grammarType: string) => rows<Totals>(`select * from (with ${templateNames}, recent as materialized (
+  const read = (wordType: string, grammarType: string) => query<Totals>(`select * from (with ${templateNames}, recent as materialized (
     select cid,min(id) as first, group_concat(distinct cast((?-id)/86400000 as integer)) as days,
       min(type)=0 and not exists(select 1 from revlog old where old.cid=revlog.cid and old.id<? and old.ease>0) as introduced
     from revlog where id>=? and ease>0 and type in (0,1,2) group by cid
@@ -86,7 +86,8 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
     from course where level!='' group by course,level,extra,did order by did)`,
     [clock.cutoff*1000-1,since.getTime(),since.getTime(),words,wordType,grammarType,savedAt,clock.start],signal);
   const failed = new Set<string>();
-  const data = await read(words,grammar).catch(async () => {
+  const data = await read(words,grammar).catch(async error => {
+    if (error instanceof Error && ['DeadlineError', 'ReadTimeoutError'].includes(error.name)) throw error;
     signal?.throwIfAborted();
     // Isolate a malformed source without penalizing the normal batched read.
     const [vocab, rules] = await Promise.allSettled([read(words,''), read('',grammar)]);

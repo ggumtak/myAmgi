@@ -60,11 +60,11 @@ function orderDecks(root: DeckTreeNode) {
 
 // Deck.KindContainer also includes the deck description. Avoid transmitting
 // unrelated blobs and never select a deck to read its preset (clears undo).
-export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode) {
+export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query = rows) {
   const ids = root && orderDecks(root);
   if (ids?.length === 0) return () => undefined;
   const filter = ids ? ' where id in (' + ids.map(() => '?').join(',') + ')' : '';
-  const data = await rows<[string, string, string]>(
+  const data = await query<[string, string, string]>(
     "select cast(id as text),'preset',hex(config) from deck_config union all select cast(id as text),'deck',hex(kind) from decks" + filter,
     ids ?? [], signal);
   const presets = new Map<string, number>();

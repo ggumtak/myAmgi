@@ -114,3 +114,16 @@ export function cancelGeneration(generation: number) {
 }
 
 export function pendingReads() { return jobs.size; }
+
+// No collection proof yet, or a queue head that may change on every answer.
+// Give each operation its own revision rather than sharing a mutable result.
+export function singleRead<T>(method: string, priority: Priority, signal: AbortSignal | undefined,
+  read: ReadJob<T>['read'], optional = priority === 'background') {
+  const generation = nextGeneration();
+  return scheduleRead({ key: method + '/' + generation, generation, priority, optional,
+    signal: signal ?? new AbortController().signal, read });
+}
+
+export function studyRead<T>(method: string, read: ReadJob<T>['read']) {
+  return singleRead(method, 'study', undefined, read);
+}

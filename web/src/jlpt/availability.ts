@@ -1,4 +1,5 @@
 import { lazy, useEffect, useState } from 'react';
+import { invalidateHome } from '../home/snapshot';
 import { detectMaterial } from './scope';
 
 let ready: typeof import('./JlptView').default | undefined;
@@ -28,6 +29,7 @@ export function hasMaterial(version: number, signal?: AbortSignal) {
 // Ratings and intraday learning deadlines don't bump collectionVersion.
 export let planRevision = 0;
 export function invalidatePlan() {
+  invalidateHome();
   planRevision++;
 }
 

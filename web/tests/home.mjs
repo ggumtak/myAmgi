@@ -57,7 +57,7 @@ try {
       return route.abort();
     });
     await page.goto(origin);
-    const retry = page.locator('.jlpt-retry');
+    const retry = page.locator('.amgi-home-statistics .jlpt-retry');
     await retry.waitFor();
     assert.equal(await retry.locator('[role=status]').textContent(), copy['home.statsFailed']);
     assert.equal(await page.locator('.amgi-home-start-deck').textContent(), 'B');

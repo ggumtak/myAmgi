@@ -1,10 +1,8 @@
-import { useStudyRollover } from '../stats/useStudyRollover';
+import { useHomeData } from '../../home/useHomeData';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
-import { invalidatePlan } from '../../jlpt/availability';
-import { HOME_PREF } from '../../jlpt/constants';
 import { InlineRetry } from '../../jlpt/InlineRetry';
 import { copy } from '../../copy/remaining';
 import { useStudyGame } from '../../gameGate';
@@ -32,11 +30,8 @@ import {
   IconStats,
   IconUpload,
   LoadingState,
-  getHomeStreak,
-  useHomeStreak,
   SheetOrDialog,
   deckToneClass,
-  setHomeStreak,
   useToast,
 } from '../../ui';
 import { DeckTile } from './DeckBadge';
@@ -50,7 +45,6 @@ import {
 } from './deckListLogic';
 import { type FlatDeckRow, homeDeckRows } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
-import { readHomeStats, readHomeTree, shouldRefreshHome, todayStreak, type HomeLoad } from './homeReads';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
 import './decks.css';
 
@@ -115,17 +109,7 @@ const PTR_THRESHOLD = 60;
 /** Touch movement tolerance (px) before cancelling a long-press gesture. */
 const LONG_PRESS_SLOP_PX = 10;
 
-type DeckLoadMode = 'initial' | 'quiet' | 'user';
 type PullState = 'idle' | 'pulling' | 'armed';
-
-interface DeckListCache {
-  collectionVersion: number;
-  treeRoot: anki.DeckTreeNode;
-  currentDeckId: number | null;
-  avgMsPerCard: number | null;
-}
-
-let deckListCache: DeckListCache | null = null;
 
 /** Resolves the scroll container once on touchstart without calling getComputedStyle. */
 function findPtrScrollContainer(el: EventTarget | null): HTMLElement | null {
@@ -184,24 +168,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const dueOnly = prefs['decks.dueOnly'] === true;
   const sortBy: DeckSortMode = prefs['decks.sort'] === 'due' ? 'due' : 'name';
 
-  const sharedStreak = useHomeStreak();
-  const streak = todayStreak(sharedStreak);
-  const [loading, setLoading] = useState(() => deckListCache === null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [treeRoot, setTreeRoot] = useState<anki.DeckTreeNode | null>(
-    () => deckListCache?.treeRoot ?? null
-  );
-  const [treeVersion, setTreeVersion] = useState<number>(
-    () => deckListCache?.collectionVersion ?? -1
-  );
-  const [treeLoaded, setTreeLoaded] = useState(false);
-  const [currentDeckId, setCurrentDeckId] = useState<number | null | undefined>(
-    () => deckListCache?.currentDeckId
-  );
-  const [avgMsPerCard, setAvgMsPerCard] = useState<number | null>(
-    () => deckListCache?.avgMsPerCard ?? null
-  );
+  const { tree: treeRoot, displayOnly, currentDeckId, pending: loading, refreshing, error, reload: loadDecks,
+    updateTree, streak, avgMsPerCard, prepared, planTree, onDeadline, planFailed, retryPlan,
+    scheduled: totalDue, statsFailed, retryStats } = useHomeData(collectionVersion, prefs);
   const [deckFilterQuery, setDeckFilterQuery] = useState('');
   const [selectedDeckId, setSelectedDeckId] = useState<number | null>(
     initialSelectedDeckId ?? null
@@ -286,133 +255,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     }
   }, [initialSelectedDeckId]);
 
-  const loadGenRef = useRef(0);
-  const loadAbortRef = useRef<AbortController | null>(null);
-  const [statsFailed, setStatsFailed] = useState(false);
-  // Always null at mount: reviews do not change collectionVersion, so today's count and the
-  // streak must be fetched again whenever the list is shown.
-  const statsVersionRef = useRef<number | null>(null);
-  const statsPendingRef = useRef<AbortSignal | null>(null);
-  const treeRootRef = useRef<anki.DeckTreeNode | null>(treeRoot);
-  treeRootRef.current = treeRoot;
-  const currentDeckIdRef = useRef(currentDeckId ?? null);
-  const avgMsPerCardRef = useRef<number | null>(avgMsPerCard);
-  avgMsPerCardRef.current = avgMsPerCard;
-  const toastedErrorRef = useRef<string | null>(null);
-  const lastHomeLoad = useRef<HomeLoad | undefined>(undefined);
-
-  const loadStats = useCallback(async (signal: AbortSignal) => {
-    if (signal.aborted || statsPendingRef.current === signal) return;
-    statsPendingRef.current = signal;
-    statsVersionRef.current = null;
-    setStatsFailed(false);
-    const result = await readHomeStats(signal, avgMsPerCardRef.current);
-    if (signal.aborted || !result) return;
-    statsPendingRef.current = null;
-    statsVersionRef.current = result.failed ? null : collectionVersion;
-    setStatsFailed(result.failed);
-    if (result.streak !== getHomeStreak()) setHomeStreak(result.streak);
-    setAvgMsPerCard(result.average);
-    if (deckListCache?.collectionVersion === collectionVersion) deckListCache.avgMsPerCard = result.average;
-  }, [collectionVersion]);
-
-  /**
-   * - `initial`: first load / collection changed; shows the loading card only when empty.
-   * - `quiet`: focus/visibility/collapse; refreshes deck tree, and also refreshes graphs if
-   *   Anki's study day rolled over past the rollover hour.
-   * - `user`: pull-to-refresh, F5 or the refresh button; shows the refresh banner.
-   */
-  const loadDecks = useCallback(
-    async (mode: DeckLoadMode = 'initial') => {
-      const gen = ++loadGenRef.current;
-      const started = Date.now();
-      lastHomeLoad.current = { started };
-      loadAbortRef.current?.abort();
-      const controller = new AbortController();
-      loadAbortRef.current = controller;
-      const { signal } = controller;
-      if (mode === 'initial' && treeRootRef.current === null) setLoading(true);
-      if (mode === 'user') setRefreshing(true);
-
-      const wantStats =
-        mode === 'user' || statsVersionRef.current !== collectionVersion || !todayStreak(getHomeStreak());
-
-      try {
-        const tree = await readHomeTree(signal, current => {
-          currentDeckIdRef.current = current;
-          setCurrentDeckId(current);
-          if (deckListCache?.collectionVersion === collectionVersion) deckListCache.currentDeckId = current;
-        }, currentDeckIdRef.current);
-        if (gen !== loadGenRef.current) return;
-        if (mode !== 'initial') invalidatePlan();
-        setTreeRoot(tree);
-        setTreeVersion(collectionVersion);
-        setTreeLoaded(true);
-        setError(null);
-        toastedErrorRef.current = null;
-
-        setLoading(false);
-        deckListCache = {
-          collectionVersion,
-          treeRoot: tree,
-          currentDeckId: currentDeckIdRef.current,
-          avgMsPerCard: avgMsPerCardRef.current,
-        };
-        if (wantStats) await loadStats(signal);
-      } catch (err) {
-        if (gen !== loadGenRef.current) return;
-        controller.abort();
-        const message = err instanceof Error ? err.message : '덱 목록을 불러오지 못했습니다.';
-        setError(message);
-        // With rows on screen the error card is not shown; tell the owner once.
-        if (treeRootRef.current !== null && toastedErrorRef.current !== message) {
-          toastedErrorRef.current = message;
-          showToast(`덱 목록을 새로 고치지 못했습니다: ${message}`, 'error');
-        }
-      } finally {
-        if (gen === loadGenRef.current) {
-          lastHomeLoad.current = { started, finished: Date.now() };
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
-    },
-    [collectionVersion, showToast, loadStats]
-  );
-
-  useEffect(() => {
-    void loadDecks('initial');
-    return () => {
-      loadGenRef.current++;
-      loadAbortRef.current?.abort();
-    };
-  }, [loadDecks]);
-
-  const refreshOnReturn = useCallback(() => {
-    if (!document.hidden && shouldRefreshHome(lastHomeLoad.current, getHomeStreak()?.rolloverHour)) {
-      void loadDecks('quiet');
-    }
-  }, [loadDecks]);
-  useStudyRollover(sharedStreak?.rolloverHour, refreshOnReturn);
-
-  // Refresh counts when tab/window regains focus (also catches study-day rollover)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'F5') {
-        e.preventDefault();
-        void loadDecks('user');
-      }
-    };
-    window.addEventListener('focus', refreshOnReturn);
-    document.addEventListener('visibilitychange', refreshOnReturn);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('focus', refreshOnReturn);
-      document.removeEventListener('visibilitychange', refreshOnReturn);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [loadDecks, refreshOnReturn]);
-
   // Register back handler for the sheets this screen owns (the deck menu registers its own).
   useEffect(() => {
     if (!emptyCreateOpen && !colpkgConfirm && !goalSheetOpen) return;
@@ -439,33 +281,22 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   // Maintain selectedDeckId for wide 2-pane layout
   useEffect(() => {
     // Do not auto-open the wrong overview while the resume hint is pending.
-    if (!isWide || rows.length === 0 || currentDeckId === undefined) return;
+    if (displayOnly || !isWide || rows.length === 0 || currentDeckId === undefined) return;
     if (!selectedDeckId || !allRows.some((r) => r.deckId === selectedDeckId)) {
       setSelectedDeckId(pickInitialSelectedDeck(rows, initialSelectedDeckId, currentDeckId));
     }
-  }, [isWide, rows, allRows, selectedDeckId, initialSelectedDeckId, currentDeckId]);
+  }, [displayOnly, isWide, rows, allRows, selectedDeckId, initialSelectedDeckId, currentDeckId]);
 
   const topLevelNodes = useMemo(
     () => ((treeRoot?.children ?? []) as anki.DeckTreeNode[]),
     [treeRoot]
   );
 
-  const totalDue = useMemo(
-    () =>
-      topLevelNodes.reduce(
-        (sum, n) => sum + (n.newCount ?? 0) + (n.learnCount ?? 0) + (n.reviewCount ?? 0),
-        0
-      ),
-    [topLevelNodes]
-  );
-
   const totalCardsAll = useMemo(
     () => topLevelNodes.reduce((sum, n) => sum + (n.totalIncludingChildren ?? 0), 0),
     [topLevelNodes]
   );
-  const showJlpt = (prefsHydrated !== undefined && prefs[HOME_PREF] !== false && treeLoaded &&
-    treeVersion === collectionVersion && !!streak && totalCardsAll > 0);
-  const showStatsRetry = treeLoaded && treeVersion === collectionVersion && statsFailed && totalCardsAll > 0;
+  const showStatsRetry = statsFailed && totalCardsAll > 0;
 
   const handleRowTap = useCallback((row: FlatDeckRow) => {
     if (isWide) setSelectedDeckId(row.deckId);
@@ -476,14 +307,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     e.stopPropagation();
     const nextCollapsed = !row.collapsed;
     // Optimistic: flip the row now so the list does not jump under the finger.
-    setTreeRoot((prev) => {
-      if (!prev) return prev;
-      const next = setCollapsedInTree(prev, row.deckId, nextCollapsed);
-      if (deckListCache && deckListCache.treeRoot === prev) {
-        deckListCache = { ...deckListCache, treeRoot: next };
-      }
-      return next;
-    });
+    updateTree(prev => setCollapsedInTree(prev, row.deckId, nextCollapsed));
     try {
       await anki.setDeckCollapsed(row.deckId, nextCollapsed, anki.SetDeckCollapsedScope.REVIEWER);
     } catch (err) {
@@ -493,7 +317,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       );
       void loadDecks('quiet');
     }
-  }, [loadDecks, showToast]);
+  }, [loadDecks, showToast, updateTree]);
 
   const openGoalSheet = () => {
     setGoalDraftMode(dailyGoal.mode);
@@ -593,7 +417,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   const onlyEmptyDefault = rows.length === 1 && rows[0].deckId === 1 && totalCardsAll === 0;
   const renderGoal = () => {
-    if (!rows.length) return null;
+    if (!rows.length || (displayOnly && error)) return null;
     if (onlyEmptyDefault) {
       return (
         <section className="amgi-welcome">
@@ -621,7 +445,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   };
 
   const renderStart = () => {
-    if (!rows.length || onlyEmptyDefault) return null;
+    if (displayOnly || !rows.length || onlyEmptyDefault) return null;
     return heroTarget ? (
       <button
         type="button"
@@ -652,7 +476,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       return <LoadingState label="덱을 불러오는 중…" />;
     }
 
-    if (error && rows.length === 0) {
+    if (error && (displayOnly || rows.length === 0)) {
       return (
         <ErrorState
           title="덱 목록을 불러오지 못했습니다"
@@ -795,6 +619,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   return (
     <div
       ref={pageRef}
+      inert={displayOnly && !error}
       className={`amgi-decks-page ${isWide ? 'is-split' : ''}`}
       onTouchStart={(e) => {
         // Resolve the scroll container once on touchstart; no getComputedStyle during touchmove.
@@ -865,27 +690,27 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       {unsupported && rows.length > 0 && <p role="status" className="amgi-card">{copy['deck.largeId']}</p>}
       {renderGoal()}
       {showStatsRetry && (
-        <div className="amgi-card">
+        <div className="amgi-card amgi-home-statistics">
           <InlineRetry message={streak ? copy['read.stale'] : copy['home.statsFailed']}
-            retry={() => {
-              if (loadAbortRef.current?.signal.aborted) loadAbortRef.current = new AbortController();
-              if (loadAbortRef.current) void loadStats(loadAbortRef.current.signal);
-            }} />
+            retry={retryStats} />
         </div>
       )}
-      {showJlpt && treeRoot && streak && (
-        <JlptCard day={streak.dayKey} tree={treeRoot} />
+      {planFailed && totalCardsAll > 0 && (
+        <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={retryPlan} />
+      )}
+      {prepared && planTree && totalCardsAll > 0 && (
+        <JlptCard day={prepared.day} tree={planTree} prepared={prepared} onDeadline={onDeadline} />
       )}
       {isWide ? (
         <div className="amgi-deck-split">
           <div className="amgi-deck-split-left">{renderDeckSection()}</div>
           <div className="amgi-deck-split-right">
-            {selectedDeckId ? (
+            {!displayOnly && selectedDeckId && allRows.some(row => row.deckId === selectedDeckId) ? (
               <DeckOverviewPane
                 deckId={selectedDeckId}
                 onSelectDeck={setSelectedDeckId}
-                initialTreeRoot={treeVersion === collectionVersion ? treeRoot : null}
-                initialCurrentDeckId={treeVersion === collectionVersion ? currentDeckId ?? null : undefined}
+                initialTreeRoot={treeRoot}
+                initialCurrentDeckId={currentDeckId ?? null}
               />
             ) : (
               <EmptyState
