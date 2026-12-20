@@ -110,6 +110,9 @@ object UpdateInfo {
 
     fun isNewer(latest: Latest, current: Int): Boolean = latest.build > current
 
+    internal fun needsCheckBeforeApply(latest: Latest?, current: Int, hasUi: Boolean) =
+        !hasUi && (latest == null || !isNewer(latest, current))
+
     fun sizeText(bytes: Long): String {
         if (bytes <= 0L) return "0MB"
         val mb = bytes / 1_048_576.0

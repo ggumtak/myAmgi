@@ -45,6 +45,16 @@ class ProfileStoreTest {
     private fun request(snapshot: JsonObject, patch: JsonObject = sample, rev: String = "0") =
         jsonOf("epoch" to snapshot["epoch"], "generation" to snapshot["generation"], "rev" to rev, "patch" to patch, "reconcile" to true)
 
+    @Test fun unrelatedJlptDataCannotBlockProfileCommitButExportStillValidatesIt() {
+        val store = store()
+        val future = jsonOf("jlpt.practice.v1" to jsonOf("future" to "x".repeat(1_000_001)))
+        prefs.set(future)
+        store.commit(request(store.snapshot(true)))
+        assertEquals(saved, prefs.all()[ProfileLedger.KEY])
+        assertEquals(future["jlpt.practice.v1"], prefs.all()["jlpt.practice.v1"])
+        assertThrows(HostError::class.java) { TransferPreferences.portable(prefs.all()) }
+    }
+
     @Test fun compareAndSwapSurvivesSettingsAndRejectsRetiredAndLostResponses() {
         val store = store()
         val snap = store.snapshot(true)
