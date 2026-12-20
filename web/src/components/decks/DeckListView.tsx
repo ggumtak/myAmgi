@@ -11,12 +11,12 @@ import {
   resolveDailyGoal,
   type DailyGoalMode,
 } from '../../studyPrefs';
+import { DeckCounts } from './DeckCounts';
 import { DailyGoal } from './DailyGoal';
 import { useKeptScroll } from './useKeptScroll';
 import {
   EmptyState,
   ErrorState,
-  IconCheck,
   IconChevronDown,
   IconClose,
   IconDeck,
@@ -933,7 +933,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
 // A statistics refresh or a preference write should not rebuild every card,
 // its controls and its touch handlers. Only pass inputs that affect the rows.
-const DeckRows = React.memo(function DeckRows({
+export const DeckRows = React.memo(function DeckRows({
   groups, matches, isWide, selectedDeckId, collectionVersion, openMenu, handleRowTap, handleToggleCollapse,
 }: {
   groups: DeckGroup[];
@@ -993,6 +993,7 @@ const DeckRows = React.memo(function DeckRows({
     role: 'button' as const,
     tabIndex: 0,
     'data-deck-id': row.deckId,
+    'aria-label': copy['home.deckCounts'](row.fullName, row.newCount, row.learnCount, row.reviewCount),
     onClick: () => {
       if (longPressFiredRef.current) {
         longPressFiredRef.current = false;
@@ -1046,27 +1047,8 @@ const DeckRows = React.memo(function DeckRows({
     </button>
   );
 
-  /** Due count of a subdeck / search row: bold number, or a muted check when nothing is due. */
-  const renderRowDue = (row: FlatDeckRow) => {
-    const due = rowDueCount(row);
-    return (
-      <span
-        className={`amgi-deck-row-due tabular ${due === 0 ? 'is-zero' : ''}`}
-        aria-label={
-          due > 0
-            ? `오늘 ${due}장 (새 카드 ${row.newCount}, 학습 중 ${row.learnCount}, 복습 ${row.reviewCount})`
-            : '오늘 학습할 카드 없음'
-        }
-      >
-        {due > 0 ? due.toLocaleString() : <IconCheck size={16} strokeWidth={3} />}
-      </span>
-    );
-  };
-
-  // A root deck: one chunky card with subtle queue breakdown; expanded children live inside.
   const renderDeckCard = (group: DeckGroup, reserveChevron: boolean) => {
     const row = group.root;
-    const rowDue = rowDueCount(row);
     const isSelected = isWide && selectedDeckId === row.deckId;
     const hasVisibleChildren = group.descendants.length > 0;
 
@@ -1081,7 +1063,6 @@ const DeckRows = React.memo(function DeckRows({
         <div
           className="amgi-deck-card-main"
           aria-current={isSelected ? 'true' : undefined}
-          aria-label={`${row.shortName}, 오늘 ${rowDue}장 (새 카드 ${row.newCount}, 학습 중 ${row.learnCount}, 복습 ${row.reviewCount})`}
           {...deckTargetHandlers(row)}
         >
           <DeckTile name={row.fullName} filtered={row.filtered} />
@@ -1090,27 +1071,9 @@ const DeckRows = React.memo(function DeckRows({
               <span className="amgi-deck-name">{row.shortName}</span>
               {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
             </span>
-            {rowDue > 0 && (
-              <span className="amgi-deck-breakdown tabular" aria-hidden="true">
-                {row.newCount > 0 && (
-                  <span className="amgi-deck-breakdown-item is-new">새 {row.newCount}</span>
-                )}
-                {row.learnCount > 0 && (
-                  <span className="amgi-deck-breakdown-item is-learn">학습 {row.learnCount}</span>
-                )}
-                {row.reviewCount > 0 && (
-                  <span className="amgi-deck-breakdown-item is-review">복습 {row.reviewCount}</span>
-                )}
-              </span>
-            )}
           </div>
+          <DeckCounts counts={row} />
           <span className="amgi-deck-end">
-            <span
-              className={`amgi-deck-due tabular ${rowDue === 0 ? 'is-zero' : ''}`}
-              aria-hidden="true"
-            >
-              {rowDue > 0 ? rowDue.toLocaleString() : <IconCheck size={18} strokeWidth={3} />}
-            </span>
             {row.hasChildren ? (
               renderChevron(row)
             ) : isWide && reserveChevron ? (
@@ -1156,8 +1119,8 @@ const DeckRows = React.memo(function DeckRows({
             {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
           </span>
         </span>
+        <DeckCounts counts={row} />
         <span className="amgi-deck-end">
-          {renderRowDue(row)}
           {mode === 'child' && row.hasChildren ? (
             renderChevron(row)
           ) : isWide ? (

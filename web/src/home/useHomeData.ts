@@ -5,6 +5,7 @@ import { useApp } from '../context/AppContext';
 import { useToast } from '../ui/Toast';
 import { getHomeStreak, setHomeStreak, useHomeStreak } from '../ui/homeStreak';
 import { readHomeStats, readHomeTree, shouldRefreshHome, todayStreak, type HomeLoad } from '../components/decks/homeReads';
+import { scheduledTotal } from '../components/decks/deckListLogic';
 import { useStudyRollover } from '../components/stats/useStudyRollover';
 import { invalidatePlan, planRevision } from '../jlpt/availability';
 import { HOME_PREF } from '../jlpt/constants';
@@ -232,8 +233,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
     };
   }, [active, enabled, collectionVersion, retry]);
 
-  const scheduled = useMemo(() => tree?.children.reduce((n, d) =>
-    n + (d.newCount ?? 0) + (d.learnCount ?? 0) + (d.reviewCount ?? 0), 0) ?? 0, [tree]);
+  const scheduled = useMemo(() => tree ? scheduledTotal(tree) : 0, [tree]);
   const scope = current?.scope;
   const cached = useMemo(() => scope && current?.epoch === homeGeneration() && readHome(prefs, scope) || undefined,
     [scope, current?.epoch, prefs]);
