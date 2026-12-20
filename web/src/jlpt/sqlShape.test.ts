@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { rows } from '../anki/noteFields';
+import { courses } from './counts';
+
+vi.mock('../anki/noteFields', () => ({ rows: vi.fn(async () => []) }));
 
 // A per-card join on the templates table froze the whole app for over a
 // minute on a real collection: shared-deck template config blobs are
@@ -43,6 +47,16 @@ function sqlProblems(text: string) {
 }
 
 describe('JLPT SQL shape', () => {
+  it('classifies the full course scan with constant sets of type and ordinal pairs', async () => {
+    await courses('N2', { today: 0, start: 0, cutoff: 86400 }, {} as never, () => undefined);
+    expect(rows).toHaveBeenCalledOnce();
+    const sql = vi.mocked(rows).mock.calls[0][0].replace(/\s+/g, ' ');
+    expect(sql).toMatch(/^select /i);
+    expect(sql).not.toMatch(/\bjoin (?:notetypes|tpl)\b/i);
+    expect(sql.match(/\(n\.mid,\s*c\.ord\) in \(select ntid,\s*ord from tpl/gi)).toHaveLength(2);
+    expect(sqlProblems(sql)).toEqual([]);
+  });
+
   it('never joins the templates table per row', () => {
     const files = Object.entries(sources).filter(([name]) => !/\.test\./.test(name));
     expect(files.length).toBeGreaterThan(20);

@@ -1142,6 +1142,10 @@ describe('Live desktop host RPC integration', () => {
 
     const before = await scheduler.undoStatus();
     try {
+      const snapshot = await loadSnapshot(undefined, undefined, { ...DEFAULT_GOAL, level: 'N2' });
+      expect(snapshot.failed.size).toBe(0);
+      expect(snapshot.progress.rows.find(row => row.course === 'words' && row.label === 'N2')?.remaining)
+        .toBe(pending.length);
       const recent = await wordRows('JLPT MAX덱 어휘', '어휘', levels, 'recent');
       expect(recent.find(r => r.id === noteA)).toMatchObject({ started: true, last: t + 1, priority: t });
       expect(recent.find(r => r.id === noteB)).toMatchObject({ started: true, last: t + 3, priority: t + 2 });
