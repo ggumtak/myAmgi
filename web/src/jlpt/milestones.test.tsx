@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { graphs } from '../anki/stats';
-import { searchNotes } from '../anki/search';
+import { searchNoteIds } from '../anki/search';
 import { historyUpdate, loadReviews, MilestoneHistory, MilestoneSheet } from './Milestones';
 import { OPTIONAL_DEADLINE_MS } from './optionalRead';
 import { earnedMilestones, longestStudyStreak, milestoneUpdate } from './milestoneLogic';
@@ -9,7 +9,7 @@ import { bookPatch } from './settings';
 import type { ProgressRow } from './plan';
 
 vi.mock('../anki/stats', () => ({ graphs: vi.fn() }));
-vi.mock('../anki/search', () => ({ searchNotes: vi.fn() }));
+vi.mock('../anki/search', () => ({ searchNoteIds: vi.fn() }));
 
 const row = (label: string, started: number, remaining: number, course: ProgressRow['course'] = 'words'): ProgressRow => ({
   label, course, started, remaining, introduced: 0,
@@ -120,7 +120,7 @@ describe('JLPT milestones', () => {
     try {
       // One slow level search fails the whole history at the deadline. No partial counts resolve.
       vi.mocked(graphs).mockResolvedValue({ reviews: { count: {} } } as never);
-      vi.mocked(searchNotes).mockImplementation(query => String(query).includes('N1')
+      vi.mocked(searchNoteIds).mockImplementation(query => String(query).includes('N1')
         ? new Promise(() => {}) : Promise.resolve([] as never));
       const key = {};
       const slow = loadReviews(key, 'N3', new AbortController().signal);
@@ -128,7 +128,7 @@ describe('JLPT milestones', () => {
       await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS);
       await check;
       // Retry reads again instead of reusing the failed promise.
-      vi.mocked(searchNotes).mockResolvedValue([] as never);
+      vi.mocked(searchNoteIds).mockResolvedValue([] as never);
       await vi.advanceTimersByTimeAsync(0);
       await expect(loadReviews(key, 'N3', new AbortController().signal)).resolves.toEqual({ counts: {}, other: [] });
       expect(vi.getTimerCount()).toBe(0);

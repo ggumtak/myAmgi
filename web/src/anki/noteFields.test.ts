@@ -28,6 +28,7 @@ it('keeps notetype ids above 2^53 exact and resolves them by name in SQL', async
   calls.sql = [];
   await (await questionReader('Adjacent'))([1, 2]);
   await vocabularyFields('Big', 0, 0, -1);
+  expect(calls.sql.at(-1)?.sql).toContain('cast(n.id as text)');
   await characterCards('Big', 0);
   expect(calls.rpcs).toEqual([]);
   for (const query of calls.sql) {

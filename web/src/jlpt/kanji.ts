@@ -13,7 +13,7 @@ export interface Character {
 }
 
 interface Word {
-  id: number;
+  id: string;
   word: string;
   reading: string;
 }
@@ -26,8 +26,8 @@ export function glyphs(raw: string): string[] {
   return ideographs(noteText(raw));
 }
 
-export function vocabularyIndex(rows: [number, string, string][], inScope: Set<number>,
-  next?: { level: Level; ids: Set<number> }) {
+export function vocabularyIndex(rows: [string, string, string][], inScope: Set<string>,
+  next?: { level: Level; ids: Set<string> }) {
   const words = new Map<string, Word[]>();
   const target = new Set<string>();
   const extra = new Set<string>();
@@ -127,8 +127,8 @@ export function summarizeKanji(cards: Character[], vocabulary: Index, day: strin
   };
 }
 
-export function relatedWords(index: Index, learned: Set<string>, studied: Set<number>, upcoming: Set<number>) {
-  const future = new Set<number>();
+export function relatedWords(index: Index, learned: Set<string>, studied: Set<string>, upcoming: Set<string>) {
+  const future = new Set<string>();
   const related: { glyph: string; words: Word[] }[] = [];
   for (const glyph of learned) {
     const matches = index.words.get(glyph) ?? [];

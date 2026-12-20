@@ -123,8 +123,8 @@ export async function questionReader(name: string, signal?: AbortSignal) {
 
 // Project only the requested fields. Full vocabulary notes also contain large media fields.
 export async function vocabularyFields(name: string, ordinal: number, word: number, reading: number, signal?: AbortSignal) {
-  return rows<[id: number, word: string, reading: string]>(
-    `select n.id, field_at_index(n.flds, ?), case when ? < 0 then '' else field_at_index(n.flds, ?) end
+  return rows<[id: string, word: string, reading: string]>(
+    `select cast(n.id as text), field_at_index(n.flds, ?), case when ? < 0 then '' else field_at_index(n.flds, ?) end
      from notes n join cards c on c.nid = n.id
      where n.mid = (select id from notetypes where name = ?) and c.ord = ? order by n.id`, [word, reading, reading, name, ordinal], signal);
 }

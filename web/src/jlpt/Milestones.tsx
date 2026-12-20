@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { graphs } from '../anki/stats';
-import { searchNotes } from '../anki/search';
+import { searchNoteIds } from '../anki/search';
 import { useApp } from '../context/AppContext';
 import { IconAward, IconCheck, SheetOrDialog } from '../ui';
 import { copy } from '../copy/remaining';
@@ -21,8 +21,8 @@ export async function otherLevels(goal: Level, signal: AbortSignal): Promise<Com
   const groups = [...groupsFor('N1', 'words'), ...groupsFor('N1', 'grammar')]
     .filter(group => !levelsThrough(goal).includes(group.level));
   const rows = await Promise.all(groups.map(async ({ query, level, course }) => {
-    if ((await searchNotes(query + ' is:new -is:suspended', undefined, signal)).length) return [];
-    const count = new Set(await searchNotes(query + ' -is:new', undefined, signal)).size;
+    if ((await searchNoteIds(query + ' is:new -is:suspended', undefined, signal)).length) return [];
+    const count = new Set((await searchNoteIds(query + ' -is:new', undefined, signal)).map(String)).size;
     return count ? [{ level, course, count }] : [];
   }));
   return rows.flat();

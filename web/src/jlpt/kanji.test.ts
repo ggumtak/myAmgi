@@ -11,8 +11,8 @@ const basic = (glyph: string, firstDay?: string): Character =>
 const book = (glyph: string, firstDay?: string): Character =>
   ({ glyph, firstDay, source: 'book', started: !!firstDay });
 const index = vocabularyIndex([
-  [1, a + b, 'R1'], [2, a + c, 'R2'], [3, a + d, 'R3'], [4, a + b, 'R1'], [5, f, 'R5'],
-], new Set([1, 2, 3, 4]));
+  ['1', a + b, 'R1'], ['2', a + c, 'R2'], ['3', a + d, 'R3'], ['4', a + b, 'R1'], ['5', f, 'R5'],
+], new Set(['1', '2', '3', '4']));
 
 describe('target kanji and vocabulary links', () => {
   it('ignores readings, markup, hidden content and repeated characters, normalizing compatibility forms', () => {
@@ -37,9 +37,9 @@ describe('target kanji and vocabulary links', () => {
 
   it('keeps visible text styled by the note editor and excludes hidden descendants', () => {
     const word = `<p><font color="red">${a}</font>${b}<span hidden>${c}</span></p>`;
-    const raw = vocabularyIndex([[1, word, '<font color="#333">R</font>']], new Set([1]));
+    const raw = vocabularyIndex([['1', word, '<font color="#333">R</font>']], new Set(['1']));
     expect([...raw.target]).toEqual([a, b]);
-    expect(raw.words.get(a)).toEqual([{ id: 1, word: a + b, reading: 'R' }]);
+    expect(raw.words.get(a)).toEqual([{ id: '1', word: a + b, reading: 'R' }]);
   });
 
   it('counts first grades for workload while deduplicating glyphs for examples and target pace', () => {
@@ -54,12 +54,12 @@ describe('target kanji and vocabulary links', () => {
   });
 
   it('picks two distinct safe Word/Reading pairs, prioritizes studied notes and counts overlapping upcoming notes once', () => {
-    const result = relatedWords(index, new Set([a, b]), new Set([3]), new Set([1, 2]));
-    expect(result.related[0].words.map(w => w.id)).toEqual([3, 1]);
-    expect(result.related[1].words).toEqual([{ id: 1, word: a + b, reading: 'R1' }]);
+    const result = relatedWords(index, new Set([a, b]), new Set(['3']), new Set(['1', '2']));
+    expect(result.related[0].words.map(w => w.id)).toEqual(['3', '1']);
+    expect(result.related[1].words).toEqual([{ id: '1', word: a + b, reading: 'R1' }]);
     expect(result.upcoming).toBe(2);
-    const raw = vocabularyIndex([[11, '<span>' + a + '</span>', 'X<img src="bad"><script>Y</script>']], new Set([11]));
-    expect(relatedWords(raw, new Set([a]), new Set(), new Set()).related[0].words[0]).toEqual({ id: 11, word: a, reading: 'X' });
+    const raw = vocabularyIndex([['11', '<span>' + a + '</span>', 'X<img src="bad"><script>Y</script>']], new Set(['11']));
+    expect(relatedWords(raw, new Set([a]), new Set(), new Set()).related[0].words[0]).toEqual({ id: '11', word: a, reading: 'X' });
   });
 });
 
@@ -187,7 +187,7 @@ describe('rolling kanji plan', () => {
   });
 
   it('reveals cumulative next-level achievements after the selected level is complete', () => {
-    const scope = vocabularyIndex([[1, a, 'A'], [2, a + b + c, 'B']], new Set([1]), { level: 'N2', ids: new Set([2]) });
+    const scope = vocabularyIndex([['1', a, 'A'], ['2', a + b + c, 'B']], new Set(['1']), { level: 'N2', ids: new Set(['2']) });
     const { stats } = summarizeKanji([basic(a, day), book(b, day), book(c), book(d)], scope, day);
     expect(stats).toMatchObject({ total: 1, started: 1, remaining: 0, bookRemaining: 2,
       next: { level: 'N2', total: 3, started: 2, remaining: 1 } });

@@ -39,7 +39,7 @@ export async function dailyKanji(tree: DeckTreeNode, day: string, hour: number, 
   const base = { stats, history, target, available, introduced: history.counts[0], query: '' };
   if (!learnedToday.size) return { ...base, related: [], upcoming: 0 } satisfies KanjiDay;
   // Only return words containing a glyph actually learned today.
-  const matches = await rows<[number,string,string,number,number]>(`select n.id,field_at_index(n.flds,f.ord),
+  const matches = await rows<[string,string,string,number,number]>(`select cast(n.id as text),field_at_index(n.flds,f.ord),
     coalesce(field_at_index(n.flds,r.ord),''), c.type!=0,
     c.queue=0 and c.odid=0 and (${levelSql})=?
     from notetypes nt join fields f on f.ntid=nt.id and f.name='Word'
