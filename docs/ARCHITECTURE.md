@@ -98,6 +98,12 @@ Anything not listed that needs the engine goes through `/_anki/<method>` directl
 - `web/src/host.ts`: typed client for `/api/host/*` and the events stream.
 - Engine errors surface as a typed `AnkiError` with the backend's localized message (backend language list is `ko, en`).
 
+### 학습 중 자동 동기화 (`web/src/context/studySync.ts`)
+
+- 호스트 설정 `sync.deferWhileStudying`은 불리언 `true`일 때만 적용한다. 기존 설정 응답을 사용하며 별도 조회·자동 저장·이전·설정 화면은 없다. 기본 상태에서는 학습 중에도 기존 숨김·복귀 동기화를 그대로 실행한다.
+- 켜진 경우에도 파일 선택 억제, 자동 동기화, 로그인, 전체 동기화 필요 여부, 진행 중인 작업과 기존 간격을 먼저 확인한다. 실행할 시점이 된 숨김 요청만 `#/study/<id>`와 `#/jlpt/questions`에서 쿼리와 무관하게 메모리에 한 건 보류한다. 편집 화면을 숨길 때는 실행하지 않는다.
+- 화면이 보이고 `isResumeSyncScreen`에 해당할 때 복귀와 경로 변경이 같은 검사와 `runAutoSync`를 사용한다. 복귀 상태 조회 중이면 응답을 기다린다. 제출한 뒤에는 기존 네트워크 재시도만 맡는다. 계정 변경·로그아웃, 동기화 성공, 전체 동기화 필요, 설정 해제와 컬렉션 교체는 보류를 해제한다. 일반 편집은 보류를 지우지 않는다. 이전 작업은 기존 호스트 요청의 완료까지 추적한다.
+
 ### 홈과 읽기 순서 (`web/src/home`, `web/src/anki/readScheduler.ts`)
 
 - `useHomeData`는 첫 화면을 그린 뒤 취소 가능한 애니메이션 프레임 두 번을 거쳐 덱 트리와 현재 덱을 요청한다. 현재 덱 선택은 같은 요청의 트리가 성공해야 반영한다. 매번 홈을 열 때 새로 읽으며 새로고침에 실패하면 이전 목록을 유지한다. 접기와 검색, 스크롤 복원은 목록 화면이 맡는다.
@@ -134,6 +140,8 @@ Anything not listed that needs the engine goes through `/_anki/<method>` directl
 - 기초 덱의 새 카드를 우선하고, 이어서 상용한자 덱을 연다. 정지·숨김·필터 덱에 있는 카드는 일반 학습 진입 대상에서 제외한다. 전용 필터 덱을 만들지 않는다. 오늘 배운 글자마다 이미 공부한 인식 어휘를 우선해 `Word`와 `Reading` 두 쌍까지 텍스트로 표시한다. 앞으로 배울 단어 수는 해당 글자를 포함한 목표 등급의 학습 가능한 새 어휘 노트 수다.
 
 ### JLPT 귀로 익히기와 한자 연결
+
+- `audio/voice.ts`의 `resolveVoice`는 귀로 익히기, 한자 시트, JLPT 학습의 덱 녹음 파일명을 받아 `/media/` 뒤에 `encodeURIComponent`로 한 번만 인코딩한다. 경로·스킴·제어 문자 등 잘못된 입력은 녹음이 없을 때처럼 처리한다. JLPT 학습은 `studyAudio`에서 음성 합성 태그를 제외하고 녹음 순서와 재생 버튼 번호를 맞춘다. 일반 학습의 재생 경로는 그대로다.
 
 - `earData.ts`는 이름으로 찾은 어휘 노트 유형의 인식 카드 중 목표 등급까지 시작한 단어를 고른다. 최근 7일 학습·실패와 최근 복습을 우선한다. `anki/noteFields.ts`에서 노트 ID를 십진 문자열로 조회·바인딩하고 후보의 본문만 묶어서 읽는다. `ExamplesRendered`의 같은 audio-scope 안에서 원문·번역·녹음을 짝짓고 `WordAudioFile`에서 단어 녹음을 읽는다. 제한된 렌더러와 로컬 미디어 경로만 사용한다.
 - 다시 듣기는 세션 안에서 순서를 바꾼다. `myamgi.jlpt.ear1` 한 키와 컬렉션 생성 시각으로 구분한 기기 설정 `jlpt.ear1`에는 다시 고른 노트 ID를 최대 100개 보관한다. 양쪽의 최신 항목부터 번갈아 중복을 제거하고 다음 연습에 최대 3개를 섞는다. 동시 쓰기에는 마지막 설정이 남고 기기 사본을 다음 읽기에서 합친다.

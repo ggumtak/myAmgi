@@ -1,5 +1,11 @@
 # myAmgi 인수인계
 
+## 2026-12-20 · M6 학습 동기화와 JLPT 녹음 경로 분리 (개발 메모, 미배포)
+
+- Codex, `codex/dormant-seams`, 기준 `acac143`. 연결된 Git 인덱스 잠금이 차단되어 `.proof/m6.git`에 네 단계로 커밋했다. 전달본은 `.proof/m6.bundle`, 커밋과 단계별 검증은 `.proof/m6-report.md`에 기록한다. 원본 작업 트리에 변경을 유지했다. 푸시·병합·배포 없음.
+- `sync.deferWhileStudying`은 명시적인 `true`만 인식한다. 기본 경로는 합성 호스트에서 적용 전후 6가지 설정값의 숨김·복귀 호출 12건과 시점이 일치했다. 녹음 파일명 24개는 기존 두 방식과 URL이 같았다. 설정 UI·자동 저장·이전 규칙·새 타이머는 없다.
+- 매 단계 web에서 JDK 21로 `npm test -- --configLoader native`, `npx tsc -b`, `npm run build -- --configLoader native`를 실행한다. 실제 자료 사본은 미지정이다. 실기기에서 기본 숨김·복귀, 무음 모드와 녹음 누락, 화면 이탈 시 정지와 새 조작 항목이 없는지 확인한다.
+
 ## 2026-12-20 · M2 네이티브 안정성과 JLPT 이전 재검토 (로컬, 미배포)
 
 - Codex, `codex/native-reliability`, 기준 `040e3df`, 검토 시작 `9abce30`. 연결된 Git 인덱스 잠금 권한이 없어 `.proof/m2-fix.git`에 커밋했다. 기존 6개 커밋과 후속 수정은 `.proof/m2-fix.bundle`, 영문 결과는 `.proof/m2-fix-report.md`에 있다. 원격 main `73ad6a8`은 통합하지 않았다. 푸시·병합·배포 없음.
