@@ -54,7 +54,7 @@ export interface UpdateNoticeState {
  *   installer opens when it is done.
  * - Closing the banner hides that version for good; Settings › 업데이트 확인 still offers it.
  */
-export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState {
+export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
   const { info, prefs, setPref } = useApp();
   const { updateProgress } = useAppSync();
   const { showToast } = useToast();
@@ -68,20 +68,29 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const canReloadRef = useRef(canReloadNow);
-  canReloadRef.current = canReloadNow;
+  const route = useRef(activeHash);
+  route.current = activeHash;
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const android = info?.platform === 'android';
 
-  const reloadUi = useCallback((version: string, safe = canReloadRef.current() && !hasOpenModal()) => {
+  const canReload = useCallback(() => {
+    // The location changes before React receives hashchange. Check both the live and rendered route.
+    if (!mounted.current || route.current !== (window.location.hash || '#/decks') || hasOpenModal()) return false;
+    return !Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'input:not([type]),input[type=text],input[type=search],input[type=email],input[type=password],textarea'
+    )).some(field => field === document.activeElement || field.value.length > 0);
+  }, []);
+
+  const reloadUi = useCallback((version: string, safe = canReload()) => {
+    if (!mounted.current) return;
     if (!safe) {
       setNotice({ kind: 'ui', version, reloadReady: true });
       return;
     }
     sessionSet(SESSION_APPLIED_UI, version || '최신');
     window.location.reload();
-  }, []);
+  }, [canReload]);
 
   const applyUi = useCallback(
     async (version: string, silent: boolean) => {
@@ -89,13 +98,14 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
       try {
         applied = await host.updateApply();
       } catch (err) {
-        if (!silent) {
+        if (mounted.current && !silent) {
           showToast(err instanceof Error ? err.message : '업데이트를 적용하지 못했습니다.', 'error');
         }
         return false;
       }
       // A download can outlive the root tab. Never discard a newly opened editor or sheet.
-      const result = uiApplyResult(applied, canReloadRef.current() && !hasOpenModal());
+      if (!mounted.current) return false;
+      const result = uiApplyResult(applied, canReload());
       if (result === 'dismiss') {
         setNotice(null);
         return 'dismiss';
@@ -109,7 +119,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
       reloadUi(applied.version || version, result === 'reload');
       return result === 'reload' ? true : result;
     },
-    [reloadUi, showToast]
+    [canReload, reloadUi, showToast]
   );
 
   const check = useCallback(
@@ -123,6 +133,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         let res: UpdateStatusResponse;
         try {
           res = due ? await host.updateCheck() : await host.updateStatus();
+          if (!mounted.current) return;
           // Startup may have served built-in before a verified local bundle finished migrating.
           if (trigger === 'launch' && res?.inProgress && res.supported == null) {
             const status = await readUpdateStatus(host.updateStatus, () => !mounted.current);
@@ -133,7 +144,11 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
           }
           if (!mounted.current) return;
           if (res?.reloadRequired && res.uiAvailable && !res.apkAvailable && !res.inProgress) {
-            reloadUi(res.remoteUiVersion || res.version || '');
+            const version = res.remoteUiVersion || res.version || '';
+            const ready: UpdateNotice = { kind: 'ui', version, reloadReady: true };
+            if (trigger === 'resume' && checkSucceeded(res)) void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
+            if (prefsRef.current[UPDATE_DISMISSED_PREF] === noticeKey(ready)) return;
+            reloadUi(version, trigger === 'launch' && canReload());
             return;
           }
           if (!due) return;
@@ -154,10 +169,9 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
           found.kind === 'ui' &&
           trigger === 'launch' &&
           !justApplied &&
-          canReloadRef.current() &&
-          !hasOpenModal()
+          canReload()
         ) {
-          if (await applyUi(found.version, true)) return;
+          if (await applyUi(found.version, true) || !mounted.current) return;
         }
         if (prefsRef.current[UPDATE_DISMISSED_PREF] === noticeKey(found)) return;
         setNotice(found);
@@ -165,7 +179,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         checkingRef.current = false;
       }
     },
-    [applyUi, busy, reloadUi, setPref]
+    [applyUi, busy, canReload, reloadUi, setPref]
   );
 
   // Launch: `info` and `prefs` arrive together from the initial load.
@@ -231,7 +245,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
     if (notice.kind === 'ui') {
       setStatus('화면 업데이트를 적용하는 중…');
       void applyUi(notice.version, false).then((reloading) => {
-        if (reloading !== true) {
+        if (mounted.current && reloading !== true) {
           setBusy(false);
           setStatus(null);
         }
@@ -242,6 +256,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
     host
       .updateApply()
       .then((res) => {
+        if (!mounted.current) return;
         if (res?.started && res.kind === 'apk') {
           setStatus(res.message || '새 앱을 내려받는 중… 끝나면 설치 화면이 열립니다.');
           return; // progress events take over
@@ -267,6 +282,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         }
       })
       .catch((err) => {
+        if (!mounted.current) return;
         setBusy(false);
         setStatus(null);
         showToast(err instanceof Error ? err.message : '업데이트를 시작하지 못했습니다.', 'error');

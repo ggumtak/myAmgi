@@ -366,6 +366,20 @@ class SyncService(
         }
         val medWasRunning = synchronized(mediaLock) {
             val prevUser = state().str("user")
+            // Keep the previous account's media monitor alive if persistence fails.
+            val changed = prevUser != null && prevUser != u
+            saveState(LinkedHashMap<String, Any?>().apply {
+                put("user", u)
+                put("hkey", creds.hkey)
+                put("endpoint", creds.endpoint)
+                put("pendingServerMediaUsn", null)
+                if (changed) {
+                    put("lastMediaUsn", null)
+                    put("lastMediaDirMtime", null)
+                    put("lastMediaDbMtime", null)
+                    put("mediaComplete", false)
+                }
+            })
             // Always cancel any in-flight media sync using the previous hkey so stale SyncAuthFailed cannot clear fresh credentials.
             val wasRunning = mediaRunning.get()
             if (wasRunning) {
@@ -379,21 +393,10 @@ class SyncService(
                 mediaRemoved = null
                 mediaSkipped = false
             }
-            val updates = LinkedHashMap<String, Any?>().apply {
-                put("user", u)
-                put("hkey", creds.hkey)
-                put("endpoint", creds.endpoint)
-                put("pendingServerMediaUsn", null)
-                if (prevUser != null && prevUser != u) {
-                    mediaCacheEpoch.incrementAndGet()
-                    mediaSkipped = false
-                    put("lastMediaUsn", null)
-                    put("lastMediaDirMtime", null)
-                    put("lastMediaDbMtime", null)
-                    put("mediaComplete", false)
-                }
+            if (changed) {
+                mediaCacheEpoch.incrementAndGet()
+                mediaSkipped = false
             }
-            saveState(updates)
             mediaError = null
             wasRunning
         }
@@ -410,6 +413,18 @@ class SyncService(
 
     fun logout(): JsonObject {
         val medWasRunning = synchronized(mediaLock) {
+            saveState(
+                mapOf(
+                    "hkey" to null,
+                    "endpoint" to null,
+                    "pendingServerMediaUsn" to null,
+                    "lastMediaUsn" to null,
+                    "lastMediaDirMtime" to null,
+                    "lastMediaDbMtime" to null,
+                    "mediaLastSync" to null,
+                    "mediaComplete" to false
+                )
+            )
             val wasRunning = mediaRunning.get()
             if (wasRunning) {
                 mediaAbortRequested.set(true)
@@ -424,18 +439,6 @@ class SyncService(
             mediaRemoved = null
             mediaError = null
             mediaSkipped = false
-            saveState(
-                mapOf(
-                    "hkey" to null,
-                    "endpoint" to null,
-                    "pendingServerMediaUsn" to null,
-                    "lastMediaUsn" to null,
-                    "lastMediaDirMtime" to null,
-                    "lastMediaDbMtime" to null,
-                    "mediaLastSync" to null,
-                    "mediaComplete" to false
-                )
-            )
             wasRunning
         }
         if (medWasRunning) {

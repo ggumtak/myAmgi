@@ -44,6 +44,9 @@ class HostApi(
 
     private val transfer by lazy { OfflineTransfer(this) }
     private val collectionAccess = ReentrantReadWriteLock()
+    val collectionExclusive: Boolean get() = collectionAccess.isWriteLocked
+    @Volatile var applyingTransfer = false
+        private set
 
     private val unsafeCalls = java.util.concurrent.atomic.AtomicInteger()
     val busyWrite: Boolean get() = busyWrite(AnkiEngine.health())
@@ -129,7 +132,7 @@ class HostApi(
         val lock = when (name) {
             "transfer.export", "transfer.preview", "transfer.cancel", "transfer.apply",
             "backup.restore", "import.file" -> collectionAccess.writeLock()
-            "sync.run", "profile.snapshot",
+            "sync.run", "profile.snapshot", "prefs.get",
             "sync.login", "sync.mediaRun", "sync.logout", "prefs.set", "profile.commit",
             "export.package", "export.collection", "backup.create" ->
                 collectionAccess.readLock()
@@ -137,7 +140,8 @@ class HostApi(
         }
         if (!lock.tryLock()) throw HostError(409, "다른 작업이 끝난 뒤 다시 시도해 주세요.", "busy")
         // Both handlers have their own narrower write guards.
-        val unsafe = name != "profile.snapshot" && name != "sync.run"
+        val unsafe = name != "profile.snapshot" && name != "sync.run" && name != "prefs.get"
+        if (name == "transfer.apply") applyingTransfer = true
         if (unsafe) unsafeCalls.incrementAndGet()
         try {
             return h(args)
@@ -145,6 +149,7 @@ class HostApi(
             if (e is HostError || !name.startsWith("transfer.")) throw e
             throw HostError(500, "파일 이전 중 오류가 발생했습니다. 저장 공간과 안전 백업을 확인해 주세요.", "transfer-failed", e)
         } finally {
+            if (name == "transfer.apply") applyingTransfer = false
             lock.unlock()
             if (unsafe) unsafeCalls.decrementAndGet()
         }

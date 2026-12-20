@@ -195,6 +195,26 @@ class SyncServiceTest {
         assertEquals(1, calls.count { it == "media" })
     }
 
+    @Test fun failedLogoutKeepsMediaMonitored() = failedAccountSave { service.logout() }
+
+    @Test fun failedLoginKeepsMediaMonitored() = failedAccountSave { service.login("other", "pw", null) }
+
+    private fun failedAccountSave(change: () -> Unit) {
+        service.login("me", "pw", null)
+        transport.mediaPolls.set(Int.MAX_VALUE)
+        service.mediaRun()
+        try {
+            failMediaSave()
+            org.junit.Assert.assertThrows(IOException::class.java) { change() }
+            assertTrue(stateFile.readText().contains("HKEY-me"))
+            assertTrue(service.status().b("mediaRunning"))
+            assertTrue(runningUpdates.last().first)
+        } finally {
+            transport.mediaPolls.set(0)
+        }
+        assertMediaStopped()
+    }
+
     @Test fun diskFailureOnMediaCompletionDoesNotRetryNetwork() {
         service.login("me", "pw", null)
         transport.mediaStatusProvider = { failMediaSave(); MediaSyncSnapshot(active = false) }

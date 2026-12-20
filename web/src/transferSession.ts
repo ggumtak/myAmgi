@@ -13,8 +13,12 @@ export function consumeTransferPicker() {
 
 // Capture once per document, before React mounts. Clear the history marker on
 // startup so subsequent app launches and ordinary reloads behave as before.
-export const transferReload =
-  typeof window !== 'undefined' && window.history.state?.myAmgiTransfer === true;
+// A replacement WebView has no history state. Stay offline even if the swap rolled back,
+// but reserve the success toast for the document that received a successful response.
+const replacement = typeof window !== 'undefined' && window.location?.hash === '#/decks?myAmgiTransfer';
+if (replacement) window.history.replaceState(null, '', '#/decks');
+export const transferReload = replacement ||
+  (typeof window !== 'undefined' && window.history.state?.myAmgiTransfer === true);
 
 export function restartAfterTransfer() {
   window.history.replaceState({ myAmgiTransfer: true }, '', '#/decks');

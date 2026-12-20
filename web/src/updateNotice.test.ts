@@ -1,7 +1,44 @@
-import { describe, expect, it } from 'vitest';
-import { checkSucceeded, CHECK_MIN_INTERVAL_MS, isCheckDue, noticeFromCheck, noticeKey, busyUpdateMessage, readUpdateStatus, uiApplyResult } from './updateNotice';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  checkSucceeded, CHECK_MIN_INTERVAL_MS, isCheckDue, noticeFromCheck, noticeKey, busyUpdateMessage,
+  readUpdateStatus, resolveUpdateAction, scheduleSettingsReload, uiApplyResult,
+} from './updateNotice';
 
 describe('update notice', () => {
+  it('cancels the delayed Settings reload after leaving for study', () => {
+    vi.useFakeTimers();
+    const location = { hash: '#/settings/update', reload: vi.fn() };
+    vi.stubGlobal('window', { location, setTimeout });
+    try {
+      scheduleSettingsReload(() => false);
+      location.hash = '#/study/1';
+      vi.runAllTimers();
+      expect(location.reload).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a status result when the sheet closes during the read', async () => {
+    let closed = false;
+    expect(await readUpdateStatus(async () => {
+      closed = true;
+      return { supported: true, available: false };
+    }, () => closed)).toBeNull();
+  });
+
+  it('resolves a refused Settings action by reading status only, including cancellation in flight', async () => {
+    const idle = { supported: true, available: false };
+    const busy = { inProgress: true };
+    const replies = [busy, idle];
+    expect(await resolveUpdateAction(busy, async () => replies.shift()!, () => false, 0)).toEqual(idle);
+    let closed = false;
+    expect(await resolveUpdateAction(busy, async () => { closed = true; return idle; }, () => closed)).toBeNull();
+    const apk = { supported: true, inProgress: true, started: true, kind: 'apk' };
+    expect(await resolveUpdateAction(apk, async () => idle, () => false)).toEqual(apk);
+  });
+
   it('does not reload or re-offer a busy or withdrawn UI', () => {
     const busy = { inProgress: true, available: true, uiAvailable: true, applied: true, reloadRequired: true };
     expect(checkSucceeded(busy)).toBe(false);

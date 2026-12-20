@@ -14,7 +14,7 @@ import {
   type CollectionStatus,
   type UpdateStatusResponse,
 } from '../../host';
-import { busyUpdateMessage, readUpdateStatus } from '../../updateNotice';
+import { busyUpdateMessage, readUpdateStatus, resolveUpdateAction, scheduleSettingsReload } from '../../updateNotice';
 import {
   ActionMenu,
   IconArrowLeft,
@@ -212,6 +212,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateApplying, setUpdateApplying] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const updateRequest = useRef(0);
+  const closeUpdate = () => {
+    updateRequest.current++;
+    setUpdateChecking(false);
+    setUpdateApplying(false);
+    setUpdateSheetOpen(false);
+  };
+  useEffect(() => {
+    window.addEventListener('hashchange', closeUpdate);
+    return () => {
+      updateRequest.current++;
+      window.removeEventListener('hashchange', closeUpdate);
+    };
+  }, []);
+  const beginUpdateRequest = () => {
+    const request = ++updateRequest.current;
+    const hash = window.location.hash;
+    return () => request !== updateRequest.current || window.location.hash !== hash;
+  };
 
   const [copyingLog, setCopyingLog] = useState(false);
   const [copyingDiagnostics, setCopyingDiagnostics] = useState(false);
@@ -688,8 +707,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     setUpdateChecking(true);
     setUpdateMessage('새 업데이트가 있는지 확인하는 중…');
     setUpdateSheetOpen(true);
+    const cancelled = beginUpdateRequest();
     try {
-      const res = await host.updateCheck();
+      const res = await resolveUpdateAction(await host.updateCheck(), host.updateStatus, cancelled);
+      if (!res) return;
       if (!res?.inProgress) setUpdateStatus(res);
       if (res?.inProgress) {
         setUpdateMessage(busyUpdateMessage(res));
@@ -706,6 +727,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
         showToast('이미 최신 버전을 사용 중입니다.', 'success');
       }
     } catch (err) {
+      if (cancelled()) return;
       if (err instanceof HostApiError && err.status === 501) {
         setUpdateUnsupported(true);
         setUpdateMessage('최신 버전은 GitHub 릴리스에서 확인할 수 있습니다.');
@@ -715,7 +737,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
         );
       }
     } finally {
-      setUpdateChecking(false);
+      if (!cancelled()) setUpdateChecking(false);
     }
   };
 
@@ -747,19 +769,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     if (updateApplying || apkDownloading || info?.platform !== 'android') return;
     setUpdateApplying(true);
     setUpdateMessage('업데이트를 받는 중…');
+    const cancelled = beginUpdateRequest();
     let reloading = false;
     try {
-      const res = await host.updateApply();
+      const result = await host.updateApply();
+      if (cancelled()) return;
+      if (result.inProgress && result.supported == null) {
+        setUpdateApplying(false);
+        setUpdateChecking(true);
+        setUpdateMessage(busyUpdateMessage(result));
+      }
+      const res = await resolveUpdateAction(result, host.updateStatus, cancelled);
+      if (!res) return;
       if (res?.inProgress && !(res.started && res.kind === 'apk')) {
         setUpdateMessage(busyUpdateMessage(res));
         return;
       }
       setUpdateStatus(res);
-      if (res?.applied && res.reloadRequired) {
+      if (result.applied && res.reloadRequired) {
         // UI bundle written to the OTA directory: reload to use it.
         reloading = true;
         setUpdateMessage('화면 업데이트를 적용했습니다. 앱을 다시 불러옵니다.');
-        window.setTimeout(() => window.location.reload(), 1200);
+        scheduleSettingsReload(cancelled);
         return;
       }
       if (res?.needsPermission) {
@@ -778,10 +809,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
         setUpdateMessage(res.message);
       } else if (!res?.available) {
         setUpdateMessage('이미 최신 버전을 사용 중입니다.');
+      } else if (result.inProgress) {
+        setUpdateMessage(`새 버전(${res.version || '최신'})이 준비되었습니다.`);
       } else {
         setUpdateMessage('업데이트를 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.');
       }
     } catch (err) {
+      if (cancelled()) return;
       if (err instanceof HostApiError && err.status === 501) {
         setUpdateUnsupported(true);
         setUpdateMessage('최신 버전은 GitHub 릴리스에서 확인할 수 있습니다.');
@@ -792,7 +826,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       }
     } finally {
       // Keep the button disabled while the page is about to reload.
-      if (!reloading) setUpdateApplying(false);
+      if (!cancelled()) {
+        setUpdateChecking(false);
+        if (!reloading) setUpdateApplying(false);
+      }
     }
   };
 
@@ -2080,7 +2117,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       {/* Update Sheet */}
       <SheetOrDialog
         open={updateSheetOpen}
-        onClose={() => setUpdateSheetOpen(false)}
+        onClose={closeUpdate}
         dismissible={!updateApplying}
         title="업데이트 확인"
         footer={
@@ -2089,7 +2126,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               type="button"
               className="amgi-btn amgi-btn-secondary"
               disabled={updateApplying}
-              onClick={() => setUpdateSheetOpen(false)}
+              onClick={closeUpdate}
             >
               닫기
             </button>

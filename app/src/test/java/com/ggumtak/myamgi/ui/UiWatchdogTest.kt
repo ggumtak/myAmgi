@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UiWatchdogTest {
+    @Test fun waitDoesNotSurviveFinishingTheActivity() {
+        assertTrue(activityBody("armWatchdog").contains("uiLaunch.declinedRecovery"))
+        fun launch(store: androidx.lifecycle.ViewModelStore) =
+            androidx.lifecycle.ViewModelProvider(store, androidx.lifecycle.ViewModelProvider.NewInstanceFactory())[UiLaunch::class.java]
+        val first = androidx.lifecycle.ViewModelStore()
+        val ota = com.ggumtak.myamgi.update.UiIdentity("2.0.96", "a".repeat(64), "pro", 96)
+        launch(first).declinedRecovery = ota
+        assertEquals(ota, launch(first).declinedRecovery) // configuration change
+        first.clear()
+        assertNull(launch(androidx.lifecycle.ViewModelStore()).declinedRecovery)
+    }
+
+    @Test fun firstLoadWaitsForExclusiveCollectionWorkOnly() {
+        val load = activityBody("loadWhenReady").substringBefore("wv.loadUrl")
+        assertTrue(load.contains("collectionExclusive"))
+        assertFalse(load.contains("busyWrite"))
+    }
+
     // The local JVM has no Android renderer. Check WebView callback wiring in addition to the timer tests.
     private fun activityBody(name: String) = java.io.File("src/main/java/com/ggumtak/myamgi/ui/MainActivity.kt")
         .readText().substringAfter("fun $name(").substringBefore("\n    }")

@@ -35,10 +35,31 @@ export async function readUpdateStatus(
 ): Promise<UpdateStatusResponse | null> {
   while (!cancelled()) {
     const status = await read();
+    if (cancelled()) return null;
     if (!status?.inProgress || status.supported != null) return status;
     await new Promise(resolve => setTimeout(resolve, delayMs));
   }
   return null;
+}
+
+/** A refused check or apply may observe the winner, but must never replay the action. */
+export async function resolveUpdateAction(
+  result: UpdateStatusResponse,
+  read: () => Promise<UpdateStatusResponse>,
+  cancelled: () => boolean,
+  delayMs = 1000
+) {
+  if (cancelled()) return null;
+  return result.inProgress && result.supported == null
+    ? readUpdateStatus(read, cancelled, delayMs)
+    : result;
+}
+
+export function scheduleSettingsReload(cancelled: () => boolean) {
+  const hash = window.location.hash;
+  window.setTimeout(() => {
+    if (!cancelled() && window.location.hash === hash) window.location.reload();
+  }, 1200);
 }
 
 export function busyUpdateMessage(res: UpdateStatusResponse): string {

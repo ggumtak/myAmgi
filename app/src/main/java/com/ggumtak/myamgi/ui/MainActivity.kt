@@ -38,10 +38,12 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.ColorInt
 import androidx.appcompat.app.AlertDialog
@@ -76,6 +78,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.UUID
+
+// Survives configuration changes, never a finished Activity's next launch.
+internal class UiLaunch : androidx.lifecycle.ViewModel() {
+    var declinedRecovery: UiIdentity? = null
+    var restartAfterTransfer = false
+}
 
 class MainActivity : AppCompatActivity() {
 
@@ -119,6 +127,7 @@ class MainActivity : AppCompatActivity() {
     private var lastNightMode: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
 
     private val watchdog = UiWatchdog()
+    private val uiLaunch by viewModels<UiLaunch>()
     private var initialLoad: Job? = null
     private var awaitingLoad = false
     private var foreground = false
@@ -196,6 +205,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         super.onCreate(savedInstanceState)
+        if (server?.api?.applyingTransfer == true) uiLaunch.restartAfterTransfer = true
         pendingFocusAccess = savedInstanceState?.getBoolean("pendingFocusAccess") == true
 
         isVolumeKeyStudyEnabled = server?.api?.prefs?.bool("study.volumeKeys", false) == true
@@ -427,6 +437,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun recreateWebView(dead: WebView) {
         if (webView !== dead) return
+        if (app.hostServer?.api?.applyingTransfer == true) uiLaunch.restartAfterTransfer = true
         cancelWatchdog(navigation = true)
         rendererLost = true
         initialLoad?.cancel()
@@ -499,7 +510,7 @@ class MainActivity : AppCompatActivity() {
             // onPageStarted may precede the index request which selects the pending bundle.
             val expected = app.hostPlatform.updates.active ?: return@launch
             displayedUi = expected
-            while (declinedRecovery != expected && current(expected) && expected == app.hostPlatform.updates.active) {
+            while (uiLaunch.declinedRecovery != expected && current(expected) && expected == app.hostPlatform.updates.active) {
                 val now = SystemClock.elapsedRealtime()
                 val health = AnkiEngine.health()
                 val action = watchdog.sample(now, true, uiReadySignalled, health.elapsedMs ?: 0,
@@ -523,7 +534,7 @@ class MainActivity : AppCompatActivity() {
             .setCancelable(false)
             .setNegativeButton(R.string.ota_wait) { dialog, _ ->
                 val offered = (dialog as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).visibility == View.VISIBLE
-                if (offered && !server.api.busyWrite) declinedRecovery = expected
+                if (offered && !server.api.busyWrite) uiLaunch.declinedRecovery = expected
                 else watchdog.waitDuringWrite()
             }
             .setPositiveButton(R.string.ota_restore) { _, _ -> restoreBuiltInUi(server, expected) }
@@ -710,11 +721,27 @@ class MainActivity : AppCompatActivity() {
         val server = app.hostServer ?: return
         initialLoad?.cancel()
         initialLoad = uiScope.launch {
-            app.uiReconciled.await()
-            while (app.hostPlatform.updates.switching) delay(100)
+            // A replacement document has no caller left to restart it after a swap.
+            var progress: ProgressBar? = null
+            try {
+                app.uiReconciled.await()
+                while (server.api.collectionExclusive || app.hostPlatform.updates.switching) {
+                    if (server.api.applyingTransfer) uiLaunch.restartAfterTransfer = true
+                    if (progress == null) {
+                        progress = ProgressBar(this@MainActivity)
+                        rootContainer.addView(progress, FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+                    }
+                    delay(100)
+                }
+            } finally {
+                progress?.let { rootContainer.removeView(it) }
+            }
             if (!foreground || isFinishing || isDestroyed || wv !== webView || !awaitingLoad) return@launch
             awaitingLoad = false
-            wv.loadUrl(server.startUrl)
+            val marker = if (uiLaunch.restartAfterTransfer) "#/decks?myAmgiTransfer" else ""
+            uiLaunch.restartAfterTransfer = false
+            wv.loadUrl(server.startUrl + marker)
         }
     }
 
@@ -1130,7 +1157,5 @@ class MainActivity : AppCompatActivity() {
         private const val BOOT_WATCHDOG_MS = 15_000L
 
         private const val SAMPLE_MS = 2_000L
-        // Only an explicit choice to wait instead of recovering consumes this identity's launch budget.
-        private var declinedRecovery: UiIdentity? = null
     }
 }

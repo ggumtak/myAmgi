@@ -3,6 +3,7 @@ package com.ggumtak.myamgi.host
 import com.ggumtak.myamgi.engine.AnkiEngine
 import com.ggumtak.myamgi.host.TransferSpace.Companion.MIB
 import com.ggumtak.myamgi.host.TransferSpace.Companion.RESERVE
+import kotlinx.serialization.json.jsonObject
 import net.ankiweb.rsdroid.testing.RustBackendLoader
 import org.junit.After
 import org.junit.Assert.*
@@ -12,6 +13,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** Real engine exports only. Simulate storage limits without filling the host filesystem. */
 class TransferSpaceTest {
@@ -91,6 +94,27 @@ class TransferSpaceTest {
         }
         assertEquals(507, assertThrows(HostError::class.java) { preview(OfflineTransfer(host, after)) }.status)
         preserved()
+    }
+
+    @Test fun replacementDocumentCannotReadOutgoingCachedPreferences() {
+        host.uploadDir.mkdirs()
+        val file = source.copyTo(File(host.uploadDir, "upload-${UUID.randomUUID()}.myamgi"))
+        val id = host.call("transfer.preview", jsonOf("path" to file.path)).jsonObject.requireStr("id")
+        val apply = AnkiEngine.monitor.measured("runDbCommand.read") {
+            val job = CompletableFuture.supplyAsync {
+                host.call("transfer.apply", jsonOf("id" to id, "replace" to true))
+            }
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (AnkiEngine.health().queued == 0 && System.nanoTime() < end) Thread.yield()
+            assertEquals(1, AnkiEngine.health().queued)
+            assertTrue(host.collectionExclusive && host.applyingTransfer)
+            assertEquals("busy", assertThrows(HostError::class.java) { host.call("prefs.get", jsonOf()) }.detail)
+            job
+        }
+        apply.get(10, TimeUnit.SECONDS)
+        assertFalse(host.collectionExclusive || host.applyingTransfer)
+        assertNull(host.call("prefs.get", jsonOf()).jsonObject.str("theme"))
+        host.call("profile.snapshot", jsonOf())
     }
 
     @Test fun changingTheDestinationInvalidatesTheSnapshotEvenIfRevertedLater() {
