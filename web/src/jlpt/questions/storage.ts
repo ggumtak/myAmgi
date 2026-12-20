@@ -67,16 +67,33 @@ function merge(...parts: Row[][]) {
     .sort((a, b) => a[0] - b[0]).slice(-maxPerMonth);
 }
 
-export async function readLog(collection: string, signal?: AbortSignal): Promise<AttemptLog> {
+function questionShards(values: Record<string, unknown>) {
   const shards: Record<string, Row[]> = {};
-  for (const [key, value] of Object.entries(await configByPrefix(prefix, signal))) {
+  for (const [key, value] of Object.entries(values)) {
+    if (!key.startsWith(prefix)) continue;
     const suffix = key.slice(prefix.length);
     const [writer, slot, extra] = suffix.split('.');
     if (extra === undefined && writerPattern.test(writer) && slotPattern.test(slot)) {
       shards[suffix] = rows(value, slot);
     }
   }
-  return { collection, shards };
+  return shards;
+}
+
+export async function readLog(collection: string, signal?: AbortSignal): Promise<AttemptLog> {
+  return { collection, shards: questionShards(await configByPrefix(prefix, signal)) };
+}
+
+// Preview and runner share the same mutable log, including any successful repair.
+// The v1 identity is the collection stamp followed by its exact note type id.
+export function planLog(stamp: string, values: Record<string, unknown>): typeof readLog {
+  const shards = questionShards(values);
+  let log: AttemptLog | undefined;
+  return async collection => {
+    if (!collection.startsWith(stamp + '/') || (log && log.collection !== collection))
+      throw Error('Question source changed');
+    return log ??= { collection, shards };
+  };
 }
 
 function localLog(log: AttemptLog, prefs: HostPrefs) {

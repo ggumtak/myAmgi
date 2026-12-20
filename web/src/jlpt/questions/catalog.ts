@@ -8,12 +8,12 @@ import { grammarIndex, ordered, reserve, vocabIndex, type Block, type Path } fro
 import { readLog } from './storage';
 import { vocabularyTypes, type Attempt, type QuestionType } from './types';
 
-export async function loadQuestions(target: Level, signal?: AbortSignal) {
+export async function loadQuestions(target: Level, signal?: AbortSignal, journal = readLog) {
   // Preserve the exact collection identity used by existing v1 journals.
   const source = await questionSource(questions, signal) ?? await questionSource(grammar, signal);
   if (!source) return null;
   const [log, [vocab, rules]] = await Promise.all([
-    readLog(source.collection, signal),
+    journal(source.collection, signal),
     Promise.allSettled([
       questionIndex(questions, ['JLPT', 'QuestionType'], signal).then(vocabIndex),
       questionIndex(grammar, ['Level', 'UnitID', 'IsBasic', 'IsGrammarForm', 'IsSentenceArrangement', 'IsPassageBlank'], signal)

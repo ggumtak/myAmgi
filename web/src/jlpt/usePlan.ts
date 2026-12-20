@@ -6,16 +6,16 @@ import { heldBase } from './homePrefs';
 import { invalidatePlan, planRevision } from './availability';
 import { loadSnapshot, readReviews } from './data';
 import { rows } from '../anki/noteFields';
-import { dailyKanji, dailyQuestions } from './dailyExtras';
+import { dailyKanji } from './dailyExtras';
 import { words, grammar, questions as questionType } from './scope';
 import { levelSql } from './counts';
 import { readiness } from './companion';
-import { readRecords, records, repair, saveRecord, type Store } from './companionStorage';
+import { records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
 import { duringRefresh, optionalDeadline, optionalRead, returnRefresh } from './optionalRead';
 import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
-import { loadQuestions } from './questions/catalog';
+import { planJournals } from './planJournals';
 import { checklist, timeline, reviewLabels, type ReviewKind, type Today } from './plan';
 import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
@@ -45,14 +45,9 @@ async function load(version: number, day: string, tree: DeckTreeNode | undefined
   // loadSnapshot already submitted both review reads. Publish even a failed
   // result immediately and only dispatch another pair on explicit retry.
   const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s), base.reviews ?? null);
-  function journal(domain: 'practice' | 'mock') {
-    return optionalRead(s => readRecords(domain, s, source.stamp));
-  }
   return { ...base, reviews, kanji: optionalRead(detailed),
     dailyKanji: optionalRead(s => dailyKanji(base.root, day, hour, base.goal.level, s)),
-    questions: optionalRead(s => loadQuestions(base.goal.level, s)),
-    dailyQuestions: optionalRead(s => dailyQuestions(base.goal.level, s)),
-    practice: journal('practice'), mock: journal('mock') };
+    journals: planJournals(source.stamp, base.goal.level) };
 }
 
 type Result = Awaited<ReturnType<typeof load>>;
@@ -76,9 +71,8 @@ export { useOptional };
 
 const kanjiFailure = '한자 기록을 불러오지 못했어요.';
 
-function useJournal(source?: ReturnType<typeof optionalRead<Store>>) {
+function useJournal(store?: Store) {
   const { prefs, setPrefs, markLocalActivity } = useApp();
-  const store = useOptional(source)?.value;
   const [unsynced, setUnsynced] = useState<Store>();
   const [restored, setRestored] = useState<Store>();
   const device = useMemo(() => ({ read: host.prefsGet, write: setPrefs, dirty: markLocalActivity }), [setPrefs, markLocalActivity]);
@@ -202,16 +196,18 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   const detail = !tree && !today;
   const kanji = tree || section === '실전' ? undefined : today ? data?.dailyKanji : data?.kanji;
   const characters = useOptional(kanji, true);
-  const preview = useOptional(today ? data?.dailyQuestions : undefined, true);
+  const journals = useOptional(tree ? undefined : data?.journals);
+  const logs = journals?.value;
+  const preview = useOptional(today ? logs?.dailyQuestions : undefined, true);
   const needsIndex = section === '오늘' && !!preview?.value?.available
     && (!!prefs[journalKey] || Object.keys(preview.value.log.shards).length > 0);
-  const questions = useOptional(detail || needsIndex ? data?.questions : undefined, true);
-  const practiceRead = useJournal(!tree && section !== '실전' ? data?.practice : undefined);
+  const questions = useOptional(detail || needsIndex ? logs?.questions : undefined, true);
+  const practiceRead = useJournal(section !== '실전' ? logs?.practice : undefined);
   // Keep a draft open even if the background refresh fails. Its retry stays inline.
-  const practice = usePreviousRead(practiceRead, data?.practice.get().pending || data?.practice.get().failed, current?.id);
-  const mockRead = useJournal(!tree ? data?.mock : undefined);
-  const mock = usePreviousRead(mockRead, data?.mock.get().pending, current?.id);
-  const pool = usePreviousRead(questions?.value, questions?.pending, current?.id);
+  const practice = usePreviousRead(practiceRead, journals?.pending || journals?.failed, current?.id);
+  const mockRead = useJournal(logs?.mock);
+  const mock = usePreviousRead(mockRead, journals?.pending, current?.id);
+  const pool = usePreviousRead(questions?.value, journals?.pending || questions?.pending, current?.id);
   const log = pool?.log ?? preview?.value?.log;
   const journal = prefs[journalKey];
   const attempts = useMemo(() => log ? allAttempts(log, { [journalKey]: journal }) : [], [log, journal]);
@@ -251,12 +247,13 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       historyPending: detail && (!practiceRead || !mockRead || !questions?.value || questions.pending
         || questions.failed || !!review?.pending || !!review?.failed),
       practice, mock, readiness: readinessData,
-      retryPractice: data.practice.get().failed ? data.practice.retry : undefined,
-      retryMock: data.mock.get().failed ? data.mock.retry : undefined,
-      questions: pool, questionsPending: !pool && ((today ? preview : questions)?.pending ?? true),
+      retryPractice: journals?.failed ? data.journals.retry : undefined,
+      retryMock: journals?.failed ? data.journals.retry : undefined,
+      questions: pool, questionsPending: !pool && !journals?.failed && ((today ? preview : questions)?.pending ?? true),
       ...(log && (restored === log.collection || log.restored) && { questionsRestored: true }),
       ...(preview?.value && !questions?.failed && { previewReady: true }),
-      retryQuestions: today && !needsIndex ? data.dailyQuestions.retry : pool?.partial ? data.questions.refresh : data.questions.retry,
+      retryQuestions: !logs ? data.journals.retry : today && !needsIndex ? logs.dailyQuestions.retry
+        : pool?.partial ? logs.questions.refresh : logs.questions.retry,
       kanjiPending: characters?.pending ?? true, kanjiError: characters?.failed ? kanjiFailure : undefined,
       retryKanji: kanji?.retry ?? data.kanji.retry,
       ...computed,

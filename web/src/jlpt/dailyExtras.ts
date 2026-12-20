@@ -56,7 +56,7 @@ export async function dailyKanji(tree: DeckTreeNode, day: string, hour: number, 
   return { ...base, ...relatedWords(index, learnedToday, studied, upcoming) };
 }
 
-export async function dailyQuestions(level: Level, signal: AbortSignal) {
+export async function dailyQuestions(level: Level, signal: AbortSignal, journal = readLog) {
   const source = await questionSource(questions,signal) ?? await questionSource(grammar,signal);
   if (!source) return null;
   const levels = levelsThrough(level);
@@ -69,7 +69,7 @@ export async function dailyQuestions(level: Level, signal: AbortSignal) {
         or (nt.name=? and (field_at_index(n.flds,k.ord) glob 'form-gr-*'
           or field_at_index(n.flds,k.ord) glob 'arrangement-gr-*' or field_at_index(n.flds,k.ord) glob 'passage-blank-*')))
       limit 1`,[questions,questions,questions,grammar,...levels,...vocabularyTypes,grammar],signal),
-    readLog(source.collection, signal),
+    journal(source.collection, signal),
   ]);
   return { available: !!match.length, log };
 }
