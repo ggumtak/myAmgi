@@ -5,6 +5,8 @@ import com.ggumtak.myamgi.host.DirAssetSource
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.security.MessageDigest
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -44,6 +46,51 @@ class UiUpdateCoordinatorTest {
     }
 
     private fun restart() = UiUpdateCoordinator(temp.root).also { it.reconcile("2.0.90", 95) }
+
+    @Test fun timeoutPublishesBuiltinEvenWhenDiskWorkerReturnsLater() = runBlocking {
+        bundle("ui-ota", id.version)
+        val updates = UiUpdateCoordinator(temp.root)
+        val release = CountDownLatch(1)
+        updates.start(this, 95, 100) {
+            release.await(5, TimeUnit.SECONDS)
+            "2.0.90"
+        }
+        try {
+            withTimeout(2000) { updates.uiReconciled.await() }
+            assertNull(updates.selection())
+            assertNull(updates.tryExclusive { true })
+        } finally {
+            release.countDown()
+        }
+        withTimeout(5000) { while (updates.inProgress) kotlinx.coroutines.delay(10) }
+        assertNull(updates.active)
+    }
+
+    @Test fun startupExceptionDoesNotEscapeOrStrandFirstPage() = runBlocking {
+        val updates = UiUpdateCoordinator(temp.root)
+        updates.start(this, 95) { error("asset unavailable") }
+        withTimeout(2000) { updates.uiReconciled.await() }
+        assertNull(updates.active)
+    }
+
+    @Test fun firstLaunchValidatesThirtyMiB() {
+        val dir = bundle("ui-ota", id.version)
+        val checks = File(dir, UiBundle.CHECKS)
+        val entries = kotlinx.serialization.json.Json.parseToJsonElement(checks.readText()) as kotlinx.serialization.json.JsonObject
+        val data = ByteArray(52_700) { it.toByte() }
+        val hash = java.math.BigInteger(1, MessageDigest.getInstance("SHA-256").digest(data)).toString(16).padStart(64, '0')
+        checks.writeText(buildJsonObject {
+            entries.forEach { (name, value) -> put(name, value) }
+            repeat(596) {
+                val path = "asset-$it"
+                File(dir, path).writeBytes(data)
+                put(path, hash)
+            }
+        }.toString())
+        val start = System.nanoTime()
+        assertEquals(id.version, restart().active?.version)
+        println("OTA migration (600 files): ${(System.nanoTime() - start) / 1_000_000} ms")
+    }
 
     @Test fun interruptedSwapUsesOnlyCompleteAllowedBundle() {
         val live = bundle("ui-ota", "2.0.98")

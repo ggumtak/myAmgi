@@ -48,7 +48,9 @@ class UiBundle(
     @Volatile
     private var otaCache: OtaState? = null
 
-    val builtInVersion: String? by lazy { builtIn.open(VERSION_FILE)?.use { parseVersion(it) } }
+    val builtInVersion: String? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { builtIn.open(VERSION_FILE)?.use { parseVersion(it) } }.getOrNull()
+    }
 
     @Synchronized
     private fun resolveOta(): OtaState {

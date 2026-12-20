@@ -1,6 +1,11 @@
 package com.ggumtak.myamgi.update
 
 import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.ggumtak.myamgi.host.UiBundle
 import java.io.File
 import java.nio.file.Files
@@ -64,39 +69,64 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
     private val started = AtomicBoolean()
     @Volatile private var reconciled = false
 
-    fun reconcile(builtIn: String?, build: Int) {
-        checkWorker()
-        if (!started.compareAndSet(false, true)) return
-        admission.withLock {
-            try {
-                reconcileLocked(builtIn, build)
-            } finally {
-                reconciled = true
-            }
-        }
+    val uiReconciled = CompletableDeferred<Unit>()
+
+    // Blocking filesystem calls need not observe coroutine cancellation. Race only publication,
+    // never the file operations. A late worker retains admission but cannot change the page.
+    @Synchronized private fun publishStartup(selected: UiIdentity?) {
+        if (uiReconciled.isCompleted) return
+        active = selected
+        uiReconciled.complete(Unit)
     }
 
-    private fun reconcileLocked(builtIn: String?, build: Int) {
+    fun start(scope: CoroutineScope, build: Int, timeoutMs: Long = 8_000, builtIn: () -> String?) {
+        if (!started.compareAndSet(false, true)) return
         runCatching {
-            val failed = store.failed()
-            val baseline = checkNotNull(builtIn)
-            val current = inspect(target, baseline, build, failed)
-            val selected = current ?: inspect(backup, baseline, build, failed)
-            if (selected != null) {
-                // Also migrates an APK 75 installation or repairs an interrupted identity write.
-                if (runCatching { store.installed() }.getOrNull() != selected) store.recordInstalled(selected)
-                if (current == null) {
-                    check(!target.exists() || target.deleteRecursively())
-                    check(backup.renameTo(target))
-                }
-                active = selected
+            val deadline = scope.launch(Dispatchers.Default) {
+                delay(timeoutMs)
+                publishStartup(null)
             }
-            // Staging has never been committed, even when its manifest happens to validate.
-            File(root, "ui-ota-staging").deleteRecursively()
-            File(root, "ui-ota.zip.part").delete()
-            if (current != null) backup.deleteRecursively()
+            scope.launch(Dispatchers.IO) { runStartup(build, builtIn) }.invokeOnCompletion {
+                deadline.cancel()
+                publishStartup(null)
+            }
+        }.onFailure { publishStartup(null) }
+    }
+
+    internal fun reconcile(builtIn: String?, build: Int) {
+        if (started.compareAndSet(false, true)) runStartup(build) { builtIn }
+    }
+
+    private fun runStartup(build: Int, builtIn: () -> String?) {
+        runCatching {
+            checkWorker()
+            admission.withLock {
+                val selected = runCatching { reconcileLocked(builtIn(), build) }.getOrNull()
+                reconciled = true
+                publishStartup(selected)
+            }
+        }.onFailure { publishStartup(null) }
+    }
+
+    private fun reconcileLocked(builtIn: String?, build: Int): UiIdentity? {
+        val failed = store.failed()
+        val baseline = checkNotNull(builtIn)
+        val current = inspect(target, baseline, build, failed)
+        val selected = current ?: inspect(backup, baseline, build, failed)
+        if (selected != null) {
+            // Also migrates an APK 75 installation or repairs an interrupted identity write.
+            if (runCatching { store.installed() }.getOrNull() != selected) store.recordInstalled(selected)
+            if (current == null) {
+                check(!target.exists() || target.deleteRecursively())
+                check(backup.renameTo(target))
+            }
         }
+        // Staging has never been committed, even when its manifest happens to validate.
+        File(root, "ui-ota-staging").deleteRecursively()
+        File(root, "ui-ota.zip.part").delete()
+        if (current != null) backup.deleteRecursively()
         invalidate()
+        return selected
     }
 
     fun installLocked(staging: File, validate: (String) -> UiIdentity) {
