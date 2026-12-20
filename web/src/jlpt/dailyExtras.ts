@@ -8,23 +8,30 @@ import { vocabularyTypes } from './questions/types';
 import { levelSql } from './counts';
 import type { Level } from './settings';
 import { studyDayKey } from '../components/decks/deckListLogic';
+import { addReds } from './plan';
+import type { timing } from './reviewQueue';
+
+type Clock = Awaited<ReturnType<typeof timing>>;
 
 // Today's quota needs neither the full word index nor the next level.
-export async function kanjiQuota(tree: DeckTreeNode, day: string, hour: number, signal: AbortSignal) {
-  const data = await rows<[string,string,number,number,number,number,number | null]>(
+export async function kanjiQuota(tree: DeckTreeNode, day: string, clock: Clock, signal: AbortSignal) {
+  const hour = new Date(clock.start).getHours();
+  const data = await rows<[string,string,number,number,number,number,number | null,number]>(
     `select nt.name,field_at_index(n.flds,f.ord),c.did,c.type,c.queue,c.odid,
-       case when c.type!=0 then (select min(id) from revlog where cid=c.id and type=0 and ease>0) end
+       case when c.type!=0 then (select min(id) from revlog where cid=c.id and type=0 and ease>0) end, c.due
      from notetypes nt join fields f on f.ntid=nt.id join notes n on n.mid=nt.id join cards c on c.nid=n.id
      where (nt.name=? and f.name='Front') or (nt.name=? and f.name='Expression')
      order by nt.name=? desc,c.due,c.id`, [kanjiTypes.basic,kanjiTypes.book,kanjiTypes.basic],signal);
   const cards: Character[] = [];
   let target: KanjiDay['target'];
+  let reds: KanjiDay['reds'];
   let available = 0;
-  for (const [name, text, did, type, queue, original, first] of data) {
+  for (const [name, text, did, type, queue, original, first, due] of data) {
     const chars = glyphs(text);
     if (chars.length !== 1) continue;
     const basic = name === kanjiTypes.basic;
     const firstDay = first ? studyDayKey(new Date(first), hour) : undefined;
+    if (!original && queue === 1 && due < clock.cutoff && firstDay === day) reds = addReds(reds, did, 1);
     cards.push({ glyph: chars[0], source: basic ? 'basic' : 'book', suspended: queue === -1, started: type!==0, firstDay, firstAt:first ?? undefined });
     if (!queue && !type && !original) {
       if (!target || (!target.newCount && target.deckId !== did)) {
@@ -36,13 +43,13 @@ export async function kanjiQuota(tree: DeckTreeNode, day: string, hour: number, 
   }
   if (!cards.length) return null;
   const { stats, history, learnedToday } = summarizeKanji(cards, vocabularyIndex([], new Set()), day);
-  const base: KanjiDay = { stats, history, target, available, introduced: history.counts[0], query: '',
+  const base: KanjiDay = { stats, history, target, reds, available, introduced: history.counts[0], query: '',
     related: [], upcoming: 0 };
   return { base, learnedToday };
 }
 
-export async function dailyKanji(tree: DeckTreeNode, day: string, hour: number, level: Level, signal: AbortSignal) {
-  const quota = await kanjiQuota(tree, day, hour, signal);
+export async function dailyKanji(tree: DeckTreeNode, day: string, clock: Clock, level: Level, signal: AbortSignal) {
+  const quota = await kanjiQuota(tree, day, clock, signal);
   if (!quota) return null;
   const { base, learnedToday } = quota;
   if (!learnedToday.size) return base;

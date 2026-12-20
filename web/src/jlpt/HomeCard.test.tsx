@@ -213,6 +213,27 @@ describe('JLPT home entry', () => {
     expect(html.match(/다시 시도/g)).toHaveLength(1);
   });
 
+  it('keeps the sitting and weekly pace when only a red remains in the previous volume', () => {
+    const kanji = {
+      stats: { total: 60, started: 30, remaining: 30, missing: 0, recent: 30, bookRemaining: 30,
+        basic: 30, basicStarted: 30, allStarted: 30, next: undefined },
+      history: { counts: [30, 0, 0, 0, 0, 0, 0], oldest: 0, carried: 0 },
+      introduced: 30, related: [], upcoming: 0, query: '',
+      target: { deckId: 5, label: 'B', newCount: 30, uncapped: 30 },
+    };
+    const build = (reds?: KanjiDay['reds']) => targetPlan('N3', DEFAULT_GOAL.examDate, { ...kanji, reds }, undefined, {});
+    const finished = build();
+    const pending = build({ count: 2, deckId: 4 });
+    expect(finished.kanji?.done).toBe(true);
+    expect(pending.done).toBe(finished.done - 1);
+    expect(pending.kanji).toEqual({ ...finished.kanji, done: false, reds: { count: 2, deckId: 4 } });
+    expect(summary(pending)).toEqual(summary(finished));
+    const html = renderToStaticMarkup(<Today plan={pending} />);
+    expect(html).toContain('· 다시 볼 카드 2장');
+    expect(html).toContain('aria-label="새 한자 이어하기"');
+    expect(html.split('data-course="새 한자"')[1].split('</li>')[0]).not.toContain('is-done');
+  });
+
   it('joins the kanji budget fragments with and without remaining question time', () => {
     const kanji = {
       stats: { total: 60, started: 0, remaining: 60, missing: 0, recent: 0, bookRemaining: 0,

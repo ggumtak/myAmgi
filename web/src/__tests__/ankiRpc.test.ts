@@ -917,17 +917,25 @@ describe('Live desktop host RPC integration', () => {
     expect((await decks.getDeck(ids.base)).normal?.newLimit).toBe(1);
     await decks.updateDeck(base);
 
-    async function introduce(deckId: number) {
+    async function introduce(deckId: number, rating: scheduler.Rating = scheduler.Rating.EASY) {
       await decks.getStudyDeck(deckId);
       const card = (await scheduler.getQueuedCards(1)).cards[0];
-      await scheduler.answerCard(card.card!.id!, card.states!, scheduler.Rating.EASY, 1000);
+      await scheduler.answerCard(card.card!.id!, card.states!, rating, 1000);
     }
     await introduce(ids.audio);
     expect((await read()).words.introduced).toBe(0);
+    await introduce(ids.base, scheduler.Rating.AGAIN);
+    expect((await read()).words.reds).toEqual({ deckId: ids.base, count: 1 });
+    expect((await boundary()).work).toMatchObject({ course: 'words', deckId: ids.base, cap: 0 });
+    await scheduler.undo();
+    expect((await read()).words.reds).toBeUndefined();
     await introduce(ids.base);
     const last = await scheduler.undoStatus();
     expect((await boundary()).work).toMatchObject({ course: 'words', deckId: ids.extra, cap: 1 });
     expect((await scheduler.undoStatus()).lastStep).toBe(last.lastStep);
+    await introduce(ids.grammar, scheduler.Rating.GOOD);
+    expect((await read()).grammar.reds).toEqual({ deckId: ids.grammar, count: 1 });
+    await scheduler.undo();
     await introduce(ids.grammar);
     const next = await read();
     expect(next.words).toMatchObject({ introduced: 1, target: { deckId: ids.extra, label: 'N5 추가' } });
@@ -1032,7 +1040,8 @@ describe('Live desktop host RPC integration', () => {
   it('reads kanji and recognition words across moved decks, honoring limits, previews, learning and undo', async ctx => {
     if (!proc) return ctx.skip();
     const day = studyDayKey(new Date(), (await tools.getPreferences()).scheduling?.rollover ?? 4);
-    const kanji = optionalRead(async () => loadKanji(0, 'N3', day, await decks.deckTree()));
+    const clock = await timing();
+    const kanji = optionalRead(async () => loadKanji(0, 'N3', day, await decks.deckTree(), clock));
     await kanji.load();
     expect(kanji.get().failed).toBe(true);
     const { basic, book, ids, glyphs } = await seedKanji();
@@ -1073,7 +1082,7 @@ describe('Live desktop host RPC integration', () => {
       get.mockRestore();
     }
     expect(kanji.get().value?.stats.basic).toBe(3);
-    const read = async (level: 'N3' | 'N2' = 'N3') => (await loadKanji(1, level, day, await decks.deckTree()))!;
+    const read = async (level: 'N3' | 'N2' = 'N3') => (await loadKanji(1, level, day, await decks.deckTree(), clock))!;
     const [seen] = await search.searchCards('nid:' + ids[2] + ' card:어휘');
     const [audio] = await search.searchCards('nid:' + ids[0] + ' card:3');
     const bookIds = (await search.searchCards('deck:Synthetic::B')).sort((a, b) => a - b);
@@ -1088,9 +1097,9 @@ describe('Live desktop host RPC integration', () => {
     expect(before.stats.next).toMatchObject({ level: 'N2', total: 5, started: 1, remaining: 4 });
     expect((await read('N2')).stats.total).toBe(5);
     const practice = await startCustomStudy(basic, 'practice', 3);
-    async function answer() {
+    async function answer(rating: scheduler.Rating = scheduler.Rating.EASY) {
       const [queued] = (await scheduler.getQueuedCards(1)).cards;
-      await scheduler.answerCard(queued.card!.id!, queued.states!, scheduler.Rating.EASY, 1000);
+      await scheduler.answerCard(queued.card!.id!, queued.states!, rating, 1000);
     }
     await answer();
     expect(await read()).toMatchObject({ introduced: 0, stats: { basicStarted: 0 } });
@@ -1098,12 +1107,13 @@ describe('Live desktop host RPC integration', () => {
     expect((await loadReview('N3', 'basic')).due).toBe(0);
     await decks.emptyFilteredDeck(practice);
     await decks.getStudyDeck(basic);
-    await answer();
+    await answer(scheduler.Rating.AGAIN);
     const after = await read();
     expect(after).toMatchObject({ introduced: 1, upcoming: 3, target: { deckId: book },
       history: { counts: [1, 0, 0, 0, 0, 0, 0] }, stats: { basicStarted: 1, started: 1, recent: 0 } });
-    const compact = await dailyKanji(await decks.deckTree(), day, (await tools.getPreferences()).scheduling?.rollover ?? 4,
-      'N3', new AbortController().signal);
+    const compact = await dailyKanji(await decks.deckTree(), day, clock, 'N3', new AbortController().signal);
+    expect(after.reds).toEqual({ deckId: basic, count: 1 });
+    expect(compact?.reds).toEqual(after.reds);
     expect(compact?.related).toEqual(after.related);
     expect(compact?.upcoming).toBe(after.upcoming);
     expect(after.related[0].glyph).toBe(glyphs[0]);
@@ -1119,10 +1129,10 @@ describe('Live desktop host RPC integration', () => {
     const word = await notes.getNote(ids[3]);
     word.fields[0] = `<p><font color="red">${glyphs[4]}</font>${glyphs[3]}</p>`;
     await notes.updateNotes([word]);
-    const changed = await loadKanji(2, 'N3', day, await decks.deckTree());
+    const changed = await loadKanji(2, 'N3', day, await decks.deckTree(), clock);
     expect(changed?.stats).toMatchObject({ total: 4, started: 1, remaining: 3, missing: 0 });
     await scheduler.undo();
-    expect((await loadKanji(3, 'N3', day, await decks.deckTree()))?.stats.remaining).toBe(2);
+    expect((await loadKanji(3, 'N3', day, await decks.deckTree(), clock))?.stats.remaining).toBe(2);
   }, 20000);
 
   it('loads recorded examples, linked kanji and scoped true retention after the int64 import', async ctx => {

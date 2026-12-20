@@ -15,6 +15,7 @@ export const copy = {
   'loop.leave': '오늘의 JLPT로',
   'loop.redWait': (count: number, countdown: string) => `다시 볼 카드 ${count}장 · ${countdown} 뒤에 자동으로 열려요.`,
   'loop.redPending': (count: number) => `다시 볼 카드 ${count}장`,
+  'loop.redContinue': '이어하기',
   'loop.recheck': '다시 확인',
   'loop.checking': '다음 학습을 확인하고 있어요.',
   'loop.unknown': '다음 학습을 확인하지 못했어요.',

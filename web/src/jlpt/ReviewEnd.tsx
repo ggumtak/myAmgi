@@ -91,6 +91,7 @@ export function EndActions({ result, deckId, atNew, capReached, leave, start, re
   const next = result?.target;
   const work = result?.work;
   const action = next ? copy['loop.nextReview'](result.label!, next.due!)
+    : work?.cap === 0 ? copy['loop.redContinue']
     : work && (work.course === 'kanji' ? copy['loop.newKanji'] : work.course === 'words'
       ? copy['loop.newWords'] : copy['loop.newGrammar'])(work.cap);
   const wait = result?.later && Number.isFinite(result.readyAt)
@@ -98,7 +99,7 @@ export function EndActions({ result, deckId, atNew, capReached, leave, start, re
   const blocked = !wait && atNew && result?.blocked;
   const title = result === undefined ? copy['loop.checking'] : !result ? copy['loop.unknown']
     : blocked ? copy['loop.order'] : wait && !action ? copy['loop.waitingOnly']
-    : capReached ? copy['loop.capReached'] : copy['loop.reviewDone'];
+    : capReached && work?.cap !== 0 ? copy['loop.capReached'] : copy['loop.reviewDone'];
   return <EmptyState fill className="amgi-review-end" title={title}
     body={blocked ? <>{copy['loop.orderHelp']} <button type="button" className="amgi-btn amgi-btn-secondary"
       onClick={() => navigate(`#/deck-options/${deckId}`)}>{copy['loop.options']}</button></> : wait}
