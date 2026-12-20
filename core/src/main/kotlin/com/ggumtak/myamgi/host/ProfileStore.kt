@@ -15,7 +15,7 @@ private fun nonce() = UUID.randomUUID().toString().replace("-", "")
 internal data class ActivitySummary(val count: Long, val latest: Long, val recent: Long)
 
 /** Same rated revlog rows as the answer-button graph. Never open a second database handle. */
-internal fun activitySummary(now: Long): ActivitySummary = AnkiEngine.withBackend { backend ->
+internal fun activitySummary(now: Long): ActivitySummary = AnkiEngine.withBackend("profile.activity") { backend ->
     val row = backend.fullQuery(
         """SELECT count(*), coalesce(max(id),0),
             count(CASE WHEN id > ${now - 86400000} AND id <= $now THEN 1 END)
@@ -32,12 +32,21 @@ internal class ProfileStore(
     private val platform: Platform,
     private val activity: (Long) -> ActivitySummary = ::activitySummary
 ) {
+    @Volatile var writingSnapshot = false
+        private set
+
+    // Both callers hold the profile monitor. Waiting for an activity read is safe.
+    private inline fun snapshotWrite(write: () -> Unit) {
+        writingSnapshot = true
+        try { write() } finally { writingSnapshot = false }
+    }
+
     private var epoch = nonce()
     private var observed: Long? = null
     private val install by lazy {
         val file = File(dir, "host/installation")
         file.takeIf { it.isFile }?.readText()?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
-            ?: nonce().also { writeFileAtomically(file, it.toByteArray()) }
+            ?: nonce().also { snapshotWrite { writeFileAtomically(file, it.toByteArray()) } }
     }
 
     private fun conflict(): Nothing = throw HostError(409,
@@ -72,7 +81,7 @@ internal class ProfileStore(
         val before = history(prefs.all()) ?: return
         if (before["base"] != JsonNull) return
         val count = activity(System.currentTimeMillis()).count
-        prefs.set(boundary(count.toString(), before.requireStr("credit")))
+        snapshotWrite { prefs.set(boundary(count.toString(), before.requireStr("credit"))) }
     }
 
     /** Serialize replacement against profile snapshots, including a server-directed full download.
@@ -130,8 +139,8 @@ internal class ProfileStore(
         if (h != null && (h["base"] == JsonNull || !request.bool("reconcile", false))) conflict()
         val changes = if (h == null) patch else JsonObject(patch + (ProfileLedger.HISTORY to JsonNull))
         val after = JsonObject((before + changes).filterValues { it != JsonNull })
-        TransferPreferences.validate(JsonObject(after.filterKeys(ProfileLedger::protectedKey)))
-        if (TransferPreferences.portable(after).toString().toByteArray().size > 1000000) invalid()
+        val group = TransferPreferences.validate(JsonObject(after.filterKeys(ProfileLedger::protectedKey)))
+        if (group.toString().toByteArray().size > 1000000) invalid()
         if (!ProfileLedger.advances(before, after, request.bool("reconcile", false), observed)) invalid()
         if (old == null) {
             val wallet = before["room.wallet"] as? JsonObject

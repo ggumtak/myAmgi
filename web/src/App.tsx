@@ -427,15 +427,8 @@ function SyncProgressBanner() {
   );
 }
 
-function UpdateNoticeBanner({ active }: { active: boolean }) {
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  // Automatic update check; a UI bundle update reloads on its own only at launch while the
-  // user is on a root tab (not studying or editing) with no sheet open. Everything else is
-  // offered in the banner above the root tabs.
-  const update = useUpdateNotice(() => activeRef.current);
-
-  if (!update.notice || !active) return null;
+function UpdateNoticeBanner({ update }: { update: ReturnType<typeof useUpdateNotice> }) {
+  if (!update.notice) return null;
 
   return (
     <div className="amgi-update-banner-wrap">
@@ -697,6 +690,10 @@ function AppShell() {
         return null;
     }
   }, [route.kind, extra, destination]);
+
+  // Study replaces the entire chrome. Keep the controller alive across that transition.
+  const updateActive = activeTab !== null && !extra && (route.kind !== 'settings' || !route.sub);
+  const update = useUpdateNotice(updateActive ? hash : null);
 
   const showTopBar = !isStudy && !hasOwnTopbar;
   const showNavChrome = activeTab !== null;
@@ -1051,7 +1048,7 @@ function AppShell() {
         </header>
       )}
 
-      <UpdateNoticeBanner active={activeTab !== null && !extra} />
+      {updateActive && <UpdateNoticeBanner update={update} />}
 
       <SyncProgressBanner />
 

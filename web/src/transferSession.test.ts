@@ -8,6 +8,14 @@ afterEach(() => {
 });
 
 describe('offline transfer', () => {
+  it('consumes the native replacement marker without announcing success after a rollback', async () => {
+    const history = { state: null, replaceState: vi.fn() };
+    vi.stubGlobal('window', { history, location: { hash: '#/decks?myAmgiTransfer' } });
+    vi.resetModules();
+    expect((await import('./transferSession')).transferReload).toBe(true);
+    expect(history.replaceState).toHaveBeenCalledWith(null, '', '#/decks');
+  });
+
   it('only skips the immediate system picker transition', () => {
     vi.useFakeTimers();
     expect(consumeTransferPicker()).toBe(false);

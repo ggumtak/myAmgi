@@ -96,6 +96,70 @@ class HostServerTest {
 
     private fun JsonObject.s(key: String) = this[key]!!.jsonPrimitive.content
 
+    @Test fun homeSnapshotDoesNotHideEngineRead() {
+        AnkiEngine.ensureOpen()
+        val snapshot = AnkiEngine.monitor.measured("runDbCommand.read") {
+            val pending = java.util.concurrent.CompletableFuture.supplyAsync {
+                server.api.call("profile.snapshot", jsonOf("activity" to true))
+            }
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (AnkiEngine.health().queued == 0 && System.nanoTime() < end) Thread.yield()
+            assertEquals(1, AnkiEngine.health().queued)
+            assertFalse(server.api.busyWrite)
+            pending
+        }
+        assertTrue(snapshot.get(5, TimeUnit.SECONDS).jsonObject["activity"] is JsonObject)
+    }
+
+    @Test fun queuedCollectionSyncCannotMaskHomeRead() {
+        lateinit var api: HostApi
+        val transport = object : SyncTransport by EngineSyncTransport() {
+            override fun login(user: String, password: String, endpoint: String?) = SyncCredentials("test", null)
+            override fun syncCollection(creds: SyncCredentials) =
+                AnkiEngine.monitor.measured("ankiWebSyncCollection") {
+                    assertTrue(api.busyWrite)
+                    CollectionSyncResult(SyncRequired.FULL_SYNC)
+                }
+        }
+        api = HostApi(dataDir, TestPlatform(), server.ui, server.events, server.log, transport)
+        api.sync.login("test", "pw", null)
+        val pending = AnkiEngine.monitor.measured("runDbCommand.read") {
+            val job = java.util.concurrent.CompletableFuture.supplyAsync { api.call("sync.run", jsonOf()) }
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (AnkiEngine.health().queued == 0 && System.nanoTime() < end) Thread.yield()
+            assertEquals(1, AnkiEngine.health().queued)
+            assertTrue(api.sync.busy)
+            assertFalse(api.busyWrite)
+            job
+        }
+        pending.get(5, TimeUnit.SECONDS)
+        assertFalse(api.busyWrite)
+    }
+
+    @Test fun cardFrameCannotCrossSelectionDuringOpen() {
+        server.stop()
+        val ota = tmp.newFolder("live")
+        File(ota, "card-frame.html").writeText("stale")
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val documents = java.util.concurrent.atomic.AtomicInteger()
+        server = HostServer(DirAssetSource(File(tmp.root, "ui")), ota, AssetSource.EMPTY, dataDir,
+            TestPlatform(), token = TOKEN, managedOta = object : UiBundle.ManagedOta {
+                override fun selection() = if (reads.get() == 1) UiBundle.Selection("2", "ota") else null
+                override fun beginDocument() { documents.incrementAndGet() }
+                override fun open(path: String) =
+                    if (path == "card-frame.html" && reads.incrementAndGet() == 1) DirAssetSource(ota).open(path) else null
+            }).start()
+        http = TestHttp(server.port)
+        login()
+        http.get("/ui/", mapOf("Sec-Fetch-Dest" to "empty"))
+        assertEquals(0, documents.get())
+        http.get("/ui/", mapOf("Sec-Fetch-Dest" to "document"))
+        assertEquals(1, documents.get())
+        assertEquals("stale", http.get("/media/__amgi_frame.html").text)
+        reads.set(2)
+        assertTrue(http.get("/media/__amgi_frame.html").text.contains("<title>frame</title>"))
+    }
+
     @Test
     fun healthAvailableDuringExclusiveTransfer() {
         val path = "/api/host/health"
