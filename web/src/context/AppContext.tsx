@@ -308,6 +308,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const syncStatusRef = useRef<SyncStatus | null>(null);
   syncStatusRef.current = syncStatus;
   const deferredHide = useRef(false);
+  /** A network failure of an automatic sync that still has to be made up for. */
+  const autoSyncRetryRef = useRef<{
+    pending: boolean; attempt: number; timer?: number; blockedByTransfer?: boolean;
+  }>({ pending: false, attempt: 0 });
+  const clearAutoSyncRetry = useCallback(() => {
+    const retry = autoSyncRetryRef.current;
+    if (retry.timer !== undefined) window.clearTimeout(retry.timer);
+    autoSyncRetryRef.current = { pending: false, attempt: 0 };
+  }, []);
   const transfers = useRef(0);
   const resumeReader = useRef<ReturnType<typeof resumeStatusReader> | null>(null);
   const resumeSyncRef = useRef<(st: SyncStatus, deferredOnly?: boolean) => void>(() => undefined);
@@ -332,10 +341,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       else recheckDeferred();
     };
     void operation.then(() => {
-      if (replaces) deferredHide.current = false;
+      if (replaces) {
+        // Discard the old collection's work even when another transfer finishes last.
+        deferredHide.current = false;
+        clearAutoSyncRetry();
+      }
       finish();
     }, finish);
-  }), [recheckDeferred]);
+  }), [clearAutoSyncRetry, recheckDeferred]);
 
   /** Something was studied or edited since the last completed sync (cheap heuristic). */
   const localActivityRef = useRef(false);
@@ -476,15 +489,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [applySyncStatus]);
 
   const syncInFlightRef = useRef(false);
-  /** A network failure of an automatic sync that still has to be made up for. */
-  const autoSyncRetryRef = useRef<{
-    pending: boolean; attempt: number; timer?: number; blockedByTransfer?: boolean;
-  }>({ pending: false, attempt: 0 });
-  const clearAutoSyncRetry = useCallback(() => {
-    const retry = autoSyncRetryRef.current;
-    if (retry.timer !== undefined) window.clearTimeout(retry.timer);
-    autoSyncRetryRef.current = { pending: false, attempt: 0 };
-  }, []);
   const startBackgroundSync = useCallback(
     (
       mode: 'normal' | 'upload' | 'download' = 'normal',

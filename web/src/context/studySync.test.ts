@@ -660,6 +660,72 @@ it.each(['expired on settings', 'expired during transfer', 'still scheduled', 'b
   }
 );
 
+for (const [kind, status] of [
+  ['import', 200], ['import', 409], ['restore', 200], ['restore', 409],
+  ['preview', 200], ['export', 200], ['cancel', 200],
+] as const) {
+  it.each(['timer pending', 'timer expired', 'cancel last'])(
+    `keeps retries only for the same collection after ${kind} HTTP ${status} (%s)`, async timing => {
+      const { events, hide, route, run } = await mount(true);
+      run.mockRestore(); // Exercise syncRun and postHost down to the HTTP boundary.
+      const attempts: number[] = [];
+      const finish: ((response: Response) => void)[] = [];
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+        if (url.endsWith('/sync.run')) {
+          expect(init.body).toBe('{"mode":"normal"}');
+          attempts.push(Date.now() - start);
+          return Promise.resolve(new Response('{}', { status: 503 }));
+        }
+        return new Promise<Response>(resolve => finish.push(resolve));
+      });
+      hide(true);
+      hide(false);
+      await settle();
+      route('#/decks');
+      await vi.advanceTimersByTimeAsync(72000);
+      const before = [0, 3000, 11000, 31000];
+      expect(attempts).toEqual(before);
+
+      const { host } = api;
+      const operation = {
+        import: () => host.importFile({ path: 'test.colpkg', replace: true }),
+        restore: () => host.backupRestore('test.colpkg'),
+        preview: () => host.transferPreview({ path: 'test' }),
+        export: () => host.transferExport(),
+        cancel: () => host.transferCancel('test'),
+      }[kind]();
+      await settle(); // Let the history guard submit the first request before cancel.
+      const cancel = timing === 'cancel last' ? host.transferCancel('other') : null;
+      // The fourth retry is due at 76 s. Settle at 74 s or 78 s without navigating.
+      const pending = timing === 'timer pending';
+      await vi.advanceTimersByTimeAsync(pending ? 2000 : 6000);
+      expect(attempts).toEqual(before);
+      const replaced = status === 200 && (kind === 'import' || kind === 'restore');
+      if (replaced && !cancel) events.progress?.({ op: kind, phase: 'done' });
+      const body = status === 409 ? '{}' : kind === 'import' ? '{"imported":true}' : '{"ok":true}';
+      finish.shift()!(new Response(body, { status }));
+      if (status === 409) await expect(operation).rejects.toMatchObject({ status });
+      else await operation;
+      if (cancel) {
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(attempts).toEqual(before);
+        finish.shift()!(new Response('{}'));
+        await cancel;
+      }
+      if (replaced) expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(600000);
+      const next = pending ? 76000 : cancel ? 79000 : 78000;
+      expect(attempts).toEqual(replaced ? before : [...before, next, next + 90000]);
+      expect(vi.getTimerCount()).toBe(0);
+      if (replaced) {
+        route('#/deck/1'); // A pending retry can survive without a timer.
+        await settle();
+        expect(attempts).toEqual(before);
+      }
+    }
+  );
+}
+
 it('does not restart an exhausted retry schedule on an unrelated transfer', async () => {
   const { hide, route, run } = await mount(true);
   run.mockRejectedValue(new TypeError('offline'));
