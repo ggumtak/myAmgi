@@ -1,47 +1,44 @@
 import type { AnkiTypes } from '../../anki/generated';
-import { rows } from '../../anki/noteFields';
 import { toNumber } from '../../anki/rpc';
 
 type Entry = AnkiTypes.scheduler.QueuedCards.QueuedCard.$Properties;
-export type RedWait = { count: number; dueAt: number; cutoff: number };
 
-// In new-card study Anki decides which steps are close enough to serve early.
-function isDeckRed({ queue, card }: Entry, deckId: number, cutoff: number) {
-  return queue === 1 && card?.queue === 1 &&
-    toNumber(card.deckId) === deckId && !toNumber(card.originalDeckId) &&
-    typeof card.due === 'number' && card.due * 1000 < cutoff;
-}
+// A review opened for already-due learning alone has a fixed start time.
+// Once we have seen greens, the last green ends this batch, even if another
+// learning step has become due. A new tap on "next review" starts a new batch.
+export class ReviewBatch {
+  private readonly startedAt = Date.now();
+  private hadReviews = false;
 
-// A learning-only response can include future steps and exceed the fetch limit.
-export function deckReds<T extends Entry>(cards: T[], deckId: number, cutoff: number) {
-  return cards.filter(entry => isDeckRed(entry, deckId, cutoff));
-}
-
-// Only at a would-be end. An empty engine window does not mean a finished deck.
-export async function redBoundary(deckId: number, cutoff: number): Promise<RedWait | null> {
-  if (Date.now() >= cutoff) return null;
-  const [[count, due]] = await rows<[number, number | null]>(
-    'select count(*), min(due) from cards where did=? and odid=0 and queue=1 and due<?',
-    [deckId, cutoff / 1000]);
-  return count && due !== null && Date.now() < cutoff ? { count, dueAt: due * 1000, cutoff } : null;
+  learningThrough(reviewCount: number) {
+    if (reviewCount > 0) {
+      this.hadReviews = true;
+      return Infinity;
+    }
+    return this.hadReviews ? -Infinity : this.startedAt;
+  }
 }
 
 // Use only a prefix, including for speculative rendering. A rejected head
 // stays in Anki's queue and no card behind it becomes actionable.
 export function studyPrefix<T extends Entry>(
-  cards: T[], remaining: number, deckId: number, newCutoff: number | null = null,
+  cards: T[], remaining: number, deckId: number, newCutoff: number | null = null, learningThrough = Infinity,
 ) {
   if (remaining === Infinity) return cards;
+  const now = Date.now();
+  if (newCutoff !== null && (remaining <= 0 || now >= newCutoff)) return [];
+  const dueThrough = Math.min(now, learningThrough);
   for (const [index, entry] of cards.entries()) {
     const card = entry.card;
     if (entry.queue === 1 || entry.queue === 2) {
       if (card?.queue === 2 || card?.queue === 3) continue;
-      if (newCutoff !== null) {
-        if (isDeckRed(entry, deckId, newCutoff)) continue;
-      } else if (card?.queue === 1 && typeof card.due === 'number' && card.due * 1000 <= Date.now()) continue;
+      // Anki can offer an intraday step early, even in the normal queue.
+      if (card?.queue === 1 && typeof card.due === 'number' && card.due * 1000 <= dueThrough &&
+          (newCutoff === null || (entry.queue === 1 && toNumber(card.deckId) === deckId && !toNumber(card.originalDeckId)))) continue;
     } else if (entry.queue === 0 && card?.queue === 0 && card.ctype === 0 && toNumber(card.id) > 0 && toNumber(card.deckId) === deckId &&
       !toNumber(card.originalDeckId) && remaining > 0) {
       remaining--;
+      if (newCutoff !== null && remaining === 0) return cards.slice(0, index + 1);
       continue;
     }
     return cards.slice(0, index);

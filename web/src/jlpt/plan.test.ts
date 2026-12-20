@@ -22,22 +22,20 @@ function history(words = 1600, grammar = 200, days = 7) {
 }
 
 describe('JLPT review order', () => {
-  it('resumes only pending reds without a new target, after other due reviews', () => {
-    const reds = { count: 2, deckId: 15 };
-    const dayData = { ...sample, words: { introduced: 16, reds }, grammar: { introduced: 2, reds } };
-    const plan = checklist(dayData, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, history());
-    expect(plan.words).toMatchObject({ done: false, remaining: 0, limit: 16 });
-    expect(plan.grammar).toMatchObject({ done: false, remaining: 0, limit: 2 });
-    expect(plan.next).toBe('새 단어');
-    const work = plannedNew(plan, 2000)!;
-    expect(work).toEqual({ course: 'words', deckId: 15, cap: 0, cutoff: 2000 });
-    expect(plannedNew({ ...plan, reviews: reviewPlan({ book: review(2) }) }, 2000)).toBeUndefined();
-    expect(plannedPath(work, 1)).toBe('#/study/15?jlpt=1&loop=1');
-    const session = getSessionProgress(15);
-    expect(session.newCutoff).toBe(2000);
-    expect(session.remainingNew(1, 100)).toBe(0);
-    clearSessionProgressCache();
+  it('checks off introductions independently of learning and offers the deck again only when due', () => {
+    const plan = (due: number) => checklist({
+      words: { introduced: 16 }, grammar: { introduced: 2 },
+      reviews: { words: { ...review(due, 15), later: 2 - due } },
+    }, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, history());
+    const pending = plan(0);
+    expect(pending.words).toMatchObject({ done: true, remaining: 0, limit: 16 });
+    expect(pending.grammar).toMatchObject({ done: true, remaining: 0, limit: 2 });
+    expect(pending.next).toBe('독해·청해');
+    expect(plannedNew(pending, 2000)).toBeUndefined();
+    expect(plan(2).reviews.target?.deckId).toBe(15);
+    expect(plan(2).words.done).toBe(true);
   });
+
   it('caps a pure leaf by remaining plan and stock, with no quota in the URL', () => {
     const leaf = { ...target, newCount: 60, leaf: true };
     const words = { introduced: 5, available: 100, target: leaf };

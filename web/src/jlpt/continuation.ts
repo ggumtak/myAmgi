@@ -9,9 +9,6 @@ export function plannedNew(plan: ReturnType<typeof checklist>, cutoff: number): 
       plan.reviews.rows.grammar?.retry) return;
   for (const course of ['kanji', 'words', 'grammar'] as const) {
     const day = plan[course];
-    if (day?.reds && (!day.remaining || !day.target?.newCount || day.target.deckId !== day.reds.deckId)) {
-      return { course, deckId: day.reds.deckId, cap: 0, cutoff };
-    }
     if (!day?.remaining || !day.target?.newCount) continue;
     const { deckId, leaf, newCount, uncapped } = day.target;
     // The tree counts all new siblings. The course reader counts only the

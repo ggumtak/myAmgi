@@ -36,7 +36,7 @@ export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: 
   const [result, setResult] = useState<Result | null>();
   const [request, retry] = useState(0);
   const busy = useRef(false);
-  const stillNew = useRef(false);
+  const deferDeck = useRef(false);
   // Only the daily settings matter here: game and other pref writes must not re-run these reads.
   const dailyKey = prefsHydrated ? JSON.stringify(readDaily(prefs)) : '';
   useEffect(() => {
@@ -45,9 +45,9 @@ export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: 
     let cancel: (() => void) | undefined;
     setResult(undefined);
     const daily = dailyKey ? JSON.parse(dailyKey) as ReturnType<typeof readDaily> : undefined;
-    void optionalDeadline(s => nextReview(deckId, s, stillNew.current, daily), signal).then(data => {
+    void optionalDeadline(s => nextReview(deckId, s, deferDeck.current, daily), signal).then(data => {
       if (signal.aborted) return;
-      stillNew.current = false;
+      deferDeck.current = false;
       busy.current = false;
       setResult(data);
       cancel = watchBoundary(Math.min(data.readyAt, data.cutoff), () => retry(n => n + 1));
@@ -73,10 +73,10 @@ export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: 
       window.location.replace(result.work ? plannedPath(result.work, collectionVersion) : studyPath(next.deckId, 'jlpt-review'));
       return;
     }
-    // An idle Anki queue can still have a new head after the SQL deadline.
+    // An idle queue can stay empty or show a new card even after a step is due.
     // Only defer this deck for that specific read. Never reset Anki's history.
     if (await resume(result.work)) {
-      stillNew.current = true;
+      deferDeck.current = true;
       retry(n => n + 1);
     } else busy.current = false;
   }
@@ -91,15 +91,13 @@ export function EndActions({ result, deckId, atNew, capReached, leave, start, re
   const next = result?.target;
   const work = result?.work;
   const action = next ? copy['loop.nextReview'](result.label!, next.due!)
-    : work?.cap === 0 ? copy['loop.redContinue']
     : work && (work.course === 'kanji' ? copy['loop.newKanji'] : work.course === 'words'
       ? copy['loop.newWords'] : copy['loop.newGrammar'])(work.cap);
   const wait = result?.later && Number.isFinite(result.readyAt)
     ? copy['loop.waitLine'](result.later, Math.max(1, Math.ceil((result.readyAt - Date.now()) / 60000))) : undefined;
   const blocked = !wait && atNew && result?.blocked;
   const title = result === undefined ? copy['loop.checking'] : !result ? copy['loop.unknown']
-    : blocked ? copy['loop.order'] : wait && !action ? copy['loop.waitingOnly']
-    : capReached && work?.cap !== 0 ? copy['loop.capReached'] : copy['loop.reviewDone'];
+    : blocked ? copy['loop.order'] : capReached ? copy['loop.capReached'] : copy['loop.reviewComplete'];
   return <EmptyState fill className="amgi-review-end" title={title}
     body={blocked ? <>{copy['loop.orderHelp']} <button type="button" className="amgi-btn amgi-btn-secondary"
       onClick={() => navigate(`#/deck-options/${deckId}`)}>{copy['loop.options']}</button></> : wait}

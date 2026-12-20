@@ -22,7 +22,7 @@ import { seedEar, seedGrammar, seedJlpt, seedKanji, seedQuestions } from './jlpt
 import { fastFixture } from './fastFixture';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { SessionProgress } from '../components/study/sessionProgress';
-import { deckReds, redBoundary, studyPrefix } from '../components/study/reviewQueueState';
+import { ReviewBatch, studyPrefix } from '../components/study/reviewQueueState';
 import { loadKanji } from '../jlpt/kanjiData';
 import { optionalRead } from '../jlpt/optionalRead';
 import { buildSet, loadQuestions } from '../jlpt/questions/catalog';
@@ -682,7 +682,8 @@ describe('Live desktop host RPC integration', () => {
     session.record(toNumber(firstNew.card?.id), true, history.lastStep, { newCardId: firstNew.card!.id!.toString() });
     const ready = await head();
     expect(session.remainingNew(1)).toBe(0);
-    expect(studyPrefix([ready, firstNew], session.remainingNew(1), did)).toEqual([ready]);
+    expect(studyPrefix([ready, firstNew], session.remainingNew(1), did, session.newCutoff)).toEqual([]);
+    expect(studyPrefix([ready, firstNew], 1, did, session.newCutoff)).toEqual([ready, firstNew]);
     expect(firstNew.card?.id?.toString()).toBe(stopped.card?.id?.toString());
     expect(ready.queue).toBe(1);
     expect(toNumber(ready.card?.id)).toBe(cid);
@@ -708,7 +709,36 @@ describe('Live desktop host RPC integration', () => {
     return did;
   }
 
-  for (const capped of [true, false]) it(`answers early reds ${capped ? 'behind a capped NEW head' : 'after the last NEW'}`, async ctx => {
+  it('ends jlpt-review at the last green even when a red comes due during it', async ctx => {
+    if (!proc) return ctx.skip();
+    const did = await newLearningDeck('LastGreen', 2);
+    const [green, red] = await Promise.all((await search.searchCards('deck:LastGreen')).map(id => search.getCard(id)));
+    const due = Math.floor(Date.now() / 1000) + 2;
+    await search.updateCards([
+      { ...green, queue: 2, ctype: 2, due: 0, interval: 1, reps: 1 },
+      { ...red, queue: 1, ctype: 1, due, remainingSteps: 1001, reps: 1 },
+    ]);
+    const batch = new ReviewBatch();
+    const load = async () => {
+      const q = await scheduler.getQueuedCards(3);
+      return { q, cards: studyPrefix(q.cards, 0, did, null, batch.learningThrough(q.reviewCount)) };
+    };
+    const before = await load();
+    expect(before.q.reviewCount).toBe(1);
+    expect(before.cards[0].card?.id).toEqual(green.id);
+    await new Promise(resolve => setTimeout(resolve, due * 1000 + 100 - Date.now()));
+    await scheduler.answerCard(green.id, before.cards[0].states!, scheduler.Rating.EASY, 1000);
+    const after = await load();
+    expect(after.q.reviewCount).toBe(0);
+    expect(after.q.cards[0].card?.id).toEqual(red.id);
+    expect(after.cards).toEqual([]);
+    await scheduler.undo();
+    expect((await load()).cards[0].card?.id).toEqual(green.id);
+    await scheduler.redo();
+    expect((await load()).cards).toEqual([]);
+  }, 10000);
+
+  for (const capped of [true, false]) it(`ends with a future red ${capped ? 'at the cap' : 'after the last NEW'} despite learn-ahead`, async ctx => {
     if (!proc) return ctx.skip();
     const prefs = await tools.getPreferences();
     try {
@@ -719,67 +749,45 @@ describe('Live desktop host RPC integration', () => {
       const cap = capped ? 1 : 2;
       session.startNew(cap, cutoff, 1);
       const [first, next] = (await scheduler.getQueuedCards(3)).cards;
-      expect(first.queue).toBe(0);
-      expect(next?.queue).toBe(capped ? 0 : undefined);
       const cid = toNumber(first.card?.id);
-      const logs = () => rows('select ease,type from revlog where cid=? order by id', [cid]);
-      const { AGAIN, GOOD } = scheduler.Rating;
-      // Fail the last (10 min) step, repeat Again, then pass both real steps.
-      const ratings = [GOOD, AGAIN, AGAIN, GOOD, GOOD];
-      const checkQueue = async (count: number) => {
+      const rating = capped ? scheduler.Rating.AGAIN : scheduler.Rating.GOOD;
+      const check = async (answered: boolean) => {
         const status = await scheduler.undoStatus();
         const remaining = session.remainingNew(1);
-        expect(remaining).toBe(cap - Number(count > 0));
-        const learningOnly = remaining === 0;
-        const queued = await scheduler.getQueuedCards(3, learningOnly);
-        const offered = learningOnly ? deckReds(queued.cards, did, cutoff) : queued.cards;
-        const cards = studyPrefix(offered, remaining, did, cutoff);
-        if (capped && count) {
-          const head = (await scheduler.getQueuedCards(3)).cards[0];
-          expect(head.queue).toBe(0);
-          expect(head.card?.id).toEqual(next.card?.id);
-        }
-        // Anki stores learning answers as type 0 with one-based ease.
-        expect(await logs()).toEqual(ratings.slice(0, count).map(r => [r + 1, 0]));
-        if (count === ratings.length) {
-          expect(queued.cards).toEqual([]);
-          expect(await redBoundary(did, cutoff)).toBeNull();
-          expect((await search.getCard(cid)).queue).toBe(2);
+        expect(remaining).toBe(cap - Number(answered));
+        expect(session.capReached).toBe(answered && capped);
+        const q = await scheduler.getQueuedCards(3);
+        const cards = studyPrefix(q.cards, Math.min(remaining, q.newCount), did, cutoff);
+        if (answered) {
+          expect(cards).toEqual([]);
+          const [red] = (await scheduler.getQueuedCards(3, true)).cards;
+          expect(toNumber(red.card?.id)).toBe(cid);
+          expect(red.card!.due! * 1000).toBeGreaterThan(Date.now());
+          expect(studyPrefix([red], 1, did, cutoff)).toEqual([]);
+          expect(q.cards[0].card?.id).toEqual(capped ? next.card?.id : red.card?.id);
         } else {
           expect(toNumber(cards[0].card?.id)).toBe(cid);
-          expect(cards[0].queue).toBe(count ? 1 : 0);
-          if (count) expect(cards[0].card!.due! * 1000).toBeGreaterThan(Date.now());
+          expect(cards[0].queue).toBe(0);
         }
+        expect(await rows('select ease,type from revlog where cid=?', [cid])).toEqual(answered ? [[rating + 1, 0]] : []);
         expect(await scheduler.undoStatus()).toEqual(status);
-        return cards[0];
       };
-      for (const [i, rating] of ratings.entries()) {
-        const card = await checkQueue(i);
-        if (i === 0 || i === 3) expect(card.states!.good!.normal!.learning!.scheduledSecs).toBe(600);
-        await scheduler.answerCard(cid, card.states!, rating, 1000);
-        const status = await scheduler.undoStatus();
-        expect(status.undo).toBeTruthy();
-        session.record(cid, rating !== AGAIN, status.lastStep, { newCardId: card.queue === 0 ? String(cid) : undefined });
-      }
-      await checkQueue(ratings.length);
-      for (let i = ratings.length; i > 0; i--) {
-        const undo = await scheduler.undo();
-        expect((await scheduler.undoStatus()).redo).toBeTruthy();
-        expect(session.undo(undo.counter, undo.newStatus!.lastStep!)).toBe(cid);
-        await checkQueue(i - 1);
-      }
-      for (let i = 1; i <= ratings.length; i++) {
-        const redo = await scheduler.redo();
-        expect((await scheduler.undoStatus()).undo).toBeTruthy();
-        session.redo(redo.counter, redo.newStatus!.lastStep!);
-        await checkQueue(i);
-      }
+      await check(false);
+      await scheduler.answerCard(cid, first.states!, rating, 1000);
+      session.record(cid, rating !== scheduler.Rating.AGAIN, (await scheduler.undoStatus()).lastStep, { newCardId: String(cid) });
+      await check(true);
+      const undo = await scheduler.undo();
+      expect(session.undo(undo.counter, undo.newStatus!.lastStep!)).toBe(cid);
+      await check(false);
+      const redo = await scheduler.redo();
+      session.redo(redo.counter, redo.newStatus!.lastStep!);
+      await check(true);
     } finally {
       await tools.setPreferences(prefs);
     }
   }, 15000);
 
-  for (const ahead of [1200, 0]) it(`checks a 600s step behind a capped NEW head (learnAheadSecs=${ahead})`, async ctx => {
+  for (const ahead of [1200, 0]) it(`keeps a 600s step scheduled behind a capped NEW head and ends after repeated Again (learnAheadSecs=${ahead})`, async ctx => {
     if (!proc) return ctx.skip();
     const full = !!(globalThis as { process?: { env: Record<string, string> } }).process?.env.MYAMGI_FULL_STEP;
     const prefs = await tools.getPreferences();
@@ -802,13 +810,12 @@ describe('Live desktop host RPC integration', () => {
       expect(next.queue).toBe(0);
       const offered = await learning();
       expect(studyPrefix(offered, 0, did)).toEqual([]); // review-only
-      if (ahead === 0) {
-        const cutoff = (await timing()).cutoff * 1000;
-        expect(deckReds(offered, did, cutoff)).toEqual([]);
-        expect(await redBoundary(did, cutoff)).toEqual({ count: 1, dueAt: due * 1000, cutoff });
-      }
+      const cutoff = (await timing()).cutoff * 1000;
+      expect(studyPrefix(offered, 0, did, cutoff)).toEqual([]);
+      if (ahead === 0) expect(offered).toEqual([]);
       await new Promise(resolve => setTimeout(resolve, due * 1000 + 250 - Date.now()));
-      const ready = studyPrefix(await learning(), 0, did);
+      const batch = new ReviewBatch();
+      const ready = studyPrefix(await learning(), 0, did, null, batch.learningThrough(0));
       if (ahead === 0) {
         // With no look-ahead the cached queue can stay empty even past due.
         expect(ready).toEqual([]);
@@ -825,7 +832,7 @@ describe('Live desktop host RPC integration', () => {
       const expected = [[cid, 3], [cid, 1]];
       expect(await logs()).toEqual(expected);
       expect((await head()).card?.id).toEqual(next.card?.id);
-      expect(studyPrefix(await learning(), 0, did)).toEqual([]);
+      expect(studyPrefix(await learning(), 0, did, null, batch.learningThrough(0))).toEqual([]);
       await scheduler.undo();
       expect((await learning())[0].card?.id).toEqual(ready[0].card?.id);
       expect((await scheduler.undoStatus()).redo).toBeTruthy();
@@ -840,10 +847,18 @@ describe('Live desktop host RPC integration', () => {
       expect((await head()).card?.id).toEqual(next.card?.id);
       const againDue = (await search.getCard(cid)).due;
       await new Promise(resolve => setTimeout(resolve, againDue * 1000 + 250 - Date.now()));
-      const [again] = studyPrefix(await learning(), 0, did);
+      const dueAgain = await learning();
+      expect(studyPrefix(dueAgain, 0, did, null, batch.learningThrough(0))).toEqual([]);
+      const resumed = new ReviewBatch();
+      const [again] = studyPrefix(dueAgain, 0, did, null, resumed.learningThrough(0));
       expect(toNumber(again.card?.id)).toBe(cid);
       await scheduler.answerCard(cid, again.states!, scheduler.Rating.AGAIN, 1000);
       expect(await logs()).toEqual([...expected, [cid, 1]]);
+      const retry = await learning();
+      expect(retry[0].card!.due! * 1000).toBeGreaterThan(Date.now());
+      expect(studyPrefix(retry, 0, did, null, resumed.learningThrough(0))).toEqual([]);
+      expect(studyPrefix(retry, 1, did, cutoff)).toEqual([]);
+      expect(studyPrefix(retry, 0, did, cutoff)).toEqual([]);
       expect((await head()).card?.id).toEqual(next.card?.id);
     } finally {
       await tools.setPreferences(prefs);
@@ -945,6 +960,12 @@ describe('Live desktop host RPC integration', () => {
     expect(await loadReview('N3', 'reverse')).toMatchObject({ due: 1, target: { deckId: ids.reverse } });
     expect(await loadReview('N3', 'other')).toMatchObject({ due: 1, target: { deckId: ids.practice } });
 
+    // A due red is a review again. If Anki still won't offer it, defer just this read.
+    const next = (defer = false) => nextReview(ids.extra, new AbortController().signal, defer);
+    expect((await next()).target?.deckId).toBe(ids.extra);
+    expect((await next(true)).target?.deckId).toBe(ids.base);
+    expect((await next()).target?.deckId).toBe(ids.extra);
+
     // A sibling stays out of the normal study queue. Moving it under N5 changes both queues.
     async function queued(deckId: number) {
       await decks.getStudyDeck(deckId);
@@ -1006,16 +1027,17 @@ describe('Live desktop host RPC integration', () => {
     await introduce(ids.audio);
     expect((await read()).words.introduced).toBe(0);
     await introduce(ids.base, scheduler.Rating.AGAIN);
-    expect((await read()).words.reds).toEqual({ deckId: ids.base, count: 1 });
-    expect((await boundary()).work).toMatchObject({ course: 'words', deckId: ids.base, cap: 0 });
+    expect((await read()).words.introduced).toBe(1);
+    expect(await boundary()).toMatchObject({ later: 1, work: { course: 'words', deckId: ids.extra, cap: 1 } });
     await scheduler.undo();
-    expect((await read()).words.reds).toBeUndefined();
+    expect((await read()).words.introduced).toBe(0);
     await introduce(ids.base);
     const last = await scheduler.undoStatus();
     expect((await boundary()).work).toMatchObject({ course: 'words', deckId: ids.extra, cap: 1 });
     expect((await scheduler.undoStatus()).lastStep).toBe(last.lastStep);
     await introduce(ids.grammar, scheduler.Rating.GOOD);
-    expect((await read()).grammar.reds).toEqual({ deckId: ids.grammar, count: 1 });
+    expect((await read()).grammar.introduced).toBe(1);
+    expect((await loadReview('N3', 'grammar')).later).toBe(1);
     await scheduler.undo();
     await introduce(ids.grammar);
     const next = await read();
@@ -1193,8 +1215,8 @@ describe('Live desktop host RPC integration', () => {
     expect(after).toMatchObject({ introduced: 1, upcoming: 3, target: { deckId: book },
       history: { counts: [1, 0, 0, 0, 0, 0, 0] }, stats: { basicStarted: 1, started: 1, recent: 0 } });
     const compact = await dailyKanji(await decks.deckTree(), day, clock, 'N3', new AbortController().signal);
-    expect(after.reds).toEqual({ deckId: basic, count: 1 });
-    expect(compact?.reds).toEqual(after.reds);
+    expect(compact?.introduced).toBe(1);
+    expect((await loadReview('N3', 'basic')).later).toBe(1);
     expect(compact?.related).toEqual(after.related);
     expect(compact?.upcoming).toBe(after.upcoming);
     expect(after.related[0].glyph).toBe(glyphs[0]);

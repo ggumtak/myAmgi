@@ -14,6 +14,7 @@ it('offers the next review while learning waits and includes the stopped deck at
   const result = { ...reviewBoundary(rows, 1), cutoff: now + 600000, work: undefined };
   const html = renderToStaticMarkup(<EndActions result={result} atNew deckId={1} leave={vi.fn()}
     start={vi.fn()} retry={vi.fn()} />);
+  expect(html).toContain('복습 완료');
   expect(html).toContain('다음 복습 · B 3장');
   expect(html).toContain('다시 볼 카드 3장이 2분 뒤에 나와요.');
   expect(html).toContain('오늘의 JLPT로');
@@ -26,12 +27,16 @@ it('keeps the wait and exit alongside planned work and hides order advice while 
   const cutoff = Date.now() + 600000;
   const boundary = reviewBoundary({ words: { due: 0, later: 1, readyAt: cutoff - 300000,
     steps: [{ deckId: 1, label: 'A', due: 0, blocked: 3 }] } }, 1);
-  const render = (newCards: boolean) => renderToStaticMarkup(<EndActions
+  const render = (newCards: boolean, capReached = false) => renderToStaticMarkup(<EndActions
     result={{ ...boundary, cutoff, work: newCards ? { course: 'words', deckId: 1, cap: 7, cutoff } : undefined }}
-    atNew deckId={1} leave={vi.fn()} start={vi.fn()} retry={vi.fn()} />);
+    atNew capReached={capReached} deckId={1} leave={vi.fn()} start={vi.fn()} retry={vi.fn()} />);
   expect(render(true)).toContain('새 단어 7개 이어하기');
   expect(render(true)).not.toContain('덱 설정');
-  expect(render(false)).toContain('다시 볼 카드를 기다리고 있어요.');
+  expect(render(false)).toContain('복습 완료');
+  expect(render(false)).toContain('다시 볼 카드 1장이 5분 뒤에 나와요.');
+  expect(render(true, true)).toContain('오늘 계획한 분량을 마쳤어요.');
+  expect(render(true, true)).toContain('새 단어 7개 이어하기');
+  expect(render(false, true)).toContain('오늘 계획한 분량을 마쳤어요.');
   expect(render(false)).toContain('오늘의 JLPT로');
 });
 

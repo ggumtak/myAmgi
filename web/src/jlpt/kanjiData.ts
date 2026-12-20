@@ -1,7 +1,6 @@
 import type { DeckTreeNode } from '../anki/decks';
 import { characterCards, notetypeByName, vocabularyFields } from '../anki/noteFields';
 import { searchNotes } from '../anki/search';
-import { addReds } from './plan';
 import type { timing } from './reviewQueue';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { deckTarget } from './data';
@@ -68,19 +67,17 @@ export async function loadKanji(version: number, level: Level, day: string, tree
   const groups = await Promise.all(valid.map(s => characterCards(s.name, s.ordinal, signal)));
   const hour = new Date(clock.start).getHours();
   const cards: Character[] = [];
-  let reds: KanjiDay['reds'];
   let target: KanjiDay['target'];
   let available = 0;
   for (const [i, rows] of groups.entries()) {
     const { source, label } = valid[i];
-    for (const [, text, deckId, type, queue, originalDeck, first, due] of rows) {
+    for (const [, text, deckId, type, queue, originalDeck, first] of rows) {
       const chars = glyphs(text);
       if (chars.length !== 1) continue;
       const firstDay = first ? studyDayKey(new Date(first), hour) : undefined;
       cards.push({ glyph: chars[0], source, suspended: queue === -1, started: type !== 0, firstAt: first ?? undefined, firstDay });
       // Respect active custom study sessions, suspension and burial.
       if (originalDeck || queue < 0) continue;
-      if (queue === 1 && due < clock.cutoff && firstDay === day) reds = addReds(reds, deckId, 1);
       if (type === 0 && queue === 0) {
         if (!target || (!target.newCount && target.deckId !== deckId)) {
           const candidate = deckTarget(tree, deckId, label);
@@ -97,7 +94,7 @@ export async function loadKanji(version: number, level: Level, day: string, tree
     searchNotes(curriculum.words + ' ' + levelTerm(level) + ' is:new -is:suspended -is:buried -deck:filtered', undefined, signal),
   ]) : [[], []];
   return {
-    query, stats, target, reds, available, introduced: history.counts[0], history,
+    query, stats, target, available, introduced: history.counts[0], history,
     ...relatedWords(index, learnedToday, new Set(studied), new Set(upcoming)),
   };
 }

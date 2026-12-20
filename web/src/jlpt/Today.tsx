@@ -16,7 +16,6 @@ import { Practice } from './Practice';
 import { MockCard } from './MockCard';
 import type { Plan } from './usePlan';
 import { plannedNew, plannedPath, type NewWork } from './continuation';
-import { copy } from '../copy/remaining';
 
 function Check({ done }: { done: boolean }) {
   return (
@@ -31,10 +30,9 @@ function Task({ title, day, course, cutoff, detail, optional, children }: {
   detail: ReactNode; optional?: boolean; children?: ReactNode;
 }) {
   const { navigate, collectionVersion } = useApp();
-  const { done, reds, target, remaining } = day;
-  const deckId = reds?.deckId ?? (target?.newCount ? target.deckId : undefined);
-  const cap = reds ? 0 : Math.min(remaining || Infinity, target?.newCount ?? 0);
-  const label = reds ? copy['loop.redContinue'] : '시작';
+  const { done, target, remaining } = day;
+  const deckId = target?.newCount ? target.deckId : undefined;
+  const cap = Math.min(remaining || Infinity, target?.newCount ?? 0);
   return (
     <li className="jlpt-task" data-course={title}>
       <div className="jlpt-line">
@@ -42,13 +40,13 @@ function Task({ title, day, course, cutoff, detail, optional, children }: {
           <Check done={done} />
           <div>
             <h3>{title}{optional && <span className="jlpt-optional">선택</span>}</h3>
-            <div className="jlpt-muted">{detail}{reds && <> · {copy['loop.redPending'](reds.count)}</>}</div>
+            <div className="jlpt-muted">{detail}</div>
           </div>
         </div>
         {done && !optional ? <strong className="jlpt-done">완료</strong> : deckId && (
-          <button className="amgi-btn amgi-btn-secondary" type="button" aria-label={title + ' ' + label}
+          <button className="amgi-btn amgi-btn-secondary" type="button" aria-label={title + ' 시작'}
             disabled={Date.now() >= cutoff}
-            onClick={() => navigate(plannedPath({ course, deckId, cap, cutoff }, collectionVersion))}>{label}</button>
+            onClick={() => navigate(plannedPath({ course, deckId, cap, cutoff }, collectionVersion))}>시작</button>
         )}
       </div>
       {children}
@@ -117,17 +115,17 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
   const [customDeck, setCustomDeck] = useState<number>();
   const { daily, reviews, kanji, words, grammar, done, total, time, next } = plan;
   const course = next === '새 한자' ? kanji : next === '새 단어' ? words : next === '기본 문법' ? grammar : undefined;
-  const work = plannedNew(plan, plan.cutoff);
-  const checkLimit = !course?.reds && course?.limited && !course.target?.newCount;
+  const checkLimit = course?.limited && !course.target?.newCount;
 
   const practice = <Practice key="practice" plan={plan} />;
   const focus = useMemo(() => focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0], [plan.attempts, plan.goal.level]);
   const priority = plan.readiness?.promote;
   function startNext() {
     if (reviews.target) navigate(studyPath(reviews.target.deckId, 'jlpt-review'));
-    else if (course) {
-      if (checkLimit && course.target) setCustomDeck(course.target.deckId);
+    else if (course?.target) {
+      if (checkLimit) setCustomDeck(course.target.deckId);
       else {
+        const work = plannedNew(plan, plan.cutoff);
         if (work && !plan.kanjiPending && !plan.kanjiError && !plan.failedCourses && Date.now() < work.cutoff) {
           navigate(plannedPath(work, collectionVersion));
         } else {
@@ -179,7 +177,6 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
             <IconPlay size={18} />
             {reviews.label ? `${reviews.label} 시작하기` : next === '덱 문제' ? '덱 문제 시작하기'
               : next === '독해·청해' ? '독해·청해 연습하기' : checkLimit ? next + ' 한도 확인하기'
-              : work?.cap === 0 ? next + ' ' + copy['loop.redContinue']
               : kanji?.target && next === '새 한자' ? `${kanji.target.label} 한자 시작하기`
               : course && 'recommended' in course && `${course.target?.label} ${next} ${course.recommended}개 시작하기`}
           </button>
@@ -210,7 +207,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
                 이번 분량 {kanji.studied} / {kanji.block}자
                 <div>최근 7일 {kanji.week.toLocaleString()} / {kanji.weekly.toLocaleString()}자</div>
               </>}>
-              {!kanji.reds && !kanji.target && (!kanji.done || kanji.stats.bookRemaining > 0) && (
+              {!kanji.target && (!kanji.done || kanji.stats.bookRemaining > 0) && (
                 <div className="jlpt-adjustment">지금 볼 수 있는 새 한자 카드가 없어요.</div>
               )}
               {kanji.nudge && <div className="jlpt-adjustment">오늘은 한자 {kanji.block}자를 이어서 공부해 봐요.</div>}

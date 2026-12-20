@@ -48,7 +48,7 @@ export class SessionProgress {
   // The live plan already subtracts earlier answers. Start a fresh delta
   // without clearing the session or its inverse history.
   startNew(cap: number, cutoff: number, version: number) {
-    this.allowance = Number.isSafeInteger(cap) && cap >= 0 && Number.isFinite(cutoff)
+    this.allowance = Number.isSafeInteger(cap) && cap > 0 && Number.isFinite(cutoff)
       ? { cap, cutoff, version, ids: new Set() } : undefined;
   }
 
