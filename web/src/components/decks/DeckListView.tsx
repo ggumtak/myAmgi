@@ -54,6 +54,7 @@ import {
 } from './deckListLogic';
 import { type FlatDeckRow, flattenDeckTree } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
+import { readHomeTree } from './homeReads';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
 import './decks.css';
 
@@ -198,8 +199,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     () => deckListCache?.collectionVersion ?? -1
   );
   const [treeLoaded, setTreeLoaded] = useState(false);
-  const [currentDeckId, setCurrentDeckId] = useState<number | null>(
-    () => deckListCache?.currentDeckId ?? null
+  const [currentDeckId, setCurrentDeckId] = useState<number | null | undefined>(
+    () => deckListCache?.currentDeckId
   );
   const [avgMsPerCard, setAvgMsPerCard] = useState<number | null>(
     () => deckListCache?.avgMsPerCard ?? null
@@ -303,8 +304,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const lastStudyDayKeyRef = useRef<string | null>(null);
   const treeRootRef = useRef<anki.DeckTreeNode | null>(treeRoot);
   treeRootRef.current = treeRoot;
-  const currentDeckIdRef = useRef<number | null>(currentDeckId);
-  currentDeckIdRef.current = currentDeckId;
+  const currentDeckIdRef = useRef(currentDeckId ?? null);
   const avgMsPerCardRef = useRef<number | null>(avgMsPerCard);
   avgMsPerCardRef.current = avgMsPerCard;
   const toastedErrorRef = useRef<string | null>(null);
@@ -333,20 +333,17 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         mode === 'user' || statsVersionRef.current !== collectionVersion || rolloverChanged;
 
       try {
-        // The tree has the transport bound. The current deck is optional and bounded on its own.
-        const [tree, curId] = await Promise.all([
-          anki.deckTree(undefined, signal),
-          optionalDeadline(s => anki.getCurrentDeck(s), signal)
-            .then((d) => anki.toNumber(d.id))
-            .catch(() => null),
-        ]);
+        const tree = await readHomeTree(signal, id => {
+          const current = id ?? currentDeckIdRef.current;
+          currentDeckIdRef.current = current;
+          setCurrentDeckId(current);
+          if (deckListCache?.collectionVersion === collectionVersion) deckListCache.currentDeckId = current;
+        });
         if (gen !== loadGenRef.current) return;
         if (mode !== 'initial') invalidatePlan();
         setTreeRoot(tree);
         setTreeVersion(collectionVersion);
         setTreeLoaded(true);
-        const resolvedCurId = curId !== null ? curId : currentDeckIdRef.current;
-        if (curId !== null) setCurrentDeckId(curId);
         setError(null);
         toastedErrorRef.current = null;
 
@@ -384,11 +381,12 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         deckListCache = {
           collectionVersion,
           treeRoot: tree,
-          currentDeckId: resolvedCurId,
+          currentDeckId: currentDeckIdRef.current,
           avgMsPerCard: nextAvgMsPerCard,
         };
       } catch (err) {
         if (gen !== loadGenRef.current) return;
+        controller.abort();
         const message = err instanceof Error ? err.message : '덱 목록을 불러오지 못했습니다.';
         setError(message);
         // With rows on screen the error card is not shown; tell the owner once.
@@ -481,7 +479,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   // Maintain selectedDeckId for wide 2-pane layout
   useEffect(() => {
-    if (rows.length === 0) return;
+    // Do not auto-open the wrong overview while the resume hint is pending.
+    if (rows.length === 0 || currentDeckId === undefined) return;
     if (!selectedDeckId || !allRows.some((r) => r.deckId === selectedDeckId)) {
       setSelectedDeckId(pickInitialSelectedDeck(rows, initialSelectedDeckId, currentDeckId));
     }
@@ -646,7 +645,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   };
 
   const heroTarget = useMemo(
-    () => pickHeroDeck(allRows, rows, currentDeckId),
+    () => pickHeroDeck(allRows, rows, currentDeckId ?? null),
     [allRows, rows, currentDeckId]
   );
 
@@ -1132,7 +1131,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
                 deckId={selectedDeckId}
                 onSelectDeck={setSelectedDeckId}
                 initialTreeRoot={treeVersion === collectionVersion ? treeRoot : null}
-                initialCurrentDeckId={treeVersion === collectionVersion ? currentDeckId : undefined}
+                initialCurrentDeckId={treeVersion === collectionVersion ? currentDeckId ?? null : undefined}
               />
             ) : (
               <EmptyState
