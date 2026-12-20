@@ -198,7 +198,7 @@ export const ChunkedCodeEditor = forwardRef<
     [recomputeTotals]
   );
 
-  // Load when docKey changes (or initialValue changes when docKey is unchanged and untouched)
+  // The same textarea may switch between CSS and either side of a template.
   useEffect(() => {
     if (lastDocKeyRef.current !== docKey) {
       lastDocKeyRef.current = docKey;
@@ -211,13 +211,13 @@ export const ChunkedCodeEditor = forwardRef<
       if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
       if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
     };
-  }, []);
+  }, [docKey]);
 
   const getFullText = useCallback((): string => {
-    if (forceFullViewRef.current) {
-      return textareaRef.current ? textareaRef.current.value : chunksRef.current.join('');
-    }
-    return chunksRef.current.join('');
+    // The parent can ask for a preview after loadDocument has replaced the
+    // buffer but before React commits the new textarea value.
+    const chunks = chunksRef.current;
+    return chunks.length === 1 ? chunks[0] : chunks.join('');
   }, []);
 
   const schedulePreview = useCallback(() => {
