@@ -1,6 +1,6 @@
 import { Reader } from 'protobufjs/light.js';
 import anki from '../anki/generated';
-import { callRaw, toNumber } from '../anki/rpc';
+import { callRaw } from '../anki/rpc';
 import type { DeckTreeNode } from '../anki/decks';
 import { rows } from '../anki/noteFields';
 import { reviewLabels, type ReviewKind, type ReviewRow, type ReviewStep } from './plan';
@@ -50,7 +50,7 @@ export async function readOrder(signal?: AbortSignal) {
     ? undefined : presets.get(decks.get(String(did)) ?? '');
 }
 
-export type Bucket = [deck: number, kind: ReviewKind | '', level: string, review: number,
+export type Bucket = [deck: string | number, kind: ReviewKind | '', level: string, review: number,
   learning: number, later: number, buried: number, finished: number, readyAt?: number | null, rated?: number];
 
 export function beforeNew(reviews: number, fresh: number, mix: number) {
@@ -62,14 +62,14 @@ export function beforeNew(reviews: number, fresh: number, mix: number) {
 export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
   order: (id: number) => number | undefined, stopped?: number) {
   const levels = levelsThrough(goal);
-  const decks = new Map<number, { node: DeckTreeNode; path: string; cards: Bucket[] }>();
+  const decks = new Map<string, { node: DeckTreeNode; path: string; cards: Bucket[] }>();
   function visit(node: DeckTreeNode, path: string) {
-    decks.set(toNumber(node.deckId), { node, path, cards: [] });
+    decks.set(String(node.deckId), { node, path, cards: [] });
     for (const child of node.children) visit(child as DeckTreeNode, path + '/' + child.deckId + '/');
   }
   visit(root, '/');
   for (const item of buckets) {
-    const deck = decks.get(item[0]);
+    const deck = decks.get(String(item[0]));
     if (!deck) continue;
     deck.cards.push(item);
   }
@@ -81,9 +81,15 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
     const graded = kind === 'words' || kind === 'grammar';
     for (const level of graded ? levels : ['']) {
       const group: ReviewStep[] = [];
-      for (const [did, deck] of decks) {
+      for (const [id, deck] of decks) {
         const local = deck.cards.filter(b => b[1] === kind && (graded ? b[2] === level : kind === 'basic' || kind === 'book' || levels.includes(b[2] as Level)));
         if (!local.length) continue;
+        // Navigation and custom study still require a safe numeric deck id.
+        const did = Number(id);
+        if (!Number.isSafeInteger(did)) {
+          result[kind] = { due: 0, failed: true };
+          continue;
+        }
         const { node } = deck;
         const sum = (index: 3 | 4 | 5 | 6 | 7) => local.reduce((n, b) => n + b[index], 0);
         for (const row of local) {
@@ -119,8 +125,8 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
       }
       // A parent may contain cards of its own. Drain leaf decks first.
       group.sort((a,b) => Number(a.mixed) - Number(b.mixed) ||
-        decks.get(b.deckId!)!.node.level - decks.get(a.deckId!)!.node.level);
-      if (group.length > 1) for (const step of group) step.label += ' · ' + decks.get(step.deckId!)!.node.name;
+        decks.get(String(b.deckId))!.node.level - decks.get(String(a.deckId))!.node.level);
+      if (group.length > 1) for (const step of group) step.label += ' · ' + decks.get(String(step.deckId))!.node.name;
       steps.push(...group);
     }
     const first = steps.find(s => s.due);

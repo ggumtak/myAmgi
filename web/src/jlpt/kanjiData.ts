@@ -73,16 +73,18 @@ export async function loadKanji(version: number, level: Level, day: string, tree
   let available = 0;
   for (const [i, rows] of groups.entries()) {
     const { source, label } = valid[i];
-    for (const [, text, deckId, type, queue, originalDeck, first] of rows) {
+    for (const [text, id, type, queue, filtered, first] of rows) {
       const chars = glyphs(text);
       if (chars.length !== 1) continue;
       cards.push({ glyph: chars[0], source, suspended: queue === -1, started: type !== 0, firstAt: first ?? undefined,
         firstDay: first ? studyDayKey(new Date(first), hour) : undefined });
       // Respect active custom study sessions, suspension and burial.
-      if (originalDeck || queue < 0) continue;
+      if (filtered || queue < 0) continue;
       if (type === 0 && queue === 0) {
+        const deckId = Number(id);
         if (!target || (!target.newCount && target.deckId !== deckId)) {
           const candidate = deckTarget(tree, deckId, label);
+          if (!candidate) continue;
           if (!target || candidate.newCount) { target = candidate; available = 0; }
         }
         if (target.deckId === deckId) available++;

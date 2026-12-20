@@ -20,6 +20,7 @@ it('defers the first visit until all sources are available', () => {
 
 import { expect, it } from 'vitest';
 import type { DeckTreeNode } from '../anki/decks';
+import { deckTarget } from './data';
 import { beforeNew, reviewRows, type Bucket } from './reviewQueue';
 import { reviewPlan } from './plan';
 import { optionalRead } from './optionalRead';
@@ -69,6 +70,18 @@ it('keeps an unreadable preset local to the row that needs it', () => {
   const rows = reviewRows(tree, [[2,'words','N5',1,0,0,0,0], [3,'book','',2,0,0,0,0]], 'N3', () => undefined);
   expect(rows.words?.failed).toBe(true);
   expect(rows.book?.target?.deckId).toBe(3);
+});
+
+it('never opens a rounded deck or combines adjacent large decks in JLPT suggestions', () => {
+  const a = '9007199254740992', b = '9007199254740993';
+  const child = (id: string) => ({ ...deck(0, 2, [], 1), deckId: id } as unknown as DeckTreeNode);
+  const tree = deck(1, 5, [child(a), child(b), deck(3, 1)]);
+  expect(deckTarget(tree, Number(b), 'A')).toBeUndefined();
+  const rows = reviewRows(tree, [[a,'words','N5',2,0,0,0,0], [b,'grammar','N5',2,0,0,0,0],
+    [3,'book','',1,0,0,0,0]], 'N3', () => 1);
+  expect(rows.words).toEqual({ due: 0, failed: true });
+  expect(rows.grammar).toEqual({ due: 0, failed: true });
+  expect(reviewPlan(rows).target?.deckId).toBe(3);
 });
 
 it('cancels pending work on release and never publishes an obsolete result', async () => {

@@ -48,18 +48,18 @@ export function readBuckets(clock: Clock, signal?: AbortSignal) {
         when c.id in rated then 5 end as state
     from cards c ${join} where c.odid=0 and c.queue!=-1 and
       ((c.queue in (2,3,-2,-3) and c.due<=?) or (c.queue in (1,-2,-3) and c.due<?) or c.id in rated)
-  ) select did,kind,level,sum(state=1),sum(state=2),sum(state=3),sum(state=4),sum(state=5),min(case when state=3 then due end),sum(ratedToday)
+  ) select cast(did as text),kind,level,sum(state=1),sum(state=2),sum(state=3),sum(state=4),sum(state=5),min(case when state=3 then due end),sum(ratedToday)
     from classified where state is not null group by did,kind,level)`,
     [clock.start,clock.start,kanjiTypes.basic,kanjiTypes.book,questions,words,grammar,words,grammar,
       kanjiTypes.basic,kanjiTypes.book,questions,clock.today,now,clock.cutoff,clock.today,clock.cutoff,clock.today,clock.cutoff],signal);
 }
 
-type Totals = [course: string, level: string, extra: number, did: number, total: number, fresh: number,
+type Totals = [course: string, level: string, extra: number, did: string, total: number, fresh: number,
   available: number, suspended: number, suspendedNew: number, learning: number, mature: number,
   introduced: number, today: number, dates: string | null];
 
 export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
-  target: (root: DeckTreeNode, did: number, label: string) => NonNullable<CourseDay['target']>, signal?: AbortSignal, savedAt = 0) {
+  target: (root: DeckTreeNode, did: number, label: string) => CourseDay['target'], signal?: AbortSignal, savedAt = 0) {
   const since = new Date(clock.start);
   since.setDate(since.getDate() - WINDOW + 1);
   const read = (wordType: string, grammarType: string) => rows<Totals>(`select * from (with ${templateNames}, recent as materialized (
@@ -72,7 +72,7 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
       c.did, c.type, c.queue, c.ivl, c.odid, r.introduced, r.first, r.days
     from cards c ${join} left join recent r on r.cid=c.id
     where (nt.name=? and t.name='어휘') or (nt.name=? and ${basic} and t.name!='음성' and t.name not like '%한국어%일본어%')
-  ) select course,level,extra,did,count(*),sum(type=0),sum(queue=0 and odid=0),
+  ) select course,level,extra,cast(did as text),count(*),sum(type=0),sum(queue=0 and odid=0),
     sum(queue=-1),sum(queue=-1 and type=0),sum(queue!=-1 and type in (1,3)),sum(queue!=-1 and type=2 and ivl>=21),
     total(introduced and first>=?),total(introduced and first>=?),group_concat(distinct days)
     from course where level!='' group by course,level,extra,did order by did)`,
@@ -107,7 +107,8 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
         counts.review+=total-fresh-suspended+suspendedNew-learning-mature;
         result.introduced+=today;
         if (available && !result.target?.newCount) {
-          const choice = target(tree,did,label);
+          const choice = target(tree,Number(did),label);
+          if (!choice) { failed.add(course); continue; }
           if (!result.target || choice.newCount) {
             result.target = choice;
             result.available = available;

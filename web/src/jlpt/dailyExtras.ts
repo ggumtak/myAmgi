@@ -11,8 +11,8 @@ import { studyDayKey } from '../components/decks/deckListLogic';
 
 // Today's quota needs neither the full word index nor the next level.
 export async function dailyKanji(tree: DeckTreeNode, day: string, hour: number, level: Level, signal: AbortSignal) {
-  const data = await rows<[string,string,number,number,number,number,number | null]>(
-    `select nt.name,field_at_index(n.flds,f.ord),c.did,c.type,c.queue,c.odid,
+  const data = await rows<[string,string,string,number,number,number,number | null]>(
+    `select nt.name,field_at_index(n.flds,f.ord),cast(c.did as text),c.type,c.queue,c.odid!=0,
        case when c.type!=0 then (select min(id) from revlog where cid=c.id and type=0 and ease>0) end
      from notetypes nt join fields f on f.ntid=nt.id join notes n on n.mid=nt.id join cards c on c.nid=n.id
      where (nt.name=? and f.name='Front') or (nt.name=? and f.name='Expression')
@@ -20,15 +20,17 @@ export async function dailyKanji(tree: DeckTreeNode, day: string, hour: number, 
   const cards: Character[] = [];
   let target: KanjiDay['target'];
   let available = 0;
-  for (const [name, text, did, type, queue, original, first] of data) {
+  for (const [name, text, id, type, queue, filtered, first] of data) {
     const chars = glyphs(text);
     if (chars.length !== 1) continue;
     const basic = name === kanjiTypes.basic;
     const firstDay = first ? studyDayKey(new Date(first), hour) : undefined;
     cards.push({ glyph: chars[0], source: basic ? 'basic' : 'book', suspended: queue === -1, started: type!==0, firstDay, firstAt:first ?? undefined });
-    if (!queue && !type && !original) {
+    if (!queue && !type && !filtered) {
+      const did = Number(id);
       if (!target || (!target.newCount && target.deckId !== did)) {
         const candidate = deckTarget(tree,did,basic ? '기초' : '상용');
+        if (!candidate) continue;
         if (!target || candidate.newCount) { target = candidate; available = 0; }
       }
       if (target.deckId===did) available++;

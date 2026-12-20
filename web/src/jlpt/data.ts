@@ -18,7 +18,8 @@ function availableNew(deck: DeckTreeNode): number {
   return deck.children.reduce((sum, child) => sum + availableNew(child as DeckTreeNode), deck.newUncapped);
 }
 
-export function deckTarget(tree: DeckTreeNode, deckId: number, label: string): DeckTarget {
+export function deckTarget(tree: DeckTreeNode, deckId: number, label: string): DeckTarget | undefined {
+  if (!Number.isSafeInteger(deckId)) return;
   const deck = findDeck(tree, deckId);
   return { deckId, label, newCount: deck?.newCount ?? 0, uncapped: deck ? availableNew(deck) : 0 };
 }
