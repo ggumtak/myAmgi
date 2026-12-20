@@ -1,13 +1,55 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { deckTree, getCurrentDeck } from '../../anki/decks';
+import { graphs } from '../../anki/stats';
 import { OPTIONAL_DEADLINE_MS } from '../../jlpt/optionalRead';
-import { readHomeTree } from './homeReads';
+import { setHomeStreak } from '../../ui/homeStreak';
+import { computeHomeStreakMetrics } from './deckListLogic';
+import { readHomeStats, readHomeTree } from './homeReads';
 
 vi.mock('../../anki/decks', () => ({ deckTree: vi.fn(), getCurrentDeck: vi.fn() }));
+vi.mock('../../anki/stats', () => ({ graphs: vi.fn() }));
 
 afterEach(() => {
+  setHomeStreak(null);
   vi.resetAllMocks();
   vi.useRealTimers();
+});
+
+it('preserves same-day reviewer counts across a failed remount and retries only graphs', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 20, 3, 59));
+  const previous = computeHomeStreakMetrics({}, 4, 8);
+  setHomeStreak(previous);
+  const { signal } = new AbortController();
+  vi.mocked(graphs).mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce({ rolloverHour: 4, today: { answerCount: 10, answerMillis: 37000 } } as never);
+  const failed = readHomeStats(signal, 5000);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await failed).toEqual({ failed: true, streak: previous, average: 5000 });
+  const retry = readHomeStats(signal, 5000);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await retry).toMatchObject({ failed: false, streak: { todayCount: 10 }, average: 3700 });
+  expect(graphs).toHaveBeenCalledTimes(2);
+  expect(deckTree).not.toHaveBeenCalled();
+  expect(getCurrentDeck).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('drops yesterday at rollover and cancels the scheduled stats read on navigation', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 20, 3, 59));
+  setHomeStreak(computeHomeStreakMetrics({}, 4, 8));
+  vi.setSystemTime(new Date(2026, 11, 20, 4, 0));
+  vi.mocked(graphs).mockImplementation(() => new Promise(() => {}));
+  const timedOut = readHomeStats(new AbortController().signal, 5000);
+  await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS);
+  expect(await timedOut).toEqual({ failed: true, streak: null, average: null });
+  const controller = new AbortController();
+  const cancelled = readHomeStats(controller.signal, 5000);
+  controller.abort();
+  expect(await cancelled).toBeUndefined();
+  expect(graphs).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('publishes the deck tree without waiting on the optional selection', async () => {

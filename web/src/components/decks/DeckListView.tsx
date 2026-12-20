@@ -6,7 +6,6 @@ import { useApp } from '../../context/AppContext';
 import { invalidatePlan } from '../../jlpt/availability';
 import { HOME_PREF } from '../../jlpt/settings';
 import { InlineRetry } from '../../jlpt/InlineRetry';
-import { optionalDeadline } from '../../jlpt/optionalRead';
 import { copy } from '../../copy/remaining';
 import { useStudyGame } from '../../gameGate';
 import {
@@ -15,7 +14,6 @@ import {
   type DailyGoalMode,
 } from '../../studyPrefs';
 import { DailyGoal } from './DailyGoal';
-import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 import { useKeptScroll } from './useKeptScroll';
 import {
   EmptyState,
@@ -34,6 +32,7 @@ import {
   IconStats,
   IconUpload,
   LoadingState,
+  getHomeStreak,
   useHomeStreak,
   SheetOrDialog,
   deckToneClass,
@@ -43,18 +42,15 @@ import {
 import { DeckTile } from './DeckBadge';
 import { useDeckActions } from './DeckActions';
 import {
-  computeAverageMsPerCard,
-  computeHomeStreakMetrics,
   filterAndSortDeckGroups,
   pickHeroDeck,
   rowDueCount,
-  studyDayKey,
   type DeckGroup,
   type DeckSortMode,
 } from './deckListLogic';
 import { type FlatDeckRow, flattenDeckTree } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
-import { readHomeTree } from './homeReads';
+import { readHomeStats, readHomeTree, todayStreak } from './homeReads';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
 import './decks.css';
 
@@ -188,7 +184,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const dueOnly = prefs['decks.dueOnly'] === true;
   const sortBy: DeckSortMode = prefs['decks.sort'] === 'due' ? 'due' : 'name';
 
-  const streak = useHomeStreak();
+  const sharedStreak = useHomeStreak();
+  const streak = todayStreak(sharedStreak);
   const [loading, setLoading] = useState(() => deckListCache === null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -300,8 +297,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   // Always null at mount: reviews do not change collectionVersion, so today's count and the
   // streak must be fetched again whenever the list is shown.
   const statsVersionRef = useRef<number | null>(null);
-  const lastRolloverHourRef = useRef(0);
-  const lastStudyDayKeyRef = useRef<string | null>(null);
+  const statsPendingRef = useRef<AbortSignal | null>(null);
   const treeRootRef = useRef<anki.DeckTreeNode | null>(treeRoot);
   treeRootRef.current = treeRoot;
   const currentDeckIdRef = useRef(currentDeckId ?? null);
@@ -309,6 +305,21 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   avgMsPerCardRef.current = avgMsPerCard;
   const toastedErrorRef = useRef<string | null>(null);
   const lastQuietRefreshAtRef = useRef(0);
+
+  const loadStats = useCallback(async (signal: AbortSignal) => {
+    if (signal.aborted || statsPendingRef.current === signal) return;
+    statsPendingRef.current = signal;
+    statsVersionRef.current = null;
+    setStatsFailed(false);
+    const result = await readHomeStats(signal, avgMsPerCardRef.current);
+    if (signal.aborted || !result) return;
+    statsPendingRef.current = null;
+    statsVersionRef.current = result.failed ? null : collectionVersion;
+    setStatsFailed(result.failed);
+    if (result.streak !== getHomeStreak()) setHomeStreak(result.streak);
+    setAvgMsPerCard(result.average);
+    if (deckListCache?.collectionVersion === collectionVersion) deckListCache.avgMsPerCard = result.average;
+  }, [collectionVersion]);
 
   /**
    * - `initial`: first load / collection changed; shows the loading card only when empty.
@@ -326,11 +337,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       if (mode === 'initial' && treeRootRef.current === null) setLoading(true);
       if (mode === 'user') setRefreshing(true);
 
-      const rolloverChanged =
-        lastStudyDayKeyRef.current !== null &&
-        studyDayKey(new Date(), lastRolloverHourRef.current) !== lastStudyDayKeyRef.current;
       const wantStats =
-        mode === 'user' || statsVersionRef.current !== collectionVersion || rolloverChanged;
+        mode === 'user' || statsVersionRef.current !== collectionVersion || !todayStreak(getHomeStreak());
 
       try {
         const tree = await readHomeTree(signal, id => {
@@ -348,42 +356,13 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         toastedErrorRef.current = null;
 
         setLoading(false);
-        // Optional statistics start after the tree has had a chance to paint.
-        if (wantStats) await new Promise(resolve => setTimeout(resolve, 0));
-        const g = wantStats && gen === loadGenRef.current
-          ? await optionalDeadline(s => anki.graphs('', STREAK_FETCH_DAYS, s), signal).catch(() => null) : null;
-        if (gen !== loadGenRef.current) return;
-        if (wantStats) setStatsFailed(!g);
-        let nextAvgMsPerCard = avgMsPerCardRef.current;
-        if (wantStats && g) {
-          const metrics = computeHomeStreakMetrics(
-            g.reviews?.count, g.rolloverHour ?? 0, g.today?.answerCount ?? 0
-          );
-          statsVersionRef.current = collectionVersion;
-          lastRolloverHourRef.current = metrics.rolloverHour;
-          lastStudyDayKeyRef.current = metrics.dayKey;
-          setHomeStreak(metrics);
-          nextAvgMsPerCard = computeAverageMsPerCard(g);
-          setAvgMsPerCard(nextAvgMsPerCard);
-        } else if (wantStats) {
-          statsVersionRef.current = null;
-          // A slow or failed refresh keeps the same study day's numbers on screen
-          // (the retry card offers a fresh read); only a new day clears them.
-          const hour = lastRolloverHourRef.current;
-          const sameDay = hour != null && lastStudyDayKeyRef.current === studyDayKey(new Date(), hour);
-          if (!sameDay) {
-            setHomeStreak(null);
-            nextAvgMsPerCard = null;
-            setAvgMsPerCard(null);
-          }
-        }
-
         deckListCache = {
           collectionVersion,
           treeRoot: tree,
           currentDeckId: currentDeckIdRef.current,
-          avgMsPerCard: nextAvgMsPerCard,
+          avgMsPerCard: avgMsPerCardRef.current,
         };
+        if (wantStats) await loadStats(signal);
       } catch (err) {
         if (gen !== loadGenRef.current) return;
         controller.abort();
@@ -401,7 +380,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         }
       }
     },
-    [collectionVersion, showToast]
+    [collectionVersion, showToast, loadStats]
   );
 
   useEffect(() => {
@@ -412,7 +391,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     };
   }, [loadDecks]);
 
-  useStudyRollover(streak?.rolloverHour, () => void loadDecks('quiet'));
+  useStudyRollover(sharedStreak?.rolloverHour, () => void loadDecks('quiet'));
 
   // Refresh counts when tab/window regains focus (also catches study-day rollover)
   useEffect(() => {
@@ -506,9 +485,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   );
   const showJlpt = (!!info && prefs[HOME_PREF] !== false && treeLoaded &&
     treeVersion === collectionVersion && !!streak && totalCardsAll > 0);
-  // Failed statistics hide the JLPT card; keep a way back instead of silently dropping it.
-  const jlptStatsRetry = !!info && prefs[HOME_PREF] !== false && treeLoaded &&
-    treeVersion === collectionVersion && !streak && statsFailed && totalCardsAll > 0;
+  const showStatsRetry = treeLoaded && treeVersion === collectionVersion && statsFailed && totalCardsAll > 0;
 
   const handleRowTap = (row: FlatDeckRow) => {
     if (isWide) setSelectedDeckId(row.deckId);
@@ -1114,13 +1091,17 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       )}
 
       {renderGoal()}
+      {showStatsRetry && (
+        <div className="amgi-card">
+          <InlineRetry message={streak ? copy['read.stale'] : prefs[HOME_PREF] !== false ? copy['jlpt.readFailed'] : undefined}
+            retry={() => {
+              if (loadAbortRef.current?.signal.aborted) loadAbortRef.current = new AbortController();
+              if (loadAbortRef.current) void loadStats(loadAbortRef.current.signal);
+            }} />
+        </div>
+      )}
       {showJlpt && treeRoot && streak && (
         <JlptCard day={streak.dayKey} tree={treeRoot} />
-      )}
-      {jlptStatsRetry && (
-        <section className="amgi-card jlpt-home" aria-label="오늘의 JLPT">
-          <InlineRetry message={copy['jlpt.readFailed']} retry={() => void loadDecks('quiet')} />
-        </section>
       )}
       {isWide ? (
         <div className="amgi-deck-split">
