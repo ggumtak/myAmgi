@@ -1,6 +1,7 @@
 import { copy } from '../copy/remaining';
 import * as anki from '../anki';
 import proto from '../anki/generated';
+import { rows } from '../anki/noteFields';
 import { singleRead, studyRead } from '../anki/readScheduler';
 import { SessionProgress } from '../components/study/sessionProgress';
 import { isSameStudyCard, withRestoredTopCard } from '../components/study/shownCard';
@@ -13,8 +14,14 @@ import { remaining, reviewStages, type Stage, type studyPlan } from './studyPlan
 type Work = ReturnType<typeof studyPlan>;
 type Status = anki.UndoStatus | null;
 type Card = NonNullable<anki.QueuedCard['card']>;
+type HiddenCard = [id: number, deckId: number, queue: number];
+type Hidden = { card: Card; cards: HiddenCard[] };
 type Selection = { deckId: number; step: number; label: string };
-type Change = { stage: Stage; card: Card; due?: number; step: number; label: string; switches: Selection[] };
+type Change = {
+  stage: Stage; card: Card; due?: number; step: number; label: string; switches: Selection[];
+  introduced: number;
+  offer?: { green?: Pick<Stage, 'deckId' | 'course'>; goalDelta: number };
+};
 
 const queue = (learning = false) => studyRead('getQueuedCards', () => anki.getQueuedCards(3, learning));
 const status = () => studyRead('getUndoStatus', anki.undoStatus);
@@ -99,6 +106,7 @@ export class TodayStudy {
   private sources = new Map<number, number>();
   private children = new Set<number>();
   private pending?: ReturnType<typeof pendingSnapshot>;
+  private hidden?: Hidden;
   private discardQueue = false;
   settled = false;
   notice = false;
@@ -122,6 +130,14 @@ export class TodayStudy {
     return this.pending.read;
   }
 
+  async quietRefresh(version: number) {
+    this.prepareRefresh(version);
+    // A sync can drop history without changing the shown card. Never select
+    // a deck or advance the history baseline from this asynchronous read.
+    const s = await status().catch(() => null);
+    return { undo: this.canUndo(s), redo: this.canRedo(s) };
+  }
+
   // The tree and grouped counts may straddle a write. Discard both together.
   // Allow one background retry per sync. If another grade overtakes that
   // read, keep the live counters and reconcile once at the stage boundary.
@@ -130,6 +146,47 @@ export class TodayStudy {
     if (!pending) return;
     pending.controller.abort();
     if (!pending.retry) this.pending = pendingSnapshot(pending.level, this.cutoff, pending.version, true);
+  }
+
+  async hide(card: Card, note: boolean, mode: anki.BuryOrSuspendMode) {
+    // After the edit Anki's negative queues no longer identify which
+    // siblings were available NEW. A sync may also have changed the head.
+    const id = note ? card.noteId! : card.id!;
+    const cards: HiddenCard[] = note || this.pending
+      ? await rows<HiddenCard>(`select id,did,queue from cards where ${note ? 'nid' : 'id'}=?`, [String(id)])
+      : [[anki.toNumber(id), anki.toNumber(card.deckId), card.queue!]];
+    await anki.buryOrSuspendCards(note ? [] : [id], note ? [id] : [], mode);
+    this.hidden = { card, cards };
+    this.invalidateSnapshot();
+  }
+
+  // A note can have siblings in several decks, including local learning
+  // steps that the normal sync reconciliation deliberately preserves.
+  private async reconcileHidden({ card, cards: hidden }: Hidden) {
+    for (const stage of this.work.stages) {
+      for (const [id] of hidden) stage.reds.delete(id);
+    }
+    if (this.pending) {
+      // A newer version can supersede the read. Keep the edit until a
+      // snapshot actually replaces the stock baseline.
+      while (this.pending) await this.refresh(this.pending.version);
+    } else {
+      const root = await studyRead('deckTree', () => anki.deckTree());
+      // The tree also counts greens still blocked behind NEW. Remove the
+      // visible green from its serving stage before capping sibling counts.
+      if ((card.queue === 2 || card.queue === 3) && this.stage.greens) this.stage.greens--;
+      for (const stage of this.work.stages) {
+        const deck = findDeck(root, stage.deckId);
+        if (!deck || (stage !== this.stage && !hidden.some(([, did]) => findDeck(deck, did)))) continue;
+        // Never import blocked greens or make a hidden NEW spend a slot.
+        stage.greens = Math.min(stage.greens, deck.reviewCount + deck.interdayLearningUncapped);
+        if (stage.course !== 'review') {
+          stage.slots = Math.min(stage.slots, deck.newCount);
+          stage.stock = deckTarget(root, stage.deckId, stage.label)!.uncapped;
+        }
+      }
+    }
+    this.hidden = undefined;
   }
 
   async refresh(version: number) {
@@ -153,11 +210,15 @@ export class TodayStudy {
     const previous = this.stage;
     const fresh: Stage[] = [];
     for (const stage of this.work.stages) {
-      if (stage.course === 'review' || !findDeck(root, stage.deckId)) continue;
-      const target = deckTarget(root, stage.deckId, stage.label)!;
-      const spent = Math.max(0, (stage.stock ?? 0) - target.uncapped);
+      if (stage.course === 'review') continue;
+      const deck = findDeck(root, stage.deckId);
+      if (!deck) continue;
+      const target = deckTarget(deck, stage.deckId, stage.label)!;
+      // Stock includes children. Only independent losses spend slots.
+      const removed = this.hidden?.cards.filter(([, did, queue]) => queue === 0 && findDeck(deck, did)).length ?? 0;
+      const spent = Math.max(0, (stage.stock ?? 0) - removed - target.uncapped);
       fresh.push({ ...stage, stock: target.uncapped, reds: new Map(), greens: 0,
-        slots: Math.max(0, Math.min(stage.slots - spent, target.newCount)) });
+        slots: Math.max(0, Math.min(stage.slots - spent, target.uncapped, target.newCount)) });
     }
     // Preserve local steps served by mixed decks even without a classified row.
     const stages = [...reviews, ...fresh];
@@ -247,19 +308,25 @@ export class TodayStudy {
 
     // Invert only this grade. A pre-sync array would discard unrelated
     // work discovered since the answer, even after a deck switch.
-    const { stage, card } = change;
+    const { stage, card, introduced, offer } = change;
     const id = anki.toNumber(card.id);
     this.invalidateSnapshot();
     const stages = this.work.stages;
+    if (offer?.green) {
+      const { deckId, course } = offer.green;
+      const exposed = stages.find(s => s.deckId === deckId && s.course === course);
+      if (exposed?.greens) exposed.greens--;
+      this.goal -= offer.goalDelta;
+    }
     const index = stages.findIndex(s => s.deckId === stage.deckId && s.course === stage.course);
     const current = index < 0 ? { ...stage, slots: 0, greens: 0, reds: new Map<number, number>(),
-      stock: stage.stock === undefined ? undefined : stage.stock - Number(card.queue === 0) } : stages.splice(index, 1)[0];
+      stock: stage.stock === undefined ? undefined : stage.stock - introduced } : stages.splice(index, 1)[0];
     for (const s of stages) s.reds.delete(id);
     current.reds.delete(id);
     if (card.queue === 1) current.reds.set(id, card.due!);
-    else if (card.queue === 0) {
-      current.slots++;
-      if (current.stock !== undefined) current.stock++;
+    else if (introduced) {
+      current.slots += introduced;
+      if (current.stock !== undefined) current.stock += introduced;
     } else current.greens++;
     stages.unshift(current);
     this.restored = card;
@@ -272,7 +339,8 @@ export class TodayStudy {
     const result = await anki.redo();
     const change = this.undone.pop()!;
     this.lastStep = result.newStatus?.lastStep ?? undefined;
-    this.history.push({ ...change, step: this.lastStep!, switches: [] });
+    // Recompute the offer against the live queue. Sync may already count it.
+    this.history.push({ ...change, step: this.lastStep!, switches: [], offer: undefined });
     this.replay = [...change.switches];
     this.applyGrade(change.card, change.due);
     this.restored = undefined;
@@ -297,7 +365,8 @@ export class TodayStudy {
     const verified = this.lastStep !== undefined && s?.lastStep === this.lastStep + 1 &&
       (s.undo === '카드 학습' || s.undo === 'Answer Card');
     if (verified) {
-      this.history.push({ stage: this.stage, card, due, step: s.lastStep, label: s.undo, switches: [] });
+      this.history.push({ stage: this.stage, card, introduced: Number(card.queue === 0),
+        due, step: s.lastStep, label: s.undo, switches: [] });
       if (this.history.length > 30) this.history.shift();
     } else this.history = [];
     this.lastStep = s?.lastStep;
@@ -375,6 +444,8 @@ export class TodayStudy {
     const id = anki.toNumber(card.id);
     const did = anki.toNumber(card.deckId);
     const stage = this.stage;
+    const previousGoal = this.goal;
+    let green;
     // A parent can serve work counted under a later child. Transfer it
     // once. Mixed ordering can also expose a previously blocked green.
     if (card.queue === 1) {
@@ -385,10 +456,15 @@ export class TodayStudy {
       const owner = this.work.stages.find(s => s.deckId === did && s.greens);
       if (owner && owner !== stage) { owner.greens--; stage.greens++; }
       else if (!stage.greens) {
+        green = { deckId: stage.deckId, course: stage.course };
         stage.greens++;
         this.goal++;
       }
     }
+    // Only the first offer belongs to this answer. An independent snapshot
+    // can raise the floor below, but that work must survive Undo.
+    const change = this.history.at(-1);
+    if (change && !change.offer) change.offer = { green, goalDelta: this.goal - previousGoal };
     this.goal = Math.max(this.goal, this.counts.total);
     this.notice = start === 'review' && stage.course !== 'review';
     let slots = stage.course === 'review' ? 0 : stage.slots;
@@ -399,6 +475,7 @@ export class TodayStudy {
 
   async next(prefetched?: anki.QueuedCards, stale = () => false) {
     this.selectionStatus = undefined;
+    if (this.hidden) await this.reconcileHidden(this.hidden);
     const start = this.stage?.course;
     const failed = new Map<number, unknown>();
     while (!stale() && !this.expired()) {
@@ -424,6 +501,17 @@ export class TodayStudy {
           continue;
         }
       }
+      // Rebuilding a dropped queue here can leave the restored card in it
+      // after Redo, with a stale mtime. Only the exact card is needed.
+      if (this.restored) {
+        const card = this.restored;
+        const exact = await this.specific(empty(), anki.toNumber(card.id), card);
+        if (stale()) break;
+        this.restored = undefined;
+        if (exact) return this.offer(exact, start);
+        this.undone = [];
+        prefetched = undefined;
+      }
       let q = prefetched ?? await queue();
       prefetched = undefined;
       if (stale() || this.expired()) break;
@@ -435,14 +523,6 @@ export class TodayStudy {
           q = await queue();
           if (q.cards[0]?.card && !await this.belongs(q.cards[0].card)) throw Error(copy['loop.unknown']);
         }
-      }
-      if (this.restored) {
-        const card = this.restored;
-        const exact = await this.specific(q, anki.toNumber(card.id), card);
-        this.restored = undefined;
-        if (exact) return this.offer(exact, start);
-        this.undone = [];
-        q = await queue();
       }
       const newBlocked = q.cards[0]?.card?.queue === 0 && (stage.course === 'review' || !stage.slots);
       if (newBlocked && stage.reds.size) q = await queue(true);

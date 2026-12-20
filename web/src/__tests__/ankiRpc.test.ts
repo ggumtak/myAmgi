@@ -1,5 +1,5 @@
 import { checkedStates, TodayStudy } from '../jlpt/TodayStudy';
-import type { Stage } from '../jlpt/studyPlan';
+import { studyPlan, type Stage } from '../jlpt/studyPlan';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import Long from 'long';
 
@@ -1980,6 +1980,45 @@ describe('Today study reconciliation', () => {
     return { deckId, ids, review };
   }
 
+  it('grades 25 of 35 words after a quiet refresh and burial, then returns to a finished Today', async ctx => {
+    if (!proc) return ctx.skip();
+    const type = await notetypes.addNotetype({
+      name: 'JLPT MAX덱 어휘', config: { kind: notetypes.NotetypeKind.KIND_NORMAL },
+      fields: [{ name: 'Word', config: {} }],
+      templates: [{ name: '어휘', config: { qFormat: '{{Word}}', aFormat: 'A' } }],
+    });
+    const did = await decks.createSimpleDeck('QuietWords');
+    ctx.onTestFinished(async () => {
+      await decks.removeDecks([did]);
+      await notetypes.removeNotetype(type.id);
+    });
+    const deck = await decks.getDeck(did);
+    await decks.updateDeck({ ...deck, normal: { ...deck.normal, newLimit: 50 } });
+    for (let i = 0; i < 35; i++) {
+      await notes.addNote({ notetypeId: type.id, fields: ['W' + i], tags: ['jlpt::N3'] }, did);
+    }
+    async function today() {
+      const { today, reviews, progress } = await loadSnapshot(undefined, undefined, DEFAULT_GOAL);
+      return checklist({ ...today, reviews: reviews! }, '2027-01-01', DEFAULT_GOAL, { ...DEFAULT_DAILY, words: 25 }, 0, progress);
+    }
+    const flow = await make(...studyPlan(await today()).stages);
+    expect(flow.stage).toMatchObject({ slots: 25, stock: 35 });
+    const shown = (await head(flow)).card!;
+    await flow.prepareRefresh(2);
+    await flow.hide(shown, false, scheduler.BuryOrSuspendMode.BURY_USER);
+    for (let left = 25; left; left--) {
+      const next = await head(flow);
+      expect(next.card!.queue).toBe(0);
+      expect(next.card!.id).not.toEqual(shown.id);
+      expect(flow.counts.fresh).toBe(left);
+      await answer(flow, next);
+    }
+    expect(await head(flow)).toBeUndefined();
+    const back = await today();
+    expect(back.words).toMatchObject({ introduced: 25, remaining: 0, done: true });
+    expect(studyPlan(back).stages).toEqual([]);
+  });
+
   it('settles the daily quota successfully in a words and grammar collection without kanji', async ctx => {
     if (!proc) return ctx.skip();
     await seedJlpt();
@@ -2204,20 +2243,203 @@ describe('Today study reconciliation', () => {
   });
 
   for (const mode of [scheduler.BuryOrSuspendMode.BURY_USER, scheduler.BuryOrSuspendMode.SUSPEND]) {
+    it(`updates two greens plus another deck immediately after hiding a card, mode=${mode}`, async ctx => {
+      if (!proc) return ctx.skip();
+      const a = await coreDeck('EditA' + mode, 2, 2);
+      const b = await coreDeck('EditB' + mode, 1, 1);
+      ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId, b.deckId]); });
+      const flow = await make(a.review, b.review);
+      const shown = (await head(flow)).card!;
+      expect(flow.counts.reviews).toBe(3);
+      await flow.hide(shown, false, mode);
+      const tree = vi.spyOn(decks, 'deckTree');
+      try {
+        const other = await head(flow);
+        expect(other.card!.id).not.toEqual(shown.id);
+        expect(toNumber(other.card!.deckId)).toBe(a.deckId);
+        expect(flow.counts.reviews).toBe(2);
+        const status = await scheduler.undoStatus();
+        flow.observeStatus(status);
+        expect(flow.canUndo(status)).toBe(false);
+        await answer(flow, other);
+        expect(toNumber((await head(flow)).card!.deckId)).toBe(b.deckId);
+        expect(flow.counts.reviews).toBe(1);
+        expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+        expect((await head(flow)).card!.id).toEqual(other.card!.id);
+        expect(flow.counts.reviews).toBe(2);
+        expect(tree).toHaveBeenCalledOnce();
+      } finally { tree.mockRestore(); }
+    });
+
+    it(`excludes only available NEW siblings from a quiet stock change, mode=${mode}`, async ctx => {
+      if (!proc) return ctx.skip();
+      const a = await decks.createSimpleDeck('NoteA' + mode);
+      const b = await newLearningDeck('NoteB' + mode, 5);
+      const child = await decks.createSimpleDeck('NoteB' + mode + '::Child');
+      const c = await newLearningDeck('NoteC' + mode, 2);
+      ctx.onTestFinished(async () => { await decks.removeDecks([a, b, c]); });
+      const type = await notetypes.addNotetype({
+        name: 'New siblings ' + mode, config: { kind: notetypes.NotetypeKind.KIND_NORMAL },
+        fields: [{ name: 'Test', config: {} }],
+        templates: [0, 1, 2, 3].map(i => ({ name: String(i), config: { qFormat: '{{Test}}' + i, aFormat: 'A' } })),
+      });
+      const added = await notes.addNote({ notetypeId: type.id, fields: ['S'], tags: [] }, a);
+      const [, sibling, buried, limited] = await notes.cardsOfNote(added.noteId);
+      await search.setDeck([sibling, buried], child);
+      await search.setDeck([limited], c);
+      await scheduler.buryOrSuspendCards([buried], [], scheduler.BuryOrSuspendMode.BURY_USER);
+      const flow = await make(stage(a), { ...stage(b, 3), stock: 6 }, stage(c, 3));
+      const shown = (await head(flow)).card!;
+      const [other] = await search.searchCards('deck:NoteB' + mode + ' -deck:NoteB' + mode + '::Child');
+      await search.updateCards([{ ...await search.getCard(other), ctype: 2, queue: 2, reps: 1, interval: 1, due: 99999 }]);
+      const deck = await decks.getDeck(c);
+      await decks.updateDeck({ ...deck, normal: { ...deck.normal, newLimit: 1 } });
+      await flow.prepareRefresh(2);
+      await flow.hide(shown, true, mode);
+      expect(toNumber((await head(flow)).card!.deckId)).toBe(b);
+      expect(flow.work.stages).toMatchObject([
+        { deckId: b, stock: 4, slots: 2 }, { deckId: c, stock: 2, slots: 1 },
+      ]);
+      await flow.refresh(3);
+      expect(flow.counts.fresh).toBe(3);
+    });
+
     it(`does not treat hiding the only card as a grade after switching decks, mode=${mode}`, async ctx => {
       if (!proc) return ctx.skip();
       const a = await newLearningDeck('HideA' + mode, 1);
       const b = await newLearningDeck('HideB' + mode, 1);
       const flow = await make(stage(a), stage(b));
-      const id = (await head(flow)).card!.id!;
-      await scheduler.buryOrSuspendCards([id], [], mode);
+      const shown = (await head(flow)).card!;
+      await flow.hide(shown, false, mode);
       expect(toNumber((await head(flow)).card!.deckId)).toBe(b);
       const status = await scheduler.undoStatus();
       expect(flow.canUndo(status)).toBe(false);
       expect(await flow.undo(status)).toBeUndefined();
-      expect((await search.getCard(id)).queue).toBe(mode === scheduler.BuryOrSuspendMode.SUSPEND ? -1 : -3);
+      expect((await search.getCard(shown.id!)).queue).toBe(mode === scheduler.BuryOrSuspendMode.SUSPEND ? -1 : -3);
     });
   }
+
+  it('removes hidden note siblings across decks, including a future learning step', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await coreDeck('SiblingA', 1, 1);
+    const b = await coreDeck('SiblingB', 1, 1);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId, b.deckId]); });
+    const type = await notetypes.addNotetype({
+      name: 'Synthetic siblings', config: { kind: notetypes.NotetypeKind.KIND_NORMAL },
+      fields: [{ name: 'Test', config: {} }],
+      templates: [0, 1, 2].map(i => ({ name: String(i), config: { qFormat: '{{Test}}' + i, aFormat: 'A' } })),
+    });
+    const added = await notes.addNote({ notetypeId: type.id, fields: ['S'], tags: [] }, a.deckId);
+    const [green, sibling, red] = await notes.cardsOfNote(added.noteId);
+    await search.setDeck([sibling, red], b.deckId);
+    const due = Math.floor(Date.now() / 1000) + 3000;
+    await search.updateCards(await Promise.all([green, sibling, red].map(async id => ({
+      ...await search.getCard(id), reps: 1, interval: 1,
+      ...(id === red ? { ctype: 1, queue: 1, due, remainingSteps: 1001 } : { ctype: 2, queue: 2, due: 0 }),
+    }))));
+    const flow = await make({ ...a.review, greens: 2 }, { ...b.review, greens: 2, reds: new Map([[red, due]]) });
+    let shown = await head(flow);
+    if (toNumber(shown.card!.id) !== green) {
+      await answer(flow, shown);
+      shown = await head(flow);
+    }
+    expect(toNumber(shown.card!.id)).toBe(green);
+    const before = flow.counts.reviews;
+    await flow.hide(shown.card!, true, scheduler.BuryOrSuspendMode.SUSPEND);
+    expect(await head(flow)).toBeDefined();
+    expect(flow.counts.reviews).toBe(before - 3);
+    expect(flow.work.stages.some(s => s.reds.has(red))).toBe(false);
+  });
+
+  for (const [slots, greens, untilGreen] of [[2, 1, 1], [25, 2, 8]]) {
+    it(`reverses the mixed offer after introduction ${untilGreen} of ${slots} exactly once`, async ctx => {
+      if (!proc) return ctx.skip();
+      const { deckId } = await coreDeck('MixedOffer' + slots, slots + greens, greens);
+      ctx.onTestFinished(async () => { await decks.removeDecks([deckId]); });
+      const deck = await decks.getDeck(deckId);
+      await decks.updateDeck({ ...deck, normal: { ...deck.normal, newLimit: 50 } });
+      const flow = await make(stage(deckId, slots));
+      for (let i = 1; i < untilGreen; i++) await answer(flow, await head(flow));
+      const before = await head(flow);
+      const header = () => ({ ...flow.counts, goal: flow.goal });
+      const original = header();
+      expect(before.card!.queue).toBe(0);
+      expect(original).toMatchObject({ reviews: 0, fresh: slots - untilGreen + 1, goal: slots });
+      await answer(flow, before);
+      const green = await head(flow);
+      const exposed = header();
+      expect(green.card!.queue).toBe(2);
+      expect(exposed).toMatchObject({ reviews: 1, fresh: slots - untilGreen, goal: slots + 1 });
+      for (let cycle = 0; cycle < 2; cycle++) {
+        expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+        expect((await head(flow)).card!.id).toEqual(before.card!.id);
+        expect(header()).toEqual(original);
+        expect(await flow.redo()).toBeTruthy();
+        expect((await head(flow)).card!.id).toEqual(green.card!.id);
+        expect(header()).toEqual(exposed);
+      }
+      await flow.hide(green.card!, false, scheduler.BuryOrSuspendMode.BURY_USER);
+      expect((await head(flow)).card!.queue).toBe(0);
+      expect(flow.counts.reviews).toBe(0);
+    });
+  }
+
+  it('keeps a newly discovered review when undoing a mixed offer', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await coreDeck('MixedLocal', 3, 1);
+    const b = await coreDeck('MixedRemote', 1, 1);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId, b.deckId]); });
+    const flow = await make(stage(a.deckId, 2));
+    const first = await head(flow);
+    await answer(flow, first);
+    const green = await head(flow);
+    expect(green.card!.queue).toBe(2);
+    await flow.refresh(2);
+    expect(flow.work.stages.find(s => s.deckId === b.deckId)?.greens).toBe(1);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    expect((await head(flow)).card!.id).toEqual(first.card!.id);
+    expect(flow.counts).toMatchObject({ fresh: 2, reviews: 1 });
+    expect(flow.goal).toBe(3);
+    expect(await flow.redo()).toBeTruthy();
+    expect((await head(flow)).card!.id).toEqual(green.card!.id);
+    expect(flow.counts).toMatchObject({ fresh: 1, reviews: 2 });
+    expect(flow.goal).toBe(4);
+  });
+
+  it('quietly disables lost history without changing the question and accepts the next grade', async ctx => {
+    if (!proc) return ctx.skip();
+    const deckId = await newLearningDeck('LostHistory', 2);
+    const next = await newLearningDeck('AfterLoss', 1);
+    const flow = await make(stage(deckId, 2), stage(next));
+    await answer(flow, await head(flow));
+    const shown = await head(flow);
+    const before = flow.counts;
+    expect(await flow.quietRefresh(2)).toEqual({ undo: true, redo: false });
+    await scheduler.resetStudyQueue();
+    const queue = vi.spyOn(scheduler, 'getQueuedCards');
+    try {
+      expect(await flow.quietRefresh(3)).toEqual({ undo: false, redo: false });
+      expect(queue).not.toHaveBeenCalled();
+      expect(flow.counts).toEqual(before);
+    } finally { queue.mockRestore(); }
+    flow.observeStatus(await scheduler.undoStatus());
+    await answer(flow, { ...shown, states: await checkedStates(shown.card!, () => 3) });
+    expect(toNumber((await head(flow)).card!.deckId)).toBe(next);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    const rebuild = vi.spyOn(scheduler, 'getQueuedCards');
+    try {
+      expect((await head(flow)).card!.id).toEqual(shown.card!.id);
+      expect(rebuild).not.toHaveBeenCalled();
+    } finally { rebuild.mockRestore(); }
+    expect(await flow.quietRefresh(4)).toEqual({ undo: false, redo: true });
+    expect(await flow.redo()).toBeTruthy();
+    expect(toNumber((await head(flow)).card!.deckId)).toBe(next);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    expect((await head(flow)).card!.id).toEqual(shown.card!.id);
+    await scheduler.resetStudyQueue();
+    expect(await flow.quietRefresh(5)).toEqual({ undo: false, redo: false });
+    await flow.refresh(5);
+  });
 
   it('documents the non-atomic engine gap between checked states and answer submission', async ctx => {
     if (!proc) return ctx.skip();
