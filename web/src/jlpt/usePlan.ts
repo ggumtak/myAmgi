@@ -53,12 +53,9 @@ async function load(version: number, day: string, tree: DeckTreeNode | undefined
   const base = await loadSnapshot(tree, signal, source.goal);
   const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, s);
   const hour = new Date(base.clock.start).getHours();
-  let initial = base.reviews;
-  const reviews = optionalRead(async s => {
-    const result = initial ?? await readReviews(base.goal.level, base.root, base.clock, s);
-    initial = undefined;
-    return result;
-  });
+  // loadSnapshot already submitted both review reads. Publish even a failed
+  // result immediately and only dispatch another pair on explicit retry.
+  const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s), base.reviews ?? null);
   function journal(domain: 'practice' | 'mock') {
     return optionalRead(s => readRecords(domain, s, source.stamp));
   }
@@ -79,7 +76,7 @@ const empty = () => undefined;
 export function useOptional<T>(source?: ReturnType<typeof optionalRead<T>>, idle = false) {
   const state = useSyncExternalStore<ReadState<T> | undefined>(source?.subscribe ?? noSubscription, source?.get ?? empty, empty);
   useEffect(() => {
-    if (!source) return;
+    if (!source?.get().pending) return;
     const start = () => { void source.load(); };
     const id = idle && typeof window.requestIdleCallback === 'function'
       ? window.requestIdleCallback(start, { timeout: 500 }) : undefined;
@@ -87,7 +84,6 @@ export function useOptional<T>(source?: ReturnType<typeof optionalRead<T>>, idle
     return () => {
       if (id !== undefined) window.cancelIdleCallback(id);
       window.clearTimeout(timer);
-      source.cancel();
     };
   }, [source, idle]);
   return state;
@@ -190,7 +186,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   const review = useOptional(data?.reviews);
   const reviews = useMemo<Today['reviews']>(() => Object.fromEntries((Object.keys(reviewLabels) as ReviewKind[]).map(kind => {
     const row = review?.value?.[kind];
-    if (row?.failed) return [kind, { due: 0, retry: data?.reviews.refresh }];
+    if (row?.failed) return [kind, review?.pending ? { due: 0, pending: true } : { due: 0, retry: data?.reviews.refresh }];
     return [kind, row ?? { due: 0, pending: review?.pending, retry: review?.failed ? data?.reviews.retry : undefined }];
   })), [data, review]);
   const readyAt = Math.min(...Object.values(reviews).map(row => row?.readyAt ?? Infinity));

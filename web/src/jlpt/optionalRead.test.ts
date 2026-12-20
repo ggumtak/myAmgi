@@ -99,6 +99,44 @@ it('settles at the optional deadline and ignores a late generation', async () =>
   }
 });
 
+it('shares a refresh of a previous value and releases it only after the last subscriber leaves', async () => {
+  const signals: AbortSignal[] = [];
+  const read = optionalRead(async signal => {
+    signals.push(signal);
+    if (signals.length === 1) return 'previous';
+    if (signals.length === 2) return new Promise<string>(() => {});
+    return 'next';
+  });
+  const leaveA = read.subscribe(() => {});
+  const leaveB = read.subscribe(() => {});
+  await read.load();
+  const pending = read.refresh();
+  void read.refresh();
+  void read.retry();
+  expect(signals).toHaveLength(2);
+  expect(read.get()).toEqual({ pending: true, failed: false, stale: true, value: 'previous' });
+  leaveA();
+  expect(signals[1].aborted).toBe(false);
+  leaveB();
+  expect(signals[1].aborted).toBe(true);
+  await pending;
+  await read.load();
+  expect(read.get()).toEqual({ pending: false, failed: false, value: 'next' });
+});
+
+it('uses the snapshot review result immediately and retries a failed one only on demand', async () => {
+  const reload = vi.fn(async () => 'new');
+  const good = optionalRead(reload, 'snapshot');
+  const failed = optionalRead(reload, null);
+  await Promise.all([good.load(), failed.load()]);
+  expect(reload).not.toHaveBeenCalled();
+  expect(good.get()).toEqual({ pending: false, failed: false, value: 'snapshot' });
+  expect(failed.get()).toMatchObject({ pending: false, failed: true });
+  await failed.retry();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(failed.get().value).toBe('new');
+});
+
 it('cleans up a synchronous optional loader failure and releases parent listeners on success', async () => {
   vi.useFakeTimers();
   try {

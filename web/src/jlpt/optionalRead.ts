@@ -34,10 +34,16 @@ export type ReadState<T> = {
 
 // A snapshot owns one read per feature. Share results across routes, including
 // failures, until the user retries or the collection or study day changes.
-export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>) {
+export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>, initial?: T | null) {
   const listeners = new Set<() => void>();
-  let state: ReadState<T> = { pending: true, failed: false };
-  let started = false;
+  // undefined means unread. A supplied null is a completed, unsuccessful read.
+  function settled(value: T | null): ReadState<T> {
+    return value === null
+      ? { pending: false, failed: true, reason: 'empty' }
+      : { pending: false, failed: false, value };
+  }
+  let state: ReadState<T> = initial === undefined ? { pending: true, failed: false } : settled(initial);
+  let started = initial !== undefined;
   let generation = 0;
   let pending: AbortController | undefined;
 
@@ -51,15 +57,13 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
     started = true;
     const id = ++generation;
     const previous = state.value;
-    if (state.failed) publish({ pending: true, failed: false, ...(previous !== undefined && { value: previous, stale: true }) });
     const controller = new AbortController();
     pending = controller;
+    if (!state.pending) publish({ pending: true, failed: false, ...(previous !== undefined && { value: previous, stale: true }) });
     try {
       const value = await optionalDeadline(read, controller.signal);
       if (id !== generation) return;
-      publish(value === null
-        ? { pending: false, failed: true, reason: 'empty' }
-        : { pending: false, failed: false, value });
+      publish(settled(value));
     } catch (error) {
       if (id !== generation) return;
       publish({ pending: false, failed: true, reason: error instanceof DeadlineError ? 'timeout' : 'error',
@@ -69,21 +73,25 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
     }
   }
 
+  function cancel() {
+    if (!pending) return;
+    generation++;
+    pending.abort();
+    pending = undefined;
+    started = false;
+  }
+
   return {
     get: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size && state.pending) cancel();
+      };
     },
     load,
-    // Supersedes the running read. Its state stays as it was until the next load.
-    cancel() {
-      if (!pending) return;
-      generation++;
-      pending.abort();
-      pending = undefined;
-      started = false;
-    },
+    cancel,
     refresh() {
       if (state.pending) return;
       started = false;
