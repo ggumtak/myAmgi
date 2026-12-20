@@ -322,7 +322,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!deferStudySync(prefsRef.current)) return;
     transfers.current++;
     const finish = () => {
-      if (--transfers.current === 0) recheckDeferred();
+      if (--transfers.current !== 0) return;
+      const retry = autoSyncRetryRef.current;
+      const blocked = retry.blockedByTransfer;
+      retry.blockedByTransfer = false;
+      // Settlement must neither shorten backoff nor start an unrelated retry.
+      if (!deferStudySync(prefsRef.current) || retry.timer !== undefined) return;
+      if (blocked) retryAutoSyncRef.current();
+      else recheckDeferred();
     };
     void operation.then(() => {
       if (replaces) deferredHide.current = false;
@@ -470,10 +477,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const syncInFlightRef = useRef(false);
   /** A network failure of an automatic sync that still has to be made up for. */
-  const autoSyncRetryRef = useRef<{ pending: boolean; attempt: number; timer?: number }>({
-    pending: false,
-    attempt: 0,
-  });
+  const autoSyncRetryRef = useRef<{
+    pending: boolean; attempt: number; timer?: number; blockedByTransfer?: boolean;
+  }>({ pending: false, attempt: 0 });
   const clearAutoSyncRetry = useCallback(() => {
     const retry = autoSyncRetryRef.current;
     if (retry.timer !== undefined) window.clearTimeout(retry.timer);
@@ -847,7 +853,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (document.visibilityState === 'hidden') return;
     if (!isResumeSyncScreen(window.location.hash || '')) return;
     if (st.running || syncInFlightRef.current) return;
-    if (deferStudySync(prefsRef.current) && transfers.current) return;
+    if (deferStudySync(prefsRef.current) && transfers.current) {
+      retry.blockedByTransfer = retry.timer === undefined;
+      return;
+    }
     // Only the successful read calls with restart. Timers and hash changes
     // must wait for it or the skipped-read callback to recheck the hide.
     if (!restart && deferredHide.current && resumeReader.current?.reading) return;
@@ -882,13 +891,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   resumeSyncRef.current = (st: SyncStatus, deferredOnly = false) => {
     if (prefsRef.current['sync.auto'] !== true) return;
     if (!st.loggedIn || st.running || st.needsFullSync || syncInFlightRef.current) return;
-    if (deferStudySync(prefsRef.current) && transfers.current) return;
     const safe = isResumeSyncScreen(window.location.hash || '');
     if (!safe) return;
     if (autoSyncRetryRef.current.pending) {
       retryAutoSyncRef.current(!deferredOnly);
       return;
     }
+    if (deferStudySync(prefsRef.current) && transfers.current) return;
     const lastAt = Math.max(lastAutoSyncAtRef.current, st.lastSync ?? 0);
     const elapsed = Date.now() - lastAt;
     if (deferredOnly) {
@@ -993,7 +1002,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const hash = defer ? window.location.hash : '';
       const decision = decideHidden(due, hash, defer);
       if (decision === 'ignore') return;
-      if (decision === 'defer' || (defer && (transfers.current || resumeReader.current?.reading))) {
+      if (decision === 'defer' || (defer && transfers.current)) {
         deferredHide.current = true;
       } else {
         runAutoSync();

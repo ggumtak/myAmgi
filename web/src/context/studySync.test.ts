@@ -246,6 +246,16 @@ it('coalesces and flushes once on a safe screen', async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('submits a due deck-list hide synchronously even during a focus status read', async () => {
+  const { hide, route, run, trace } = await mount(true);
+  route('#/decks');
+  window.dispatchEvent(new Event('focus'));
+  hide(true); // The status promise has not resumed yet. The app may never return.
+  expect(trace).toEqual(['0 status', '0 status', '0 normal']);
+  await settle();
+  expect(run).toHaveBeenCalledExactlyOnceWith('normal');
+});
+
 it('shares the resume read with a route change and never starts a second in-flight run', async () => {
   const { hide, route, run } = await mount(true);
   hide(true);
@@ -485,8 +495,9 @@ it.each(['read last', 'cancel last', 'unmount'])('waits for both cleanup and sta
   expect(run).toHaveBeenCalledTimes(order === 'unmount' ? 0 : 1);
 });
 
-it('keeps a hide that first becomes due during cleanup until a visible safe return', async () => {
+it.each(['#/study/1', '#/decks'])('keeps a hide during cleanup on %s until a visible safe return', async hash => {
   const { hide, route, run } = await mount(true);
+  route(hash);
   let finish!: (response: Response) => void;
   vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
   const cancel = api.host.transferCancel('test');
@@ -600,6 +611,68 @@ it('blocks deferred work during an offline transfer and drops it on replacement'
   await transfer;
   route('#/deck/1');
   expect(run).not.toHaveBeenCalled();
+});
+
+it.each(['expired on settings', 'expired during transfer', 'still scheduled', 'back in study', 'cancel failed'])(
+  'rechecks a blocked retry only after the last transfer without changing backoff (%s)', async timing => {
+    const { hide, route, run } = await mount(true);
+    run.mockRejectedValueOnce(new TypeError('offline')).mockRejectedValueOnce(new TypeError('offline'));
+    hide(true);
+    hide(false);
+    await settle();
+    route('#/decks');
+    await settle();
+    route('#/settings/data');
+    if (timing !== 'still scheduled' && timing !== 'expired during transfer') await vi.advanceTimersByTimeAsync(3000);
+
+    const finish: ((response: Response) => void)[] = [];
+    vi.stubGlobal('fetch', () => new Promise<Response>(resolve => finish.push(resolve)));
+    const preview = timing === 'expired during transfer' ? api.host.transferPreview({ path: 'test' }) : null;
+    await settle();
+    const cancel = api.host.transferCancel('test');
+    route('#/decks');
+    if (preview) {
+      await vi.advanceTimersByTimeAsync(3000);
+      finish.shift()!(new Response('{}'));
+      await preview;
+    }
+    expect(run).toHaveBeenCalledOnce();
+    if (timing === 'back in study') route('#/study/1');
+    const failed = timing === 'cancel failed';
+    finish.shift()!(new Response('{}', { status: failed ? 409 : 200 }));
+    if (failed) await expect(cancel).rejects.toMatchObject({ status: 409 });
+    else await cancel;
+    await settle();
+    if (timing === 'back in study') {
+      expect(run).toHaveBeenCalledOnce();
+      route('#/decks');
+    }
+    if (timing === 'still scheduled') {
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(run).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(run).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(run).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(3);
+  }
+);
+
+it('does not restart an exhausted retry schedule on an unrelated transfer', async () => {
+  const { hide, route, run } = await mount(true);
+  run.mockRejectedValue(new TypeError('offline'));
+  hide(true);
+  hide(false);
+  await settle();
+  route('#/decks');
+  await vi.advanceTimersByTimeAsync(600000);
+  expect(run).toHaveBeenCalledTimes(6);
+  vi.stubGlobal('fetch', async () => new Response('{}'));
+  await api.host.transferCancel('test');
+  await settle();
+  expect(run).toHaveBeenCalledTimes(6);
 });
 
 it('leaves network failures to the existing retry schedule', async () => {

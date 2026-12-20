@@ -9,8 +9,10 @@ it('resolves only encoded deck media', () => {
     'C:\\a.wav', '/media/a.wav', '//host/a.mp3',
     'a\u0000.wav', '\na.wav', 'a\r.wav', 'a\t.wav', '\x7f', '\x85', '\ud800.wav', 'a\udfff',
     'https://example.org/b.mp3', '  HTTP:x', 'data:text/plain,abc.mp3', 'javascript:bad.mp3',
-    'file:clip.wav', 'blob:a', 'custom+1.a-b:x']) {
+    'file:clip.wav', 'blob:a', 'custom+1.a-b:x', 'javascript:x', ' \t ', '  FiLe:song.mp3',
+    'https:clip.mp3', 'custom+1.a-b:x.wav', 'x:opaque', 'a:b:c.mp3']) {
     expect(resolveVoice(file)).toBeNull();
+    expect(resolveVoice(file, 'avTag')).toBeNull();
   }
 });
 
@@ -31,16 +33,27 @@ it.each(files)('matches the old listening and reviewer URLs for %s', file => {
   const listening = '/media/' + encodeURIComponent(file);
   const reviewer = `/media/${encodeURIComponent(file)}`;
   const voice = resolveVoice(file);
+  expect(resolveVoice(file, 'avTag')).toEqual(voice);
   expect(voice?.url).toBe(listening);
   expect(voice?.url).toBe(reviewer);
   expect(decodeURIComponent(voice!.url.slice('/media/'.length))).toBe(file);
 });
 
-it('preserves raw AV tag filenames up to the media server boundary', () => {
-  for (const file of ['A:1.mp3', 'file:clip.wav', 'a\tb.mp3', 'a\x85.wav', ' .. ', '  ']) {
+it('keeps colons outside scheme prefixes in a single media filename', () => {
+  for (const file of ['日本語:例.mp3', '01:23.wav', 'part 1:take.ogg', 'a_b:c.mp3']) {
+    const url = '/media/' + encodeURIComponent(file);
+    expect(resolveVoice(file)?.url).toBe(url);
+    expect(resolveVoice(file, 'avTag')?.url).toBe(url);
+    expect(decodeURIComponent(url.slice('/media/'.length))).toBe(file);
+  }
+});
+
+it('allows bare single-letter labels on AV recordings only, never paths or longer schemes', () => {
+  for (const file of ['a:b.mp3', 'A:1.mp3', 'A:次+2%2F.mp3', 'B:take 2.WAV']) {
+    expect(resolveVoice(file)).toBeNull();
     expect(resolveVoice(file, 'avTag')?.url).toBe('/media/' + encodeURIComponent(file));
   }
-  for (const file of [undefined, '', '.', '..', 'a/b', 'a\\b', 'https://host/x', '\0', '\ud800']) {
+  for (const file of ['a:/b.mp3', 'a:\\b.mp3', 'a://b.mp3', 'ab:c.mp3', 'a:b\t.mp3', 'a:b.exe']) {
     expect(resolveVoice(file, 'avTag')).toBeNull();
   }
 });
