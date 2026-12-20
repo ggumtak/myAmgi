@@ -1,6 +1,6 @@
 import { rows, questionSource } from '../anki/noteFields';
 import type { DeckTreeNode } from '../anki/decks';
-import { deckTarget } from './data';
+import { deckTarget } from './deckTarget';
 import { glyphs, relatedWords, summarizeKanji, vocabularyIndex, type Character, type KanjiDay } from './kanji';
 import { grammar, questions, kanjiTypes, levelsThrough, words } from './scope';
 import { readLog } from './questions/storage';
@@ -8,9 +8,13 @@ import { vocabularyTypes } from './questions/types';
 import { levelSql } from './counts';
 import type { Level } from './settings';
 import { studyDayKey } from '../components/decks/deckListLogic';
+import type { timing } from './reviewQueue';
+
+type Clock = Awaited<ReturnType<typeof timing>>;
 
 // Today's quota needs neither the full word index nor the next level.
-export async function dailyKanji(tree: DeckTreeNode, day: string, hour: number, level: Level, signal: AbortSignal) {
+export async function kanjiQuota(tree: DeckTreeNode, day: string, clock: Clock, signal: AbortSignal) {
+  const hour = new Date(clock.start).getHours();
   const data = await rows<[string,string,string,number,number,number,number | null]>(
     `select nt.name,field_at_index(n.flds,f.ord),cast(c.did as text),c.type,c.queue,c.odid!=0,
        case when c.type!=0 then (select min(id) from revlog where cid=c.id and type=0 and ease>0) end
@@ -38,8 +42,16 @@ export async function dailyKanji(tree: DeckTreeNode, day: string, hour: number, 
   }
   if (!cards.length) return null;
   const { stats, history, learnedToday } = summarizeKanji(cards, vocabularyIndex([], new Set()), day);
-  const base = { stats, history, target, available, introduced: history.counts[0], query: '' };
-  if (!learnedToday.size) return { ...base, related: [], upcoming: 0 } satisfies KanjiDay;
+  const base: KanjiDay = { stats, history, target, available, introduced: history.counts[0], query: '',
+    related: [], upcoming: 0 };
+  return { base, learnedToday };
+}
+
+export async function dailyKanji(tree: DeckTreeNode, day: string, clock: Clock, level: Level, signal: AbortSignal) {
+  const quota = await kanjiQuota(tree, day, clock, signal);
+  if (!quota) return null;
+  const { base, learnedToday } = quota;
+  if (!learnedToday.size) return base;
   // Only return words containing a glyph actually learned today.
   const matches = await rows<[string,string,string,number,number]>(`select cast(n.id as text),field_at_index(n.flds,f.ord),
     coalesce(field_at_index(n.flds,r.ord),''), c.type!=0,

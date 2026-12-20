@@ -8,6 +8,35 @@ import {
 } from './sessionProgress';
 
 describe('session progress', () => {
+  it('charges unique first answers, including Again, and follows matching inverse steps', () => {
+    const session = new SessionProgress();
+    session.record(7, true, 1);
+    session.startNew(2, 1000, 3);
+    expect(session.undo(1, 2)).toBe(7); // switching in place keeps the last review
+    session.redo(2, 3);
+    const id = '9007199254740993';
+    session.record(8, false, 4, { newCardId: id, rating: 'again' });
+    session.record(8, false, 5, { rating: 'again' }); // learning
+    session.record(8, true, 6, { newCardId: id });
+    expect(session.remainingNew(3, 900)).toBe(1);
+    expect(session.undo(9, 10)).toBeUndefined();
+    session.undo(6, 11);
+    session.undo(5, 12);
+    expect(session.remainingNew(3, 900)).toBe(1);
+    session.undo(4, 13);
+    expect(session.remainingNew(3, 900)).toBe(2);
+    session.redo(13, 14);
+    session.record(9, true, 15, { newCardId: '9007199254740992', rating: 'hard' });
+    expect(session.remainingNew(3, 900)).toBe(0);
+    session.undo(15, 16);
+    expect(session.remainingNew(3, 900)).toBe(1);
+    expect(session.remainingNew(3, 1000)).toBe(0);
+    session.startNew(3, 2000, 3);
+    expect(session.remainingNew(3, 1001)).toBe(3);
+    expect(session.remainingNew(4, 1001)).toBe(0);
+    session.record(10, true, undefined, { newCardId: '10' });
+    expect(session.remainingNew(3, 1001)).toBe(0);
+  });
   it('does not round a mean below 4 seconds up to the threshold', () => {
     const progress = new SessionProgress();
     progress.start(2);

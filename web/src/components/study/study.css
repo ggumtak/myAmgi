@@ -18,6 +18,16 @@
   padding-right: var(--safe-right);
 }
 
+/* Reserve the same two bottom slots regardless of wait text or order advice. */
+.amgi-study-screen .amgi-review-end {
+  overflow-y: auto;
+  justify-content: flex-start;
+  padding: 16px 16px calc(20px + var(--safe-bottom));
+}
+.amgi-review-end .amgi-state-title { margin-top: auto; }
+.amgi-review-end .amgi-state-actions { margin-top: auto; padding-top: 16px; }
+.amgi-review-end .amgi-btn { overflow-wrap: anywhere; white-space: normal; }
+
 /* --- Top bar --------------------------------------------------------------- */
 .amgi-study-topbar {
   flex-shrink: 0;

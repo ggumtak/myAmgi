@@ -6,6 +6,9 @@ import HomeCard from './HomeCard';
 import JlptView from './JlptView';
 import { PaceSummary } from './PaceSummary';
 import { Today } from './Today';
+import { EndActions } from './ReviewEnd';
+import { reviewBoundary } from './data';
+import { reviewRows } from './reviewQueue';
 import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
 import { QuestionRunner } from './questions/QuestionRunner';
@@ -39,7 +42,7 @@ function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate, kanji?: Kanj
   const progress = { rows, days: 10 };
   const daily = kanji ? { ...DEFAULT_DAILY, minutes: 65 } : DEFAULT_DAILY;
   return {
-    day, daily, goal, minutes: 0, progress, attempts: [], questions: undefined,
+    day, daily, goal, minutes: 0, progress, attempts: [], questions: undefined, cutoff: Date.parse(day) + 86400000,
     practice: undefined, mock: undefined, readiness: undefined, retryJournals: undefined,
     historyPending: false, kanjiPending: false, kanjiError: undefined, retryKanji: vi.fn(), questionsPending: false, retryQuestions: vi.fn(),
     ...checklist({ ...today, reviews, kanji }, day, goal, daily, 0, progress, slot),
@@ -274,6 +277,44 @@ describe('JLPT home entry', () => {
     }
     expect(html).not.toContain('핵심 복습 · 완료');
     expect(html.match(/다시 시도/g)).toHaveLength(1);
+  });
+
+  it('offers the same learning deck from Today and the end screen only once it is due', () => {
+    const tree = { deckId: 7, children: [], reviewCount: 0, learnCount: 1, intradayLearning: 1,
+      newCount: 0 } as unknown as DeckTreeNode;
+    const later = Math.floor(Date.now() / 1000) + 60;
+    for (const due of [0, 1]) {
+      const rows = reviewRows(tree, [['7', 'words', 'N5', 0, due, 1 - due, 0, 0, due ? null : later]], 'N3', () => 1);
+      const plan = targetPlan('N3', DEFAULT_GOAL.examDate, undefined, undefined, rows);
+      const boundary = reviewBoundary(rows, 7);
+      const today = renderToStaticMarkup(<Today plan={plan} />);
+      const end = renderToStaticMarkup(<EndActions deckId={7} atNew={false} leave={vi.fn()} start={vi.fn()}
+        retry={vi.fn()} result={{ ...boundary, cutoff: Infinity, work: undefined }} />);
+      expect(today.includes('aria-label="N5 어휘 복습 시작"')).toBe(!!due);
+      expect(end.includes('다음 복습 · N5 어휘 1장')).toBe(!!due);
+      expect(plan.reviews.target?.deckId).toBe(due ? 7 : undefined);
+      expect(boundary.target?.deckId).toBe(due ? 7 : undefined);
+    }
+  });
+
+  it('keeps a completed kanji sitting checked when the previous volume has pending learning', () => {
+    const kanji = {
+      stats: { total: 60, started: 30, remaining: 30, missing: 0, recent: 30, bookRemaining: 30,
+        basic: 30, basicStarted: 30, allStarted: 30, next: undefined },
+      history: { counts: [30, 0, 0, 0, 0, 0, 0], oldest: 0, carried: 0 },
+      introduced: 30, related: [], upcoming: 0, query: '',
+      target: { deckId: 5, label: 'B', newCount: 30, uncapped: 30 },
+    };
+    const finished = targetPlan('N3', DEFAULT_GOAL.examDate, kanji, undefined, {});
+    const pending = targetPlan('N3', DEFAULT_GOAL.examDate, kanji, undefined,
+      { basic: { due: 0, later: 2, steps: [{ label: 'A', deckId: 4, due: 0, later: 2 }] } });
+    expect(pending.kanji?.done).toBe(true);
+    expect(pending.done).toBe(finished.done);
+    expect(summary(pending)).toEqual(summary(finished));
+    const html = renderToStaticMarkup(<Today plan={pending} />);
+    expect(html).toContain('나중에</strong>A · 2장');
+    expect(html).toContain('aria-label="새 한자 시작"');
+    expect(html.split('data-course="새 한자"')[1].split('</li>')[0]).toContain('is-done');
   });
 
   it('joins the kanji budget fragments with and without remaining question time', () => {

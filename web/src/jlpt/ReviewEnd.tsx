@@ -1,43 +1,124 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
+import { copy } from '../copy/remaining';
 import { EmptyState } from '../ui';
 import { nextReview } from './data';
-import { copy } from '../copy/remaining';
-import { optionalRead } from './optionalRead';
-import { useOptional } from './useOptional';
+import { optionalRead, snapshotExpiry } from './optionalRead';
+import { plannedPath, type NewWork } from './continuation';
+import { readDaily } from './settings';
 
-export function reviewEndRead(deckId: number, waiting: boolean) {
-  return waiting ? undefined : optionalRead(signal => nextReview(deckId, signal));
+type Result = Awaited<ReturnType<typeof nextReview>>;
+type Props = { deckId: number; atNew: boolean; capReached?: boolean; leave: () => void;
+  resume: (work?: NewWork) => Promise<boolean> };
+
+export function reviewEndRead(deckId: number, daily?: ReturnType<typeof readDaily>) {
+  let deferDeck = false;
+  const read = optionalRead(async signal => {
+    const result = await nextReview(deckId, signal, deferDeck, daily);
+    signal.throwIfAborted();
+    deferDeck = false;
+    return result;
+  });
+  return {
+    ...read,
+    expire: snapshotExpiry(),
+    deferCurrent() {
+      deferDeck = true;
+      return read.refresh();
+    },
+  };
 }
 
-export default function ReviewEnd({ deckId, atNew, leave, wait }: {
-  deckId: number; wait?: string; atNew: boolean; leave: () => void;
+// Invalidate an already usable result once. Never start a session on expiry.
+// Android can send focus and visibilitychange together.
+export function watchBoundary(at: number, refresh: () => void, expire = snapshotExpiry()) {
+  const cancelExpiry = expire(at, wake);
+  function cancel() {
+    cancelExpiry?.();
+    window.removeEventListener('focus', wake);
+    document.removeEventListener('visibilitychange', wake);
+  }
+  function wake() {
+    if (document.hidden) return;
+    cancel();
+    refresh();
+  }
+  window.addEventListener('focus', wake);
+  document.addEventListener('visibilitychange', wake);
+  return cancel;
+}
+
+export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: Props) {
+  const { collectionVersion, prefs, prefsHydrated } = useApp();
+  const busy = useRef(false);
+  // Only changes to daily settings affect the recommendation.
+  const dailyKey = prefsHydrated ? JSON.stringify(readDaily(prefs)) : '';
+  const source = useMemo(() => reviewEndRead(deckId, dailyKey ? JSON.parse(dailyKey) : undefined),
+    [collectionVersion, deckId, dailyKey]);
+  const state = useSyncExternalStore(source.subscribe, source.get, source.get);
+  const result = state.pending ? undefined : state.failed ? null : state.value;
+  const current = useRef<typeof source | null>(null);
+  useEffect(() => {
+    current.current = source;
+    void source.load();
+    return () => { current.current = null; };
+  }, [source]);
+  useEffect(() => {
+    if (result === undefined) return;
+    busy.current = false;
+    if (result) return watchBoundary(Math.min(result.readyAt, result.cutoff), source.refresh, source.expire);
+  }, [source, result]);
+
+  async function start() {
+    if (busy.current || source.get() !== state) return;
+    const next = result?.target ?? result?.work;
+    if (!result || !next) return;
+    if (Date.now() >= Math.min(result.readyAt, result.cutoff)) {
+      void source.refresh();
+      return;
+    }
+    busy.current = true;
+    if (next.deckId !== deckId) {
+      window.location.replace(result.work ? plannedPath(result.work, collectionVersion) : studyPath(next.deckId, 'jlpt-review'));
+      return;
+    }
+    // An idle queue can stay empty or show a new card even after a step is due.
+    // Only defer this deck for that specific read. Never reset Anki's history.
+    const stopped = await resume(result.work);
+    if (current.current !== source || source.get() !== state) return;
+    if (stopped) void source.deferCurrent();
+    else busy.current = false;
+  }
+  return <EndActions result={result} atNew={atNew} capReached={capReached} deckId={deckId} leave={leave}
+    start={start} retry={source.retry} />;
+}
+
+export function EndActions({ result, deckId, atNew, capReached, leave, start, retry }: Omit<Props, 'resume'> & {
+  result?: Result | null; start: () => void; retry: () => void;
 }) {
-  const { navigate, collectionVersion } = useApp();
-  const waiting = !!wait;
-  const source = useMemo(() => reviewEndRead(deckId, waiting), [collectionVersion, deckId, waiting, atNew]);
-  const state = useOptional(source);
-  const result = state?.failed ? null : state?.value;
+  const { navigate } = useApp();
   const next = result?.target;
-  const blocked = atNew && result?.blocked;
-  const title = result === undefined ? '다음 복습을 확인하고 있어요.' : !result ? '다음 복습을 불러오지 못했어요.'
-    : blocked ? '새 카드 뒤에 복습이 남았어요.' : next ? '이번 복습을 마쳤어요.' : '지금 할 핵심 복습을 마쳤어요.';
-  if (wait) return <EmptyState fill title="다음 학습 카드를 기다리고 있어요."
-    body={`${wait} 뒤에 다시 확인해요.`} actions={<button type="button" className="amgi-btn amgi-btn-secondary"
-      onClick={leave}>오늘의 JLPT로</button>} />;
-  return <EmptyState fill title={title}
-    body={blocked ? '남은 복습을 먼저 보려면 덱 설정에서 카드 순서를 확인해 주세요.' : undefined}
+  const work = result?.work;
+  const action = next ? copy['loop.nextReview'](result.label!, next.due!)
+    : work && (work.course === 'kanji' ? copy['loop.newKanji'] : work.course === 'words'
+      ? copy['loop.newWords'] : copy['loop.newGrammar'])(work.cap);
+  const wait = result?.later && Number.isFinite(result.readyAt)
+    ? copy['loop.waitLine'](result.later, Math.max(1, Math.ceil((result.readyAt - Date.now()) / 60000))) : undefined;
+  const blocked = !wait && atNew && result?.blocked;
+  const title = result === undefined ? copy['loop.checking'] : !result ? copy['loop.unknown']
+    : blocked ? copy['loop.order'] : capReached ? copy['loop.capReached'] : copy['loop.reviewComplete'];
+  return <EmptyState fill className="amgi-review-end" title={title}
+    body={blocked ? <>{copy['loop.orderHelp']} <button type="button" className="amgi-btn amgi-btn-secondary"
+      onClick={() => navigate(`#/deck-options/${deckId}`)}>{copy['loop.options']}</button></> : wait}
     actions={<>
-      {next && <button type="button" className="amgi-btn amgi-btn-primary"
-        onClick={() => window.location.replace(studyPath(next.deckId, 'jlpt-review'))}>
-        다음 복습 · {result?.label} {next.due}장
+      {action && <button type="button" className="amgi-btn amgi-btn-primary" onClick={start}>
+        {action}
       </button>}
-      {result === null && <button type="button" className="amgi-btn amgi-btn-primary"
-        onClick={source?.retry}>{copy['read.retry']}</button>}
-      <button type="button" className={next || result === null ? 'amgi-btn amgi-btn-secondary' : 'amgi-btn amgi-btn-primary'}
-        onClick={leave}>오늘의 JLPT로</button>
-      {blocked && <button type="button" className="amgi-btn amgi-btn-secondary"
-        onClick={() => navigate(`#/deck-options/${deckId}`)}>덱 설정</button>}
+      {result === null && <button type="button" className="amgi-btn amgi-btn-primary" onClick={retry}>
+        {copy['read.retry']}
+      </button>}
+      <button type="button" className={action || result === null ? 'amgi-btn amgi-btn-secondary' : 'amgi-btn amgi-btn-primary'}
+        onClick={leave}>{copy['loop.leave']}</button>
     </>} />;
 }

@@ -105,6 +105,20 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
   };
 }
 
+// Invalidate visible data once per expiry. If the engine returns the same
+// expired snapshot again, do not keep submitting another read.
+export function snapshotExpiry() {
+  let expired: number | undefined;
+  return (at: number, invalidate: () => void, minimumDelay = 0) => {
+    if (!Number.isFinite(at) || (at === expired && at <= Date.now())) return;
+    const timer = setTimeout(() => {
+      expired = at;
+      invalidate();
+    }, Math.max(minimumDelay, at - Date.now()));
+    return () => clearTimeout(timer);
+  };
+}
+
 // Returning to the app fires focus and visibilitychange together. Both go through one handler
 // that runs a single refresh on the next task, and none while the last successful load is
 // younger than `gap`. Collection, plan and day changes reload through their own keys.

@@ -12,7 +12,7 @@ import { levelSql } from './counts';
 import { readiness } from './companion';
 import { records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
-import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS } from './optionalRead';
+import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS, snapshotExpiry } from './optionalRead';
 import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
 import { planJournals } from './planJournals';
@@ -40,13 +40,12 @@ type ClockWriter = ReturnType<typeof goalClock>['writer'];
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
   source: NonNullable<Awaited<ReturnType<typeof identity>>>, signal: AbortSignal) {
   const base = await loadSnapshot(tree, signal, source.goal);
-  const hour = new Date(base.clock.start).getHours();
-  const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, s, hour);
+  const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, base.clock, s);
   // loadSnapshot already submitted both review reads. Publish even a failed
   // result immediately and only dispatch another pair on explicit retry.
   const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s), base.reviews ?? null);
   return { ...base, reviews, kanji: optionalRead(detailed),
-    dailyKanji: optionalRead(s => dailyKanji(base.root, day, hour, base.goal.level, s)),
+    dailyKanji: optionalRead(s => dailyKanji(base.root, day, base.clock, base.goal.level, s)),
     journals: planJournals(source.stamp, base.goal.level) };
 }
 
@@ -194,15 +193,15 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     if (row?.failed) return [kind, review?.pending ? { due: 0, pending: true } : { due: 0, retry: data?.reviews.refresh }];
     return [kind, row ?? { due: 0, pending: review?.pending, retry: review?.failed ? data?.reviews.retry : undefined }];
   })), [data, review]);
+  const expire = useMemo(snapshotExpiry, [collectionVersion, day]);
   const readyAt = Math.min(...Object.values(reviews).map(row => row?.readyAt ?? Infinity));
   useEffect(() => {
     if (tree || section !== '오늘' || !Number.isFinite(readyAt) || current?.key !== key) return;
-    const timer = window.setTimeout(() => {
+    return expire(readyAt + 100, () => {
       invalidatePlan();
       retry(n => n + 1);
-    }, Math.max(250, readyAt - Date.now() + 100));
-    return () => window.clearTimeout(timer);
-  }, [tree, section, readyAt, current, key]);
+    }, 250);
+  }, [tree, section, readyAt, current, key, expire]);
   const today = !tree && (section === '오늘' || section === 'stats');
   const detail = !tree && !today;
   const kanji = tree || section === '실전' ? undefined : today ? data?.dailyKanji : data?.kanji;
@@ -253,6 +252,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     plan: data && computed && {
       ...(data.failed.size ? { failedCourses: data.failed, retryCourses: reload } : {}),
       goal: data.goal, progress: data.progress, day, daily, minutes, attempts,
+      cutoff: current?.key === key && !stale && prefsHydrated ? data.clock.cutoff * 1000 : 0,
       // Held forms and question sets are usable while their replacement loads,
       // but they must never establish the baseline for a new achievement.
       historyPending: detail && (!practiceRead || !mockRead || !questions?.value || questions.pending

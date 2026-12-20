@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { checklist, countRows, forecast, reviewPlan, stoppingPoint, timeline, totals, type ProgressRow, type Today } from './plan';
 import { groupsFor } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from './settings';
+import { plannedNew, plannedPath } from './continuation';
+import { clearSessionProgressCache, getSessionProgress } from '../components/study/sessionProgress';
 
 const target = { deckId: 12, label: 'N4', newCount: 10, uncapped: 100 };
 const review = (due: number, deckId = 12) => ({ due, target: due ? { deckId, label: 'Test', mixed: false } : undefined });
@@ -20,6 +22,38 @@ function history(words = 1600, grammar = 200, days = 7) {
 }
 
 describe('JLPT review order', () => {
+  it('checks off introductions independently of learning and offers the deck again only when due', () => {
+    const plan = (due: number) => checklist({
+      words: { introduced: 16 }, grammar: { introduced: 2 },
+      reviews: { words: { ...review(due, 15), later: 2 - due } },
+    }, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, history());
+    const pending = plan(0);
+    expect(pending.words).toMatchObject({ done: true, remaining: 0, limit: 16 });
+    expect(pending.grammar).toMatchObject({ done: true, remaining: 0, limit: 2 });
+    expect(pending.next).toBe('독해·청해');
+    expect(plannedNew(pending, 2000)).toBeUndefined();
+    expect(plan(2).reviews.target?.deckId).toBe(15);
+    expect(plan(2).words.done).toBe(true);
+  });
+
+  it('caps a pure leaf by remaining plan and stock, with no quota in the URL', () => {
+    const leaf = { ...target, newCount: 60, leaf: true };
+    const words = { introduced: 5, available: 100, target: leaf };
+    const grammar = { introduced: 0, available: 100, target: { ...leaf, deckId: 13 } };
+    const choose = (patch: Partial<Today['words']>) => plannedNew(checklist(
+      { reviews: {}, words: { ...words, ...patch }, grammar }, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, history()), 2000);
+    const work = choose({})!;
+    expect(work).toEqual({ course: 'words', deckId: 12, cap: 11, cutoff: 2000 });
+    expect(choose({ target: { ...leaf, newCount: 3 } })?.cap).toBe(3);
+    expect(choose({ introduced: 16 })).toMatchObject({ course: 'grammar', cap: 2 });
+    expect(choose({ available: 99 })).toBeUndefined();
+    expect(choose({ available: undefined })).toBeUndefined();
+    expect(choose({ target: { ...leaf, leaf: false } })).toBeUndefined();
+    expect(plannedPath(work, 3)).toBe('#/study/12?jlpt=1&loop=1');
+    expect(getSessionProgress(12).remainingNew(3, 1000)).toBe(11);
+    clearSessionProgressCache();
+    expect(getSessionProgress(12).remainingNew(3, 1000)).toBe(0);
+  });
   it('advances after each return, skipping completed rows and learning due later today', () => {
     const rows = { other: review(1, 8), questions: review(17, 7), reverse: review(20, 6), audio: review(50, 5),
       grammar: review(35, 4), book: review(65, 3), basic: review(100, 2), words: review(140, 1) };

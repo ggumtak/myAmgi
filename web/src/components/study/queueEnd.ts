@@ -1,17 +1,11 @@
 import * as anki from '../../anki';
-import { optionalDeadline } from '../../jlpt/optionalRead';
 import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 
 /**
- * Reads for an empty queue. A JLPT review-only session ends on ReviewEnd, which only needs
- * congratsInfo for the learning wait, so it skips the deck and whole-collection graphs and the
- * deck tree. The daily streak is kept current per answer (`addDailyReview`).
+ * ReviewEnd reads the actual learning deadlines across decks in its own batch.
  */
-export async function queueEndReads(reviewsOnly: boolean, deckName?: string, signal?: AbortSignal) {
-  if (reviewsOnly) {
-    const cg = await optionalDeadline(anki.congratsInfo, signal ?? new AbortController().signal).catch(() => null);
-    return { cg };
-  }
+export async function queueEndReads(jlptLoop: boolean, deckName?: string) {
+  if (jlptLoop) return { cg: null };
   const [cg, g, allDecks, tree] = await Promise.all([
     anki.congratsInfo().catch(() => null),
     anki

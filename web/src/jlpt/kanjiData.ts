@@ -1,7 +1,7 @@
 import type { DeckTreeNode } from '../anki/decks';
 import { characterCards, notetypeByName, vocabularyFields } from '../anki/noteFields';
 import { searchNoteIds } from '../anki/search';
-import { getPreferences } from '../anki/tools';
+import type { timing } from './reviewQueue';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { deckTarget } from './data';
 import { glyphs, relatedWords, summarizeKanji, vocabularyIndex, type Character, type KanjiDay } from './kanji';
@@ -56,7 +56,7 @@ function getIndex(version: number, level: Level, signal?: AbortSignal) {
 }
 
 export async function loadKanji(version: number, level: Level, day: string, tree: DeckTreeNode,
-  signal?: AbortSignal, rollover?: number): Promise<KanjiDay | null> {
+  clock: Awaited<ReturnType<typeof timing>>, signal?: AbortSignal): Promise<KanjiDay | null> {
   const indexRequest = getIndex(version, level, signal);
   const found = await indexRequest;
   if (!found) {
@@ -64,10 +64,8 @@ export async function loadKanji(version: number, level: Level, day: string, tree
     return null;
   }
   const { valid, query, index } = found;
-  const [groups, hour] = await Promise.all([
-    Promise.all(valid.map(s => characterCards(s.name, s.ordinal, signal))),
-    rollover ?? getPreferences(signal).then(prefs => prefs.scheduling?.rollover ?? 4),
-  ]);
+  const groups = await Promise.all(valid.map(s => characterCards(s.name, s.ordinal, signal)));
+  const hour = new Date(clock.start).getHours();
   const cards: Character[] = [];
   let target: KanjiDay['target'];
   let available = 0;
@@ -76,8 +74,8 @@ export async function loadKanji(version: number, level: Level, day: string, tree
     for (const [text, id, type, queue, filtered, first] of rows) {
       const chars = glyphs(text);
       if (chars.length !== 1) continue;
-      cards.push({ glyph: chars[0], source, suspended: queue === -1, started: type !== 0, firstAt: first ?? undefined,
-        firstDay: first ? studyDayKey(new Date(first), hour) : undefined });
+      const firstDay = first ? studyDayKey(new Date(first), hour) : undefined;
+      cards.push({ glyph: chars[0], source, suspended: queue === -1, started: type !== 0, firstAt: first ?? undefined, firstDay });
       // Respect active custom study sessions, suspension and burial.
       if (filtered || queue < 0) continue;
       if (type === 0 && queue === 0) {
