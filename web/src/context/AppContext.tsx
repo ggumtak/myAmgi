@@ -22,7 +22,7 @@ import {
 } from '../host';
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
-import { autoSyncRetryDelayMs } from './autoSyncRetry';
+import { autoSyncRetryDelayMs, deckOptionsSync } from './autoSyncRetry';
 import { GameContext, mergeSettings, useGameState } from '../gameGate';
 import { createPrefsQueue } from './prefsQueue';
 
@@ -818,19 +818,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * - Coming back to an app that was left running fetches what the other devices changed
    *   ("sync.auto" only). Until now a running app synced only when it was hidden.
    */
-  const syncDeckOptionsNow = useCallback(
-    (attempt = 0) => {
-      const st = syncStatusRef.current;
-      if (!st || !st.loggedIn || st.needsFullSync) return;
-      if (st.running || syncInFlightRef.current) {
-        // A sync that started before the save may not carry it: go again once it is done.
-        if (attempt < 10) window.setTimeout(() => syncDeckOptionsNow(attempt + 1), 3000);
-        return;
-      }
-      runAutoSync();
-    },
-    [runAutoSync]
-  );
+  const deckOptions = useMemo(() => deckOptionsSync(
+    () => syncStatusRef.current, () => syncInFlightRef.current, runAutoSync
+  ), [runAutoSync]);
+  useEffect(() => deckOptions.cancel, [deckOptions]);
 
   resumeSyncRef.current = (st: SyncStatus) => {
     if (prefsRef.current['sync.auto'] !== true) return;
@@ -1013,7 +1004,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           localActivityRef.current = true;
           setCollectionVersion((v) => v + 1);
           // Sent for our own deck options screen and for Anki's official page alike.
-          if (ev.method === 'updateDeckConfigs') syncDeckOptionsNow();
+          if (ev.method === 'updateDeckConfigs') deckOptions.request();
         }
         for (const fn of Array.from(ankiPageSubscribersRef.current)) {
           try {
@@ -1044,7 +1035,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     navigate,
     reconcileSyncTransition,
     refreshSyncStatus,
-    syncDeckOptionsNow,
+    deckOptions,
   ]);
 
   const handleConfirmColpkg = async () => {
