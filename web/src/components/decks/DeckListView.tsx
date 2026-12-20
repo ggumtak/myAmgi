@@ -343,12 +343,11 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         mode === 'user' || statsVersionRef.current !== collectionVersion || !todayStreak(getHomeStreak());
 
       try {
-        const tree = await readHomeTree(signal, id => {
-          const current = id ?? currentDeckIdRef.current;
+        const tree = await readHomeTree(signal, current => {
           currentDeckIdRef.current = current;
           setCurrentDeckId(current);
           if (deckListCache?.collectionVersion === collectionVersion) deckListCache.currentDeckId = current;
-        });
+        }, currentDeckIdRef.current);
         if (gen !== loadGenRef.current) return;
         if (mode !== 'initial') invalidatePlan();
         setTreeRoot(tree);

@@ -84,6 +84,41 @@ it('publishes the deck tree without waiting on the optional selection', async ()
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('never applies a fast selection to an old tree while a refresh is pending or failed', async () => {
+  vi.useFakeTimers();
+  vi.mocked(getCurrentDeck).mockResolvedValue({ id: 42 } as never);
+  const tree = { children: [] } as never;
+  let finish!: () => void;
+  vi.mocked(deckTree).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(tree); }))
+    .mockRejectedValueOnce(new Error('unavailable'));
+  const select = vi.fn();
+  const { signal } = new AbortController();
+  const pending = readHomeTree(signal, select);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(select).not.toHaveBeenCalled();
+  finish();
+  expect(await pending).toBe(tree);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(select).toHaveBeenCalledExactlyOnceWith(42);
+  await expect(readHomeTree(signal, select)).rejects.toThrow('unavailable');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(select).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('retains the resume hint on a read failure but clears it for an unsupported deck', async () => {
+  vi.useFakeTimers();
+  vi.mocked(deckTree).mockResolvedValue({} as never);
+  vi.mocked(getCurrentDeck).mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce({ id: { toNumber: () => 2 ** 53 } } as never);
+  const select = vi.fn();
+  const { signal } = new AbortController();
+  await readHomeTree(signal, select, 42);
+  await readHomeTree(signal, select, 42);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(select.mock.calls).toEqual([[42], [null]]);
+});
+
 it('ignores the superseded selection and never rounds a large id onto a neighboring deck', async () => {
   vi.useFakeTimers();
   vi.mocked(deckTree).mockResolvedValue({} as never);

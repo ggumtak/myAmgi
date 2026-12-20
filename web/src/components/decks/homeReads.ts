@@ -8,15 +8,19 @@ import { computeAverageMsPerCard, computeHomeStreakMetrics, studyDayKey } from '
 
 // The selection is a hint for Resume. Neither the list nor its stats need
 // to wait for it. The same signal owns both reads across reloads and unmounts.
-export function readHomeTree(signal: AbortSignal, select: (id: number | null) => void) {
+export async function readHomeTree(signal: AbortSignal, select: (id: number | null) => void,
+  previous: number | null = null) {
   const tree = deckTree(undefined, signal);
-  void optionalDeadline(getCurrentDeck, signal).then(deck => {
+  const current = optionalDeadline(getCurrentDeck, signal).then(deck => {
     const id = toNumber(deck.id);
     return Number.isSafeInteger(id) && id > 0 ? id : null;
-  }, () => null).then(id => {
+  }).catch(() => previous);
+  // Apply a fast hint alongside its own tree, never to a failed refresh.
+  const result = await tree;
+  void current.then(id => {
     if (!signal.aborted) select(id);
   });
-  return tree;
+  return result;
 }
 
 export function todayStreak(value: HomeStreak | null) {
