@@ -1,3 +1,5 @@
+import { TodayStudy } from '../jlpt/TodayStudy';
+import type { Stage } from '../jlpt/studyPlan';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import Long from 'long';
 
@@ -714,6 +716,105 @@ describe('Live desktop host RPC integration', () => {
     await decks.getStudyDeck(did);
     return did;
   }
+
+  for (const ahead of [1200, 0]) for (const size of [1, 2]) {
+    it(`drains the last red even behind NEW with learnAhead=${ahead}, deck size=${size}`, async ctx => {
+      if (!proc) return ctx.skip();
+      const prefs = await tools.getPreferences();
+      try {
+        await tools.setPreferences({ ...prefs, scheduling: { ...prefs.scheduling, learnAheadSecs: ahead } });
+        const deckId = await newLearningDeck('Flow' + ahead + size, size);
+        const cutoff = (await timing()).cutoff * 1000;
+        const stage: Stage = { course: 'words', deckId, label: 'A', slots: 1, greens: 0, reds: new Map() };
+        const flow = new TodayStudy({ stages: [stage], limits: [], blocked: new Set(), started: false }, cutoff, 1);
+        const first = (await flow.next()).cards[0];
+        const id = toNumber(first.card!.id);
+        const grade = async (entry: typeof first, rating: scheduler.Rating) => {
+          await scheduler.answerCard(id, entry.states!, rating, 500);
+          const fresh = await search.getCard(id);
+          flow.record(entry.card!, fresh, await scheduler.undoStatus());
+          return fresh;
+        };
+        const original = await grade(first, scheduler.Rating.GOOD);
+        expect(original.queue).toBe(1);
+        expect(original.due * 1000).toBeGreaterThan(Date.now());
+        const next = (await scheduler.getQueuedCards()).cards[0];
+        expect(next?.queue).toBe(size > 1 ? 0 : ahead ? 1 : undefined);
+        expect((await scheduler.getQueuedCards(1, true)).cards.length).toBe(ahead ? 1 : 0);
+        const logs = () => rows('select ease from revlog where cid=? order by id', [id]);
+        for (let i = 0; i < 4; i++) {
+          const red = (await flow.next()).cards[0];
+          expect(flow.counts).toMatchObject({ fresh: 0, learning: 1, total: 1 });
+          expect(toNumber(red.card!.id)).toBe(id);
+          const repeat = await grade(red, scheduler.Rating.AGAIN);
+          expect(repeat.queue).toBe(1);
+          expect(repeat.due * 1000).toBeGreaterThan(Date.now());
+        }
+        const red = (await flow.next()).cards[0];
+        const graduated = await grade(red, scheduler.Rating.EASY);
+        expect(graduated.queue).toBe(2);
+        expect(graduated.due).toBeGreaterThan((await timing()).today);
+        expect(await logs()).toEqual([[3],[1],[1],[1],[1],[4]]);
+        expect((await flow.next()).cards).toHaveLength(0);
+        await flow.undo(await scheduler.undoStatus());
+        expect(await logs()).toEqual([[3],[1],[1],[1],[1]]);
+        expect((await search.getCard(id)).queue).toBe(1);
+        expect(toNumber((await flow.next()).cards[0].card!.id)).toBe(id);
+        await flow.redo();
+        expect((await flow.next()).cards).toHaveLength(0);
+        expect((await scheduler.getQueuedCards()).cards[0]?.card?.id).toEqual(size === 2 ? next.card!.id : undefined);
+      } finally {
+        await tools.setPreferences(prefs);
+      }
+    });
+  }
+
+  it('keeps phase one open after a lapse, undoes switches and refunds introductions, then rolls over', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await newLearningDeck('FlowA', 2);
+    const b = await newLearningDeck('FlowB', 1);
+    const [green] = await search.searchCards('deck:FlowA');
+    await search.updateCards([{ ...await search.getCard(green), queue: 2, ctype: 2, due: 0, interval: 1, reps: 1 }]);
+    const stage: Stage = { course: 'review', deckId: a, label: 'A', slots: 0, greens: 1, reds: new Map() };
+    const stages: Stage[] = [stage, { ...stage, deckId: b, course: 'kanji', slots: 1, greens: 0 },
+      { ...stage, course: 'words', slots: 1, greens: 0 }];
+    const flow = new TodayStudy({ stages, limits: [], blocked: new Set(), started: false }, (await timing()).cutoff * 1000, 1);
+    const head = async () => (await flow.next()).cards[0];
+    const rate = async (entry: Awaited<ReturnType<typeof head>>, rating = scheduler.Rating.EASY) => {
+      const cid = entry.card!.id!;
+      await scheduler.answerCard(cid, entry.states!, rating, 500);
+      flow.record(entry.card!, await search.getCard(cid), await scheduler.undoStatus());
+    };
+    const first = await head();
+    expect(first.card!.queue).toBe(2);
+    await rate(first, scheduler.Rating.AGAIN);
+    const red = await head();
+    expect(red.card!.queue).toBe(1);
+    expect(flow.counts.reviews).toBe(1);
+    await rate(red);
+    const kanji = await head();
+    expect(kanji.card!.queue).toBe(0);
+    expect(flow.notice).toBe(true);
+    expect(flow.counts.reviews).toBe(0);
+    await flow.undo(await scheduler.undoStatus());
+    const restored = await head();
+    expect(restored.card!.id).toEqual(red.card!.id);
+    expect(restored.card!.queue).toBe(1);
+    await rate(restored);
+    const fresh = await head();
+    await rate(fresh);
+    expect(toNumber((await head()).card!.deckId)).toBe(a);
+    expect(flow.counts.fresh).toBe(1);
+    await flow.undo(await scheduler.undoStatus());
+    expect(flow.counts.fresh).toBe(2);
+    const again = await head();
+    expect(again.card!.id).toEqual(fresh.card!.id);
+    flow.cutoff = Date.now() - 1;
+    await rate(again);
+    expect((await search.getCard(again.card!.id!)).queue).toBe(2);
+    expect(await head()).toBeUndefined();
+    expect(flow.rollover).toBe(true);
+  });
 
   it('ends jlpt-review at the last green even when a red comes due during it', async ctx => {
     if (!proc) return ctx.skip();
