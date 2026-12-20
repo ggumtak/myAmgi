@@ -48,7 +48,7 @@ export interface DeckActions {
   /** Opens the export sheet directly. */
   openExport: (deck: DeckMenuTarget) => void;
   /** The menu and every sheet it can open; render once. */
-  element: React.ReactElement;
+  element: React.ReactElement | null;
 }
 
 /**
@@ -138,6 +138,10 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
   }, []);
 
   const moveGenRef = useRef(0);
+
+  // Home and the wide overview share this hook. Avoid building the menu
+  // and its dialogs on every render while all of them are closed.
+  if (!anyOpen) return { openMenu, openExport, element: null };
 
   const openMove = (deck: DeckMenuTarget) => {
     const gen = ++moveGenRef.current;

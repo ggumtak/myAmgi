@@ -901,13 +901,13 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           {renderDeckSection()}
         </>
       )}
-      <ImportProgressSheet state={fileImport.progress} />
+      {fileImport.progress && <ImportProgressSheet state={fileImport.progress} />}
 
       {deckActions.element}
 
       {/* Daily Goal Configuration Sheet */}
-      <SheetOrDialog
-        open={goalSheetOpen}
+      {goalSheetOpen && <SheetOrDialog
+        open
         dismissible={!savingGoal}
         onClose={() => {
           if (!savingGoal) setGoalSheetOpen(false);
@@ -993,11 +993,11 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             </div>
           )}
         </form>
-      </SheetOrDialog>
+      </SheetOrDialog>}
 
       {/* Empty State Create Deck Modal */}
-      <SheetOrDialog
-        open={emptyCreateOpen}
+      {emptyCreateOpen && <SheetOrDialog
+        open
         dismissible={!busyModal}
         onClose={() => {
           if (!busyModal) setEmptyCreateOpen(false);
@@ -1044,17 +1044,17 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             />
           </div>
         </form>
-      </SheetOrDialog>
+      </SheetOrDialog>}
 
       {/* .colpkg confirm dialog (from empty state import) */}
-      <SheetOrDialog
-        open={colpkgConfirm !== null}
+      {colpkgConfirm && <SheetOrDialog
+        open
         dismissible={!busyModal}
         onClose={() => {
           if (!busyModal) setColpkgConfirm(null);
         }}
         title="컬렉션 전체 덮어쓰기"
-        subtitle={colpkgConfirm?.name}
+        subtitle={colpkgConfirm.name}
         footer={
           <>
             <button
@@ -1101,7 +1101,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           가져온 <code>.colpkg</code> 파일로 현재 기기의 모든 덱과 학습 기록을 바꿉니다.
           진행하기 전에 현재 데이터는 자동으로 안전 백업됩니다.
         </p>
-      </SheetOrDialog>
+      </SheetOrDialog>}
     </div>
   );
 };

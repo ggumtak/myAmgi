@@ -66,6 +66,15 @@ try {
     assert.deepEqual({ trees, current, graphs }, { trees: 1, current: 1, graphs: 2 });
     assert.equal(await page.evaluate(() => window.rowFormats), 1);
     if (!showHome) {
+      for (const trigger of ['.amgi-home-goal', '.amgi-deck-more-btn']) {
+        const button = page.locator(trigger).first();
+        await button.click();
+        await page.getByRole('dialog').waitFor();
+        await page.keyboard.press('Escape');
+        await page.getByRole('dialog').waitFor({ state: 'detached' });
+        await page.waitForFunction(() => document.body.style.overflow !== 'hidden');
+        assert.equal(await button.evaluate(el => el === document.activeElement), true);
+      }
       const child = page.locator('[data-deck-id="5"]');
       await child.waitFor();
       await page.locator('.amgi-deck-chevron').click();
