@@ -109,8 +109,34 @@ class UiUpdateCoordinatorTest {
         assertEquals("2.0.101", restart().active?.version)
     }
 
+    @Test fun startupHasPriorityAndRunsOnceEvenUnderContention() {
+        val other = restart()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val coordinator = UiUpdateCoordinator(temp.root) { calls.incrementAndGet() }
+        bundle("ui-ota", id.version)
+        val part = temp.newFile("ui-ota.zip.part")
+        assertNull(coordinator.tryExclusive { error("must refuse before startup") })
+        val entered = CountDownLatch(1)
+        lateinit var worker: Thread
+        other.tryExclusive {
+            worker = thread {
+                entered.countDown()
+                coordinator.reconcile("2.0.90", 95)
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertNull(coordinator.tryExclusive { true })
+        }
+        worker.join(5000)
+        assertFalse(worker.isAlive)
+        coordinator.reconcile("9", 95)
+        assertEquals(1, calls.get())
+        assertEquals(id.version, coordinator.active?.version)
+        assertFalse(part.exists())
+        assertTrue(coordinator.tryExclusive { true } == true)
+    }
+
     @Test fun overlapReturnsBusy() {
-        val coordinator = UiUpdateCoordinator(temp.root)
+        val coordinator = restart()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val first = thread {
@@ -118,7 +144,7 @@ class UiUpdateCoordinatorTest {
         }
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
-            assertNull(UiUpdateCoordinator(temp.root).tryExclusive { true })
+            assertNull(coordinator.tryExclusive { true })
         } finally {
             release.countDown()
             first.join()

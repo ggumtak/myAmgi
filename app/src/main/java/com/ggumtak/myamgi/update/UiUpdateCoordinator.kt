@@ -6,8 +6,10 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
-/** One gate even across activity/server recreation. No waiting and no recursive acquisition. */
+/** Startup owns first admission. All ordinary requests are nonblocking and nonrecursive. */
 internal class UiUpdateCoordinator(private val root: File, private val invalidate: () -> Unit = {}) {
     private val store = FailedUiStore(root)
 
@@ -59,8 +61,22 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
         id
     }.getOrNull()
 
-    fun reconcile(builtIn: String?, build: Int) = tryExclusive {
-        active = null
+    private val started = AtomicBoolean()
+    @Volatile private var reconciled = false
+
+    fun reconcile(builtIn: String?, build: Int) {
+        checkWorker()
+        if (!started.compareAndSet(false, true)) return
+        admission.withLock {
+            try {
+                reconcileLocked(builtIn, build)
+            } finally {
+                reconciled = true
+            }
+        }
+    }
+
+    private fun reconcileLocked(builtIn: String?, build: Int) {
         runCatching {
             val failed = store.failed()
             val baseline = checkNotNull(builtIn)
@@ -120,15 +136,19 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
         }.getOrDefault(false)
     } == true
 
-    val inProgress: Boolean get() = admitted.get()
+    val inProgress: Boolean get() = !reconciled || admission.isLocked
+
+    private fun checkWorker() {
+        check(Looper.myLooper()?.let { it === Looper.getMainLooper() } != true)
+    }
 
     fun <T : Any> tryExclusive(work: () -> T): T? {
-        check(Looper.myLooper()?.let { it === Looper.getMainLooper() } != true)
-        if (!admitted.compareAndSet(false, true)) return null
-        return try { work() } finally { admitted.set(false) }
+        checkWorker()
+        if (!reconciled || admission.isHeldByCurrentThread || !admission.tryLock()) return null
+        return try { work() } finally { admission.unlock() }
     }
 
     private companion object {
-        val admitted = AtomicBoolean()
+        val admission = ReentrantLock()
     }
 }
