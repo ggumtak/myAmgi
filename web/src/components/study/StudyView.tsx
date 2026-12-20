@@ -1794,8 +1794,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       suspendNote: [anki.BuryOrSuspendMode.SUSPEND, '이 노트의 모든 카드를 일시 중지했습니다.', '노트를 일시 중지하지 못했습니다.'],
     } as const)[action];
     try {
-      await anki.buryOrSuspendCards(note ? [] : [id], note ? [id] : [], mode);
-      if (flow && activeCard?.card) flow.afterHide(activeCard.card, note);
+      if (flow && activeCard?.card) await flow.hide(activeCard.card, note, mode);
+      else await anki.buryOrSuspendCards(note ? [] : [id], note ? [id] : [], mode);
       markLocalActivity();
       currentCardIdRef.current = null;
       showToast(success, 'info', actions.hideUndo(handleUndo));

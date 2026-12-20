@@ -1,5 +1,5 @@
 import { checkedStates, TodayStudy } from '../jlpt/TodayStudy';
-import type { Stage } from '../jlpt/studyPlan';
+import { studyPlan, type Stage } from '../jlpt/studyPlan';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import Long from 'long';
 
@@ -1980,6 +1980,45 @@ describe('Today study reconciliation', () => {
     return { deckId, ids, review };
   }
 
+  it('grades 25 of 35 words after a quiet refresh and burial, then returns to a finished Today', async ctx => {
+    if (!proc) return ctx.skip();
+    const type = await notetypes.addNotetype({
+      name: 'JLPT MAX덱 어휘', config: { kind: notetypes.NotetypeKind.KIND_NORMAL },
+      fields: [{ name: 'Word', config: {} }],
+      templates: [{ name: '어휘', config: { qFormat: '{{Word}}', aFormat: 'A' } }],
+    });
+    const did = await decks.createSimpleDeck('QuietWords');
+    ctx.onTestFinished(async () => {
+      await decks.removeDecks([did]);
+      await notetypes.removeNotetype(type.id);
+    });
+    const deck = await decks.getDeck(did);
+    await decks.updateDeck({ ...deck, normal: { ...deck.normal, newLimit: 50 } });
+    for (let i = 0; i < 35; i++) {
+      await notes.addNote({ notetypeId: type.id, fields: ['W' + i], tags: ['jlpt::N3'] }, did);
+    }
+    async function today() {
+      const { today, reviews, progress } = await loadSnapshot(undefined, undefined, DEFAULT_GOAL);
+      return checklist({ ...today, reviews: reviews! }, '2027-01-01', DEFAULT_GOAL, { ...DEFAULT_DAILY, words: 25 }, 0, progress);
+    }
+    const flow = await make(...studyPlan(await today()).stages);
+    expect(flow.stage).toMatchObject({ slots: 25, stock: 35 });
+    const shown = (await head(flow)).card!;
+    await flow.prepareRefresh(2);
+    await flow.hide(shown, false, scheduler.BuryOrSuspendMode.BURY_USER);
+    for (let left = 25; left; left--) {
+      const next = await head(flow);
+      expect(next.card!.queue).toBe(0);
+      expect(next.card!.id).not.toEqual(shown.id);
+      expect(flow.counts.fresh).toBe(left);
+      await answer(flow, next);
+    }
+    expect(await head(flow)).toBeUndefined();
+    const back = await today();
+    expect(back.words).toMatchObject({ introduced: 25, remaining: 0, done: true });
+    expect(studyPlan(back).stages).toEqual([]);
+  });
+
   it('settles the daily quota successfully in a words and grammar collection without kanji', async ctx => {
     if (!proc) return ctx.skip();
     await seedJlpt();
@@ -2212,8 +2251,7 @@ describe('Today study reconciliation', () => {
       const flow = await make(a.review, b.review);
       const shown = (await head(flow)).card!;
       expect(flow.counts.reviews).toBe(3);
-      await scheduler.buryOrSuspendCards([shown.id!], [], mode);
-      flow.afterHide(shown, false);
+      await flow.hide(shown, false, mode);
       const tree = vi.spyOn(decks, 'deckTree');
       try {
         const other = await head(flow);
@@ -2233,20 +2271,51 @@ describe('Today study reconciliation', () => {
       } finally { tree.mockRestore(); }
     });
 
+    it(`excludes only available NEW siblings from a quiet stock change, mode=${mode}`, async ctx => {
+      if (!proc) return ctx.skip();
+      const a = await decks.createSimpleDeck('NoteA' + mode);
+      const b = await newLearningDeck('NoteB' + mode, 5);
+      const child = await decks.createSimpleDeck('NoteB' + mode + '::Child');
+      const c = await newLearningDeck('NoteC' + mode, 2);
+      ctx.onTestFinished(async () => { await decks.removeDecks([a, b, c]); });
+      const type = await notetypes.addNotetype({
+        name: 'New siblings ' + mode, config: { kind: notetypes.NotetypeKind.KIND_NORMAL },
+        fields: [{ name: 'Test', config: {} }],
+        templates: [0, 1, 2, 3].map(i => ({ name: String(i), config: { qFormat: '{{Test}}' + i, aFormat: 'A' } })),
+      });
+      const added = await notes.addNote({ notetypeId: type.id, fields: ['S'], tags: [] }, a);
+      const [, sibling, buried, limited] = await notes.cardsOfNote(added.noteId);
+      await search.setDeck([sibling, buried], child);
+      await search.setDeck([limited], c);
+      await scheduler.buryOrSuspendCards([buried], [], scheduler.BuryOrSuspendMode.BURY_USER);
+      const flow = await make(stage(a), { ...stage(b, 3), stock: 6 }, stage(c, 3));
+      const shown = (await head(flow)).card!;
+      const [other] = await search.searchCards('deck:NoteB' + mode + ' -deck:NoteB' + mode + '::Child');
+      await search.updateCards([{ ...await search.getCard(other), ctype: 2, queue: 2, reps: 1, interval: 1, due: 99999 }]);
+      const deck = await decks.getDeck(c);
+      await decks.updateDeck({ ...deck, normal: { ...deck.normal, newLimit: 1 } });
+      await flow.prepareRefresh(2);
+      await flow.hide(shown, true, mode);
+      expect(toNumber((await head(flow)).card!.deckId)).toBe(b);
+      expect(flow.work.stages).toMatchObject([
+        { deckId: b, stock: 4, slots: 2 }, { deckId: c, stock: 2, slots: 1 },
+      ]);
+      await flow.refresh(3);
+      expect(flow.counts.fresh).toBe(3);
+    });
+
     it(`does not treat hiding the only card as a grade after switching decks, mode=${mode}`, async ctx => {
       if (!proc) return ctx.skip();
       const a = await newLearningDeck('HideA' + mode, 1);
       const b = await newLearningDeck('HideB' + mode, 1);
       const flow = await make(stage(a), stage(b));
       const shown = (await head(flow)).card!;
-      const id = shown.id!;
-      await scheduler.buryOrSuspendCards([id], [], mode);
-      flow.afterHide(shown, false);
+      await flow.hide(shown, false, mode);
       expect(toNumber((await head(flow)).card!.deckId)).toBe(b);
       const status = await scheduler.undoStatus();
       expect(flow.canUndo(status)).toBe(false);
       expect(await flow.undo(status)).toBeUndefined();
-      expect((await search.getCard(id)).queue).toBe(mode === scheduler.BuryOrSuspendMode.SUSPEND ? -1 : -3);
+      expect((await search.getCard(shown.id!)).queue).toBe(mode === scheduler.BuryOrSuspendMode.SUSPEND ? -1 : -3);
     });
   }
 
@@ -2276,8 +2345,7 @@ describe('Today study reconciliation', () => {
     }
     expect(toNumber(shown.card!.id)).toBe(green);
     const before = flow.counts.reviews;
-    await scheduler.buryOrSuspendCards([], [added.noteId], scheduler.BuryOrSuspendMode.SUSPEND);
-    flow.afterHide(shown.card!, true);
+    await flow.hide(shown.card!, true, scheduler.BuryOrSuspendMode.SUSPEND);
     expect(await head(flow)).toBeDefined();
     expect(flow.counts.reviews).toBe(before - 3);
     expect(flow.work.stages.some(s => s.reds.has(red))).toBe(false);
@@ -2310,8 +2378,7 @@ describe('Today study reconciliation', () => {
         expect((await head(flow)).card!.id).toEqual(green.card!.id);
         expect(header()).toEqual(exposed);
       }
-      await scheduler.buryOrSuspendCards([green.card!.id!], [], scheduler.BuryOrSuspendMode.BURY_USER);
-      flow.afterHide(green.card!, false);
+      await flow.hide(green.card!, false, scheduler.BuryOrSuspendMode.BURY_USER);
       expect((await head(flow)).card!.queue).toBe(0);
       expect(flow.counts.reviews).toBe(0);
     });

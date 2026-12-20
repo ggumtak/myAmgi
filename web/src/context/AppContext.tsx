@@ -128,12 +128,6 @@ function isResumeSyncScreen(hash: string): boolean {
   return /^(#\/?|#\/decks|#\/deck\/\d+|#\/jlpt(?:\?.*)?)?$/.test(hash);
 }
 
-export function deferHiddenSync(hash: string) {
-  const [path, query] = hash.split('?');
-  const params = new URLSearchParams(query);
-  return path.startsWith('#/study/') && params.get('jlpt') === '1' && params.has('today');
-}
-
 // An SSE event or an explicit status refresh can finish before startup.
 // The initial response must never sign the UI back in after a logout.
 export function startupSync(current: SyncStatus | null, loaded: SyncStatus | null, prefs: HostPrefs, hash: string) {
@@ -440,7 +434,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [applySyncStatus]);
 
   const syncInFlightRef = useRef(false);
-  /** An automatic sync deferred during daily study or after a network failure. */
+  /** A network failure of an automatic sync that still has to be made up for. */
   const autoSyncRetryRef = useRef<{ pending: boolean; attempt: number; timer?: number }>({
     pending: false,
     attempt: 0,
@@ -942,12 +936,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ? since >= HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS
         : since >= HIDDEN_SYNC_MIN_INTERVAL_MS;
       if (!due) return;
-      // Sync can clear the last grade. The existing hash/resume listeners
-      // drain this request on a safe screen, with all usual account checks.
-      if (deferHiddenSync(window.location.hash)) {
-        autoSyncRetryRef.current.pending = true;
-        return;
-      }
       runAutoSync();
     };
     document.addEventListener('visibilitychange', onHidden);

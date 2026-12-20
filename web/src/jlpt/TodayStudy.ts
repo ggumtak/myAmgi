@@ -14,7 +14,8 @@ import { remaining, reviewStages, type Stage, type studyPlan } from './studyPlan
 type Work = ReturnType<typeof studyPlan>;
 type Status = anki.UndoStatus | null;
 type Card = NonNullable<anki.QueuedCard['card']>;
-type Hidden = { card: Card; note: boolean };
+type HiddenCard = [id: number, deckId: number, queue: number];
+type Hidden = { card: Card; cards: HiddenCard[] };
 type Selection = { deckId: number; step: number; label: string };
 type Change = {
   stage: Stage; card: Card; due?: number; step: number; label: string; switches: Selection[];
@@ -147,32 +148,36 @@ export class TodayStudy {
     if (!pending.retry) this.pending = pendingSnapshot(pending.level, this.cutoff, pending.version, true);
   }
 
-  afterHide(card: Card, note: boolean) {
-    this.hidden = { card, note };
+  async hide(card: Card, note: boolean, mode: anki.BuryOrSuspendMode) {
+    // After the edit Anki's negative queues no longer identify which
+    // siblings were available NEW. A sync may also have changed the head.
+    const id = note ? card.noteId! : card.id!;
+    const cards: HiddenCard[] = note || this.pending
+      ? await rows<HiddenCard>(`select id,did,queue from cards where ${note ? 'nid' : 'id'}=?`, [String(id)])
+      : [[anki.toNumber(id), anki.toNumber(card.deckId), card.queue!]];
+    await anki.buryOrSuspendCards(note ? [] : [id], note ? [id] : [], mode);
+    this.hidden = { card, cards };
     this.invalidateSnapshot();
   }
 
   // A note can have siblings in several decks, including local learning
   // steps that the normal sync reconciliation deliberately preserves.
-  private async reconcileHidden({ card, note }: Hidden) {
-    const hidden = note
-      ? await rows<[number, number]>('select id,did from cards where nid=?', [String(card.noteId)])
-      : [[anki.toNumber(card.id), anki.toNumber(card.deckId)]];
+  private async reconcileHidden({ card, cards: hidden }: Hidden) {
     for (const stage of this.work.stages) {
       for (const [id] of hidden) stage.reds.delete(id);
     }
     if (this.pending) {
-      await this.refresh(this.pending.version);
+      // A newer version can supersede the read. Keep the edit until a
+      // snapshot actually replaces the stock baseline.
+      while (this.pending) await this.refresh(this.pending.version);
     } else {
       const root = await studyRead('deckTree', () => anki.deckTree());
-      const affected = new Set(hidden.map(([, did]) => did));
       // The tree also counts greens still blocked behind NEW. Remove the
       // visible green from its serving stage before capping sibling counts.
       if ((card.queue === 2 || card.queue === 3) && this.stage.greens) this.stage.greens--;
       for (const stage of this.work.stages) {
-        if (stage !== this.stage && !affected.has(stage.deckId)) continue;
         const deck = findDeck(root, stage.deckId);
-        if (!deck) continue;
+        if (!deck || (stage !== this.stage && !hidden.some(([, did]) => findDeck(deck, did)))) continue;
         // Never import blocked greens or make a hidden NEW spend a slot.
         stage.greens = Math.min(stage.greens, deck.reviewCount + deck.interdayLearningUncapped);
         if (stage.course !== 'review') {
@@ -205,11 +210,15 @@ export class TodayStudy {
     const previous = this.stage;
     const fresh: Stage[] = [];
     for (const stage of this.work.stages) {
-      if (stage.course === 'review' || !findDeck(root, stage.deckId)) continue;
-      const target = deckTarget(root, stage.deckId, stage.label)!;
-      const spent = Math.max(0, (stage.stock ?? 0) - target.uncapped);
+      if (stage.course === 'review') continue;
+      const deck = findDeck(root, stage.deckId);
+      if (!deck) continue;
+      const target = deckTarget(deck, stage.deckId, stage.label)!;
+      // Stock includes children. Only independent losses spend slots.
+      const removed = this.hidden?.cards.filter(([, did, queue]) => queue === 0 && findDeck(deck, did)).length ?? 0;
+      const spent = Math.max(0, (stage.stock ?? 0) - removed - target.uncapped);
       fresh.push({ ...stage, stock: target.uncapped, reds: new Map(), greens: 0,
-        slots: Math.max(0, Math.min(stage.slots - spent, target.newCount)) });
+        slots: Math.max(0, Math.min(stage.slots - spent, target.uncapped, target.newCount)) });
     }
     // Preserve local steps served by mixed decks even without a classified row.
     const stages = [...reviews, ...fresh];
