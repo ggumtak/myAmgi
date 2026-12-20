@@ -28,6 +28,24 @@ class TransferRecoveryTest {
         return dir
     }
 
+    @Test fun interruptedJlptReplacementRestoresOriginal() {
+        val live = collection("old")
+        val next = collection("new")
+        val prefs = tmp.newFile("prefs.json")
+        val before = jlptFixture().toString()
+        prefs.writeText(before)
+        assertThrows(FileSystemException::class.java) {
+            TransferSwap(tmp.root, live).install(next, File(tmp.root, "retired")) {
+                prefs.writeText(jsonOf("jlpt.words" to 1).toString())
+                throw FileSystemException("interrupted")
+            }
+        }
+        recoverOfflineTransfer(tmp.root, live)
+        assertEquals(before, prefs.readText())
+        assertEquals(jlptFixture(), Prefs(prefs).all())
+        assertEquals("old".repeat(256 * 1024), File(live, "collection.media/sample.txt").readText())
+    }
+
     @Test fun lowSpaceLeavesTheOriginalForItsOwnRecoveryOnly() {
         val data = tmp.root
         val live = collection("original")

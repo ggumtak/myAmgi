@@ -13,9 +13,17 @@ import java.time.LocalDate
 
 /** Version 1 only transfers explicit, typed UI settings. Never export the prefs file or a namespace. */
 internal object TransferPreferences {
+    private fun valid(key: String, value: JsonElement): Boolean {
+        val ok = rule(key)?.invoke(value) == true
+        if (!ok && JlptTransferPreferences.rule(key) != null) {
+            throw HostError.badRequest("이전 파일의 앱 설정 형식이 올바르지 않습니다.", "transfer_jlpt_invalid")
+        }
+        return ok
+    }
+
     fun portable(all: JsonObject): JsonObject {
         ProfileLedger.checkGroup(all)
-        val portable = JsonObject(all.filter { (key, value) -> rule(key)?.invoke(value) == true })
+        val portable = JsonObject(all.filter { (key, value) -> valid(key, value) })
         if (ProfileLedger.KEY in all || ProfileLedger.HISTORY in all || "room.start" in all) {
             // Never produce a partial profile, even when an unrelated preference can be filtered out.
             if (all.keys.any { ProfileLedger.protectedKey(it) && rule(it) != null && it !in portable }) {
@@ -26,7 +34,7 @@ internal object TransferPreferences {
     }
 
     fun validate(input: JsonObject): JsonObject {
-        if (input.any { (key, value) -> rule(key)?.invoke(value) != true }) {
+        if (input.any { (key, value) -> !valid(key, value) }) {
             throw HostError.badRequest("이전 파일의 앱 설정 형식이 올바르지 않습니다.", "invalid-transfer-preferences")
         }
         ProfileLedger.checkGroup(input)
@@ -104,7 +112,7 @@ internal object TransferPreferences {
         else -> when {
             stroke.hasId(key) -> decimal(0.25..10.0)
             sticky.hasId(key) -> ::boolean
-            else -> null
+            else -> JlptTransferPreferences.rule(key)
         }
     }
 

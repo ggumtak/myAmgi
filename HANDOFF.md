@@ -1,5 +1,13 @@
 # myAmgi 인수인계
 
+## 2026-12-20 · M2 네이티브 안정성과 JLPT 이전 (로컬, 미배포)
+
+- Codex, `codex/native-reliability`, 기준 `origin/main`의 `040e3df`. 연결된 Git 인덱스와 FETCH_HEAD 권한 제한으로 별도 Git 디렉터리에서 6개 커밋을 만들었다. 전달본은 `.proof/m2.bundle`, 결과는 `.proof/m2-report.md`에 있다. 푸시·병합·배포 없음. APK 76은 APK 75 이후의 첫 네이티브 릴리스를 뜻한다. CI 번호가 확정되면 README의 수신 최소 버전을 실제 번호로 명시한다.
+- OTA 중복 실행 차단, 설치본 검증·중단 복구·영구 격리, 인증된 엔진 상태와 요청별 대기·실행 시간, 전경 응답 감시를 추가했다. JLPT 기기 설정과 기록 13개 키를 검증해 이전하고 헤더 초과나 손상 시 교체 전에 중단한다. 게임·학습 흐름·목표 저장은 그대로다.
+- JDK 21과 로컬 가상 빌드 번호 92로 `:core:test` 99건, `:app:testProDebugUnitTest` 49건 통과(별도 한자 앱·APK가 필요한 2건 건너뜀), `:app:assembleProDebug`, `:desktop:installDist`, web의 `npm test -- --configLoader native` 844건(엔진 29건 포함), `npx tsc -b`, `npm run build -- --configLoader native`, `python -m unittest -v tools/test_tools.py` 15건을 확인했다. 기존 청크 크기 경고가 있다.
+- 로컬에는 SDK 37만 있어 Git에서 제외되는 `.proof/sdk.gradle`로 API 37·빌드 도구 36을 사용했다. 샌드박스의 JAR 접근 제한 때문에 생성된 BuildConfig의 javac 클래스 경로를 비웠다. 디버그 키 잠금이 거부돼 해당 검증 태스크를 제외하고 keytool과 apksigner로 따로 검사했다. 배포 전 CI 표준 API 36 빌드와 서명·내장 UI·update-files 확인이 필요하다.
+- M0 합성 검사 5건 통과. 오프라인 스냅숏이 지정되지 않아 실제 자료 5쌍 검증은 보류했다. 실기기에서는 APK 75 위에 업데이트, 적용 두 번 빠르게 누르기, 손상된 합성 OTA → 기본 화면 복구 → 재시작 → 더 높은 OTA 적용, 일시 정지·복귀 뒤 감시, 동기화 중 기다리기만 표시, 폐기 가능한 프로필에서 구형·신형 파일 이전과 안전 백업 복원을 확인한다.
+
 ## 2026-12-20 · UI 2.0.91과 웹 재검토 통합 (작업 트리)
 
 - `codex/review-on-main-1220`에서 `79d5d4c`와 `origin/main` `f149974`의 충돌을 정리했다. 스테이징·커밋·푸시·배포는 하지 않았다.

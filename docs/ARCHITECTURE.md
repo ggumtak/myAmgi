@@ -50,6 +50,8 @@ and a `Host` header of `127.0.0.1:<port>` or `localhost:<port>`; otherwise `403`
 
 UI state must not rely on `localStorage`: the port (and therefore the origin) changes between launches.
 
+- 인증된 `POST /api/host/health`는 `activeOp`, `activeSinceMs`, `elapsedMs`, `queued`, `waitMs`, `execMs`를 반환한다. 단조 시계를 사용하며 유휴 상태의 진행 정보는 null이다. 마지막으로 끝난 같은 호출의 대기·실행 시간을 함께 게시한다. 원자적으로 읽는 불변 상태라 엔진·컬렉션·설정·업데이트 잠금과 파일 접근이 필요 없다.
+- `/_anki/`와 호스트 RPC의 `Server-Timing`은 그 요청에서 엔진 잠금을 기다린 시간과 실행 시간의 합계를 각각 `wait`, `exec`로 보낸다. 중첩 호출은 한 번만 센다. 합계 2초 또는 대기 1초를 넘으면 작업 이름과 시간만 경고한다. 진행률·중단 경로의 잠금 방식은 그대로다.
 - `info` → `{appVersion, build, flavor, platform: "android"|"desktop", device, uiVersion, backendVersion, studyReminders?}`
 - Android에서 `info.studyReminders`가 참인 경우에만 `reminder.status`, `reminder.set {enabled, minuteOfDay}`, `reminder.settings`를 호출한다. 앞의 두 요청은 `{enabled, minuteOfDay, allowed}`를 반환한다. `enabled`는 사용자의 선택이며 `allowed`는 현재 시스템 권한과 알림 채널의 허용 여부다.
 - 알림은 기기별 SharedPreferences와 AlarmManager를 쓴다. 수신 시 다음 알림부터 예약하고 Anki의 `graphs("", 1)`과 최상위 덱별 잔여 수를 확인한다. 두 시간 이상 지연됐거나 Anki 날짜가 바뀐 알림은 생략한다. 재부팅과 시각·시간대 변경, 앱 교체 시 다시 예약한다.
@@ -62,6 +64,8 @@ UI state must not rely on `localStorage`: the port (and therefore the origin) ch
 - `backup.create`, `backup.list`, `backup.restore {name}` → `{ok, safetyBackup}` (`backup-YYYY-MM-DD-HH.MM.SS.colpkg` in `dataDir/backups`, without media like Anki's own backups, kept count = pref `backup.keep`, default 20; automatic backup before every full download / colpkg import / restore)
 - `info.offlineTransfer`가 있으면 설정의 백업 화면에서만 이전 UI를 읽는다. `transfer.export`는 기존 내보내기 경로와 같은 다운로드 응답을 사용한다. Android는 기존 `CreateDocument`와 `OpenDocument`로 파일을 주고받는다. APK와 계정 정보는 포함하지 않는다.
 - `.myamgi` v1은 8바이트 `MYAMGI\r\n`, 4바이트 헤더 길이, UTF-8 JSON(버전·생성 시각·출처·허용 설정, 최대 1MiB), 8바이트 파일 길이, 미디어 포함 최신 `.colpkg`, 앞부분 전체의 SHA-256 32바이트 순이다. 길이는 빅 엔디언이다. `flavor`는 파일을 만든 앱을 표시하는 문자열이다. 알 수 없는 출처도 v1 형식과 설정 검사를 통과하면 가져온다. 해시는 손상을 검사하며 작성자를 인증하지 않는다. Anki 형식이 바뀌면 `TransferArchive`의 ZIP 검사와 버전 호환성을 함께 검토한다.
+- `JlptTransferPreferences`는 하루 설정 6개와 `jlpt.bookMinutes.v1`, `jlpt.goalClock.v1`, `jlpt.milestones.v1`, `jlpt.ear1`, `jlpt.attempts.v1`, `jlpt.practice.v1`, `jlpt.mock.v1`만 추가한다. 잘못된 기록이 있으면 내보내기·미리보기를 중단한다. 전체 UTF-8 헤더 한도는 1MiB다. 기기 타이머·캐시·동기화 자격 증명·업데이트 상태는 제외한다.
+- 컬렉션 생성 시각과 노트 유형 ID는 십진 문자열로 유지한다. 가져올 때 기기의 이전 기록과 합치지 않고 없는 이전 대상 키도 지워 다른 컬렉션에 재생되지 않게 한다. 목표는 원래 Anki 컬렉션 설정에만 있다. 새 키가 들어간 파일은 두 기기 모두 APK 75 다음 첫 Pro 설치본 이상으로 업데이트해야 한다.
 - 수동 이전에만 `TransferSpace`를 적용한다. 파일 4GiB, 미디어 5만 개, 확장 상한과 복원 후 파일 합계 각각 8GiB까지 허용한다. 현재 Anki가 만드는 단일 Zstandard 프레임은 길이가 생략될 수 있어 각 블록의 헤더를 순회한다. RAW·RLE는 해제 길이, 압축 블록은 각각 최대 128KiB로 계산한다. ZIP의 나머지 항목도 합산한다.
 - 업로드, 내부 패키지 복사, 네이티브 복원, 내보내기·안전 백업과 교체 전에 필요한 공간 외에 64MiB를 더 확인한다. 복원에는 미디어당 8KiB를 추가한다. 실제 파일 합계에는 SQLite 보조 파일도 포함한다. 이는 파일시스템 예약이 아니므로 동시에 공간이 줄면 쓰기가 실패할 수 있다.
 - `transfer.preview`는 업로드 경로 `path` 또는 `transfer.list`의 안전 사본 이름 `backup`을 받아 별도 백엔드에서 복원·검사하고 일회용 ID를 반환한다. `transfer.cancel`은 해당 미리보기를 폐기한다. `transfer.apply`는 유효한 ID와 명시적 `replace: true`가 필요하다. 승인한 ID는 검사나 백업에 실패해도 재사용할 수 없다. 동기화 중이거나 미리보기 이후 대상 변경을 감지하면 거부한다.
@@ -78,8 +82,10 @@ Anything not listed that needs the engine goes through `/_anki/<method>` directl
 ## Android shell (`app/`)
 
 - `MainActivity` handles `uiMode|screenLayout|smallestScreenSize|density|fontScale` (plus orientation/keyboard) itself: a dark-mode switch or split screen keeps the WebView and its state; the page follows `prefers-color-scheme` and re-sends its bar colours.
-- A WebView renderer crash (`onRenderProcessGone`) recreates the WebView and reloads the start URL; the host server and a running sync keep going.
-- OTA boot watchdog: only while an OTA UI bundle is active, the shell expects `AndroidShell.uiReady()` within 15 s of the UI page's `onPageFinished`; otherwise it asks once per launch "화면을 불러오지 못했습니다" with "기본 화면으로 복구" (deletes the OTA directory and reloads) or "계속 기다리기".
+- Android는 업데이트 조회·적용·시작 복구·격리 중 한 가지 작업만 허용한다. 프로세스 전체가 잠금 하나를 공유하며 기다리지 않는다. 중복 요청에는 `inProgress: true`를 보낸다. APK가 우선이다. 활성 버전, 격리 기준, 공지와 압축 내부 버전 및 최소 빌드, Pro·규약 2와 전체 파일 해시를 교체 직전에 확인한다.
+- 시작할 때 IO 작업에서 `ui-ota`와 `ui-ota-old` 순으로 검사하고 통과한 설치본이 없으면 내장판을 쓴다. 스테이징과 부분 ZIP은 승격하지 않는다. 설치 식별자는 정렬된 경로와 파일별 SHA-256에 길이를 붙여 계산한다. 같은 설치본은 재시작 시 파일 속성 목록으로 재사용하며 변경 시 재검사한다. 화면과 카드 프레임 캐시는 설치 식별자를 따른다.
+- `filesDir`의 `ota.installed.v1`과 `ota.failed.v1`은 이전 대상 밖에서 원자적으로 저장한다. 복구할 때 표시한 식별자를 다시 확인하며 실패 버전을 기록하고 읽어 확인한 뒤에만 내장판으로 전환한다. 동등하거나 낮은 버전은 재시작 후에도 차단한다. 격리 정보를 읽지 못하면 내장판만 사용한다.
+- OTA에서 페이지 로드 후 15초 안에 `AndroidShell.uiReady()`가 없거나 이후 2초 간격의 응답 확인 또는 엔진 작업이 전경에서 15초 이상 지연되면 실행당 한 번 안내한다. 쓰기·동기화·백업·가져오기·내보내기·이전·미확인 작업 중에는 기다리기만 제공한다. 일시 정지·탐색·렌더러 종료·화면 종료 시 감시를 취소한다. 렌더러가 종료되면 안전할 때 WebView를 다시 만든다. 새로고침으로 네이티브 작업이 중단되지는 않는다.
 - `SyncForegroundService` (type `dataSync`) is never stopped with `stopService()`; it answers every start with `startForeground()` and then stops itself when sync is idle. If Android refuses a foreground service (background start), sync continues without the notification.
 - Android backup and device transfer are disabled (`allowBackup="false"`, `data_extraction_rules.xml` excludes everything); the app has its own backups and AnkiWeb sync.
 

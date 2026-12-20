@@ -112,6 +112,47 @@ class OfflineTransferTest {
         assertEquals(1L, activitySummary(System.currentTimeMillis()).count)
     }
 
+    @Test fun invalidJournalWithValidChecksumCannotReachReplacement() {
+        start("sender")
+        host.prefs.set(jlptFixture())
+        val archive = export()
+        val bytes = archive.readBytes()
+        val headerSize = java.nio.ByteBuffer.wrap(bytes).getInt(8)
+        val header = String(bytes, 12, headerSize, Charsets.UTF_8)
+        val forged = header.replace("20240229", "20240230")
+        assertNotEquals(header, forged)
+        forged.toByteArray().copyInto(bytes, 12)
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes.copyOf(bytes.size - 32))
+            .copyInto(bytes, bytes.size - 32)
+        archive.writeBytes(bytes)
+        start("receiver")
+        val deck = AnkiEngine.createDeck("before")
+        val before = host.prefs.set(jlptFixture())
+        val error = assertThrows(HostError::class.java) { preview(archive) }
+        assertEquals("transfer_jlpt_invalid", error.detail)
+        assertTrue(host.backups.transferBackups().isEmpty())
+        assertTrue(AnkiEngine.getDeckNames().any { it.id == deck })
+        assertEquals(before, host.prefs.all())
+        assertFalse(File(host.dataDir, ".transfer-pending").exists())
+    }
+
+    @Test fun jlptJournalsAreReplacedAndSafetyBackedUpEvenForLegacyImports() {
+        start("old")
+        val legacy = export()
+        start("new")
+        host.prefs.set(jlptFixture())
+        val current = export()
+        start("receiver")
+        val local = jsonOf("jlpt.timer.v1" to 12, "sync.token" to "device")
+        host.prefs.set(local)
+        apply(preview(current).requireStr("id"))
+        assertEquals(JsonObject(local + jlptFixture()), host.prefs.all())
+        val safety = apply(preview(legacy).requireStr("id")).requireStr("safetyBackup")
+        assertEquals(local, host.prefs.all())
+        apply(call("preview", "backup" to safety).requireStr("id"))
+        assertEquals(JsonObject(local + jlptFixture()), host.prefs.all())
+    }
+
     @Test fun replaceWithConsentAndRecoverTheOtherCollection() {
         start("second")
         val id = AnkiEngine.createDeck("합성 한자")

@@ -70,7 +70,8 @@ internal object TransferArchive {
         DataInputStream(digest).use { input ->
             if (!ByteArray(magic.size).also(input::readFully).contentEquals(magic)) invalid()
             val length = input.readInt()
-            if (length !in 1..MAX_HEADER) invalid()
+            if (length > MAX_HEADER) throw HostError.badRequest("이전할 앱 설정이 1MB를 초과합니다.")
+            if (length <= 0) invalid()
             val header = parseHeader(ByteArray(length).also(input::readFully))
             val size = input.readLong()
             if (size <= 0 || size != source.length() - magic.size - 4 - length - 8 - DIGEST_SIZE) invalid()

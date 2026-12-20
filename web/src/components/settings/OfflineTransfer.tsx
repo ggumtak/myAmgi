@@ -4,6 +4,7 @@ import { useStudyGame } from '../../gameGate';
 import { host, HostApiError, type BackupEntry, type ExportResult, type TransferPreview } from '../../host';
 import { markTransferPicker, restartAfterTransfer } from '../../transferSession';
 import { IconDownload, IconShield, IconUpload, SectionCard, SettingRow, SheetOrDialog } from '../../ui';
+import { copy } from '../../copy/remaining';
 import './offlineTransfer.css';
 
 type Panel =
@@ -61,7 +62,9 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
       discardPreview();
       setPanel({
         kind: 'error', title: '이전을 마치지 못했어요',
-        message: err instanceof HostApiError ? err.message : '앱을 다시 열어 현재 데이터와 안전 백업을 확인해 주세요.',
+        message: err instanceof HostApiError
+          ? err.detail === 'transfer_jlpt_invalid' ? copy.transfer_jlpt_invalid : err.message
+          : '앱을 다시 열어 현재 데이터와 안전 백업을 확인해 주세요.',
       });
     } finally {
       busy.current = false;
@@ -100,6 +103,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
   return (
     <>
       <SectionCard title="오프라인 이전" action={<span className="amgi-setting-pill">.myamgi · v1</span>}>
+        <p className="amgi-settings-footnote">{copy.transfer_jlpt_version}</p>
         <SettingRow
           label="이전 파일 만들기"
           description={'덱과 카드 원본, 미디어, 학습 기록과 일정, FSRS, 획순 배속 등 앱 ' + settings}
