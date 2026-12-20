@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LoadingState } from '../../ui';
 import { InlineRetry, retryLabel } from '../InlineRetry';
 import { dailyCount, type Path } from './selection';
@@ -53,8 +53,9 @@ export function QuickSet({ path, target, day, attempts, data, start }: {
   return <LoadingState />;
 }
 
-export function QuestionSetup({ target, attempts, data, start }: {
+export function QuestionSetup({ target, attempts, data, start, children }: {
   target: Level; attempts: Attempt[]; data: QuestionData; start: (set: QuestionSet) => void;
+  children?: ReactNode;
 }) {
   const [mode, setMode] = useState<Mode>('practice');
   const [level, setLevel] = useState<Level | 'all'>(target);
@@ -133,6 +134,7 @@ export function QuestionSetup({ target, attempts, data, start }: {
       <button type="button" className="amgi-btn amgi-btn-blue" onClick={begin} disabled={busy}>
         {busy ? '문제 준비 중…' : message?.failed ? retryLabel : (mode === 'exam' ? '실전' : '연습') + ' 시작하기'}
       </button>
+      {!busy && children}
     </section>
   );
 }

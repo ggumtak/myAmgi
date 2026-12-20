@@ -225,6 +225,16 @@ describe('JLPT home entry', () => {
     }
   });
 
+  it('mounts milestone history on setup and keeps it out of daily and retry preparation', () => {
+    const questions = { log: { collection: 'test' } } as NonNullable<import('./usePlan').Plan['questions']>;
+    const show = (path?: 'daily' | 'retry') => renderToStaticMarkup(<ToastProvider>
+      <QuestionRunner plan={{ ...plan, questions }} path={path} hour={4} retry={vi.fn()} leave={vi.fn()}
+        celebration={<span data-history />} />
+    </ToastProvider>);
+    expect(show()).toContain('data-history');
+    for (const path of ['daily', 'retry'] as const) expect(show(path)).not.toContain('data-history');
+  });
+
   it('discloses mixed study on the main button and keeps failed review rows local', () => {
     const reviews = {
       words: { due: 3, target: { deckId: 1, label: 'N5 어휘', mixed: true } },
