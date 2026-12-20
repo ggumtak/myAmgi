@@ -52,8 +52,10 @@ export function getAnkiRpcConfig(): {
 // Audited side-effect-free reads that get the transport timeout. Every other
 // method keeps unbounded semantics. `runDbCommand` is never listed: only a
 // caller that proves its statement is a SELECT may pass `read: true`.
+// `graphs` is not listed: the game history guard reads all history with it before a sync,
+// and a failure there blocks the sync. Home stats and Milestones bound it with optionalDeadline.
 const AUDITED_READS = new Set([
-  'schedTimingToday', 'deckTree', 'getCurrentDeck', 'graphs', 'getPreferences',
+  'schedTimingToday', 'deckTree', 'getCurrentDeck', 'getPreferences',
   'getConfigJson', 'getConfigBool', 'getConfigString', 'getAllConfig',
   'searchCards', 'searchNotes', 'getNotetypeNames', 'getNotetype', 'getDeckNames', 'getDeck',
 ]);
