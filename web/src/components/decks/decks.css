@@ -101,10 +101,22 @@
   letter-spacing: -.035em;
 }
 
-.amgi-goal-copy strong b {
-  font-size: clamp(30px, 8.6vw, 36px);
-  line-height: 1.12;
-  font-weight: 900;
+.amgi-home-statistics {
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 650;
+  text-align: center;
+  word-break: keep-all;
+}
+
+.amgi-home-statistics:empty { display: none; }
+.amgi-home-answers { margin: 0; padding: 4px 0 12px; text-wrap: balance; }
+.amgi-home-statistics .jlpt-retry {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .amgi-goal-detail {
@@ -236,11 +248,12 @@
 @media (max-width: 359px) {
   .amgi-home-goal { padding: 14px; }
   .amgi-goal-detail { font-size: 13px; }
-  .amgi-home-start.amgi-btn-primary { gap: 5px; padding-inline: 9px; }
+  .amgi-home-start.amgi-btn-primary { gap: 5px; padding: 5px 9px; }
 }
 
 .amgi-home-start {
   min-width: 0;
+  flex-wrap: wrap;
   max-width: 100%;
   padding-inline: 14px;
 }
@@ -329,7 +342,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 76px;
+  min-height: 72px;
   padding: 8px 6px 8px 14px;
   cursor: pointer;
   outline-offset: -4px;
@@ -369,23 +382,41 @@
   color: var(--text);
 }
 
-.amgi-deck-breakdown {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 800;
-  line-height: 1.25;
+.amgi-deck-list {
+  container-type: inline-size;
 }
 
-.amgi-deck-breakdown-item {
+.amgi-deck-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 0 0 48%;
+  align-items: end;
+  font-size: 1rem;
+  line-height: 1.25;
+  font-weight: 800;
+}
+
+.amgi-deck-counts > span {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.amgi-deck-counts > span > span {
+  font-size: .8125rem;
+  font-weight: 650;
+  color: var(--text-2);
   white-space: nowrap;
 }
 
-.amgi-deck-breakdown-item.is-new { color: var(--count-new); }
-.amgi-deck-breakdown-item.is-learn { color: var(--count-learn); }
-.amgi-deck-breakdown-item.is-review { color: var(--count-review); }
+.amgi-deck-counts b { white-space: nowrap; }
+.amgi-deck-counts .is-new { color: var(--count-new); }
+.amgi-deck-counts .is-learn { color: var(--count-learn); }
+.amgi-deck-counts .is-review { color: var(--count-review); }
+.amgi-deck-counts .is-zero { color: var(--text-3); }
+.amgi-deck-counts .is-zero b { font-weight: 500; }
 
 .amgi-deck-end {
   flex-shrink: 0;
@@ -425,33 +456,6 @@
 
 .amgi-tile.is-filtered {
   --tone: var(--blue);
-}
-
-/* Due pill: total of new + learn + review */
-.amgi-deck-due {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 40px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  background: var(--blue-soft);
-  color: var(--blue-text);
-  font-size: 15px;
-  font-weight: 900;
-  font-variant-numeric: tabular-nums;
-}
-
-.amgi-deck-card.is-selected .amgi-deck-due:not(.is-zero) {
-  background: var(--blue);
-  color: var(--on-color);
-}
-
-.amgi-deck-due.is-zero {
-  background: var(--surface-2);
-  color: var(--text-3);
 }
 
 .amgi-deck-chevron.amgi-btn-icon,
@@ -547,6 +551,56 @@
   font-size: 13px;
   font-weight: 700;
   color: var(--text-3);
+}
+
+/* Keep the column origins independent of disclosure, nesting and selection.
+   In narrow panes the counts get their own line, even with enlarged text. */
+.amgi-deck-list :is(.amgi-deck-card-main, .amgi-deck-row) {
+  padding-inline: 12px 6px;
+  min-width: 0;
+}
+
+.amgi-deck-row--child .amgi-deck-row-text {
+  margin-inline-start: var(--deck-indent);
+}
+
+@container (min-width: 36rem) {
+  .amgi-deck-list .amgi-deck-end {
+    justify-content: end;
+    width: 96px;
+  }
+  .is-split .amgi-deck-list .amgi-deck-end { width: 48px; }
+  .amgi-deck-list :is(.amgi-deck-card-main, .amgi-deck-row) { gap: 8px; padding-block: 10px; }
+}
+
+@container (width < 36rem) {
+  .amgi-deck-list :is(.amgi-deck-card-main, .amgi-deck-row) {
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    padding-block: 3px 10px;
+  }
+  .amgi-deck-counts {
+    order: 1;
+    flex-basis: 100%;
+    padding-right: 6px;
+  }
+  .amgi-deck-list .amgi-tile { width: 34px; height: 34px; -webkit-text-size-adjust: 100%; }
+  .amgi-deck-row--child .amgi-deck-row-text { margin-inline-start: min(var(--deck-indent), 12cqi); }
+}
+
+@container (22rem <= width < 36rem) {
+  .amgi-deck-list :is(.amgi-deck-card-main, .amgi-deck-row) {
+    gap: 0 6px;
+    padding-block: 2px 7px;
+  }
+  .amgi-deck-list:not(:has(.long-count)) .amgi-deck-counts > span {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: center;
+    gap: 6px;
+  }
+  .amgi-deck-list:not(:has(.long-count)) .amgi-deck-counts > span > span { width: 3.25em; text-align: end; }
+  .amgi-deck-list:not(:has(.long-count)) .amgi-deck-counts b { width: 3ch; }
 }
 
 /* A subdeck's due total, centred under the root card's due pill */
@@ -1235,9 +1289,7 @@
   border: var(--outline) solid var(--line);
 }
 
-:root[data-theme="eink"] .amgi-deck-due.is-zero {
-  border: var(--outline) solid var(--line);
-}
+:root[data-theme="eink"] .amgi-deck-counts .is-zero { color: var(--text); }
 
 :root[data-theme="eink"] .amgi-deck-row.is-selected {
   box-shadow: inset 6px 0 0 var(--text) !important;

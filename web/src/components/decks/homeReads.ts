@@ -1,7 +1,7 @@
 import { deckTree, getCurrentDeck } from '../../anki/decks';
 import { toNumber } from '../../anki/rpc';
 import { graphs } from '../../anki/stats';
-import { optionalDeadline } from '../../jlpt/optionalRead';
+import { singleRead } from '../../anki/readScheduler';
 import { getHomeStreak, type HomeStreak } from '../../ui/homeStreak';
 import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 import { computeAverageMsPerCard, computeHomeStreakMetrics, studyDayKey } from './deckListLogic';
@@ -10,8 +10,8 @@ import { computeAverageMsPerCard, computeHomeStreakMetrics, studyDayKey } from '
 // to wait for it. The same signal owns both reads across reloads and unmounts.
 export async function readHomeTree(signal: AbortSignal, select: (id: number | null) => void,
   previous: number | null = null) {
-  const tree = deckTree(undefined, signal);
-  const current = optionalDeadline(getCurrentDeck, signal).then(deck => {
+  const tree = singleRead('deckTree', 'visible', signal, s => deckTree(undefined, s));
+  const current = singleRead('getCurrentDeck', 'visible', signal, getCurrentDeck, true).then(deck => {
     const id = toNumber(deck.id);
     return Number.isSafeInteger(id) && id > 0 ? id : null;
   }).catch(() => previous);
@@ -51,12 +51,15 @@ export async function readHomeStats(signal: AbortSignal, previousAverage: number
     signal.addEventListener('abort', done, { once: true });
   });
   if (signal.aborted) return;
-  const g = await optionalDeadline(s => graphs('', STREAK_FETCH_DAYS, s), signal).catch(() => null);
+  const g = await singleRead('graphs', 'visible', signal, s => graphs('', STREAK_FETCH_DAYS, s), true).catch(() => null);
   if (signal.aborted) return;
-  if (!g) {
+  const answerCount = toNumber(g?.today?.answerCount, NaN);
+  const answerMillis = toNumber(g?.today?.answerMillis, NaN);
+  if (!g || !Number.isInteger(g.rolloverHour) || g.rolloverHour < 0 || g.rolloverHour > 23 ||
+      ![answerCount, answerMillis].every(v => Number.isSafeInteger(v) && v >= 0)) {
     const streak = todayStreak(getHomeStreak());
     return { failed: true, streak, average: streak ? previousAverage : null };
   }
-  const streak = computeHomeStreakMetrics(g.reviews?.count, g.rolloverHour ?? 0, g.today?.answerCount ?? 0);
-  return { failed: false, streak, average: computeAverageMsPerCard(g) };
+  const streak = computeHomeStreakMetrics(g.reviews?.count, g.rolloverHour, answerCount);
+  return { failed: false, streak, today: { answerCount, answerMillis }, average: computeAverageMsPerCard(g) };
 }

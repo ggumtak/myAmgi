@@ -1,6 +1,8 @@
 import { CustomStudySheet } from '../decks/CustomStudySheet';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
+import { studyRead } from '../../anki/readScheduler';
+import { invalidatePlan } from '../../jlpt/availability';
 import * as host from '../../host';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
 import { useStudyRollover } from '../stats/useStudyRollover';
@@ -253,8 +255,8 @@ async function recoverUndoneCardInQueue(cardId: number): Promise<{ queued: anki.
 
   await anki.resetStudyQueue();
   const [rebuilt, freshUndo] = await Promise.all([
-    anki.getQueuedCards(QUEUE_FETCH_LIMIT, false),
-    anki.undoStatus().catch(() => null),
+    studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false)),
+    studyRead('getUndoStatus', anki.undoStatus).catch(() => null),
   ]);
   const rebuiltTopId =
     rebuilt.cards?.[0]?.card?.id !== undefined
@@ -270,7 +272,7 @@ async function recoverUndoneCardInQueue(cardId: number): Promise<{ queued: anki.
   await anki.resetStudyQueue();
   const [states, finalUndo] = await Promise.all([
     anki.getSchedulingStates(cardId),
-    anki.undoStatus().catch(() => null),
+    studyRead('getUndoStatus', anki.undoStatus).catch(() => null),
   ]);
   return {
     queued: withRestoredTopCard(rebuilt, freshCard, states),
@@ -839,7 +841,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
       const [states, undoRes] = await Promise.all([
         anki.getSchedulingStates(cardId).catch(() => null),
-        anki.undoStatus().catch(() => null),
+        studyRead('getUndoStatus', anki.undoStatus).catch(() => null),
       ]);
       const labels = states ? await anki.describeNextStates(states).catch(() => null) : null;
       if (isStale() || currentCardIdRef.current !== cardId) return true;
@@ -908,8 +910,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           prefsRes = ankiPrefsCacheRef.current;
         } else {
           const [fetchedDeck, fetchedPrefs] = await Promise.all([
-            newCutoff.current !== null && !opts?.entering ? anki.getCurrentDeck() : anki.getStudyDeck(deckId),
-            anki.getPreferences().catch(() => null),
+            newCutoff.current !== null && !opts?.entering ? studyRead('getCurrentDeck', anki.getCurrentDeck) : anki.getStudyDeck(deckId),
+            studyRead('getPreferences', anki.getPreferences).catch(() => null),
           ]);
           if (isStale()) return;
           if (newCutoff.current !== null && anki.toNumber(fetchedDeck.id) !== deckId) throw Error(copy['loop.unknown']);
@@ -924,8 +926,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         const [initialQRes, initialUndoRes] = await Promise.all([
           opts?.prefetchedQueued
             ? Promise.resolve(opts.prefetchedQueued)
-            : anki.getQueuedCards(QUEUE_FETCH_LIMIT, false),
-          knownUndoStatus === undefined ? anki.undoStatus().catch(() => null) : knownUndoStatus,
+            : studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false)),
+          knownUndoStatus === undefined ? studyRead('getUndoStatus', anki.undoStatus).catch(() => null) : knownUndoStatus,
         ]);
         if (isStale()) return;
 
@@ -1529,6 +1531,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           rating,
           msTaken
         );
+        invalidatePlan();
         addDailyReview();
         // A review to upload: the automatic sync on hide uses its short interval again.
         markLocalActivity();
@@ -1541,8 +1544,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         }
         // Link to Anki's undo step in parallel with fetching the updated queue.
         const [status, prefetchedQueued] = await Promise.all([
-          anki.undoStatus().catch(() => null),
-          anki.getQueuedCards(QUEUE_FETCH_LIMIT, false).catch(() => null),
+          studyRead('getUndoStatus', anki.undoStatus).catch(() => null),
+          studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false)).catch(() => null),
         ]);
         session.record(cidNum, passed, status?.lastStep, {
           newCardId: loop && activeCard.queue === 0 ? cid.toString() : undefined,
@@ -1599,7 +1602,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     stopAudio();
     setAnswering(true);
     try {
-      const beforeStatus = await anki.undoStatus().catch(() => null);
+      const beforeStatus = await studyRead('getUndoStatus', anki.undoStatus).catch(() => null);
       if (beforeStatus && !canUndoInStudy(beforeStatus)) {
         setCanUndo(false);
         setCanRedo(Boolean(beforeStatus.redo));
@@ -1607,6 +1610,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         return;
       }
       const result = await anki.undo();
+      invalidatePlan();
       void reloadDailyReviews();
       const undoneCardId = session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();
@@ -1640,6 +1644,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     setAnswering(true);
     try {
       const result = await anki.redo();
+      invalidatePlan();
       void reloadDailyReviews();
       session.redo(result.counter, result.newStatus?.lastStep ?? undefined);
       syncSessionState();

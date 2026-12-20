@@ -57,7 +57,7 @@ try {
       return route.abort();
     });
     await page.goto(origin);
-    const retry = page.locator('.jlpt-retry');
+    const retry = page.locator('.amgi-home-statistics .jlpt-retry');
     await retry.waitFor();
     assert.equal(await retry.locator('[role=status]').textContent(), copy['home.statsFailed']);
     assert.equal(await page.locator('.amgi-home-start-deck').textContent(), 'B');
@@ -65,6 +65,10 @@ try {
     await page.locator('.amgi-week-link').waitFor();
     assert.deepEqual({ trees, current, graphs }, { trees: 1, current: 1, graphs: 2 });
     assert.equal(await page.evaluate(() => window.rowFormats), 1);
+    assert.equal(await page.locator('.amgi-goal-copy strong').textContent(), copy['home.scheduled'](319));
+    assert.equal(await page.locator('.amgi-home-answers').textContent(), copy['home.answers'](1, '0분 0초'));
+    assert.equal(await page.locator('[data-deck-id="5"]').getAttribute('aria-label'),
+      copy['home.deckCounts']('C::D', 0, 0, 0));
     if (!showHome) {
       for (const trigger of ['.amgi-home-goal', '.amgi-deck-more-btn']) {
         const button = page.locator(trigger).first();
@@ -89,6 +93,8 @@ try {
       await page.locator('.amgi-deck-search input').fill('D');
       await child.waitFor();
       assert.equal(await page.locator('.amgi-deck-row--search').count(), 1);
+      assert.deepEqual(await child.locator('.amgi-deck-counts b').allTextContents(), ['0', '0', '0']);
+      assert.equal(await page.locator('.amgi-goal-copy strong').textContent(), copy['home.scheduled'](319));
       await page.locator('.amgi-search-clear').click();
       await child.waitFor({ state: 'detached' });
       await page.locator('.amgi-deck-chevron').click();

@@ -1,4 +1,5 @@
 import anki from './generated';
+import { studyRead } from './readScheduler';
 import { rpc, toNumber } from './rpc';
 import type { AnkiTypes } from './generated';
 
@@ -193,12 +194,12 @@ export async function setCurrentDeck(did: number): Promise<AnkiTypes.collection.
 
 // Re-selecting even the same deck advances Anki's history counter and discards redo.
 export async function getStudyDeck(deckId: number): Promise<Deck> {
-  const current = await getCurrentDeck();
+  const current = await studyRead('getCurrentDeck', getCurrentDeck);
   if (toNumber(current.id) === deckId) return current;
   await setCurrentDeck(deckId);
   const [deck, status] = await Promise.all([
-    getDeck(deckId),
-    rpc('getUndoStatus', anki.generic.Empty, anki.collection.UndoStatus, {}).catch(() => null),
+    studyRead('getDeck', () => getDeck(deckId)),
+    studyRead('getUndoStatus', () => rpc('getUndoStatus', anki.generic.Empty, anki.collection.UndoStatus, {})).catch(() => null),
   ]);
   if (status?.undo) {
     recordSelectDeckStep(status.lastStep, status.undo);
