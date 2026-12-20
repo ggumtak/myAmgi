@@ -1,3 +1,5 @@
+import { withReadDeadline } from '../anki/readDeadline';
+
 // Keep an active form mounted across a refresh of the same collection.
 export function duringRefresh<T>(value: T | undefined, pending: boolean | undefined,
   stamp: string | undefined, last?: { stamp: string; value: T }) {
@@ -20,25 +22,7 @@ export class DeadlineError extends Error {
 // Settles within the deadline even if `work` ignores its signal. The child signal
 // aborts on the deadline or when the parent aborts. A late result is dropped.
 export function optionalDeadline<T>(work: (signal: AbortSignal) => Promise<T>, parent: AbortSignal): Promise<T> {
-  const controller = new AbortController();
-  const forward = () => controller.abort(parent.reason);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const stopped = new Promise<never>((_, reject) => {
-    const fail = () => reject(controller.signal.reason);
-    if (parent.aborted) {
-      forward();
-      fail();
-      return;
-    }
-    parent.addEventListener('abort', forward, { once: true });
-    controller.signal.addEventListener('abort', fail, { once: true });
-    timer = setTimeout(() => controller.abort(new DeadlineError()), OPTIONAL_DEADLINE_MS);
-  });
-  const run = controller.signal.aborted ? stopped : Promise.race([work(controller.signal), stopped]);
-  return run.finally(() => {
-    clearTimeout(timer);
-    parent.removeEventListener('abort', forward);
-  });
+  return withReadDeadline(parent, work, OPTIONAL_DEADLINE_MS, DeadlineError);
 }
 
 // `failed` covers every unusable outcome; `reason` tells them apart. A failed

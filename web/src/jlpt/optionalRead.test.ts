@@ -28,7 +28,7 @@ it('shares a failed question RPC across routes and retries just that read on dem
   expect(other).toHaveBeenCalledOnce();
 });
 
-it('settles at two seconds and ignores a late generation', async () => {
+it('settles at the optional deadline and ignores a late generation', async () => {
   vi.useFakeTimers();
   try {
     const { OPTIONAL_DEADLINE_MS, optionalDeadline, DeadlineError } = await import('./optionalRead');
@@ -93,6 +93,25 @@ it('settles at two seconds and ignores a late generation', async () => {
     const check = expect(late).rejects.toBeInstanceOf(DeadlineError);
     await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS);
     await check;
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('cleans up a synchronous optional loader failure and releases parent listeners on success', async () => {
+  vi.useFakeTimers();
+  try {
+    const { optionalDeadline } = await import('./optionalRead');
+    const parent = new AbortController();
+    const remove = vi.spyOn(parent.signal, 'removeEventListener');
+    const failed = optionalRead(() => { throw new Error('invalid query'); });
+    await failed.load();
+    expect(failed.get()).toEqual({ pending: false, failed: true, reason: 'error' });
+    expect(vi.getTimerCount()).toBe(0);
+    await expect(optionalDeadline(() => { throw Error('sync'); }, parent.signal)).rejects.toThrow('sync');
+    await expect(optionalDeadline(async () => 42, parent.signal)).resolves.toBe(42);
+    expect(remove).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();

@@ -1,4 +1,6 @@
-export const retryLabel = '다시 시도';
+import { copy } from '../copy/remaining';
+
+export const retryLabel = copy['read.retry'];
 
 export function InlineRetry({ message, retry }: { message?: string; retry: () => void }) {
   return (
