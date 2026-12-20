@@ -20,6 +20,8 @@
 
 Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 쌓는다. 한도가 풀리면 gpt-6.3-astra persistent로 검토·개선하고, 최적화·안정성 점검을 따로 한 번 더 한다.
 
+- (Claude Opus 5.5, 이 커밋): 빨간 카드 대기 화면 문구(네온): `loop.redWait` 다듬기, 시간이 지났는데 아직 안 나온 상태용 `loop.redWaitReady` 추가(`RedWaitView.tsx`). 실제 자료 게이트 5쌍 PASS(첫 화면 최대 457ms, 400ms 넘는 호출 0). 상태: Codex persistent 재검토 대기.
+
 - `d8ae121` (Claude Opus 5.5): `web/src/jlpt/ReviewEnd.tsx`가 prefs 전체 대신 JLPT 하루 설정 값이 바뀔 때만 다음 학습을 다시 읽게 함(게임 저장마다 courses/kanjiQuota 재조회 방지). 확인: ReviewEnd 테스트, tsc. 상태: Codex persistent 재검토 대기.
 - `aea1c51` (Claude Opus 5.5): 복습 끝 문구 다듬기(네온): `loop.reviewDone`, `loop.orderHelp`(실제 설정 경로와 선택지 이름). 상태: Codex persistent 재검토 대기.
 

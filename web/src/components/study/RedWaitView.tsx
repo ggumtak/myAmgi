@@ -55,7 +55,7 @@ export function RedWaitView({ count, dueAt, cutoff, reload, leave }: RedWait & {
   const [seconds, setSeconds] = useState(() => Math.ceil((dueAt - Date.now()) / 1000));
   useEffect(() => watchRed(dueAt, cutoff, setSeconds, check), [dueAt, cutoff]);
   return <EmptyState fill className="amgi-review-end"
-    title={seconds > 0 ? copy['loop.redWait'](count, formatCountdownKo(seconds)) : copy['loop.redPending'](count)}
+    title={seconds > 0 ? copy['loop.redWait'](count, formatCountdownKo(seconds)) : copy['loop.redWaitReady'](count)}
     actions={<>
       {seconds <= 0 && !checking && <button type="button" className="amgi-btn amgi-btn-primary" onClick={check}>{copy['loop.recheck']}</button>}
       <button type="button" className="amgi-btn amgi-btn-secondary" onClick={leave}>{copy['loop.leave']}</button>
