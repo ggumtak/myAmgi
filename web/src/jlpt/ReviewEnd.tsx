@@ -1,28 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
 import { EmptyState } from '../ui';
 import { nextReview } from './data';
+import { copy } from '../copy/remaining';
+import { optionalRead } from './optionalRead';
+import { useOptional } from './useOptional';
+
+export function reviewEndRead(deckId: number, waiting: boolean) {
+  return waiting ? undefined : optionalRead(signal => nextReview(deckId, signal));
+}
 
 export default function ReviewEnd({ deckId, atNew, leave, wait }: {
   deckId: number; wait?: string; atNew: boolean; leave: () => void;
 }) {
   const { navigate, collectionVersion } = useApp();
-  const [result, setResult] = useState<Awaited<ReturnType<typeof nextReview>> | null>();
-  const [request, retry] = useState(0);
   const waiting = !!wait;
-  useEffect(() => {
-    if (waiting) return;
-    const controller = new AbortController();
-    setResult(undefined);
-    void Promise.resolve().then(() => {
-      controller.signal.throwIfAborted();
-      return nextReview(deckId, controller.signal);
-    }).then(data => {
-      if (!controller.signal.aborted) setResult(data);
-    }).catch(() => { if (!controller.signal.aborted) setResult(null); });
-    return () => controller.abort();
-  }, [collectionVersion, deckId, request, waiting]);
+  const source = useMemo(() => reviewEndRead(deckId, waiting), [collectionVersion, deckId, waiting, atNew]);
+  const state = useOptional(source);
+  const result = state?.failed ? null : state?.value;
   const next = result?.target;
   const blocked = atNew && result?.blocked;
   const title = result === undefined ? '다음 복습을 확인하고 있어요.' : !result ? '다음 복습을 불러오지 못했어요.'
@@ -38,7 +34,7 @@ export default function ReviewEnd({ deckId, atNew, leave, wait }: {
         다음 복습 · {result?.label} {next.due}장
       </button>}
       {result === null && <button type="button" className="amgi-btn amgi-btn-primary"
-        onClick={() => retry(n => n+1)}>다시 시도</button>}
+        onClick={source?.retry}>{copy['read.retry']}</button>}
       <button type="button" className={next || result === null ? 'amgi-btn amgi-btn-secondary' : 'amgi-btn amgi-btn-primary'}
         onClick={leave}>오늘의 JLPT로</button>
       {blocked && <button type="button" className="amgi-btn amgi-btn-secondary"

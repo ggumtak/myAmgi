@@ -12,7 +12,8 @@ import { levelSql } from './counts';
 import { readiness } from './companion';
 import { readRecords, records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
-import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, type ReadState } from './optionalRead';
+import { duringRefresh, optionalDeadline, optionalRead, returnRefresh } from './optionalRead';
+import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
 import { loadQuestions } from './questions/catalog';
 import { checklist, timeline, reviewLabels, type ReviewKind, type Today } from './plan';
@@ -70,24 +71,8 @@ export function planDuringRefresh<T>(key: string, update: State<T> | undefined, 
 }
 
 const noSubscription = () => () => {};
-const empty = () => undefined;
 const noFailure = () => false;
-
-export function useOptional<T>(source?: ReturnType<typeof optionalRead<T>>, idle = false) {
-  const state = useSyncExternalStore<ReadState<T> | undefined>(source?.subscribe ?? noSubscription, source?.get ?? empty, empty);
-  useEffect(() => {
-    if (!source?.get().pending) return;
-    const start = () => { void source.load(); };
-    const id = idle && typeof window.requestIdleCallback === 'function'
-      ? window.requestIdleCallback(start, { timeout: 500 }) : undefined;
-    const timer = id === undefined ? window.setTimeout(start, 0) : undefined;
-    return () => {
-      if (id !== undefined) window.cancelIdleCallback(id);
-      window.clearTimeout(timer);
-    };
-  }, [source, idle]);
-  return state;
-}
+export { useOptional };
 
 const kanjiFailure = '한자 기록을 불러오지 못했어요.';
 

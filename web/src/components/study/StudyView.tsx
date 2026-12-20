@@ -1269,13 +1269,16 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
       setWaitSecsLeft(remaining);
       if (remaining === 0) {
         setNextLearnTargetMs(null);
+        // Check the actual queue head first. Don't request another deck in
+        // the gap between the countdown and the new queue response.
+        if (reviewsOnly) setLoading(true);
         void loadQueueAndActiveCard(false, 'reset');
       }
     };
     tickWait();
     const id = window.setInterval(tickWait, 1000);
     return () => window.clearInterval(id);
-  }, [activeCard, loading, error, nextLearnTargetMs, loadQueueAndActiveCard]);
+  }, [activeCard, loading, error, nextLearnTargetMs, loadQueueAndActiveCard, reviewsOnly]);
 
   const showTimer = Boolean(prepared?.deckConfig?.showTimer);
 
