@@ -92,3 +92,30 @@ export function summaryWrite(latest: HostPrefs, id: string, value: Summary): Hos
   const stored = readSummary(latest, id);
   return stored && summaryKeys.every(k => stored[k] === value[k]) ? {} : summaryPatch(id, value);
 }
+
+/** The last summary this Home card showed, kept so a reload after study does not unmount it. */
+export type HeldSummary = { base: string; day: string; item: Summary };
+// Collection, study day, goal clock, level and date. The collection mod/usn part is left out
+// because it changes after every study session.
+export const heldBase = (id: string) => id.split('/').slice(0, 5).join('/');
+
+/**
+ * What the Home card shows. A partial plan (failed course read, failed or pending core review read)
+ * is never summarised, so it cannot paint zeros. It falls back to the exact cached summary as stale,
+ * then, only while a reload is in flight, to the previous summary on the same day and goal.
+ * A failure without any usable summary is a retry only.
+ */
+export function homeView({ plan, error, id, day, cached, held, retry }: {
+  plan?: Plan | null; error?: string; id?: string; day: string; cached?: Summary; held?: HeldSummary; retry: () => void;
+}): { item?: Summary; fresh?: Summary; stale: boolean; busy: boolean; retry?: () => void } {
+  const failedReview = plan ? (['words', 'basic', 'book'] as const).map(kind => plan.reviews.rows[kind]).find(row => row?.retry) : undefined;
+  const fresh = plan && !plan.reviews.incomplete && !plan.failedCourses ? summary(plan) : undefined;
+  const failure = fresh ? undefined
+    : error ? retry : plan?.failedCourses ? plan.retryCourses ?? retry : failedReview ? failedReview.retry ?? retry : undefined;
+  if (fresh) return { item: fresh, fresh, stale: false, busy: false };
+  if (cached) return { item: cached, stale: true, busy: !failure, retry: failure };
+  const pending = !failure && plan !== null;
+  const same = held && held.day === day && (!id || heldBase(id) === held.base);
+  if (pending && same) return { item: held.item, stale: true, busy: true };
+  return { stale: false, busy: pending, retry: failure };
+}

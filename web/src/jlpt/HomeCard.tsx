@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { IconChevronRight } from '../ui';
@@ -6,7 +6,8 @@ import { usePlan } from './usePlan';
 import { prepareToday } from './availability';
 import { InlineRetry } from './InlineRetry';
 import { copy } from '../copy/remaining';
-import { readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF, validSummary, type Summary } from './homePrefs';
+import { heldBase, homeView, readSummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary, type HeldSummary,
+  type Summary } from './homePrefs';
 import { readDaily } from './settings';
 import './jlpt.css';
 
@@ -28,9 +29,10 @@ export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNod
   const hosted = prefs[SUMMARY_PREF];
   const previous = useMemo(() => cacheId ? readSummary({ [SUMMARY_PREF]: hosted }, cacheId) ?? legacySummary(id) : undefined,
     [cacheId, hosted, id]);
-  const fresh = plan && !plan.reviews.incomplete ? summary(plan) : undefined;
-  const complete = fresh && !plan?.failedCourses ? fresh : undefined;
-  const item = fresh ?? previous;
+  const held = useRef<HeldSummary | undefined>(undefined);
+  const view = homeView({ plan, error, id, day, cached: previous, held: held.current, retry });
+  const { item, fresh: complete } = view;
+  if (id && item && item !== held.current?.item) held.current = { base: heldBase(id), day, item };
   useEffect(() => {
     if (!cacheId || !complete || prefsHydrated !== true) return;
     void patchPrefsFromLatest(latest => summaryWrite(latest, cacheId, complete));
@@ -42,12 +44,13 @@ export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNod
     return () => clearTimeout(timer);
   }, [id]);
   if (!daily.showHome || (plan && !plan.daily.showHome)) return null;
-  // A failed read never implies zero work: show the matching cached summary as stale, or only a retry.
-  if (!item) return error ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
-    <InlineRetry message={copy['jlpt.readFailed']} retry={retry} /></section> : null;
+  // A failed or partial read never implies zero work: show the matching cached summary as stale, or only a retry.
+  if (!item) return view.retry ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
+    <InlineRetry message={copy['jlpt.readFailed']} retry={view.retry} /></section> : null;
   const { level, date, countdown, status, due, words, grammar, started, count, next } = item;
   const percent = count ? started * 100 / count : 0;
-  return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={status}>
+  return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={status}
+    {...(view.stale && { 'data-stale': true })} {...(view.busy && { 'aria-busy': true })}>
     <div className="jlpt-line jlpt-summary-top">
       <div className="jlpt-line jlpt-summary-goal">
         <h2 className="jlpt-title">JLPT {level}</h2><strong>{countdown}</strong>
@@ -72,7 +75,7 @@ export default function HomeCard({ day, tree }: { day: string; tree: DeckTreeNod
         <div className="amgi-progress-fill" style={{ width: percent + '%' }} />
       </div>
     </div>}
-    {!fresh && error && <InlineRetry message={copy['read.stale']} retry={retry} />}
+    {view.stale && view.retry && <InlineRetry message={copy['read.stale']} retry={view.retry} />}
     <div className="jlpt-next">
       <span className="jlpt-muted">{next ? '다음 · ' + next : '오늘의 학습 순서 확인하기'}</span>
       <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate('#/jlpt')}>

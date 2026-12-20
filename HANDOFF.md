@@ -18,6 +18,7 @@ Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 �
 - `2c096a2` (Claude Opus 5.5, M1 검토): `AppContext` 시작 시 info·prefs 반영을 sync.status와 분리. 위험: 자동 동기화 판단 순서. 확인: 테스트 740, 실제 자료 게이트 5쌍 통과. Codex persistent 재검토 대기.
 - `e42c500` (Claude Opus 5.5, M1 문구): 네온 문구 3개 반영. Codex persistent 재검토 대기.
 - M1 검토 반영 커밋 (Claude Opus 5.5, "느린 새로고침에도 같은 날 홈 통계 유지"): `DeckListView` graphs 실패 시 같은 학습일 값 유지, `OPTIONAL_DEADLINE_MS` 8000, `READ_TIMEOUT_MS` 30000, 시간 초과 한국어 메시지, 설정 복구 실패 시 `prefsReady=false`. 위험: 폰 실측 없음(기한 완화 근거는 검토 의견), 홈 유지 로직 단위 테스트 없음. 확인: 테스트 740, 빌드. Codex persistent 재검토 대기.
+- 검토 수정 1 커밋 (Claude Opus 5.5, 검토 수정 1220-1, "홈 JLPT 카드가 실패한 읽기를 0으로 보이지 않게"): 새 `homeView`(`homePrefs.ts`)가 홈 카드 표시를 정함. 교재 읽기 실패(`failedCourses`)나 핵심 복습 읽기 미완료면 새 요약을 만들지 않고, 같은 identity 캐시 요약을 stale(`data-stale`)로 보이거나 없으면 `InlineRetry`만(교재는 `retryCourses`, 복습은 해당 행 retry). 학습 뒤 새로고침 중(plan id의 mod/usn만 바뀜)에는 같은 컬렉션·학습일·목표의 직전 요약을 `aria-busy`로 유지해 카드가 사라지지 않음. 위험: 새로고침 중 표시는 이전 수치(문구 표시 없이 속성만), 새로고침이 실패하면 직전 요약 대신 재시도만 보임(정확한 캐시가 있으면 그것). 확인: `HomeCard.test.tsx` "never paints zeros from a failed course or core review read"(수정 전 실패), "keeps the previous summary visible as stale while a reload after study is in flight", web 54파일 742건(엔진 23건), `tsc -b`, 빌드. 상태: Codex persistent 재검토 대기.
 
 ## 2026-12-20 · 2.0.84와 귀로 익히기·합격 준비도 통합
 

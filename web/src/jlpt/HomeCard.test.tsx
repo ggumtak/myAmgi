@@ -14,7 +14,7 @@ import { checklist, type ProgressRow, type Today as DayData } from './plan';
 import { levelsThrough } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL, type Level } from './settings';
 import { usePlan } from './usePlan';
-import { readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF } from './homePrefs';
+import { heldBase, homeView, readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF } from './homePrefs';
 import { readDaily } from './settings';
 
 const app = vi.hoisted(() => ({ prefs: {} as Record<string, unknown> }));
@@ -98,6 +98,65 @@ describe('JLPT home entry', () => {
     } finally {
       app.prefs = {};
     }
+  });
+
+  it('never paints zeros from a failed course or core review read', () => {
+    const planId = '1700000000/' + day + '/1/N3/2027-07-04/5/-1';
+    const id = summaryId(planId, readDaily({}))!;
+    const good = summary(plan);
+    const retryCourses = vi.fn();
+    const courses = { ...plan, failedCourses: new Set(['N3 어휘']), retryCourses };
+    const reviewRetry = vi.fn();
+    const partialReviews = targetPlan('N3', DEFAULT_GOAL.examDate, undefined, undefined,
+      { ...today.reviews, basic: { due: 0, retry: reviewRetry } });
+    const show = (value: typeof plan, prefs: Record<string, unknown> = {}) => {
+      app.prefs = prefs;
+      vi.mocked(usePlan).mockReturnValue({ id: planId, plan: value, error: undefined, stale: false, retry: vi.fn() });
+      return render();
+    };
+    try {
+      for (const partial of [courses, partialReviews]) {
+        // Without a cached summary only a retry is shown, never the amounts.
+        const bare = show(partial);
+        expect(bare).toContain(copy['jlpt.readFailed']);
+        expect(bare).toContain('다시 시도');
+        expect(bare).not.toContain('오늘 남은 양');
+        expect(bare).not.toContain('오늘의 JLPT 시작하기');
+        // A matching cached summary stays visible, marked stale, with a retry.
+        const cached = show(partial, { [SUMMARY_PREF]: { id, summary: { ...good, words: 7 } } });
+        expect(cached).toContain('새 단어</dt><dd>7<');
+        expect(cached).toContain(copy['read.stale']);
+        expect(cached).toContain('data-stale');
+      }
+      expect(homeView({ plan: courses, day, retry: vi.fn() }).retry).toBe(retryCourses);
+      expect(homeView({ plan: partialReviews, day, retry: vi.fn() }).retry).toBe(reviewRetry);
+    } finally {
+      app.prefs = {};
+    }
+  });
+
+  it('keeps the previous summary visible as stale while a reload after study is in flight', () => {
+    const planId = '1700000000/' + day + '/1/N3/2027-07-04/5/-1';
+    const item = summary(plan);
+    const held = { base: heldBase(planId), day, item };
+    const retry = vi.fn();
+    // Plan id changes with col.mod/usn after a study session. Before and after identity resolves.
+    for (const id of [undefined, planId.replace('/5/-1', '/9/-1')]) {
+      const view = homeView({ plan: undefined, id, day, held, retry });
+      expect(view).toMatchObject({ item, stale: true, busy: true });
+      expect(view.retry).toBeUndefined();
+    }
+    // Another day, goal or collection never borrows it, and a failure or empty collection never holds it.
+    for (const id of [planId.replace(day, '2026-12-20'), planId.replace('N3', 'N2'), planId.replace('1700000000', '1800000000')]) {
+      expect(homeView({ plan: undefined, id, day, held, retry }).item).toBeUndefined();
+    }
+    expect(homeView({ plan: undefined, day: '2026-12-20', held, retry }).item).toBeUndefined();
+    const failed = homeView({ plan: undefined, error: 'failed', id: planId, day, held, retry });
+    expect(failed.item).toBeUndefined();
+    expect(failed.retry).toBe(retry);
+    expect(homeView({ plan: null, id: planId, day, held, retry }).item).toBeUndefined();
+    // A fresh complete plan replaces it.
+    expect(homeView({ plan, id: planId, day, held: { ...held, item: { ...item, due: 99 } }, retry })).toMatchObject({ item, stale: false });
   });
 
   it('shows a single entry with the date, countdown, progress and next activity', () => {
