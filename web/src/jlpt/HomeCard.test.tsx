@@ -15,7 +15,7 @@ import { checklist, type ProgressRow, type Today as DayData } from './plan';
 import { levelsThrough } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL, type Level } from './settings';
 import { usePlan } from './usePlan';
-import { heldBase, homeView, readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF } from './homePrefs';
+import { dailyKey, heldBase, homeView, readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF } from './homePrefs';
 import { readDaily } from './settings';
 
 const app = vi.hoisted(() => ({ prefs: {} as Record<string, unknown> }));
@@ -136,11 +136,40 @@ describe('JLPT home entry', () => {
     }
   });
 
+  it('rejects mismatched goal fields and never revives legacy amounts after a quota change', () => {
+    const planId = '1700000000/' + day + '/1/N3/2027-07-04/5/-1';
+    const id = summaryId(planId, DEFAULT_DAILY)!;
+    const good = summary(plan);
+    for (const bad of [{ level: 'N2' }, { date: '2027-12-05' }, { countdown: 'D-12' }, { status: 'unknown' }]) {
+      expect(readSummary({ [SUMMARY_PREF]: { id, summary: { ...good, ...bad } } }, id)).toBeUndefined();
+    }
+    const changed = { 'jlpt.words': 31 };
+    expect(summaryWrite(changed, id, good)).toEqual({});
+    const legacy = vi.fn(() => JSON.stringify({ id: planId, summary: good }));
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('localStorage', { getItem: legacy });
+    try {
+      vi.mocked(usePlan).mockReturnValue({ id: planId, plan: undefined, error: undefined, stale: false, retry: vi.fn() });
+      app.prefs = changed;
+      expect(render()).toBe('');
+      app.prefs = { [SUMMARY_PREF]: { id: id + '/old', summary: good } };
+      expect(render()).toBe('');
+      expect(legacy).not.toHaveBeenCalled();
+      app.prefs = {};
+      expect(render()).toContain('data-stale');
+      expect(legacy).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      app.prefs = {};
+    }
+  });
+
   it('keeps the previous summary visible as stale while a reload after study is in flight', () => {
     const planId = '1700000000/' + day + '/1/N3/2027-07-04/5/-1';
     const item = summary(plan);
-    const held = { base: heldBase(planId), day, item };
+    const held = { base: heldBase(planId), day, quotas: dailyKey(DEFAULT_DAILY), item };
     const retry = vi.fn();
+    expect(homeView({ day, held, retry, daily: { ...DEFAULT_DAILY, words: 31 } }).item).toBeUndefined();
     // Plan id changes with col.mod/usn after a study session. Before and after identity resolves.
     for (const id of [undefined, planId.replace('/5/-1', '/9/-1')]) {
       const view = homeView({ plan: undefined, id, day, held, retry });
