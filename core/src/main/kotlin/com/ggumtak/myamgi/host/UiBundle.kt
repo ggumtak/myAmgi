@@ -28,9 +28,13 @@ class UiBundle(
     private val otaDir: File?,
     private val nativeBuild: Int = Int.MAX_VALUE,
     private val flavor: String? = null,
-    private val requireProtocol: Boolean = false
+    private val requireProtocol: Boolean = false,
+    private val managedOta: (() -> Selection?)? = null
 ) {
-    private data class OtaState(val exists: Boolean, val stamp: Long, val active: Boolean, val version: String?)
+    /** Android publishes only a fully verified, compatible, non-quarantined installation. */
+    data class Selection(val version: String, val digest: String)
+
+    private data class OtaState(val exists: Boolean, val stamp: String, val active: Boolean, val version: String?)
 
     private val guarded by lazy {
         requireProtocol || runCatching {
@@ -49,6 +53,10 @@ class UiBundle(
     @Synchronized
     private fun resolveOta(): OtaState {
         val dir = otaDir ?: return INACTIVE_OTA
+        managedOta?.let { select ->
+            val current = select() ?: return INACTIVE_OTA
+            return OtaState(true, current.digest, true, current.version)
+        }
         val vf = File(dir, VERSION_FILE)
         val indexFile = File(dir, "index.html")
         val exists = vf.isFile && indexFile.isFile
@@ -59,7 +67,7 @@ class UiBundle(
         }
         val stamp = vf.lastModified() xor (vf.length() * 31L) xor (indexFile.lastModified() * 17L) xor
             (File(dir, CHECKS).lastModified() * 13L)
-        otaCache?.let { if (it.exists && it.stamp == stamp) return it }
+        otaCache?.let { if (it.exists && it.stamp == stamp.toString()) return it }
         val parsed = runCatching {
             val obj = Json.parseToJsonElement(vf.readText(Charsets.UTF_8)).jsonObject
             if (flavor != null && !matchesFlavor(obj, flavor)) return@runCatching null
@@ -70,7 +78,7 @@ class UiBundle(
         val minBuild = parsed?.second ?: Int.MAX_VALUE
         val active = ota != null && minBuild <= nativeBuild &&
             (builtInVersion == null || compareVersions(ota, builtInVersion!!) > 0)
-        val state = OtaState(exists = true, stamp = stamp, active = active, version = if (active) ota else null)
+        val state = OtaState(exists = true, stamp = stamp.toString(), active = active, version = if (active) ota else null)
         otaCache = state
         return state
     }
@@ -150,7 +158,7 @@ class UiBundle(
             previous.deleteRecursively()
         }
 
-        private val INACTIVE_OTA = OtaState(exists = false, stamp = -1L, active = false, version = null)
+        private val INACTIVE_OTA = OtaState(exists = false, stamp = "", active = false, version = null)
         private val NON_DIGITS = Regex("\\D+")
 
         /** An unlabelled legacy cache can only be used by Pro. */

@@ -1,11 +1,14 @@
 package com.ggumtak.myamgi.update
 
 import android.os.Looper
+import com.ggumtak.myamgi.host.UiBundle
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** One gate even across activity/server recreation. No waiting and no recursive acquisition. */
-internal class UiUpdateCoordinator(private val root: File) {
+internal class UiUpdateCoordinator(private val root: File, private val invalidate: () -> Unit = {}) {
     private val store = FailedUiStore(root)
 
     // Read only after admission. A broken floor blocks UI updates without disabling APK updates.
@@ -14,7 +17,108 @@ internal class UiUpdateCoordinator(private val root: File) {
         return store.failed()
     }
 
-    fun recordLocked(id: UiIdentity) = store.recordInstalled(id)
+    private val target = File(root, "ui-ota")
+    private val backup = File(root, "ui-ota-old")
+    @Volatile var active: UiIdentity? = null
+        private set
+
+    fun selection(): UiBundle.Selection? = active?.let { UiBundle.Selection(it.version, it.sha256) }
+
+    // A disposable stat index, never an authority for a different identity. Check every entry
+    // (including the checksum manifest) on cold start, rehash only on a miss or a changed tree.
+    private val receipt = File(root, "ota-install-stat-cache")
+
+    private fun stats(dir: File, id: UiIdentity): String = buildString {
+        appendLine(id.json())
+        dir.walkTopDown().onFail { _, e -> throw e }.filter { it.isFile }
+            .sortedBy { it.relativeTo(dir).invariantSeparatorsPath }.forEach { file ->
+                val path = file.relativeTo(dir).invariantSeparatorsPath
+                val attr = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+                append(path.length).append(':').append(path).append(':').append(attr.fileKey())
+                    .append(':').append(attr.size()).append(':').appendLine(attr.lastModifiedTime())
+            }
+    }
+
+    private fun remember(dir: File, id: UiIdentity) {
+        runCatching { receipt.writeText(stats(dir, id)) }
+    }
+
+    private fun inspect(dir: File, baseline: String, build: Int, failed: FailedUi?): UiIdentity? = runCatching {
+        val file = File(dir, UiBundle.VERSION_FILE)
+        if (file.length() !in 1..65536L) return null
+        val meta = OtaUiUpdater.parseNewerVersion(file.readBytes(), baseline, failed) ?: return null
+        if (meta.minBuild > build) return null
+        val known = runCatching { store.installed() }.getOrNull()
+        if (known != null && known.version == meta.version && known.minBuild == meta.minBuild &&
+            runCatching { receipt.isFile && stats(dir, known) == receipt.readText() }.getOrDefault(false)) {
+            return known
+        }
+        val id = UiIdentity(meta.version, UiBundle.validatedDigest(dir) ?: return null, "pro", meta.minBuild)
+        if (known?.version == id.version && known != id) return null
+        remember(dir, id)
+        id
+    }.getOrNull()
+
+    fun reconcile(builtIn: String?, build: Int) = tryExclusive {
+        active = null
+        runCatching {
+            val failed = store.failed()
+            val baseline = checkNotNull(builtIn)
+            val current = inspect(target, baseline, build, failed)
+            val selected = current ?: inspect(backup, baseline, build, failed)
+            if (selected != null) {
+                // Also migrates an APK 75 installation or repairs an interrupted identity write.
+                if (runCatching { store.installed() }.getOrNull() != selected) store.recordInstalled(selected)
+                if (current == null) {
+                    check(!target.exists() || target.deleteRecursively())
+                    check(backup.renameTo(target))
+                }
+                active = selected
+            }
+            // Staging has never been committed, even when its manifest happens to validate.
+            File(root, "ui-ota-staging").deleteRecursively()
+            File(root, "ui-ota.zip.part").delete()
+            if (current != null) backup.deleteRecursively()
+        }
+        invalidate()
+    }
+
+    fun installLocked(staging: File, validate: (String) -> UiIdentity) {
+        var next: UiIdentity? = null
+        val old = active
+        try {
+            UiBundle.install(staging, target, backup) { hash ->
+                val id = validate(hash)
+                check(!isBlocked(id.version, floorLocked()))
+                store.recordInstalled(id)
+                remember(staging, id)
+                next = id
+                active = null
+            }
+            active = checkNotNull(next)
+        } catch (e: Exception) {
+            if (next != null && old != null && target.isDirectory) {
+                // A failed rename can leave either the original target or its backup.
+                if (runCatching { store.recordInstalled(old) }.isSuccess) active = old
+            }
+            throw e
+        } finally {
+            invalidate()
+        }
+    }
+
+    fun recover(expected: UiIdentity, safe: () -> Boolean = { true }): Boolean = tryExclusive {
+        runCatching {
+            if (active != expected || store.installed() != expected ||
+                isBlocked(expected.version, store.failed()) || !safe()) return@runCatching false
+            store.quarantine(expected, System.currentTimeMillis())
+            active = null
+            invalidate()
+            // Failure to unlink is harmless: selection and all future checks honor the durable floor.
+            runCatching { target.deleteRecursively() }
+            true
+        }.getOrDefault(false)
+    } == true
 
     fun <T : Any> tryExclusive(work: () -> T): T? {
         check(Looper.myLooper()?.let { it === Looper.getMainLooper() } != true)

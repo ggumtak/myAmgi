@@ -58,7 +58,7 @@ import com.ggumtak.myamgi.R
 import com.ggumtak.myamgi.hanja.HanjaIntegration
 import com.ggumtak.myamgi.host.HostApi
 import com.ggumtak.myamgi.host.HostServer
-import com.ggumtak.myamgi.update.OtaUiUpdater
+import com.ggumtak.myamgi.update.UiIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -123,7 +123,7 @@ class MainActivity : AppCompatActivity() {
     /** Set by `AndroidShell.uiReady()` once the web UI has mounted; reset on every top-level page load. */
     @Volatile
     private var uiReadySignalled: Boolean = false
-    private var bootWatchdogCheckJob: Job? = null
+    private var displayedUi: UiIdentity? = null
     private var bootWatchdogDialog: AlertDialog? = null
     private val bootWatchdog = Runnable { onBootWatchdogFired() }
 
@@ -438,57 +438,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Arms only while an OTA bundle is the active UI, and at most once per process. */
-    private fun armBootWatchdog(server: HostServer) {
+    private fun armBootWatchdog() {
         cancelBootWatchdog()
-        if (bootWatchdogShown || uiReadySignalled) return
-        bootWatchdogCheckJob = uiScope.launch {
-            val active = withContext(Dispatchers.IO) {
-                runCatching { server.ui.otaActive() }.getOrDefault(false)
-            }
-            if (!active || isFinishing || isDestroyed || bootWatchdogShown || uiReadySignalled) return@launch
-            mainHandler.postDelayed(bootWatchdog, BOOT_WATCHDOG_MS)
-        }
+        if (bootWatchdogShown || uiReadySignalled || displayedUi == null) return
+        mainHandler.postDelayed(bootWatchdog, BOOT_WATCHDOG_MS)
     }
 
     private fun cancelBootWatchdog() {
-        bootWatchdogCheckJob?.cancel()
-        bootWatchdogCheckJob = null
         mainHandler.removeCallbacks(bootWatchdog)
+        bootWatchdogDialog?.dismiss()
+        bootWatchdogDialog = null
     }
 
     private fun onBootWatchdogFired() {
         val server = app.hostServer ?: return
-        if (isFinishing || isDestroyed || uiReadySignalled || bootWatchdogShown) return
-        uiScope.launch {
-            val active = withContext(Dispatchers.IO) {
-                runCatching { server.ui.otaActive() }.getOrDefault(false)
-            }
-            if (!active || isFinishing || isDestroyed || uiReadySignalled || bootWatchdogShown) return@launch
-            bootWatchdogShown = true
-            bootWatchdogDialog = AlertDialog.Builder(this@MainActivity)
-                .setTitle("화면을 불러오지 못했습니다")
-                .setMessage("업데이트된 화면이 시작되지 않습니다. 앱에 들어 있는 기본 화면으로 되돌릴 수 있습니다.")
-                .setCancelable(false)
-                .setPositiveButton("기본 화면으로 복구") { _, _ ->
-                    bootWatchdogDialog = null
-                    restoreBuiltInUi(server)
-                }
-                .setNegativeButton("계속 기다리기") { _, _ ->
-                    bootWatchdogDialog = null
-                }
-                .show()
-        }
+        val expected = displayedUi ?: return
+        if (isFinishing || isDestroyed || uiReadySignalled || bootWatchdogShown ||
+            expected != app.hostPlatform.updates.active) return
+        bootWatchdogShown = true
+        bootWatchdogDialog = AlertDialog.Builder(this)
+            .setMessage(R.string.ota_stalled)
+            .setCancelable(false)
+            .setPositiveButton(R.string.ota_restore) { _, _ -> restoreBuiltInUi(server, expected) }
+            .setNegativeButton(R.string.ota_wait, null)
+            .show()
     }
 
-    private fun restoreBuiltInUi(server: HostServer) {
+    private fun restoreBuiltInUi(server: HostServer, expected: UiIdentity) {
         uiScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { OtaUiUpdater.uiOtaDir(this@MainActivity).deleteRecursively() }.getOrDefault(false)
-            }
+            val ok = withContext(Dispatchers.IO) { app.hostPlatform.updates.recover(expected) }
+            if (isFinishing || isDestroyed || displayedUi != expected) return@launch
             if (!ok) {
-                Toast.makeText(this@MainActivity, "기본 화면으로 되돌리지 못했습니다.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, R.string.ota_recovery_failed, Toast.LENGTH_LONG).show()
+                return@launch
             }
-            webView?.loadUrl(server.startUrl)
+            if (app.hostPlatform.updates.active == null) {
+                Toast.makeText(this@MainActivity, R.string.ota_quarantined, Toast.LENGTH_LONG).show()
+                webView?.loadUrl(server.startUrl)
+            }
         }
     }
 
@@ -540,6 +527,7 @@ class MainActivity : AppCompatActivity() {
                 if (view !== webView) return
                 // A new top-level document: it must signal uiReady() again.
                 cancelBootWatchdog()
+                displayedUi = app.hostPlatform.updates.active
                 uiReadySignalled = false
             }
 
@@ -548,7 +536,7 @@ class MainActivity : AppCompatActivity() {
                 isWebLoaded = true
                 flushPendingOpenFileEvent(server)
                 if (view === webView && isUiPage(server, url)) {
-                    armBootWatchdog(server)
+                    armBootWatchdog()
                 }
             }
 
@@ -611,7 +599,10 @@ class MainActivity : AppCompatActivity() {
         applySystemBars(initialBgHex, initialLightBars)
         // rootContainer + WebView now cover the viewport; drop windowBackground to avoid GPU overdraw.
         window.setBackgroundDrawable(null)
-        wv.loadUrl(server.startUrl)
+        uiScope.launch {
+            app.uiReconciled.await()
+            if (wv === webView) wv.loadUrl(server.startUrl)
+        }
     }
 
     private fun handleWebUrl(server: HostServer, url: String): Boolean {

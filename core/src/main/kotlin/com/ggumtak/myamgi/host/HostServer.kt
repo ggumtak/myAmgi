@@ -54,12 +54,14 @@ class HostServer(
     collectionDir: File? = null,
     val log: HostLog = HostLog(),
     syncTransport: SyncTransport = EngineSyncTransport(),
-    nativeBuild: Int = Int.MAX_VALUE
+    nativeBuild: Int = Int.MAX_VALUE,
+    managedOta: (() -> UiBundle.Selection?)? = null
 ) {
     private class CachedAsset(val bytes: ByteArray, val etag: String, val mime: String)
 
     val events = EventBus()
     val ui = UiBundle(uiBuiltIn, uiOtaDir, nativeBuild, platform.info().takeIf { it.platform == "android" }?.flavor,
+        managedOta = managedOta,
         requireProtocol = platform.info().platform == "android" || File(dataDir, "prefs.json").let {
             it.exists() && readJsonObjectFile(it)?.containsKey("room.ledger") != false
         })

@@ -1,6 +1,7 @@
 package com.ggumtak.myamgi.update
 
 import com.ggumtak.myamgi.host.UiBundle
+import com.ggumtak.myamgi.host.DirAssetSource
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.security.MessageDigest
@@ -40,6 +41,72 @@ class UiUpdateCoordinatorTest {
         assertNotEquals(first, UiBundle.validatedDigest(changed))
         File(changed, "card-frame.html").writeText("broken")
         assertNull(UiBundle.validatedDigest(changed))
+    }
+
+    private fun restart() = UiUpdateCoordinator(temp.root).also { it.reconcile("2.0.90", 95) }
+
+    @Test fun interruptedSwapUsesOnlyCompleteAllowedBundle() {
+        val live = bundle("ui-ota", "2.0.98")
+        val old = File(temp.root, "ui-ota-old")
+        val part = temp.newFile("ui-ota.zip.part")
+        // Before first rename, after first rename, after second rename.
+        val uncommitted = bundle("ui-ota-staging", "2.0.101")
+        assertEquals("2.0.98", restart().active?.version)
+        assertFalse(part.exists() || uncommitted.exists())
+        assertTrue(live.renameTo(old))
+        bundle("ui-ota-staging", "2.0.101")
+        assertEquals("2.0.98", restart().active?.version)
+        assertTrue(live.renameTo(old))
+        assertTrue(bundle("ui-ota-staging", "2.0.101").renameTo(live))
+        assertEquals("2.0.101", restart().active?.version)
+        assertFalse(old.exists())
+        File(live, "card-frame.html").writeText("bad")
+        bundle("ui-ota-old", "2.0.99")
+        assertEquals("2.0.99", restart().active?.version)
+        FailedUiStore(temp.root).quarantine(id, 1)
+        bundle("ui-ota-old", "2.0.98")
+        assertNull(restart().active)
+        File(temp.root, "ota.failed.v1").writeText("broken")
+        assertNull(restart().active)
+    }
+
+    @Test fun coldStartRejectsUnverifiedChangesToAnInstalledTree() {
+        val live = bundle("ui-ota", id.version)
+        val first = restart().active!!
+        assertEquals(first, restart().active)
+        File(live, "index.html").writeText("broken")
+        assertNull(restart().active)
+        assertTrue(live.deleteRecursively())
+        bundle("ui-ota", id.version, "changed")
+        assertNull(restart().active)
+    }
+
+    @Test fun staleRecoveryCannotDeleteNewerUi() {
+        val live = bundle("ui-ota", "2.0.98", "first")
+        val builtin = bundle("builtin", "2.0.90", "builtin")
+        val updates = restart()
+        val ui = UiBundle(DirAssetSource(builtin), live, managedOta = updates::selection)
+        fun index() = ui.open("index.html")!!.bufferedReader().use { it.readText() }
+        assertEquals("first", index())
+        val stale = updates.active!!
+        val stage = bundle("ui-ota-staging", id.version, "other")
+        stage.listFiles()!!.forEach { it.setLastModified(File(live, it.name).lastModified()) }
+        updates.tryExclusive { updates.installLocked(stage) { id.copy(sha256 = it) } }
+        assertFalse(updates.recover(stale))
+        assertEquals("other", index())
+        val current = updates.active!!
+        assertFalse(updates.recover(current) { false })
+        val obstacle = temp.newFolder("ota.failed.v1.tmp")
+        assertFalse(updates.recover(current))
+        assertEquals("other", index())
+        assertTrue(obstacle.delete())
+        assertTrue(updates.recover(current))
+        assertEquals("builtin", index())
+        assertFalse(updates.recover(current))
+        bundle("ui-ota", "2.0.100.0", "changed bytes")
+        assertNull(restart().active)
+        bundle("ui-ota-old", "2.0.101")
+        assertEquals("2.0.101", restart().active?.version)
     }
 
     @Test fun overlapReturnsBusy() {

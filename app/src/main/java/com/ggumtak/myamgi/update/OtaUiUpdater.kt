@@ -144,8 +144,6 @@ object OtaUiUpdater {
         val filesDir = app.filesDir
         val partZip = File(filesDir, "ui-ota.zip.part")
         val stagingDir = File(filesDir, "ui-ota-staging")
-        val targetDir = uiOtaDir(app)
-        val backupDir = File(filesDir, "ui-ota-old")
 
         partZip.delete()
         check(!stagingDir.exists() || stagingDir.deleteRecursively()) { "화면 업데이트를 적용할 수 없습니다." }
@@ -163,10 +161,9 @@ object OtaUiUpdater {
                 "UI 번들에 ui-version.json이 없습니다."
             }
 
-            UiBundle.install(stagingDir, targetDir, backupDir) { hash ->
-                val identity = validateInstall(versionFile.readBytes(), currentUiVersion(),
+            coordinator.installLocked(stagingDir) { hash ->
+                validateInstall(versionFile.readBytes(), currentUiVersion(),
                     coordinator.floorLocked(), expected, BuildConfig.VERSION_CODE, hash)
-                coordinator.recordLocked(identity)
             }
             return expected.version
         } finally {

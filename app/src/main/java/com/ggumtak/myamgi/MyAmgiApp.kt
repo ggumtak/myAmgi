@@ -6,6 +6,7 @@ import com.ggumtak.myamgi.engine.AnkiEngine
 import com.ggumtak.myamgi.host.AndroidAssetSource
 import com.ggumtak.myamgi.host.AndroidPlatform
 import com.ggumtak.myamgi.host.HostServer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class MyAmgiApp : Application() {
+    val uiReconciled = CompletableDeferred<Unit>()
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var hostPlatform: AndroidPlatform
@@ -57,7 +59,8 @@ class MyAmgiApp : Application() {
                     platform = hostPlatform,
                     port = port,
                     collectionDir = collectionDir,
-                    nativeBuild = BuildConfig.VERSION_CODE
+                    nativeBuild = BuildConfig.VERSION_CODE,
+                    managedOta = { hostPlatform.updates.selection() }
                 )
                 return try {
                     candidate.start()
@@ -72,6 +75,13 @@ class MyAmgiApp : Application() {
                 startOnPort(PREFERRED_PORT)
             } catch (_: Throwable) {
                 startOnPort(0)
+            }
+            appScope.launch {
+                try {
+                    hostPlatform.updates.reconcile(server.ui.builtInVersion, BuildConfig.VERSION_CODE)
+                } finally {
+                    uiReconciled.complete(Unit)
+                }
             }
             hostPlatform.serverRef = server
             hostServer = server
