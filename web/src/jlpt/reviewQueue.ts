@@ -169,7 +169,8 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         const own = sum(3), learn = Math.min(node.learnCount, sum(4));
         const all = node.reviewCount + Math.max(0, node.learnCount - deck.intraday);
         const available = Math.min(own, all);
-        const limited = own - available + sum(4) - learn;
+        // Intraday steps are reachable independently of Anki's time window.
+        const limited = own - available + (local.some(b => b[11]) ? 0 : sum(4) - learn);
         const tomorrow = sum(6) + limited;
         const mix = order(did);
         // Day learning shares the review limit, but neither learning queue

@@ -2,7 +2,7 @@ import { afterGrade, nextRed } from '../jlpt/TodayStudy';
 import { expect, it } from 'vitest';
 import { checklist } from '../jlpt/plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from '../jlpt/settings';
-import { remaining, reviewCount, studyPlan } from '../jlpt/studyPlan';
+import { remaining, studyPlan } from '../jlpt/studyPlan';
 
 it('counts local unfinished cards only, in fixed order, independent of the red clock', () => {
   const review = (deckId: number) => ({ due: 8, steps: [
@@ -19,7 +19,7 @@ it('counts local unfinished cards only, in fixed order, independent of the red c
   expect(stages.map(s => s.deckId)).toEqual([1, 2, 3, 4, 6, 7]);
   expect(remaining(stages)).toEqual({ reviews: 8, fresh: 3, learning: 0, total: 11 });
   stages[0].reds.set(1, 9999999999);
-  expect(remaining(stages).reviews).toBe(reviewCount(plan.reviews));
+  expect(remaining(stages).reviews).toBe(plan.reviews.total);
 });
 
 it('the first grade spends one slot, repeated misses keep one card, earliest due wins', () => {

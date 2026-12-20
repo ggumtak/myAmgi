@@ -1,7 +1,6 @@
-import { coreKinds, type ReviewKind, type ReviewStep, type checklist } from './plan';
+import { reviewOrder, stepCount, type checklist } from './plan';
 
 type Plan = ReturnType<typeof checklist>;
-export const reviewOrder: ReviewKind[] = [...coreKinds, 'grammar'];
 export const courses = ['kanji', 'words', 'grammar'] as const;
 export type Course = typeof courses[number];
 export type Stage = {
@@ -11,25 +10,15 @@ export type Stage = {
   greens: number;
   reds: Map<number, number>;
   slots: number;
+  stock?: number;
 };
 
-export function stepCount(step: ReviewStep) {
-  return step.reds ? step.greens! + step.reds.length : step.due + (step.later ?? 0);
-}
-
-export function reviewCount({ rows }: Plan['reviews']) {
-  return reviewOrder.reduce((sum, kind) => {
-    const row = rows[kind];
-    return sum + (row?.steps?.reduce((n, step) => n + stepCount(step), 0) ?? ((row?.due ?? 0) + (row?.later ?? 0)));
-  }, 0);
-}
-
-export function studyPlan(plan: Plan) {
+export function reviewStages(rows: Plan['reviews']['rows']) {
   const reviews = new Map<number, Stage>();
   const blocked = new Set<number>();
   let started = false;
   for (const kind of reviewOrder) {
-    const row = plan.reviews.rows[kind];
+    const row = rows[kind];
     if (row?.reviewed || row?.finished) started = true;
     for (const step of row?.steps ?? []) {
       const { deckId, label } = step;
@@ -42,7 +31,13 @@ export function studyPlan(plan: Plan) {
       reviews.set(deckId, stage);
     }
   }
-  const stages = [...reviews.values()];
+  return { stages: [...reviews.values()], blocked, started };
+}
+
+export function studyPlan(plan: Plan) {
+  const review = reviewStages(plan.reviews.rows);
+  const { stages, blocked } = review;
+  let started = review.started;
   const limits = [];
   for (const course of courses) {
     const day = plan[course];
@@ -54,7 +49,7 @@ export function studyPlan(plan: Plan) {
       const { deckId, label, newCount } = target;
       const available = 'available' in target ? Number(target.available) : day.available ?? target.uncapped;
       const slots = Math.min(left, newCount, available);
-      if (slots > 0) stages.push({ course, deckId, label, greens: 0, reds: new Map(), slots });
+      if (slots > 0) stages.push({ course, deckId, label, greens: 0, reds: new Map(), slots, stock: target.uncapped });
       left -= slots;
       if (!left) break;
       if (available > newCount) limits.push(target);

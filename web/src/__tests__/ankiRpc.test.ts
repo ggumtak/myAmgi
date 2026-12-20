@@ -1571,4 +1571,44 @@ describe('Live desktop host RPC integration', () => {
         getConfigJson: 1, runDbCommand: 4 });
     } finally { probe.mockRestore(); }
   }, 15000);
+
+  it('reconciles synced reds at the next stage boundary and ignores their timers', async ctx => {
+    if (!proc) return ctx.skip();
+    const typeName = 'JLPT 기초한자';
+    if (!(await notetypes.getNotetypeNames()).some(t => t.name === typeName)) await seedKanji();
+    const ntid = (await notetypes.getNotetypeNames()).find(t => t.name === typeName)!.id!;
+    const earlier = await decks.createSimpleDeck('FlowSyncEarlier');
+    const current = await decks.createSimpleDeck('FlowSyncCurrent');
+    for (const deck of [earlier, current, current]) {
+      const note = await notes.newNote(ntid);
+      note.fields[0] = '例';
+      await notes.addNote(note, deck);
+    }
+    const clock = await timing();
+    const stage: Stage = { course: 'kanji', deckId: current, label: 'A', slots: 2, stock: 2, greens: 0, reds: new Map() };
+    const flow = new TodayStudy({ stages: [stage], limits: [], blocked: new Set(), started: false }, clock.cutoff * 1000, 1, 'N2');
+    const shown = (await flow.next()).cards[0];
+    const [id] = await search.searchCards('deck:FlowSyncEarlier');
+    const card = await search.getCard(id);
+    const due = Math.floor(Date.now()/1000) + 3000;
+    await search.updateCards([{ ...card, ctype: 1, queue: 1, due, reps: 1, remainingSteps: 1001 }]);
+    const cid = shown.card!.id!;
+    expect((await search.getCard(cid)).queue).toBe(0);
+    await scheduler.answerCard(cid, await scheduler.getSchedulingStates(cid), scheduler.Rating.EASY, 500);
+    flow.record(shown.card!, undefined, await scheduler.undoStatus());
+    await flow.refresh(2);
+    expect(flow.work.stages.find(s => s.deckId === earlier)?.reds.get(toNumber(id))).toBe(due);
+    expect(flow.stage.deckId).toBe(current);
+    expect(flow.counts.fresh).toBe(1);
+    const next = (await flow.next()).cards[0];
+    expect(toNumber(next.card!.deckId)).toBe(current);
+    expect(next.card!.queue).toBe(0);
+    const count = flow.counts;
+    const time = vi.spyOn(Date, 'now').mockReturnValue((due + 1) * 1000);
+    try { expect(flow.counts).toEqual(count); } finally { time.mockRestore(); }
+    await scheduler.answerCard(next.card!.id!, next.states!, scheduler.Rating.EASY, 500);
+    flow.record(next.card!, undefined, await scheduler.undoStatus());
+    expect((await flow.next()).cards[0]?.card?.queue).not.toBe(0);
+    expect(flow.stage.course).toBe('review');
+  }, 15000);
 });

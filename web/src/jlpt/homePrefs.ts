@@ -1,6 +1,5 @@
 import type { HostPrefs } from '../host';
 import { DEFAULT_DAILY, LEVELS, readDaily, validDate, type DailySettings, type Goal, type Level } from './settings';
-import { reviewCount } from './studyPlan';
 import { paceStatus, timeline } from './plan';
 import type { Plan } from './usePlan';
 
@@ -92,7 +91,7 @@ export function summary(plan: Plan) {
   const { goal, pace, time, reviews, words, grammar } = plan;
   return {
     level: goal.level, date: goal.examDate, countdown: time.dDay, status: pace.status,
-    due: reviewCount(reviews), words: words.remaining, grammar: grammar.remaining,
+    due: reviews.total, words: words.remaining, grammar: grammar.remaining,
     started: pace.words.started, count: pace.words.started + pace.words.remaining,
     next: reviews.label || '',
   };
@@ -128,7 +127,7 @@ export function dailyKey(daily: DailySettings) {
 }
 
 export function summaryId(planId: string | undefined, daily: DailySettings) {
-  return planId && planId + '/' + dailyKey(daily);
+  return planId && planId + '/session/' + dailyKey(daily);
 }
 
 /** Patch for a complete fresh summary against the newest prefs; empty when already stored. */
