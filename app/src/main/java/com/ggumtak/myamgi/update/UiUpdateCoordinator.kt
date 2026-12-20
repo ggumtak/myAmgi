@@ -120,6 +120,8 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
         }.getOrDefault(false)
     } == true
 
+    val inProgress: Boolean get() = admitted.get()
+
     fun <T : Any> tryExclusive(work: () -> T): T? {
         check(Looper.myLooper()?.let { it === Looper.getMainLooper() } != true)
         if (!admitted.compareAndSet(false, true)) return null
