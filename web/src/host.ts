@@ -256,6 +256,15 @@ export function watchHistory(guard: HistoryGuard) {
   return () => { if (historyGuard === guard) historyGuard = undefined; };
 }
 
+// Observe the entire guarded operation, including time waiting for the host.
+// Offline transfers have no sync-state event. Keep the original promise intact.
+type TransferObserver = (operation: Promise<unknown>, replaces: boolean) => void;
+let transferObserver: TransferObserver | undefined;
+export function watchCollectionTransfer(observer: TransferObserver) {
+  transferObserver = observer;
+  return () => { if (transferObserver === observer) transferObserver = undefined; };
+}
+
 function postHost<TReq extends object | undefined, TRes>(
   fn: string, args?: TReq, signal?: AbortSignal
 ): Promise<TRes> {
@@ -266,7 +275,11 @@ function postHost<TReq extends object | undefined, TRes>(
       : fn === 'sync.run' && mode === 'normal' ? 'sync'
       : fn === 'transfer.preview' || fn === 'transfer.export' ? 'snapshot'
       : fn === 'transfer.apply' ? 'transfer' : null;
-    if (kind) return historyGuard(kind, () => sendHost<TReq, TRes>(fn, args, signal));
+    if (kind) {
+      const operation = historyGuard(kind, () => sendHost<TReq, TRes>(fn, args, signal));
+      if (kind !== 'sync') transferObserver?.(operation, kind !== 'snapshot');
+      return operation;
+    }
   }
   return sendHost<TReq, TRes>(fn, args, signal);
 }

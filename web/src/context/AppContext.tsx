@@ -14,6 +14,7 @@ import {
   host,
   HostApiError,
   subscribeHostEvents,
+  watchCollectionTransfer,
   type AnkiPageEvent,
   type HostInfo,
   type HostKeyEvent,
@@ -27,6 +28,7 @@ import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs, deckOptionsSync } from './autoSyncRetry';
 import { GameContext, mergeSettings, useGameState } from '../gameGate';
 import { createPrefsQueue } from './prefsQueue';
+import { decideHidden, shouldFlush } from './studySync';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -118,6 +120,7 @@ const HIDDEN_SYNC_MIN_INTERVAL_MS = 10 * 60_000;
 const HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS = 60_000;
 /** Coming back to the app fetches what other devices changed, at most this often. */
 const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
+const deferStudySync = (prefs: HostPrefs) => prefs['sync.deferWhileStudying'] === true;
 
 /**
  * Screens where a sync on return is welcome: the deck list and a deck's page, where the
@@ -143,6 +146,7 @@ export function startupSync(current: SyncStatus | null, loaded: SyncStatus | nul
 export function resumeStatusReader(current: () => SyncStatus | null, apply: (status: SyncStatus) => void) {
   let pending: AbortController | undefined;
   return {
+    get reading() { return !!pending; },
     async refresh() {
       pending?.abort();
       const request = new AbortController();
@@ -301,6 +305,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const prefsRef = useRef<HostPrefs>({});
   const syncStatusRef = useRef<SyncStatus | null>(null);
   syncStatusRef.current = syncStatus;
+  const deferredHide = useRef(false);
+  const transfers = useRef(0);
+  useEffect(() => watchCollectionTransfer((operation, replaces) => {
+    if (!deferStudySync(prefsRef.current)) return;
+    transfers.current++;
+    const finish = () => { transfers.current--; };
+    void operation.then(() => {
+      if (replaces) deferredHide.current = false;
+      finish();
+    }, finish);
+  }), []);
 
   /** Something was studied or edited since the last completed sync (cheap heuristic). */
   const localActivityRef = useRef(false);
@@ -334,6 +349,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (cur !== null && (prev === null || cur > prev)) {
+      deferredHide.current = false;
       lastSyncSeenRef.current = cur;
       localActivityRef.current = false;
       collectionChanged();
@@ -342,6 +358,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const applySyncStatus = useCallback(
     (st: SyncStatus) => {
+      const previous = syncStatusRef.current;
+      if (!st.loggedIn || st.needsFullSync || previous?.user !== st.user || previous?.endpoint !== st.endpoint) {
+        deferredHide.current = false;
+      }
       syncStatusRef.current = st;
       setSyncStatus(st);
       observeLastSync(st.lastSync);
@@ -405,6 +425,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const [prefsQueue] = useState(() => createPrefsQueue((next, ready) => {
+    if (!deferStudySync(next) || next['sync.auto'] !== true) deferredHide.current = false;
     prefsRef.current = next;
     setPrefsState(prev => mergeSettings(prev, next));
     setPrefsReady(ready);
@@ -479,6 +500,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       void host
         .syncRun(mode, undefined, runOpts)
         .then(async (res) => {
+          if (res.ok || res.needsFullSync) deferredHide.current = false;
           await refreshSyncStatus().catch(() => undefined);
           if (res.needsFullSync) {
             setFullSyncOpen(true);
@@ -610,7 +632,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [syncStatus?.running, syncStatus?.mediaRunning]);
 
   // Set below, once runAutoSync exists.
-  const resumeSyncRef = useRef<(st: SyncStatus) => void>(() => undefined);
+  const resumeSyncRef = useRef<(st: SyncStatus, deferredOnly?: boolean) => void>(() => undefined);
   const lastResumeAtRef = useRef(0);
   useEffect(() => {
     const reader = resumeStatusReader(() => syncStatusRef.current, st => {
@@ -628,8 +650,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);
+    const onRoute = () => {
+      const st = syncStatusRef.current;
+      // A foreground status read may still report logout or a completed sync.
+      if (deferredHide.current && st && !reader.reading) resumeSyncRef.current(st, true);
+    };
+    window.addEventListener('hashchange', onRoute);
     return () => {
       reader.cancel();
+      window.removeEventListener('hashchange', onRoute);
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };
@@ -735,6 +764,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const retryAutoSyncRef = useRef<(restart?: boolean) => void>(() => undefined);
   const runAutoSync = useCallback(() => {
     if (syncInFlightRef.current) return;
+    // Once submitted, only the existing automatic retry policy owns the work.
+    deferredHide.current = false;
     syncInFlightRef.current = true;
     const previousAutoSyncAt = lastAutoSyncAtRef.current;
     lastAutoSyncAtRef.current = Date.now();
@@ -802,6 +833,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (document.visibilityState === 'hidden') return;
     if (!isResumeSyncScreen(window.location.hash || '')) return;
     if (st.running || syncInFlightRef.current) return;
+    if (deferStudySync(prefsRef.current) && transfers.current) return;
     if (restart) retry.attempt = 0;
     if (retry.timer !== undefined) window.clearTimeout(retry.timer);
     retry.timer = undefined;
@@ -830,16 +862,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   ), [runAutoSync]);
   useEffect(() => deckOptions.cancel, [deckOptions]);
 
-  resumeSyncRef.current = (st: SyncStatus) => {
+  resumeSyncRef.current = (st: SyncStatus, deferredOnly = false) => {
     if (prefsRef.current['sync.auto'] !== true) return;
     if (!st.loggedIn || st.running || st.needsFullSync || syncInFlightRef.current) return;
-    if (!isResumeSyncScreen(window.location.hash || '')) return;
+    if (deferStudySync(prefsRef.current) && transfers.current) return;
+    const safe = isResumeSyncScreen(window.location.hash || '');
+    if (!safe) return;
     if (autoSyncRetryRef.current.pending) {
-      retryAutoSyncRef.current(true);
+      // The existing hash listener owns retries on navigation.
+      if (!deferredOnly) retryAutoSyncRef.current(true);
       return;
     }
     const lastAt = Math.max(lastAutoSyncAtRef.current, st.lastSync ?? 0);
-    if (Date.now() - lastAt < RESUME_SYNC_MIN_INTERVAL_MS) return;
+    const elapsed = Date.now() - lastAt;
+    if (deferredOnly) {
+      if (!shouldFlush(deferredHide.current, !document.hidden, safe, elapsed >= RESUME_SYNC_MIN_INTERVAL_MS)) return;
+    } else if (elapsed < RESUME_SYNC_MIN_INTERVAL_MS) return;
     runAutoSync();
   };
 
@@ -935,8 +973,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const due = localActivityRef.current
         ? since >= HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS
         : since >= HIDDEN_SYNC_MIN_INTERVAL_MS;
-      if (!due) return;
-      runAutoSync();
+      const defer = deferStudySync(prefsRef.current);
+      const hash = defer ? window.location.hash : '';
+      if (defer && (transfers.current || /^#\/(?:note|notetype|deck-options|change-notetype|image-occlusion)(?:[/?]|$)/.test(hash))) return;
+      const decision = decideHidden(due, hash, defer);
+      if (decision === 'defer') {
+        deferredHide.current = true;
+      } else if (decision === 'run') {
+        runAutoSync();
+      }
     };
     document.addEventListener('visibilitychange', onHidden);
     return () => document.removeEventListener('visibilitychange', onHidden);
@@ -992,6 +1037,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setUpdateProgress(ev);
         } else if (ev.op === 'import' || ev.op === 'restore') {
           if (ev.phase === 'done') {
+            deferredHide.current = false;
             collectionChanged();
           }
         }
