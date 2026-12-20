@@ -21,7 +21,7 @@ export class DeadlineError extends Error {
 
 // Settles within the deadline even if `work` ignores its signal. The child signal
 // aborts on the deadline or when the parent aborts. A late result is dropped.
-export function optionalDeadline<T>(work: (signal: AbortSignal) => Promise<T>, parent: AbortSignal): Promise<T> {
+export function optionalDeadline<T>(work: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T> {
   return withReadDeadline(parent, work, OPTIONAL_DEADLINE_MS, DeadlineError);
 }
 

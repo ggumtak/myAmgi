@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { studyDayKey } from '../../components/decks/deckListLogic';
 import { host } from '../../host';
 import { useApp } from '../../context/AppContext';
@@ -105,7 +105,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
     return total + (start ? performance.now() - start : 0);
   }
 
-  function start(session: QuestionSet) {
+  const start = useCallback((session: QuestionSet) => {
     if (!data) return;
     timedItem.current = undefined;
     sessionData.current = data;
@@ -115,7 +115,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
     setAnswers([]);
     setChoice(undefined);
     setPlaced([]);
-  }
+  }, [data]);
 
   function advance() {
     setChoice(undefined);

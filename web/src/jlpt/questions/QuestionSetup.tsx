@@ -4,7 +4,6 @@ import { InlineRetry, retryLabel } from '../InlineRetry';
 import { dailyCount, type Path } from './selection';
 import { exams } from '../Exam';
 import { levelsThrough } from '../scope';
-import { optionalDeadline } from '../optionalRead';
 import type { Level } from '../settings';
 import { buildSet, type QuestionData } from './catalog';
 import type { Question } from './parser';
@@ -40,14 +39,14 @@ export function QuickSet({ path, target, day, attempts, data, start }: {
   useEffect(() => {
     const controller = new AbortController();
     setState('loading');
-    void optionalDeadline(s => buildSet(data, levelsThrough(target), 'mixed', dailyCount, attempts, s, path, day), controller.signal)
+    void buildSet(data, levelsThrough(target), 'mixed', dailyCount, attempts, controller.signal, path, day)
       .then(({ selected, excluded }) => {
         if (controller.signal.aborted) return;
         if (!selected.length) setState('empty');
         else start({ items: selected, mode: 'practice', requested: dailyCount, seconds: 0, excluded });
       }).catch(() => { if (!controller.signal.aborted) setState('error'); });
     return () => controller.abort();
-  }, [path, target, day, data, attempt]);
+  }, [path, target, day, data, attempts, attempt, start]);
   if (state === 'error') return <InlineRetry message="문제를 준비하지 못했어요." retry={() => retry(n => n + 1)} />;
   if (state === 'empty') return <div className="jlpt-muted">지금 풀 수 있는 문제가 없어요.</div>;
   return <LoadingState />;
@@ -67,10 +66,16 @@ export function QuestionSetup({ target, attempts, data, start, children }: {
   const levels = levelsThrough(target);
   const basis = level === 'all' ? target : level;
   const pace = pacing(basis, type);
-  useEffect(() => () => operation.current?.abort(), []);
+  useEffect(() => {
+    setBusy(false);
+    return () => {
+      operation.current?.abort();
+      operation.current = null;
+    };
+  }, [data, attempts]);
 
   async function begin() {
-    if (busy) return;
+    if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller;
     setBusy(true);
@@ -86,7 +91,10 @@ export function QuestionSetup({ target, attempts, data, start, children }: {
     } catch {
       if (!controller.signal.aborted) setMessage({ text: '문제를 불러오지 못했어요. 다시 시도해 주세요.', failed: true });
     } finally {
-      setBusy(false);
+      if (operation.current === controller) {
+        operation.current = null;
+        setBusy(false);
+      }
     }
   }
 

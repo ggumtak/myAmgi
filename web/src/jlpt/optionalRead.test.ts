@@ -1,11 +1,34 @@
 import { expect, it, vi } from 'vitest';
-import { questionSource } from '../anki/noteFields';
+import { questionReader, questionSource } from '../anki/noteFields';
 import { DeadlineError, OPTIONAL_DEADLINE_MS, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS } from './optionalRead';
-import { loadQuestions } from './questions/catalog';
+import { buildSet, loadQuestions, type QuestionData } from './questions/catalog';
 
-vi.mock('../anki/noteFields', () => ({ questionSource: vi.fn(), questionIndex: async () => [{ id: 1, fields: { JLPT: 'N3', QuestionType: 'usage' }, tags: '' }] }));
+vi.mock('../anki/noteFields', () => ({ questionReader: vi.fn(), questionSource: vi.fn(),
+  questionIndex: async () => [{ id: 1, fields: { JLPT: 'N3', QuestionType: 'usage' }, tags: '' }] }));
 vi.mock('../anki/search', () => ({ searchNotes: async () => [1] }));
 vi.mock('./questions/storage', () => ({ readLog: async () => ({}) }));
+
+it('bounds manual and quick sets and never excludes questions from a late batch', async () => {
+  vi.useFakeTimers();
+  try {
+    for (const path of ['custom', 'daily', 'exam'] as const) {
+      const data = { blocks: [{ ids: [1], level: 'N3', type: 'usage' }], excluded: new Set<number>() } as QuestionData;
+      let finish!: () => void;
+      vi.mocked(questionReader).mockResolvedValueOnce(() => new Promise(resolve => {
+        finish = () => resolve(new Map());
+      }));
+      const result = buildSet(data, ['N3'], 'mixed', 1, [], new AbortController().signal, path).catch(e => e);
+      await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS);
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await result).toBeInstanceOf(DeadlineError);
+      expect(data.excluded.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it('shares a failed question RPC across routes and retries just that read on demand', async () => {
   const source = vi.mocked(questionSource).mockRejectedValueOnce(new Error('RPC failed'))
