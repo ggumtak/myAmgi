@@ -102,6 +102,21 @@ it('keeps later edits visible during a cache write but computes patches only fro
   expect(set.mock.calls).toEqual([[{ summary: 3, old: null }], [{ amount: 4 }]]);
 });
 
+it('uses the full host response to a clock write for the next queued summary', async () => {
+  const publish = vi.fn();
+  const queue = createPrefsQueue(publish, vi.fn());
+  queue.hydrate({ 'jlpt.kanjiWeekly': 105, deleted: true });
+  const updated = { 'jlpt.kanjiWeekly': 210, clock: 1 };
+  const set = vi.spyOn(host, 'prefsSet').mockResolvedValueOnce(updated);
+  const get = vi.spyOn(host, 'prefsGet').mockRejectedValue(new Error('unexpected read'));
+  const clock = queue.patchPrefsFromLatest(() => ({ clock: 1 }));
+  const summary = queue.patchPrefsFromLatest(latest => latest['jlpt.kanjiWeekly'] === 210 ? {} : { stale: true });
+  expect(await Promise.all([clock, summary])).toEqual([true, true]);
+  expect(publish).toHaveBeenLastCalledWith(updated, true);
+  expect(set).toHaveBeenCalledOnce();
+  expect(get).not.toHaveBeenCalled();
+});
+
 it('discards a late recovery read after a successful patch without blocking the queue', async () => {
   const publish = vi.fn(), report = vi.fn();
   const queue = createPrefsQueue(publish, report);

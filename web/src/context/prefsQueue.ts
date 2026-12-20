@@ -93,8 +93,10 @@ export function createPrefsQueue(publish: (prefs: HostPrefs, ready?: boolean) =>
       const keys = Object.keys(patch);
       if (!keys.length) return true;
       if (keys.some(isGamePref)) return false;
-      if (!snapshot(await host.prefsSet(patch))) return false;
-      accept(apply(confirmed, [patch]));
+      // prefs.set also returns updates made by the host since our last read.
+      const updated = await host.prefsSet(patch);
+      if (!snapshot(updated)) return false;
+      accept(updated);
       return true;
     }).catch(() => false);
   }
