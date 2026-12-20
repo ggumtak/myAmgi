@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { questionSource } from '../anki/noteFields';
-import { optionalRead } from './optionalRead';
+import { optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS } from './optionalRead';
 import { loadQuestions } from './questions/catalog';
 
 vi.mock('../anki/noteFields', () => ({ questionSource: vi.fn(), questionIndex: async () => [{ id: 1, fields: { JLPT: 'N3', QuestionType: 'usage' }, tags: '' }] }));
@@ -93,6 +93,44 @@ it('settles at two seconds and ignores a late generation', async () => {
     const check = expect(late).rejects.toBeInstanceOf(DeadlineError);
     await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS);
     await check;
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('runs one refresh when focus and visibility both fire, and none right after a load', async () => {
+  vi.useFakeTimers();
+  try {
+    const run = vi.fn();
+    let loadedAt: number | undefined;
+    let hidden = false;
+    const { handler, cancel } = returnRefresh(run, () => loadedAt, () => hidden);
+    // Returning to the app: focus and visibilitychange in the same task.
+    handler();
+    handler();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledOnce();
+    // A load that finished less than 30 s ago is reused.
+    loadedAt = Date.now();
+    await vi.advanceTimersByTimeAsync(RETURN_REFRESH_GAP_MS - 1);
+    handler();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    handler();
+    handler();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(2);
+    // Hidden pages and an unmount in between run nothing.
+    loadedAt = undefined;
+    hidden = true;
+    handler();
+    hidden = false;
+    handler();
+    cancel();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();

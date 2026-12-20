@@ -13,7 +13,7 @@ import {
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
-import { questionReader, wordRows } from '../anki/noteFields';
+import { notetypeByName, questionReader, wordRows } from '../anki/noteFields';
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
 import { readRetention } from '../jlpt/readinessLogic';
@@ -910,23 +910,38 @@ describe('Live desktop host RPC integration', () => {
     await kanji.load();
     expect(kanji.get().failed).toBe(true);
     const { basic, book, ids, glyphs } = await seedKanji();
-    // Simulate a stale lookup after sync. Only the name list is stubbed, so
-    // the 19-digit Long goes to the real getNotetype RPC and fails there.
-    const missing = Long.fromString('3622249862792070151');
-    const names = await notetypes.getNotetypeNames();
-    const lookup = vi.spyOn(notetypes, 'getNotetypeNames').mockResolvedValue(
-      names.map(t => t.name === 'JLPT 기초한자' ? { ...t, id: missing } : t));
+    // Field and template names come from one small SQL read by name, never from the full
+    // notetype RPCs, and match what those RPCs return for every notetype.
+    for (const { id, name } of await notetypes.getNotetypeNames()) {
+      const full = await notetypes.getNotetype(id!);
+      expect(await notetypeByName(name!)).toEqual({ fields: full.fields.map(f => ({ name: f.name })),
+        templates: full.templates.map(t => ({ name: t.name })) });
+    }
+    expect(await notetypeByName('Missing type')).toBeUndefined();
+    // An edit shows on the very next call: nothing is cached.
+    const other = (await notetypes.getNotetypeNames()).find(t => !t.name!.startsWith('JLPT'))!;
+    const original = await notetypes.getNotetype(other.id!);
+    const firstField = original.fields[0].name;
+    original.fields[0].name = 'Renamed field';
+    await notetypes.updateNotetype(original);
+    try {
+      expect((await notetypeByName(other.name!))!.fields[0].name).toBe('Renamed field');
+    } finally {
+      const renamed = await notetypes.getNotetype(other.id!);
+      renamed.fields[0].name = firstField;
+      await notetypes.updateNotetype(renamed);
+    }
+    expect((await notetypeByName(other.name!))!.fields[0].name).toBe(firstField);
+    const lookup = vi.spyOn(notetypes, 'getNotetypeNames');
     const get = vi.spyOn(notetypes, 'getNotetype');
     try {
       await kanji.retry();
-      expect(get).toHaveBeenCalledWith(missing, undefined);
-      expect(kanji.get().failed).toBe(true);
-      expect((await loadToday('N3', await decks.deckTree())).words).toBeDefined();
+      expect(lookup).not.toHaveBeenCalled();
+      expect(get).not.toHaveBeenCalled();
     } finally {
       lookup.mockRestore();
       get.mockRestore();
     }
-    await kanji.retry();
     expect(kanji.get().value?.stats.basic).toBe(3);
     const read = async (level: 'N3' | 'N2' = 'N3') => (await loadKanji(1, level, day, await decks.deckTree()))!;
     const [seen] = await search.searchCards('nid:' + ids[2] + ' card:어휘');

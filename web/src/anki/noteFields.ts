@@ -1,12 +1,19 @@
 import anki from './generated';
-import { getNotetype, getNotetypeNames } from './notetypes';
 import { decodeJsonBytes, encodeJsonBytes, rpc } from './rpc';
 
-// Shared-deck notetype ids can exceed 2^53, so they never pass through a JS number or JSON:
-// SQL resolves the notetype by name and the RPC receives the original Long.
-export async function notetypeByName(name: string, signal?: AbortSignal) {
-  const id = (await getNotetypeNames(signal)).find(t => t.name === name)?.id;
-  return id == null ? undefined : getNotetype(id, signal);
+export type NotetypeShape = { fields: { name: string }[]; templates: { name: string }[] };
+
+// Field and template names in ordinal order, which is all the JLPT readers use. One small read by
+// name: the full notetype RPC carries every template and the CSS (megabytes in shared decks) and
+// needed the name list first. Nothing is cached, so an edit or sync shows on the next call and
+// ordinals are never stale. Shared-deck notetype ids can exceed 2^53, so they never leave SQL.
+export async function notetypeByName(name: string, signal?: AbortSignal): Promise<NotetypeShape | undefined> {
+  const found = await rows<[kind: number, ord: number, name: string]>(
+    `select 0, ord, name from fields where ntid = (select id from notetypes where name = ?)
+     union all select 1, ord, name from templates where ntid = (select id from notetypes where name = ?)
+     order by 1, 2`, [name, name], signal);
+  const fields = found.filter(r => r[0] === 0).map(r => ({ name: r[2] }));
+  return fields.length ? { fields, templates: found.filter(r => r[0] === 1).map(r => ({ name: r[2] })) } : undefined;
 }
 
 // The note RPC is single-note only. Keep batch queries read-only and bind all values.
