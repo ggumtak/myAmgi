@@ -14,6 +14,7 @@ import {
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
 import { notetypeByName, questionReader, rows, wordRows } from '../anki/noteFields';
+import { previewNote } from '../components/notetypes/notetypePreview';
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
 import { readRetention } from '../jlpt/readinessLogic';
@@ -714,6 +715,11 @@ describe('Live desktop host RPC integration', () => {
       });
     }
     const wordType = await notetypes.getNotetype(Long.fromString('9007199254740993'));
+    const sample = await previewNote('9007199254740993', new AbortController().signal);
+    expect(sample?.notetypeId.toString()).toBe('9007199254740993');
+    const source = await notes.getNote(sample!.id);
+    expect(sample?.fields).toEqual(source.fields);
+    expect(sample?.tags).toEqual(source.tags);
     expect(wordType.name).toBe('JLPT MAX덱 어휘');
     const [base, extra, audio, reverse, other, later, grammar, tomorrow, interday] = await Promise.all([
       'Word:W1 card:어휘', 'Word:W2 card:어휘', 'Word:W1 card:음성', 'Word:W1 "card:어휘(한국어→일본어)"',

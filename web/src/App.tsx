@@ -921,7 +921,7 @@ function AppShell() {
       case 'notetypes':
         return <NoteTypeListView />;
       case 'notetypeEdit':
-        return <NoteTypeEditorView notetypeId={route.notetypeId} />;
+        return <NoteTypeEditorView key={route.notetypeId} notetypeId={route.notetypeId} />;
       case 'stats':
         return <StatsView />;
       case 'deckOptions':
