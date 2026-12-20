@@ -386,11 +386,10 @@ describe('Anki protobuf round-trip encoding/decoding', () => {
   });
 });
 
-describe('Live desktop host RPC integration', () => {
+let proc: ChildProcessLike | null = null;
+function useDesktopHost() {
   const token = 'rpctest';
   let tempDir = '';
-  let port = 0;
-  let proc: ChildProcessLike | null = null;
   let desktopBin = '';
 
   beforeAll(async () => {
@@ -415,7 +414,7 @@ describe('Live desktop host RPC integration', () => {
     }
 
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'myamgi-rpc-test-'));
-    port = await getFreePort();
+    const port = await getFreePort();
     const envObj =
       (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ??
       {};
@@ -471,7 +470,35 @@ describe('Live desktop host RPC integration', () => {
       };
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
+    proc = null;
   });
+}
+
+async function newLearningDeck(name: string, size: number) {
+  const did = await decks.createSimpleDeck(name);
+  const ntid = (await notetypes.getNotetypeNames())[0].id!;
+  for (let i = 0; i < size; i++) {
+    const note = await notes.newNote(ntid);
+    note.fields = [name + i, 'A'];
+    await notes.addNote(note, did);
+  }
+  await decks.getStudyDeck(did);
+  return did;
+}
+
+const stage = (deckId: number, slots = 1): Stage =>
+  ({ course: 'words', deckId, label: 'Z', slots, stock: slots, greens: 0, reds: new Map() });
+const make = async (...stages: Stage[]) => new TodayStudy(
+  { stages, limits: [], blocked: new Set(), started: false }, (await timing()).cutoff * 1000, 1, 'N2');
+const head = async (flow: TodayStudy) => (await flow.next()).cards[0];
+async function answer(flow: TodayStudy, entry: scheduler.QueuedCards['cards'][number], rate = scheduler.Rating.EASY) {
+  const card = entry.card!;
+  await scheduler.answerCard(card.id!, entry.states!, rate, 300);
+  return flow.record(card, await search.getCard(card.id!), await scheduler.undoStatus());
+}
+
+describe('Live desktop host RPC integration', () => {
+  useDesktopHost();
 
   it('calls host.info() and verifies host metadata + auth enforcement', async () => {
     if (!proc) return;
@@ -483,7 +510,7 @@ describe('Live desktop host RPC integration', () => {
     expect(info.flavor).toBe('desktop');
 
     // Missing token is rejected with 403
-    const unauth = await fetch(`http://127.0.0.1:${port}/api/host/info`, {
+    const unauth = await fetch(`${getAnkiRpcConfig().baseUrl}/api/host/info`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
@@ -704,18 +731,6 @@ describe('Live desktop host RPC integration', () => {
     session.redo(redo.counter, redo.newStatus!.lastStep!);
     expect(session.remainingNew(1)).toBe(0);
   }, 10000);
-
-  async function newLearningDeck(name: string, size: number) {
-    const did = await decks.createSimpleDeck(name);
-    const ntid = (await notetypes.getNotetypeNames())[0].id!;
-    for (let i = 0; i < size; i++) {
-      const note = await notes.newNote(ntid);
-      note.fields = [name + i, 'A'];
-      await notes.addNote(note, did);
-    }
-    await decks.getStudyDeck(did);
-    return did;
-  }
 
   for (const ahead of [1200, 0]) for (const size of [1, 2]) {
     it(`drains the last red even behind NEW with learnAhead=${ahead}, deck size=${size}`, async ctx => {
@@ -971,17 +986,6 @@ describe('Live desktop host RPC integration', () => {
       await tools.setPreferences(prefs);
     }
   }, 800000);
-
-  const stage = (deckId: number, slots = 1): Stage =>
-    ({ course: 'words', deckId, label: 'Z', slots, stock: slots, greens: 0, reds: new Map() });
-  const make = async (...stages: Stage[]) => new TodayStudy(
-    { stages, limits: [], blocked: new Set(), started: false }, (await timing()).cutoff * 1000, 1, 'N2');
-  const head = async (flow: TodayStudy) => (await flow.next()).cards[0];
-  async function answer(flow: TodayStudy, entry: scheduler.QueuedCards['cards'][number], rate = scheduler.Rating.EASY) {
-    const card = entry.card!;
-    await scheduler.answerCard(card.id!, entry.states!, rate, 300);
-    flow.record(card, await search.getCard(card.id!), await scheduler.undoStatus());
-  }
 
   for (const review of [true, false]) it(`keeps a child step served through a parent, review=${review}`, async ctx => {
     if (!proc) return ctx.skip();
@@ -1620,6 +1624,28 @@ describe('Live desktop host RPC integration', () => {
       expect(snapshot.progress.rows[0].remaining).toBeGreaterThan(8900);
       expect(snapshot.reviews?.words?.steps?.find(s=>s.deckId===ids.base)).toMatchObject({due:0,blocked:1});
     } finally { fetch.mockRestore(); }
+    // The quota is a separate read from loadSnapshot. Measure its actual
+    // projection on this fixture so it cannot silently grow to all 41k cards.
+    const clock = await timing();
+    const day = studyDayKey(new Date(clock.start), new Date(clock.start).getHours());
+    const root = await decks.deckTree();
+    const original = globalThis.fetch;
+    const payloads: { rows: number; bytes: number }[] = [];
+    const measure = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => {
+      const res = await original(url, opts);
+      if (String(url).endsWith('runDbCommand')) {
+        const bytes = new Uint8Array(await res.clone().arrayBuffer());
+        const data = decodeJsonBytes<unknown[]>(anki.generic.Json.decode(bytes).json);
+        payloads.push({ rows: data.length, bytes: bytes.length });
+      }
+      return res;
+    });
+    try {
+      expect(await dailyKanji(root, day, clock, 'N2', new AbortController().signal)).toBeDefined();
+      expect(payloads).toHaveLength(1);
+      expect(payloads[0].rows).toBeLessThan(2700);
+      expect(payloads[0].bytes).toBeLessThan(180_000);
+    } finally { measure.mockRestore(); }
     await decks.getStudyDeck(ids.base);
     expect((await scheduler.getQueuedCards(20)).cards[0].card?.queue).toBe(0);
     expect((await nextReview(ids.base,new AbortController().signal)).blocked).toBe(true);
@@ -1854,6 +1880,7 @@ describe('Live desktop host RPC integration', () => {
     const flow = await make(stage(await newLearningDeck('UndoCurrent', 1)));
     const first = await head(flow);
     await other.start();
+    flow.observeStatus(await scheduler.undoStatus());
     await answer(flow, first);
     await flow.refresh(2);
     const hasRed = () => flow.work.stages.some(s => s.reds.has(other.id));
@@ -1923,7 +1950,291 @@ describe('Live desktop host RPC integration', () => {
     expect((await search.getCard(card.card!.id!)).queue).toBe(-1);
   });
 
-  it('keeps entry, grading and deck switches live during a slow version refresh', async ctx => {
+  it('rejects a new version after states even if the card still matches', async ctx => {
+    if (!proc) return ctx.skip();
+    const flow = await make(stage(await newLearningDeck('StateVersion', 1)));
+    const first = await head(flow);
+    let version = 1;
+    expect(await checkedStates(first.card!, () => version++)).toBeUndefined();
+    expect((await search.getCard(first.card!.id!)).queue).toBe(0);
+  });
+});
+
+describe('Today study reconciliation', () => {
+  useDesktopHost();
+
+  async function coreDeck(name: string, size: number, greens = 0) {
+    const type = 'JLPT 기초한자';
+    if (!(await notetypes.getNotetypeNames()).some(t => t.name === type)) await seedKanji();
+    const ntid = (await notetypes.getNotetypeNames()).find(t => t.name === type)!.id!;
+    const deckId = await decks.createSimpleDeck(name);
+    for (let i = 0; i < size; i++) {
+      const note = await notes.newNote(ntid);
+      note.fields[0] = String.fromCodePoint(0x5100 + i);
+      await notes.addNote(note, deckId);
+    }
+    const ids = await search.searchCards('deck:' + name);
+    if (greens) await search.updateCards(await Promise.all(ids.slice(0, greens).map(async id =>
+      ({ ...await search.getCard(id), ctype: 2, queue: 2, interval: 1, reps: 1, due: 0 }))));
+    const review: Stage = { ...stage(deckId, 0), course: 'review', greens };
+    return { deckId, ids, review };
+  }
+
+  it('settles the daily quota successfully in a words and grammar collection without kanji', async ctx => {
+    if (!proc) return ctx.skip();
+    await seedJlpt();
+    const clock = await timing();
+    const day = studyDayKey(new Date(clock.start), new Date(clock.start).getHours());
+    const tree = await decks.deckTree();
+    expect((await loadToday('N2', tree)).words.target?.newCount).toBeGreaterThan(0);
+    const quota = optionalRead(s => dailyKanji(tree, day, clock, 'N2', s));
+    await quota.load();
+    expect(quota.get()).toEqual({ pending: false, failed: false, value: undefined });
+  });
+
+  for (const rate of [scheduler.Rating.AGAIN, scheduler.Rating.EASY]) {
+    it(`counts two reviews once across a ready quiet snapshot and grade ${rate}`, async ctx => {
+      if (!proc) return ctx.skip();
+      const { review, ids } = await coreDeck('QuietGrade' + rate, 2, 2);
+      const flow = await make(review);
+      const first = await head(flow);
+      await flow.prepareRefresh(2);
+      expect(flow.counts.total).toBe(2);
+      const states = await checkedStates(first.card!, () => 2);
+      await answer(flow, { ...first, states }, rate);
+      const second = await head(flow);
+      expect(second.card!.id).not.toEqual(first.card!.id);
+      expect(second.card!.queue).toBe(2);
+      const red = Number(rate === scheduler.Rating.AGAIN);
+      const verify = async () => {
+        expect(flow.stage.greens).toBe(1);
+        expect(flow.stage.greens).toBe((await scheduler.getQueuedCards()).reviewCount);
+        expect(flow.stage.reds.size).toBe(red);
+        expect(flow.counts.total).toBe(1 + red);
+        expect(flow.goal).toBe(2);
+        const cards = await Promise.all(ids.map(id => search.getCard(id)));
+        expect(cards.filter(c => c.queue === 1)).toHaveLength(red);
+      };
+      await verify();
+      await flow.refresh(2);
+      await verify();
+      await answer(flow, second);
+      if (red) await answer(flow, await head(flow));
+      expect(await head(flow)).toBeUndefined();
+    });
+  }
+
+  it('spends one slot per introduction across consecutive ready snapshots with spare stock', async ctx => {
+    if (!proc) return ctx.skip();
+    const { deckId } = await coreDeck('QuietStock', 6);
+    const flow = await make({ ...stage(deckId, 3), course: 'kanji', stock: 6 });
+    for (const remaining of [2, 1]) {
+      const entry = await head(flow);
+      await flow.prepareRefresh(4 - remaining);
+      await answer(flow, entry);
+      expect(toNumber((await head(flow)).card!.deckId)).toBe(deckId);
+      expect(flow.counts.fresh).toBe(remaining);
+      await flow.refresh(4 - remaining);
+      expect(flow.stage.slots).toBe(remaining);
+      expect(flow.stage.stock).toBe(remaining + 3);
+    }
+  });
+
+  it('uses no per-card SQL even when several grades overtake the same quiet refresh', async ctx => {
+    if (!proc) return ctx.skip();
+    const { review } = await coreDeck('QuietBurst', 6, 6);
+    const flow = await make(review);
+    const first = await head(flow);
+    await flow.prepareRefresh(2);
+    await answer(flow, first);
+    await answer(flow, await head(flow));
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    try {
+      for (let remaining = 4; remaining > 0; remaining--) {
+        const entry = await head(flow);
+        expect(flow.counts.total).toBe(remaining);
+        await answer(flow, entry);
+      }
+      expect(fetch.mock.calls.some(([url]) => String(url).endsWith('runDbCommand'))).toBe(false);
+    } finally { fetch.mockRestore(); }
+    expect(await head(flow)).toBeUndefined();
+    expect(flow.version).toBe(2);
+  });
+
+  for (const green of [false, true]) it(`restores exact A before B after a quiet snapshot, green=${green}`, async ctx => {
+    if (!proc) return ctx.skip();
+    const { deckId, ids: [id], review } = await coreDeck('QuietA' + green, 1, Number(green));
+    const b = await newLearningDeck('QuietB' + green, 1);
+    const flow = await make(green ? review : { ...stage(deckId), course: 'kanji' }, stage(b));
+    const first = await head(flow);
+    expect(toNumber(first.card!.id)).toBe(id);
+    await answer(flow, first);
+    const second = await head(flow);
+    expect(toNumber(second.card!.deckId)).toBe(b);
+    await flow.prepareRefresh(2);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    expect((await search.getCard(id)).queue).toBe(green ? 2 : 0);
+    expect((await head(flow)).card!.id).toEqual(first.card!.id);
+    expect(flow.counts).toMatchObject({ total: 2, fresh: green ? 1 : 2, reviews: Number(green) });
+    expect(flow.canRedo(await scheduler.undoStatus())).toBe(true);
+    await flow.prepareRefresh(3);
+    expect(await flow.redo()).toBeTruthy();
+    expect((await head(flow)).card!.id).toEqual(second.card!.id);
+    expect(flow.counts.total).toBe(1);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    const restored = await head(flow);
+    expect(toNumber(restored.card!.id)).toBe(id);
+    await answer(flow, restored);
+    await answer(flow, await head(flow));
+    expect(await head(flow)).toBeUndefined();
+    expect((await search.getCard(id)).queue).toBe(2);
+  });
+
+  it('waits for a delayed synced red before announcing the review to new transition', async ctx => {
+    if (!proc) return ctx.skip();
+    const { review, ids: [id, other] } = await coreDeck('BoundaryA', 2, 1);
+    const b = await newLearningDeck('BoundaryB', 2);
+    const flow = await make(review, stage(b, 2));
+    const shown = await head(flow);
+    expect(toNumber(shown.card!.id)).toBe(id);
+    const due = Math.floor(Date.now() / 1000) + 3000;
+    await search.updateCards([{ ...await search.getCard(other), queue: 1, ctype: 1, due, reps: 1, remainingSteps: 1001 }]);
+    const tree = await decks.deckTree();
+    let release!: () => void;
+    const held = new Promise<decks.DeckTreeNode>(resolve => { release = () => resolve(tree); });
+    const read = vi.spyOn(decks, 'deckTree').mockReturnValue(held);
+    const reconcile = vi.spyOn(flow, 'refresh');
+    try {
+      flow.prepareRefresh(2);
+      await answer(flow, { ...shown, states: await checkedStates(shown.card!, () => 2) });
+      const next = head(flow);
+      // A real empty queue forces the boundary while the tree is still held.
+      await vi.waitFor(() => expect(reconcile).toHaveBeenCalledWith(2));
+      expect(flow.stage.course).toBe('review');
+      expect(flow.notice).toBe(false);
+      release();
+      const red = await next;
+      expect(flow.stage.course).toBe('review');
+      expect(flow.notice).toBe(false);
+      expect(toNumber(red.card!.id)).toBe(other);
+      expect(red.card!.queue).toBe(1);
+      await answer(flow, red);
+      const fresh = await head(flow);
+      expect(toNumber(fresh.card!.deckId)).toBe(b);
+      expect(fresh.card!.queue).toBe(0);
+      expect(flow.notice).toBe(true);
+    } finally { release(); read.mockRestore(); reconcile.mockRestore(); }
+  });
+
+  it('replays two cycles of three grades including a learning step across three decks', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await newLearningDeck('CycleA', 1);
+    const b = await newLearningDeck('CycleB', 1);
+    const c = await newLearningDeck('CycleC', 1);
+    const flow = await make(stage(a), stage(b), stage(c));
+    const states = [[a, 0, 3], [a, 1, 3], [b, 0, 2], [c, 0, 1]];
+    for (const rate of [scheduler.Rating.GOOD, scheduler.Rating.EASY, scheduler.Rating.EASY]) {
+      const entry = await head(flow);
+      const step = await answer(flow, entry, rate);
+      flow.progress.record(toNumber(entry.card!.id), true, step);
+    }
+    expect(toNumber((await head(flow)).card!.deckId)).toBe(c);
+    for (let cycle = 0; cycle < 2; cycle++) {
+      for (const action of ['undo', 'redo'] as const) {
+        for (const index of action === 'undo' ? [2, 1, 0] : [1, 2, 3]) {
+          const change = action === 'undo' ? await flow.undo(await scheduler.undoStatus()) : await flow.redo();
+          expect(change).toBeTruthy();
+          flow.progress[action](change!.counter, change!.newStatus!.lastStep!);
+          const current = (await head(flow)).card!;
+          expect([toNumber(current.deckId), current.queue, flow.counts.total]).toEqual(states[index]);
+          expect((await search.getCard(current.id!)).queue).toBe(current.queue);
+          expect(flow.progress.stats().answered).toBe(index);
+        }
+      }
+    }
+  });
+
+  for (const learning of [true, false]) it(`rejects a flag raced into grade status, learning=${learning}`, async ctx => {
+    if (!proc) return ctx.skip();
+    const prefs = await tools.getPreferences();
+    try {
+      await tools.setPreferences({ ...prefs, scheduling: { ...prefs.scheduling, learnAheadSecs: 0 } });
+      const { deckId } = await coreDeck('FlagRace' + learning, learning ? 1 : 2);
+      const b = await newLearningDeck('FlagNext' + learning, 1);
+      const flow = await make({ ...stage(deckId), course: 'kanji', stock: learning ? 1 : 2 },
+        ...(learning ? [] : [stage(b)]));
+      const entry = await head(flow);
+      const id = entry.card!.id!;
+      await scheduler.answerCard(id, entry.states!, learning ? scheduler.Rating.GOOD : scheduler.Rating.EASY, 300);
+      const answerStatus = await scheduler.undoStatus();
+      await scheduler.setFlag([id], 3);
+      const raced = await scheduler.undoStatus();
+      expect(raced.undo).not.toBe(answerStatus.undo);
+      expect(flow.record(entry.card!, learning ? await search.getCard(id) : undefined, raced)).toBeUndefined();
+      const shown = await head(flow);
+      expect(await flow.undo(await scheduler.undoStatus())).toBeUndefined();
+      const next = await head(flow);
+      expect(next.card!.id).toEqual(shown.card!.id);
+      expect(flow.counts.total).toBe(1);
+      expect((await search.getCard(id)).flags & 7).toBe(3);
+      if (learning) {
+        expect(next.card!.id).toEqual(id);
+        expect(next.card!.queue).toBe(1);
+        expect((await search.getCard(id)).queue).toBe(1);
+        expect(flow.counts.learning).toBe(1);
+      } else {
+        expect(toNumber(next.card!.deckId)).toBe(b);
+        expect((await search.getCard(id)).queue).toBe(2);
+      }
+      await answer(flow, next);
+      expect(await head(flow)).toBeUndefined();
+    } finally { await tools.setPreferences(prefs); }
+  });
+
+  it('refuses a counter gap even if the newer operation is another answer', async ctx => {
+    if (!proc) return ctx.skip();
+    const flow = await make(stage(await newLearningDeck('TwoAnswers', 2), 2));
+    const first = await head(flow);
+    await scheduler.answerCard(first.card!.id!, first.states!, scheduler.Rating.EASY, 300);
+    const second = (await scheduler.getQueuedCards()).cards[0];
+    await scheduler.answerCard(second.card!.id!, second.states!, scheduler.Rating.EASY, 300);
+    const raced = await scheduler.undoStatus();
+    expect(flow.record(first.card!, undefined, raced)).toBeUndefined();
+    expect(flow.canUndo(raced)).toBe(false);
+  });
+
+  for (const mode of [scheduler.BuryOrSuspendMode.BURY_USER, scheduler.BuryOrSuspendMode.SUSPEND]) {
+    it(`does not treat hiding the only card as a grade after switching decks, mode=${mode}`, async ctx => {
+      if (!proc) return ctx.skip();
+      const a = await newLearningDeck('HideA' + mode, 1);
+      const b = await newLearningDeck('HideB' + mode, 1);
+      const flow = await make(stage(a), stage(b));
+      const id = (await head(flow)).card!.id!;
+      await scheduler.buryOrSuspendCards([id], [], mode);
+      expect(toNumber((await head(flow)).card!.deckId)).toBe(b);
+      const status = await scheduler.undoStatus();
+      expect(flow.canUndo(status)).toBe(false);
+      expect(await flow.undo(status)).toBeUndefined();
+      expect((await search.getCard(id)).queue).toBe(mode === scheduler.BuryOrSuspendMode.SUSPEND ? -1 : -3);
+    });
+  }
+
+  it('documents the non-atomic engine gap between checked states and answer submission', async ctx => {
+    if (!proc) return ctx.skip();
+    const flow = await make(stage(await newLearningDeck('LastGap', 1)));
+    await answer(flow, await head(flow), scheduler.Rating.GOOD);
+    const card = (await head(flow)).card!;
+    const states = await checkedStates(card, () => 2);
+    expect(states).toBeDefined();
+    await scheduler.buryOrSuspendCards([card.id!], [], scheduler.BuryOrSuspendMode.SUSPEND);
+    expect((await search.getCard(card.id!)).queue).toBe(-1);
+    // Inject a write outside the reviewer lock. Revisit when Anki offers a conditional answer.
+    await scheduler.answerCard(card.id!, states!, scheduler.Rating.EASY, 300);
+    expect((await search.getCard(card.id!)).queue).toBe(2);
+    expect(await rows('select ease from revlog where cid=? order by id', [toNumber(card.id)])).toEqual([[3], [4]]);
+  });
+
+  it('keeps entry and grading live but reconciles before switching during a slow version refresh', async ctx => {
     if (!proc) return ctx.skip();
     const a = await newLearningDeck('SlowFirst', 2);
     const b = await newLearningDeck('SlowNext', 1);
@@ -1937,28 +2248,19 @@ describe('Live desktop host RPC integration', () => {
       flow.prepareRefresh(2);
       const first = await entry;
       expect(toNumber(first.card!.deckId)).toBe(a);
-      expect(read).toHaveBeenCalledOnce();
       expect(flow.version).toBe(1);
       await answer(flow, first);
       const second = await head(flow);
       expect(second.card!.id).not.toEqual(first.card!.id);
       await answer(flow, second);
-      expect(toNumber((await head(flow)).card!.deckId)).toBe(b);
+      const switching = head(flow);
       expect(flow.version).toBe(1);
       flow.prepareRefresh(3);
       release();
-      await flow.refresh(3);
+      expect(toNumber((await switching).card!.deckId)).toBe(b);
+      expect(read).toHaveBeenCalled();
       expect(flow.version).toBe(3);
       expect(flow.stage.deckId).toBe(b);
     } finally { release(); read.mockRestore(); }
-  });
-
-  it('rejects a new version after states even if the card still matches', async ctx => {
-    if (!proc) return ctx.skip();
-    const flow = await make(stage(await newLearningDeck('StateVersion', 1)));
-    const first = await head(flow);
-    let version = 1;
-    expect(await checkedStates(first.card!, () => version++)).toBeUndefined();
-    expect((await search.getCard(first.card!.id!)).queue).toBe(0);
   });
 });

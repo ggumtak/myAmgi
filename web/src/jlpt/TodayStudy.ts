@@ -37,10 +37,10 @@ async function snapshot(level: Level, cutoff: number, signal: AbortSignal) {
   return { root, ...reviewStages(rows) };
 }
 
-function pendingSnapshot(level: Level, cutoff: number, version: number) {
+function pendingSnapshot(level: Level, cutoff: number, version: number, retry = false) {
   const controller = new AbortController();
   const pending = {
-    controller, version, ready: false, changed: new Set<number>(),
+    controller, version, level, ready: false, retry,
     read: snapshot(level, cutoff, controller.signal),
   };
   const finish = () => { pending.ready = true; };
@@ -119,10 +119,24 @@ export class TodayStudy {
     this.pending?.controller.abort();
     this.pending = pendingSnapshot(this.level, this.cutoff, version);
     this.discardQueue = true;
+    return this.pending.read;
+  }
+
+  // The tree and grouped counts may straddle a write. Discard both together.
+  // Allow one background retry per sync. If another grade overtakes that
+  // read, keep the live counters and reconcile once at the stage boundary.
+  invalidateSnapshot() {
+    const pending = this.pending;
+    if (!pending) return;
+    pending.controller.abort();
+    if (!pending.retry) this.pending = pendingSnapshot(pending.level, this.cutoff, pending.version, true);
   }
 
   async refresh(version: number) {
     this.prepareRefresh(version);
+    if (this.pending?.controller.signal.aborted) {
+      this.pending = pendingSnapshot(this.pending.level, this.cutoff, this.pending.version, true);
+    }
     const pending = this.pending;
     if (!pending) return;
     let result;
@@ -145,9 +159,7 @@ export class TodayStudy {
       fresh.push({ ...stage, stock: target.uncapped, reds: new Map(), greens: 0,
         slots: Math.max(0, Math.min(stage.slots - spent, target.newCount)) });
     }
-    // Local grades can overtake the background read. Never resurrect
-    // their old steps or drop an unclassified card served by a mixed deck.
-    for (const review of reviews) for (const id of pending.changed) review.reds.delete(id);
+    // Preserve local steps served by mixed decks even without a classified row.
     const stages = [...reviews, ...fresh];
     for (const old of this.work.stages) {
       if (!findDeck(root, old.deckId)) continue;
@@ -207,6 +219,13 @@ export class TodayStudy {
     this.lastStep = undefined;
   }
 
+  // Anki's history counter also advances on flag, tag and sync writes.
+  // Establish a new baseline after those writes, before submitting a grade.
+  observeStatus(s: Status) {
+    if (s?.lastStep !== this.lastStep) this.forgetHistory();
+    this.lastStep = s?.lastStep;
+  }
+
   async undo(s: Status) {
     if (!this.canUndo(s)) return;
     s = await status();
@@ -230,7 +249,7 @@ export class TodayStudy {
     // work discovered since the answer, even after a deck switch.
     const { stage, card } = change;
     const id = anki.toNumber(card.id);
-    this.pending?.changed.add(id);
+    this.invalidateSnapshot();
     const stages = this.work.stages;
     const index = stages.findIndex(s => s.deckId === stage.deckId && s.course === stage.course);
     const current = index < 0 ? { ...stage, slots: 0, greens: 0, reds: new Map<number, number>(),
@@ -262,7 +281,7 @@ export class TodayStudy {
 
   private applyGrade(card: Card, due?: number) {
     const id = anki.toNumber(card.id);
-    this.pending?.changed.add(id);
+    this.invalidateSnapshot();
     if (due !== undefined) this.sources.set(id, anki.toNumber(card.deckId));
     this.work.stages[0] = afterGrade(this.stage, id, card.queue ?? 0, due);
   }
@@ -272,22 +291,32 @@ export class TodayStudy {
       : seconds != null ? Math.floor(Date.now() / 1000) + seconds : undefined;
     this.undone = [];
     this.replay = [];
-    // Anki increments lastStep for every write, including undo and redo.
-    // A gap means an operation outside this answer history intervened.
-    if (this.lastStep !== undefined && s?.lastStep !== this.lastStep + 1) this.history = [];
-    this.lastStep = s?.lastStep;
-    if (s?.lastStep && s.undo) {
+    // The host uses Korean with English fallback. Only link a contiguous
+    // answer operation to Undo. The grade itself succeeded even if another
+    // writer won the race to the status read.
+    const verified = this.lastStep !== undefined && s?.lastStep === this.lastStep + 1 &&
+      (s.undo === '카드 학습' || s.undo === 'Answer Card');
+    if (verified) {
       this.history.push({ stage: this.stage, card, due, step: s.lastStep, label: s.undo, switches: [] });
       if (this.history.length > 30) this.history.shift();
     } else this.history = [];
+    this.lastStep = s?.lastStep;
     this.applyGrade(card, due);
+    return verified ? s.lastStep : undefined;
   }
 
   private async select(deckId: number) {
     this.children.clear();
     // Selecting a deleted id can itself leave an invalid current deck.
     const current = await anki.getCurrentDeck();
-    if (anki.toNumber(current.id) === deckId) { this.deck = current; return true; }
+    if (anki.toNumber(current.id) === deckId) {
+      this.deck = current;
+      if (this.lastStep === undefined) {
+        this.selectionStatus = await status();
+        this.observeStatus(this.selectionStatus);
+      }
+      return true;
+    }
     let target;
     try { target = await anki.getDeck(deckId); }
     catch (error) {
@@ -308,14 +337,14 @@ export class TodayStudy {
     }
     this.deck = target;
     const change = this.history.at(-1);
+    const s = this.selectionStatus = await status();
     if (change) {
-      const s = this.selectionStatus = await status();
       if (!anki.isSelectDeckUndoStatus(s) || !before || s.lastStep !== before.lastStep + 1) this.forgetHistory();
       else {
         change.switches.push({ deckId, step: s.lastStep, label: s.undo });
         this.lastStep = s.lastStep;
       }
-    }
+    } else this.observeStatus(s);
     return true;
   }
 
@@ -373,9 +402,10 @@ export class TodayStudy {
     const start = this.stage?.course;
     const failed = new Map<number, unknown>();
     while (!stale() && !this.expired()) {
-      // A slow background read must not stall cards or switches.
-      // Exhaustion alone requires a complete, current snapshot.
-      if (this.pending && (this.pending.ready || !this.stage)) {
+      // Undo owns the next offer. A refreshed tree must not spend its refund
+      // or remove the restored stage before the exact card is checked.
+      const ready = this.pending?.ready && !this.pending.controller.signal.aborted;
+      if (this.pending && (!this.stage || (!this.restored && ready))) {
         await this.refresh(this.pending.version);
         continue;
       }
@@ -389,7 +419,8 @@ export class TodayStudy {
       if (anki.toNumber(this.deck?.id) !== stage.deckId) {
         prefetched = undefined;
         if (!await this.select(stage.deckId)) {
-          this.work.stages.shift();
+          if (this.pending) await this.refresh(this.pending.version);
+          else this.work.stages.shift();
           continue;
         }
       }
@@ -399,9 +430,11 @@ export class TodayStudy {
       const head = q.cards[0]?.card;
       if (head && !await this.belongs(head)) {
         this.deck = undefined;
-        if (!await this.select(stage.deckId)) { this.work.stages.shift(); continue; }
-        q = await queue();
-        if (q.cards[0]?.card && !await this.belongs(q.cards[0].card)) throw Error(copy['loop.unknown']);
+        if (!await this.select(stage.deckId)) q = empty();
+        else {
+          q = await queue();
+          if (q.cards[0]?.card && !await this.belongs(q.cards[0].card)) throw Error(copy['loop.unknown']);
+        }
       }
       if (this.restored) {
         const card = this.restored;
@@ -433,7 +466,11 @@ export class TodayStudy {
         } catch (error) { failed.set(id, error); }
       }
       if (stale() || this.expired()) break;
-      if (this.pending?.ready) continue;
+      // Never leave a stage or announce the new phase on partial sync data.
+      if (this.pending) {
+        await this.refresh(this.pending.version);
+        continue;
+      }
       if (stage.reds.size) {
         // Try other work in the same phase once before surfacing retry.
         const stages = this.work.stages;

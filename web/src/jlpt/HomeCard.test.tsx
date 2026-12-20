@@ -10,6 +10,7 @@ import { EndActions } from './ReviewEnd';
 import { reviewBoundary } from './data';
 import * as fields from '../anki/noteFields';
 import { dailyKanji } from './dailyExtras';
+import { optionalRead } from './optionalRead';
 import { reviewRows } from './reviewQueue';
 import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
@@ -311,6 +312,29 @@ describe('JLPT home entry', () => {
       expect(html).toContain('음성</span><strong>1장</strong>');
       expect(html.includes('음성 복습 시작')).toBe(!!due);
     }
+  });
+
+  it('offers Today for words without kanji and reserves retry for a failed quota read', async () => {
+    const start = new Date(day + 'T04:00:00').getTime();
+    const read = optionalRead(s => dailyKanji({} as DeckTreeNode, day,
+      { start, cutoff: start / 1000 + 86400, today: 1 }, 'N3', s));
+    const spy = vi.spyOn(fields, 'rows').mockResolvedValueOnce([]).mockRejectedValueOnce(Error('quota'));
+    try {
+      const base = targetPlan('N3', undefined, undefined, undefined, {});
+      const show = () => {
+        const { pending, failed } = read.get();
+        return renderToStaticMarkup(<Today plan={{ ...base, kanjiPending: pending, kanjiError: failed ? 'retry' : undefined,
+          words: { ...base.words, target: { deckId: 9, label: 'W', newCount: 1, uncapped: 1 } } }} />);
+      };
+      expect(show()).not.toContain('amgi-btn-blue');
+      await read.load();
+      expect(show()).toContain('오늘 공부');
+      expect(show()).toContain('amgi-btn-blue');
+      expect(show()).not.toContain('data-course="새 한자"');
+      await read.refresh();
+      expect(show()).not.toContain('amgi-btn-blue');
+      expect(show()).toContain('retry');
+    } finally { spy.mockRestore(); }
   });
 
   it('offers resume before related words load and keeps it on enrichment failure', async () => {

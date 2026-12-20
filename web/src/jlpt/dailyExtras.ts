@@ -55,7 +55,9 @@ export async function kanjiQuota(tree: DeckTreeNode, day: string, clock: Clock, 
 
 export async function dailyKanji(tree: DeckTreeNode, day: string, clock: Clock, level: Level, signal: AbortSignal) {
   const quota = await kanjiQuota(tree, day, clock, signal);
-  if (!quota) return null;
+  // optionalRead reserves null for failure. No recognized kanji is a
+  // successful quota read with no kanji task for Today.
+  if (!quota) return undefined;
   const { base, learnedToday } = quota;
   return { ...base, enrichment: learnedToday.size
     ? optionalRead(s => dailyWords(learnedToday, level, s)) : undefined };
