@@ -55,7 +55,7 @@ function orderDecks(root: DeckTreeNode) {
     for (const child of node.children) visit(child as DeckTreeNode);
   }
   visit(root);
-  return ids.length <= 900 ? ids : undefined;
+  return ids;
 }
 
 // Deck.KindContainer also includes the deck description. Avoid transmitting
@@ -63,10 +63,16 @@ function orderDecks(root: DeckTreeNode) {
 export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query = rows) {
   const ids = root && orderDecks(root);
   if (ids?.length === 0) return () => undefined;
-  const filter = ids ? ' where id in (' + ids.map(() => '?').join(',') + ')' : '';
-  const data = await query<[string, string, string]>(
-    "select cast(id as text),'preset',hex(config) from deck_config union all select cast(id as text),'deck',hex(kind) from decks" + filter,
-    ids ?? [], signal);
+  const data: [string, string, string][] = [];
+  for (let i = 0; i < (ids?.length ?? 1); i += 900) {
+    const batch = ids?.slice(i, i + 900);
+    const filter = batch ? ' where id in (' + batch.map(() => '?').join(',') + ')' : '';
+    const presets = i ? '' : "select cast(id as text),'preset',hex(config) from deck_config union all ";
+    // Normal.config_id precedes the potentially very large description.
+    data.push(...await query<[string, string, string]>(presets +
+      "select cast(id as text),case when length(kind)>32 then 'prefix' else 'deck' end,hex(substr(kind,1,32)) from decks" + filter,
+      batch ?? [], signal));
+  }
   const presets = new Map<string, number>();
   const decks = new Map<string, string>();
   for (const [id, kind, hex] of data) {
@@ -75,6 +81,11 @@ export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query
       else {
         const reader = Reader.create(bytes(hex));
         if (reader.uint32() !== 10) continue;
+        if (kind === 'prefix') {
+          reader.uint32(); // length of the embedded normal deck
+          if (reader.uint32() === 8) decks.set(id, reader.int64().toString());
+          continue;
+        }
         const normal = anki.decks.Deck.Normal.decode(reader.bytes());
         decks.set(id, normal.configId.toString());
       }
@@ -127,7 +138,7 @@ function reviewDecks(root: DeckTreeNode, buckets: Bucket[]) {
       deck.tier = combine(deck.tier, tier(row[1], row[2]));
       deck.learning += row[4];
     }
-    if (deck.tier !== undefined) deck.intraday = node.intradayLearning;
+    deck.intraday = node.intradayLearning;
     for (const child of node.children) {
       const group = visit(child as DeckTreeNode);
       deck.intraday += group.intraday;

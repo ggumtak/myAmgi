@@ -300,6 +300,17 @@ describe('JLPT home entry', () => {
     }
   });
 
+  it('keeps optional totals and rows stable while the review link becomes eligible', () => {
+    for (const due of [0, 1]) {
+      const step = { label: '음성', deckId: 5, due, later: 1 - due, mixed: false };
+      const audio = { due, steps: [step], target: due ? step : undefined };
+      const html = renderToStaticMarkup(<Today plan={targetPlan('N3', undefined, undefined, undefined, { audio })} />);
+      expect(html).toContain('시간 날 때 (선택) 1장');
+      expect(html).toContain('음성</span><strong>1장</strong>');
+      expect(html.includes('음성 복습 시작')).toBe(!!due);
+    }
+  });
+
   it('keeps a completed kanji sitting checked when the previous volume has pending learning', () => {
     const kanji = {
       stats: { total: 60, started: 30, remaining: 30, missing: 0, recent: 30, bookRemaining: 30,

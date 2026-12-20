@@ -156,7 +156,7 @@ export function reviewPlan(rows: Today['reviews']) {
   const deferred = core.some(row => row?.steps?.some(s => s.blocked || s.later || s.tomorrow));
   const incomplete = core.some(row => row?.pending || row?.retry);
   const grammar = rows.grammar?.due ?? 0;
-  const optional = optionalKinds.reduce((n, kind) => n + (rows[kind]?.due ?? 0), 0);
+  const optional = optionalKinds.reduce((n, kind) => n + unfinished(rows[kind]), 0);
   const remaining = core.reduce((n, row) => n + unfinished(row), 0);
   const total = remaining + unfinished(rows.grammar);
   const current = reviewOrder.find(kind => rows[kind]?.target || rows[kind]?.pending);

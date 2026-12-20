@@ -62,7 +62,7 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
     return steps.map(step => {
       const target = (step.deckId ? item.target?.deckId === step.deckId && item.target.label === step.label : item.target?.label === step.label)
         ? item.target : undefined;
-      const count = optional ? step.due : stepCount(step);
+      const count = stepCount(step);
       return (
         <div className="jlpt-line jlpt-step" key={step.label + step.deckId}>
           <span>

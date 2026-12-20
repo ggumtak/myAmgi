@@ -73,9 +73,13 @@ it('binds only eligible deck ids without converting through Number or pruning a 
   expect(rows).toHaveBeenCalledTimes(2);
 });
 
-it('keeps a single order query when the selected ids exceed the bind budget', async () => {
+it('bounds deck ids and descriptions even beyond the bind budget', async () => {
   const tree = node('0', 0, 0, 0, Array.from({ length: 1100 }, (_, i) => node(String(i + 1), 1, 1)));
-  vi.mocked(rows).mockResolvedValue([]);
-  await readOrder(undefined, tree);
-  expect(rows).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/from decks$/), [], undefined);
+  const normal = anki.decks.Deck.Normal.encode({ configId: 41, description: 'x'.repeat(65536) }).finish();
+  const prefix = hex(Writer.create().uint32(10).bytes(normal).finish().slice(0, 32));
+  vi.mocked(rows).mockResolvedValueOnce([['41', 'preset', '']]).mockResolvedValueOnce([['1100', 'prefix', prefix]]);
+  const order = await readOrder(undefined, tree);
+  expect(order(1100)).toBe(0);
+  expect(vi.mocked(rows).mock.calls.map(([, ids]) => ids.length)).toEqual([900, 200]);
+  for (const [sql] of vi.mocked(rows).mock.calls) expect(sql).toContain('hex(substr(kind,1,32)) from decks where id in');
 });

@@ -1358,8 +1358,10 @@ describe('Live desktop host RPC integration', () => {
     const compact = await dailyKanji(tree, day, clock, 'N3', new AbortController().signal);
     expect(compact?.introduced).toBe(1);
     expect((await loadReview('N3', 'basic')).later).toBe(1);
-    expect(compact?.related).toEqual(after.related);
-    expect(compact?.upcoming).toBe(after.upcoming);
+    expect(compact?.target?.deckId).toBe(book);
+    expect(compact?.enrichment?.get().pending).toBe(true);
+    await compact?.enrichment?.load();
+    expect(compact?.enrichment?.get().value).toMatchObject({ related: after.related, upcoming: after.upcoming });
     expect(after.related[0].glyph).toBe(glyphs[0]);
     expect(after.related[0].words.map(w => w.reading)).toEqual(['R2', 'R0']);
     expect((await decks.getDeck(basic)).normal?.newLimit).toBe(1);
@@ -1611,4 +1613,25 @@ describe('Live desktop host RPC integration', () => {
     expect((await flow.next()).cards[0]?.card?.queue).not.toBe(0);
     expect(flow.stage.course).toBe('review');
   }, 15000);
+
+  it('keeps a mixed parent green behind NEW on both sides of a child timer', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await newLearningDeck('TimerParent', 3);
+    const b = await newLearningDeck('TimerParent::Child', 1);
+    const [p] = await search.searchCards('deck:TimerParent -deck:TimerParent::Child');
+    const [c] = await search.searchCards('deck:TimerParent::Child');
+    const due = Math.floor(Date.now() / 1000) + 60;
+    await search.updateCards([
+      { ...await search.getCard(p), ctype: 2, queue: 2, due: 0, interval: 1, reps: 1 },
+      { ...await search.getCard(c), ctype: 1, queue: 1, due, reps: 1, remainingSteps: 1001 },
+    ]);
+    const { reviewRows } = await import('../jlpt/reviewQueue');
+    const { reviewPlan } = await import('../jlpt/plan');
+    for (const ready of [0, 1]) {
+      const tree = await decks.deckTree(due - 1 + ready * 2);
+      const buckets = reviewRows(tree, [[a, 'words', 'N5', 1, 0, 0, 0, 0],
+        [b, 'words', 'N5', 0, ready, 1 - ready, 0, 0, ready ? null : due, 0, 0, c + ':' + due]], 'N2', () => 0);
+      expect(reviewPlan(buckets).total).toBe(1);
+    }
+  });
 });
