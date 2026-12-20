@@ -31,10 +31,10 @@ function bytes(hex: string) {
 // Deck.KindContainer wraps the same Normal message used by getDeck. Reading
 // all presets together avoids selecting decks (which changes undo history).
 export async function readOrder(signal?: AbortSignal) {
-  const data = await rows<[number, string, string]>(
-    "select id,'preset',hex(config) from deck_config union all select id,'deck',hex(kind) from decks", [], signal);
-  const presets = new Map<number, number>();
-  const decks = new Map<number, number>();
+  const data = await rows<[string, string, string]>(
+    "select cast(id as text),'preset',hex(config) from deck_config union all select cast(id as text),'deck',hex(kind) from decks", [], signal);
+  const presets = new Map<string, number>();
+  const decks = new Map<string, string>();
   for (const [id, kind, hex] of data) {
     try {
       if (kind === 'preset') presets.set(id, anki.deck_config.DeckConfig.Config.decode(bytes(hex)).newMix);
@@ -42,11 +42,12 @@ export async function readOrder(signal?: AbortSignal) {
         const reader = Reader.create(bytes(hex));
         if (reader.uint32() !== 10) continue;
         const normal = anki.decks.Deck.Normal.decode(reader.bytes());
-        decks.set(id, toNumber(normal.configId));
+        decks.set(id, normal.configId.toString());
       }
     } catch { /* A malformed preset must not hide unrelated decks. */ }
   }
-  return (did: number) => presets.get(decks.get(did) ?? -1);
+  return (did: number | string) => typeof did === 'number' && !Number.isSafeInteger(did)
+    ? undefined : presets.get(decks.get(String(did)) ?? '');
 }
 
 export type Bucket = [deck: number, kind: ReviewKind | '', level: string, review: number,
