@@ -23,6 +23,8 @@ function sqlProblems(text: string) {
   const problems: string[] = [];
   if (/\bjoin (templates)\b/.test(sql) || /, ?templates (as )?[a-z_]\w* (on|where|join)\b/.test(sql))
     problems.push('per-row templates join');
+  if (/\bfrom templates\b[^()]*?\bntid\s*=\s*\w+\s*\./.test(sql))
+    problems.push('correlated template lookup');
   const names = new Set(blobTables.split('|'));
   for (const m of sql.matchAll(new RegExp(`\\b(?:from|join) (${blobTables})(?: as)?(?: ([a-z_]\\w*))?`, 'g')))
     if (m[2] && !notAlias.test(m[2])) names.add(m[2]);
@@ -42,6 +44,11 @@ describe('JLPT SQL shape', () => {
     expect(files.flatMap(([name, text]) => sqlProblems(text).map(p => `${name}: ${p}`))).toEqual([]);
   });
 
+  it('reads the vocabulary ordinal independently of the outer notes and cards', () => {
+    const sql = sources['./dailyExtras.ts'].replace(/\s+/g, ' ');
+    expect(sql).toMatch(/select ord from templates where ntid\s*=\s*\(select id from notetypes where name\s*=\s*\?\)/i);
+  });
+
   it('rejects blob reads and accepts narrow materialized metadata', () => {
     const rejected = [
       'select c.id, t.name from cards c join templates t on t.ntid = c.mid',
@@ -54,11 +61,12 @@ describe('JLPT SQL shape', () => {
       'select n.id, nt.config from notes n join notetypes nt on nt.id = n.mid',
       'select n.id, "notetypes".config from notes n join notetypes on notetypes.id = n.mid',
       'select ntid, ord, name, config from templates',
+      "c.ord=(select ord from templates where ntid=nt.id and name='어휘')",
     ];
     const accepted = [
       'with tpl as materialized (select ntid,ord,name from templates) select c.id from cards c left join tpl t on t.ntid=c.mid and t.ord=c.ord',
       "select ord from templates where ntid = ? and name = '어휘'",
-      "c.ord=(select ord from templates where ntid=nt.id and name='어휘')",
+      "c.ord=(select ord from templates where ntid=(select id from notetypes where name=?) and name='어휘')",
       'select n.id from notes n where n.mid = (select id from notetypes where name = ?)',
       'select 1 from notetypes nt join notes n on n.mid=nt.id join fields f on f.ntid=nt.id',
       "select c.crt||'/'||nt.id from col c cross join notetypes nt where nt.name = ?",

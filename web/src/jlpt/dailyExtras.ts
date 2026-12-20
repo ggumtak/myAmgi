@@ -47,8 +47,9 @@ export async function dailyKanji(tree: DeckTreeNode, day: string, hour: number, 
     from notetypes nt join fields f on f.ntid=nt.id and f.name='Word'
     left join fields r on r.ntid=nt.id and r.name='Reading'
     join notes n on n.mid=nt.id join cards c on c.nid=n.id join decks d on d.id=c.did
-    where nt.name=? and c.ord=(select ord from templates where ntid=nt.id and name='어휘') and field_at_index(n.flds,f.ord) glob ? order by n.id`,
-    [level, words, '*[' + [...learnedToday].join('') + ']*'], signal);
+    where nt.name=? and c.ord=(select ord from templates where ntid=(select id from notetypes where name=?) and name='어휘')
+      and field_at_index(n.flds,f.ord) glob ? order by n.id`,
+    [level, words, words, '*[' + [...learnedToday].join('') + ']*'], signal);
   const index = vocabularyIndex(matches.map(([id,word,reading]) => [id,word,reading]), new Set());
   const studied = new Set(matches.filter(m => m[3]).map(m => m[0]));
   const upcoming = new Set(matches.filter(m => m[4]).map(m => m[0]));
