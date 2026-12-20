@@ -48,12 +48,20 @@ export async function studyWords({ baseUrl, headers }) {
     await page.goto(baseUrl + '/index.html#/jlpt');
     const start = page.getByRole('button', { name: /^오늘 공부( 이어하기)?$/ });
     await start.click();
-    async function grade() {
+    async function grade(rating = 'easy') {
       await page.locator('.amgi-show-answer-btn').click();
-      await page.locator('.amgi-rate-easy').click();
+      await page.locator('.amgi-rate-' + rating).click();
     }
     const word = name => page.frameLocator('iframe').first().locator('body').filter({ hasText: name }).waitFor();
-    for (let i = 0; i < 3; i++) await grade();
+    const counts = page.locator('.amgi-study-count');
+    await grade('again');
+    await page.locator('.amgi-study-count--review.is-current').filter({ hasText: '복습2' }).waitFor();
+    assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습2']);
+    await grade();
+    await grade();
+    await page.locator('.amgi-study-count--learn.is-current').waitFor();
+    assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습0']);
+    await grade();
     await word('W01');
     await page.keyboard.press('-');
     await word('W02');
@@ -62,6 +70,10 @@ export async function studyWords({ baseUrl, headers }) {
     for (let i = 0; i < 24; i++) await grade();
     await word('W26');
     assert.equal(await page.locator('.amgi-study-goal-count').textContent(), '27/28');
+    assert.equal(await page.evaluate(() => window.settlements), 0);
+    await grade('again');
+    await page.locator('.amgi-study-count--learn.is-current').waitFor();
+    assert.deepEqual(await counts.allTextContents(), ['새0', '학습1', '복습0']);
     assert.equal(await page.evaluate(() => window.settlements), 0);
     await grade();
     await page.getByText('오늘 끝', { exact: true }).waitFor();

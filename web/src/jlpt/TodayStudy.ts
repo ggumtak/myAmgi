@@ -7,7 +7,7 @@ import { SessionProgress } from '../components/study/sessionProgress';
 import { isSameStudyCard, withRestoredTopCard } from '../components/study/shownCard';
 import { studyPath } from '../components/study/studyPath';
 import type { Level } from './settings';
-import { deckTarget, findDeck } from './deckTarget';
+import { findDeck } from './deckTarget';
 import { reviewOrder } from './plan';
 import { refill, remaining, reviewStages, type Stage, type studyPlan } from './studyPlan';
 
@@ -20,10 +20,16 @@ type Selection = { deckId: number; step: number; label: string };
 type Change = {
   stage: Stage; card: Card; due?: number; step: number; label: string; switches: Selection[];
   introduced: number;
-  offer?: { green?: Pick<Stage, 'deckId' | 'course'>; goalDelta: number };
+  offer?: { stage: Stage; card: Card; goalDelta: number };
 };
 
-const queue = (learning = false) => studyRead('getQueuedCards', () => anki.getQueuedCards(3, learning));
+// A course may return to the same deck at a later level. Review rows are
+// already grouped by deck, while NEW rows retain their original plan index.
+function sameRow(a: Stage, b: Stage) {
+  return a.deckId === b.deckId && a.course === b.course && a.row === b.row;
+}
+
+const queue = () => studyRead('getQueuedCards', () => anki.getQueuedCards(3));
 const status = () => studyRead('getUndoStatus', anki.undoStatus);
 const empty = () => proto.scheduler.QueuedCards.create({});
 
@@ -73,10 +79,10 @@ export async function checkedStates(card: Card, version: () => number) {
   if (isSameStudyCard(card, await existingCard(id)) && version() === expected) return states;
 }
 
-export function nextRed(reds: Stage['reds']) {
+export function nextRed(reds: Stage['reds'], last?: number, through = Infinity) {
   let earliest = Infinity, first: number | undefined;
   for (const [id, due] of reds) {
-    if (due < earliest) { earliest = due; first = id; }
+    if (id !== last && due <= through && due < earliest) { earliest = due; first = id; }
   }
   return first;
 }
@@ -87,7 +93,6 @@ export function afterGrade(stage: Stage, id: number, queue: number, due?: number
   if (due !== undefined) reds.set(id, due);
   return { ...stage, reds,
     slots: Math.max(0, stage.slots - Number(queue === 0)),
-    stock: stage.stock === undefined ? undefined : stage.stock - Number(queue === 0),
     greens: Math.max(0, stage.greens - Number(queue === 2 || queue === 3)) };
 }
 
@@ -101,7 +106,9 @@ export class TodayStudy {
   deck?: anki.Deck;
   selectionStatus?: anki.UndoStatus;
   private lastStep?: number;
+  private lastCard?: number;
   private restored?: Card;
+  private redoOffer?: Change['offer'];
   private replay: Selection[] = [];
   private sources = new Map<number, number>();
   private children = new Set<number>();
@@ -208,44 +215,40 @@ export class TodayStudy {
     const fresh: Stage[] = [];
     for (const stage of this.work.stages) {
       if (stage.course === 'review') continue;
-      const deck = findDeck(root, stage.deckId);
-      if (!deck) continue;
-      const target = deckTarget(deck, stage.deckId, stage.label)!;
-      // Stock includes children. Only independent losses spend slots.
-      const removed = this.hidden?.cards.filter(([, did, queue]) => queue === 0 && findDeck(deck, did)).length ?? 0;
-      const spent = Math.max(0, (stage.stock ?? 0) - removed - target.uncapped);
-      fresh.push({ ...stage, stock: target.uncapped, reds: new Map(), greens: 0,
-        slots: Math.max(0, this.hidden ? stage.slots - spent :
-          Math.min(stage.slots - spent, target.uncapped, target.newCount)) });
+      if (findDeck(root, stage.deckId)) fresh.push({ ...stage, reds: new Map(), greens: 0 });
     }
-    if (this.hidden) this.goal -= refill(fresh, root);
+    this.goal -= refill(fresh, root, { hidden: this.hidden?.cards });
     // Preserve local steps served by mixed decks even without a classified row.
     const stages = [...reviews, ...fresh];
     for (const old of this.work.stages) {
-      if (!findDeck(root, old.deckId)) continue;
-      let match = stages.find(s => s.deckId === old.deckId && s.course === old.course);
+      if (!old.reds.size) continue;
+      let original = stages.find(s => sameRow(s, old));
       for (const [id, due] of old.reds) {
         const owner = reviews.find(s => s.reds.has(id));
+        let match = original;
         if (owner && owner.deckId !== (this.sources.get(id) ?? old.deckId)) {
-          this.sources.delete(id); // a synced move belongs to its new stage
-          continue;
+          // A sync can change the physical deck, but not the origin.
+          this.sources.set(id, owner.deckId);
+          if (old.course === 'review') continue;
+          match = stages.find(s => s.deckId === owner.deckId && s.course === old.course);
+          if (!match) {
+            match = { deckId: owner.deckId, label: owner.label, course: old.course,
+              greens: 0, slots: 0, reds: new Map() };
+            stages.push(match);
+          }
         }
         if (!match) {
-          match = { ...old, greens: 0, reds: new Map() };
+          if (!findDeck(root, old.deckId)) continue;
+          original = match = { ...old, greens: 0, reds: new Map() };
           stages.push(match);
         }
+        const scheduled = owner?.reds.get(id) ?? due;
         owner?.reds.delete(id);
-        match.reds.set(id, due);
+        match.reds.set(id, scheduled);
       }
     }
-    const current = stages.find(s => s.deckId === previous?.deckId && s.course === previous.course);
+    const current = previous && stages.find(s => sameRow(s, previous));
     if (current) {
-      const own = reviews.find(s => s.deckId === current.deckId);
-      if (own && own !== current) {
-        current.greens = own.greens;
-        for (const [id, due] of own.reds) current.reds.set(id, due);
-        stages.splice(stages.indexOf(own), 1);
-      }
       stages.splice(stages.indexOf(current), 1);
       stages.unshift(current);
     }
@@ -276,6 +279,7 @@ export class TodayStudy {
     this.history = [];
     this.undone = [];
     this.replay = [];
+    this.redoOffer = undefined;
     this.lastStep = undefined;
   }
 
@@ -303,6 +307,8 @@ export class TodayStudy {
     this.history.pop();
     this.lastStep = result.newStatus?.lastStep ?? undefined;
     this.undone.push(change);
+    this.redoOffer = undefined;
+    this.lastCard = anki.toNumber(this.history.at(-1)?.card.id);
     this.replay = [];
 
     // Invert only this grade. A pre-sync array would discard unrelated
@@ -311,21 +317,20 @@ export class TodayStudy {
     const id = anki.toNumber(card.id);
     this.invalidateSnapshot();
     const stages = this.work.stages;
-    if (offer?.green) {
-      const { deckId, course } = offer.green;
-      const exposed = stages.find(s => s.deckId === deckId && s.course === course);
+    if (offer?.goalDelta) {
+      const exposed = stages.find(s => sameRow(s, offer.stage));
       if (exposed?.greens) exposed.greens--;
       this.goal -= offer.goalDelta;
     }
-    const index = stages.findIndex(s => s.deckId === stage.deckId && s.course === stage.course);
-    const current = index < 0 ? { ...stage, slots: 0, greens: 0, reds: new Map<number, number>(),
-      stock: stage.stock === undefined ? undefined : stage.stock - introduced } : stages.splice(index, 1)[0];
+    const index = stages.findIndex(s => sameRow(s, stage));
+    const current = index < 0 ? { ...stage, slots: 0, greens: 0, reds: new Map<number, number>() }
+      : stages.splice(index, 1)[0];
     for (const s of stages) s.reds.delete(id);
     current.reds.delete(id);
     if (card.queue === 1) current.reds.set(id, card.due!);
     else if (introduced) {
       current.slots += introduced;
-      if (current.stock !== undefined) current.stock += introduced;
+      if (current.stock) current.stock.remaining += introduced;
     } else current.greens++;
     stages.unshift(current);
     this.restored = card;
@@ -341,6 +346,7 @@ export class TodayStudy {
     // Recompute the offer against the live queue. Sync may already count it.
     this.history.push({ ...change, step: this.lastStep!, switches: [], offer: undefined });
     this.replay = [...change.switches];
+    this.redoOffer = change.offer;
     this.applyGrade(change.card, change.due);
     this.restored = undefined;
     return result;
@@ -348,8 +354,10 @@ export class TodayStudy {
 
   private applyGrade(card: Card, due?: number) {
     const id = anki.toNumber(card.id);
+    this.lastCard = id;
     this.invalidateSnapshot();
     if (due !== undefined) this.sources.set(id, anki.toNumber(card.deckId));
+    if (card.queue === 0 && this.stage.stock) this.stage.stock.remaining--;
     this.work.stages[0] = afterGrade(this.stage, id, card.queue ?? 0, due);
   }
 
@@ -425,7 +433,7 @@ export class TodayStudy {
     return true;
   }
 
-  private async specific(q: anki.QueuedCards, id: number, restored?: Card) {
+  private async specific(id: number, restored?: Card) {
     const card = await existingCard(id);
     if (!card || anki.toNumber(card.originalDeckId) || card.queue < 0) return;
     if (restored) {
@@ -434,7 +442,17 @@ export class TodayStudy {
     } else if (card.queue !== 1 || card.due * 1000 >= this.cutoff ||
         anki.toNumber(card.deckId) !== (this.sources.get(id) ?? this.stage.deckId)) return;
     const states = await anki.getSchedulingStates(id);
-    return withRestoredTopCard(q, card, states);
+    return withRestoredTopCard(empty(), card, states);
+  }
+
+  // Anki's mixed order may expose a green behind NEW. Give it a review
+  // row of its own, so a lapse never joins the introductions it interrupted.
+  private resumeReview() {
+    const stages = this.work.stages;
+    const { deckId, label } = this.stage;
+    const index = stages.findIndex(s => s.course === 'review' && s.deckId === deckId);
+    stages.unshift(index < 0 ? { deckId, label, course: 'review', slots: 0, greens: 0, reds: new Map() }
+      : stages.splice(index, 1)[0]);
   }
 
   private offer(q: anki.QueuedCards, start: Stage['course']) {
@@ -442,9 +460,9 @@ export class TodayStudy {
     const card = q.cards[0].card!;
     const id = anki.toNumber(card.id);
     const did = anki.toNumber(card.deckId);
+    if (this.stage.course !== 'review' && (card.queue === 2 || card.queue === 3)) this.resumeReview();
     const stage = this.stage;
     const previousGoal = this.goal;
-    let green;
     // A parent can serve work counted under a later child. Transfer it
     // once. Mixed ordering can also expose a previously blocked green.
     if (card.queue === 1) {
@@ -455,7 +473,6 @@ export class TodayStudy {
       const owner = this.work.stages.find(s => s.deckId === did && s.greens);
       if (owner && owner !== stage) { owner.greens--; stage.greens++; }
       else if (!stage.greens) {
-        green = { deckId: stage.deckId, course: stage.course };
         stage.greens++;
         this.goal++;
       }
@@ -463,7 +480,8 @@ export class TodayStudy {
     // Only the first offer belongs to this answer. An independent snapshot
     // can raise the floor below, but that work must survive Undo.
     const change = this.history.at(-1);
-    if (change && !change.offer) change.offer = { green, goalDelta: this.goal - previousGoal };
+    if (change && !change.offer) change.offer = { stage, card, goalDelta: this.goal - previousGoal };
+    this.redoOffer = undefined;
     this.goal = Math.max(this.goal, this.counts.total);
     this.notice = start === 'review' && stage.course !== 'review';
     let slots = stage.course === 'review' ? 0 : stage.slots;
@@ -487,7 +505,7 @@ export class TodayStudy {
       }
       if (!this.stage) break;
       const stage = this.stage;
-      if (stage.standby) {
+      if (stage.standby && !stage.slots && !stage.greens && !stage.reds.size && !this.restored) {
         this.work.stages.shift();
         continue;
       }
@@ -508,12 +526,29 @@ export class TodayStudy {
       // after Redo, with a stale mtime. Only the exact card is needed.
       if (this.restored) {
         const card = this.restored;
-        const exact = await this.specific(empty(), anki.toNumber(card.id), card);
+        const exact = await this.specific(anki.toNumber(card.id), card);
         if (stale()) break;
         this.restored = undefined;
         if (exact) return this.offer(exact, start);
         this.undone = [];
         prefetched = undefined;
+      }
+      // Adjacent levels in one physical deck share one learning queue.
+      // Keep interleaving with NEW until the last allocated level runs out.
+      const following = this.work.stages[1];
+      if (!stage.slots && !stage.greens && following?.slots && following.deckId === stage.deckId &&
+          following.course === stage.course) {
+        for (const [id, due] of stage.reds) following.reds.set(id, due);
+        this.work.stages.shift();
+        continue;
+      }
+      // A step becoming due during Undo must not displace the original offer.
+      if (this.redoOffer && sameRow(stage, this.redoOffer.stage)) {
+        const { card } = this.redoOffer;
+        const exact = await this.specific(anki.toNumber(card.id), card);
+        if (stale()) break;
+        this.redoOffer = undefined;
+        if (exact) return this.offer(exact, start);
       }
       let q = prefetched ?? await queue();
       prefetched = undefined;
@@ -527,41 +562,49 @@ export class TodayStudy {
           if (q.cards[0]?.card && !await this.belongs(q.cards[0].card)) throw Error(copy['loop.unknown']);
         }
       }
-      const newBlocked = q.cards[0]?.card?.queue === 0 && (stage.course === 'review' || !stage.slots);
-      if (newBlocked && stage.reds.size) q = await queue(true);
+      // A queue rebuild can put a step from another phase at the head.
+      // Only adopt previously unknown steps as carried-over review work.
       const first = q.cards[0]?.card;
-      if (first && (!newBlocked || first.queue === 1) && await this.belongs(first)) return this.offer(q, start);
-
-      // With a zero/short window neither queue necessarily contains
-      // the red. An unreadable step is still work, never completion.
+      if (first?.queue === 1) {
+        const id = anki.toNumber(first.id);
+        if (!this.work.stages.some(s => s.reds.has(id))) {
+          if (stage.course !== 'review') this.resumeReview();
+          this.stage.reds.set(id, first.due!);
+          this.sources.set(id, anki.toNumber(first.deckId));
+          if (stage !== this.stage) continue;
+        }
+      }
+      const normal = q.cards.findIndex(c => c.card?.queue !== 1);
+      const card = q.cards[normal]?.card;
+      const newBlocked = card?.queue === 0 && (stage.course === 'review' || !stage.slots);
+      const playable = card && !newBlocked && await this.belongs(card);
+      // While a regular card is available only due steps may interrupt it.
+      // Otherwise learn ahead to zero, even outside the engine's window.
       const candidates = new Map(stage.reds);
+      for (const id of failed.keys()) candidates.delete(id);
       while (candidates.size && !stale() && !this.expired()) {
-        const id = nextRed(candidates)!;
+        const id = nextRed(candidates, this.lastCard, playable ? Date.now() / 1000 : Infinity)
+          ?? (playable ? undefined : this.lastCard);
+        if (id === undefined || !candidates.has(id)) break;
         candidates.delete(id);
-        if (failed.has(id)) continue;
+        if (first?.queue === 1 && anki.toNumber(first.id) === id) return this.offer(q, start);
         try {
-          const red = await this.specific(q, id);
-          if (red) {
-            red.cards = red.cards.slice(0, 1);
-            return this.offer(red, start);
-          }
+          const red = await this.specific(id);
+          if (red) return this.offer(red, start);
           stage.reds.delete(id);
         } catch (error) { failed.set(id, error); }
       }
       if (stale() || this.expired()) break;
+      if (playable) {
+        if (normal > 0) q.cards = q.cards.slice(normal);
+        return this.offer(q, start);
+      }
       // Never leave a stage or announce the new phase on partial sync data.
       if (this.pending) {
         await this.refresh(this.pending.version);
         continue;
       }
-      if (stage.reds.size) {
-        // Try other work in the same phase once before surfacing retry.
-        const stages = this.work.stages;
-        const next = stages.findIndex(s => s.course === stage.course &&
-          (!s.reds.size || [...s.reds.keys()].some(id => !failed.has(id))));
-        if (next < 0) throw failed.values().next().value;
-        stages.splice(next + 1, 0, stage);
-      }
+      if (stage.reds.size) throw failed.values().next().value;
       if (newBlocked && q.reviewCount) this.work.blocked.add(stage.deckId);
       else if (!q.reviewCount) this.work.blocked.delete(stage.deckId);
       this.work.stages.shift();

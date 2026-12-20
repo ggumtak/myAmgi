@@ -2488,7 +2488,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       ]
     : [];
   // QueuedCards.Queue: 0 new, 1 learning, 2 review.
-  const activeCountQueue: number = flow?.stage?.course === 'review' ? 2 : activeQueue;
+  const activeCountQueue: number = flow && activeCard?.card?.queue === 3 ? 2 : activeQueue;
 
   const flagLabel = FLAG_OPTIONS.find((f) => f.flag === activeFlag)?.label ?? '깃발 없음';
   const focusRoundStats = onBreak ? session.focusRoundStats() : null;

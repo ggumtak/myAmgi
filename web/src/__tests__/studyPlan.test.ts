@@ -18,9 +18,9 @@ it('counts local unfinished cards only, in fixed order, independent of the red c
     counts: { unseen: 9, suspended: 0, learning: 0, review: 0, mature: 0 } }] });
   const { stages } = studyPlan(plan);
   expect(stages.map(s => s.deckId)).toEqual([1, 2, 3, 4, 6, 7]);
-  expect(remaining(stages)).toEqual({ reviews: 8, fresh: 3, learning: 0, total: 11 });
+  expect(remaining(stages)).toEqual({ reviews: 4, fresh: 3, learning: 4, total: 11 });
   stages[0].reds.set(1, 9999999999);
-  expect(remaining(stages).reviews).toBe(plan.reviews.total);
+  expect(remaining(stages).reviews + remaining(stages).learning).toBe(plan.reviews.total);
 });
 
 it('passes spare slots through capped targets without borrowing from grammar or double-counting a deck', () => {
@@ -40,9 +40,24 @@ it('the first grade spends one slot, repeated misses keep one card, earliest due
   const before = { deckId: 1, course: 'words' as const, greens: 0, label: 'A', reds: new Map([[1, 20]]), slots: 1 };
   const introduced = afterGrade(before, 2, 0, 10);
   expect(nextRed(introduced.reds)).toBe(2);
+  expect(nextRed(introduced.reds, 2, 19)).toBeUndefined();
+  expect(nextRed(introduced.reds, 2, 20)).toBe(1);
   const again = afterGrade(introduced, 2, 1, 30);
   expect(nextRed(again.reds)).toBe(1);
   expect(remaining([again])).toEqual({ reviews: 0, fresh: 0, learning: 2, total: 2 });
   expect(remaining([afterGrade(again, 1, 1)]).total).toBe(1);
   expect(before.slots).toBe(1);
+});
+
+it('distributes an external loss across shared rows once, after accounting for a hidden card', () => {
+  const stock = { remaining: 12 };
+  const stages = [2, 5, 3].map((slots, row) => ({
+    course: 'words' as const, deckId: 1, label: 'A', greens: 0, reds: new Map(), row, slots, stock,
+  }));
+  const tree = anki.decks.DeckTreeNode.create({ deckId: 1, newCount: 8, newUncapped: 8 });
+  expect(refill(stages, tree, { hidden: [[12, 1, 0]] })).toBe(0);
+  expect(stages.map(s => s.slots)).toEqual([0, 4, 3]);
+  expect(stock.remaining).toBe(8);
+  expect(refill(stages, tree, {})).toBe(0);
+  expect(stages.map(s => s.slots)).toEqual([0, 4, 3]);
 });
