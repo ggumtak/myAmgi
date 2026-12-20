@@ -112,3 +112,26 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
     },
   };
 }
+
+// Returning to the app fires focus and visibilitychange together. Both go through one handler
+// that runs a single refresh on the next task, and none while the last successful load is
+// younger than `gap`. Collection, plan and day changes reload through their own keys.
+export const RETURN_REFRESH_GAP_MS = 30_000;
+export function returnRefresh(run: () => void, loadedAt: () => number | undefined,
+  hidden = () => typeof document !== 'undefined' && document.hidden, gap = RETURN_REFRESH_GAP_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const handler = () => {
+    if (hidden() || timer !== undefined) return;
+    const at = loadedAt();
+    if (at !== undefined && Date.now() - at < gap) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!hidden()) run();
+    }, 0);
+  };
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  return { handler, cancel };
+}

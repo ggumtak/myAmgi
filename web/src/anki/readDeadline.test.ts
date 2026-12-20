@@ -37,7 +37,7 @@ describe('withReadTimeout', () => {
   it('times out only opted-in reads', async () => {
     // Opted-in Anki read: pending just before 10 s, typed timeout at 10 s, transport aborted.
     let calls = hangingFetch('headers');
-    let state = await outcome(callRaw('graphs', new Uint8Array()));
+    let state = await outcome(callRaw('getDeck', new Uint8Array()));
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
     expect(state()).toBe('pending');
     await vi.advanceTimersByTimeAsync(1);
@@ -72,8 +72,10 @@ describe('withReadTimeout', () => {
     expect(vi.getTimerCount()).toBe(0);
 
     // Unknown methods, unflagged database commands, writes, sync, import and export keep unbounded semantics.
+    // So does graphs: the all-history read before a sync must not fail on a slow phone.
     calls = hangingFetch('headers');
     const unbounded = [
+      callRaw('graphs', new Uint8Array()),
       callRaw('someFutureMethod', new Uint8Array()),
       rpc('runDbCommand', anki.generic.Json, anki.generic.Json, { json: new Uint8Array() }),
       callRaw('answerCard', new Uint8Array()),
@@ -84,8 +86,8 @@ describe('withReadTimeout', () => {
     ].map(outcome);
     const pending = await Promise.all(unbounded);
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS * 3);
-    expect(pending.map(s => s())).toEqual(Array(7).fill('pending'));
-    expect(calls).toHaveLength(7);
+    expect(pending.map(s => s())).toEqual(Array(8).fill('pending'));
+    expect(calls).toHaveLength(8);
     expect(calls.every(c => !c.signal)).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });

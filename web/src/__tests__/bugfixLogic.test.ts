@@ -18,6 +18,7 @@ import {
 } from '../components/notetypes/changeNotetypeMapping';
 import {
   adoptSavedOrds,
+  changesSchema,
   type FieldItem,
   newFieldItem,
   newTemplateItem,
@@ -224,6 +225,27 @@ describe('notetype editor items', () => {
         { name: 'Renamed', ord: { val: 1 } },
       ])
     ).toBeNull();
+  });
+});
+
+describe('notetype editor full-sync warning', () => {
+  const saved = [{ name: 'A', ord: { val: 0 } }, { name: 'B', ord: { val: 1 } }, { name: 'C', ord: { val: 2 } }];
+  const local = withKeys<FieldItem>(saved);
+
+  it('warns for add, remove and reorder', () => {
+    expect(changesSchema(saved, [...local, newFieldItem('D')])).toBe(true);
+    expect(changesSchema(saved, local.filter((_, i) => i !== 1))).toBe(true);
+    expect(changesSchema(saved, [local[1], local[0], local[2]])).toBe(true);
+    // Delete one and add another: same length, still structural.
+    expect(changesSchema(saved, [local[0], local[1], newFieldItem('D')])).toBe(true);
+    expect(changesSchema(saved, [local[0], local[1], newTemplateItem('Card 3', '{{A}}', '{{B}}')])).toBe(true);
+  });
+
+  it('does not warn for renames or text edits', () => {
+    expect(changesSchema(saved, local)).toBe(false);
+    expect(changesSchema(saved, local.map((f, i) => i === 1 ? { ...f, name: 'Renamed' } : f))).toBe(false);
+    const templates = [{ name: 'Card 1', ord: { val: 0 }, config: { qFormat: '{{A}}', aFormat: '{{B}}' } }];
+    expect(changesSchema(templates, [{ ...templates[0], config: { qFormat: '{{B}}', aFormat: '{{A}}' } }])).toBe(false);
   });
 });
 

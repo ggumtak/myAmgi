@@ -1,41 +1,38 @@
-import Long from 'long';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const calls = vi.hoisted(() => ({ ids: [] as unknown[], sql: [] as { sql: string; args: unknown[] }[] }));
-// A shared-deck notetype id above Number.MAX_SAFE_INTEGER, as real imported decks have.
-const big = Long.fromString('3622249862792070151');
-const adjacent = big.add(1);
+const calls = vi.hoisted(() => ({ rpcs: [] as string[], sql: [] as { sql: string; args: unknown[] }[] }));
 
+// The full notetype RPCs must not be used: they carry every template and the CSS, and a
+// shared-deck notetype id above 2^53 would have to pass through them.
 vi.mock('./notetypes', () => ({
-  getNotetypeNames: async () => [{ id: big, name: 'Big' }, { id: adjacent, name: 'Adjacent' }],
-  getNotetype: async (id: unknown) => {
-    calls.ids.push(id);
-    return { fields: [{ name: 'Word' }], templates: [{ name: 'Card' }] };
-  },
+  getNotetypeNames: async () => { calls.rpcs.push('getNotetypeNames'); throw Error('unexpected'); },
+  getNotetype: async () => { calls.rpcs.push('getNotetype'); throw Error('unexpected'); },
 }));
 vi.mock('./rpc', () => ({
   encodeJsonBytes: (value: unknown) => value,
-  decodeJsonBytes: () => [],
+  decodeJsonBytes: (query: { sql: string; args: unknown[] }) => query.sql.includes('from fields')
+    && query.args[0] !== 'Missing' ? [[0, 0, 'Word'], [0, 1, 'Reading'], [1, 0, 'Card']] : [],
   rpc: async (_method: string, _req: unknown, _res: unknown, body: { json: { sql: string; args: unknown[] } }) => {
     calls.sql.push(body.json);
-    return { json: [] };
+    return { json: body.json };
   },
 }));
 
-beforeEach(() => { calls.ids = []; calls.sql = []; });
+beforeEach(() => { calls.rpcs = []; calls.sql = []; });
 
 it('keeps notetype ids above 2^53 exact and resolves them by name in SQL', async () => {
   const { characterCards, notetypeByName, questionReader, vocabularyFields } = await import('./noteFields');
   expect(await notetypeByName('Missing')).toBeUndefined();
-  await notetypeByName('Big');
+  expect(await notetypeByName('Big')).toEqual({ fields: [{ name: 'Word' }, { name: 'Reading' }], templates: [{ name: 'Card' }] });
+  expect(calls.sql.map(q => q.args)).toEqual([['Missing', 'Missing'], ['Big', 'Big']]);
+  calls.sql = [];
   await (await questionReader('Adjacent'))([1, 2]);
-  expect(calls.ids[0]).toBe(big);
-  expect(calls.ids[1]).toBe(adjacent);
   await vocabularyFields('Big', 0, 0, -1);
   await characterCards('Big', 0);
+  expect(calls.rpcs).toEqual([]);
   for (const query of calls.sql) {
     expect(query.sql).toContain('(select id from notetypes where name = ?)');
-    expect(query.args).toContain(query.sql.includes('id in (') ? 'Adjacent' : 'Big');
+    expect(query.args).toContain(query.sql.includes('id in (') || query.sql.includes('from fields') ? 'Adjacent' : 'Big');
     expect(query.args.every(a => typeof a !== 'number' || Number.isSafeInteger(a))).toBe(true);
   }
   await expect(questionReader('Missing')).rejects.toThrow();

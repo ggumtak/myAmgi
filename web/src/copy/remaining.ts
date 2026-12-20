@@ -8,4 +8,10 @@ export const copy = {
   'jlpt.readFailed': 'JLPT 학습 기록을 불러오지 못했어요.',
   'jlpt.clockSaveFailed': '속도 측정 시작일을 저장하지 못했어요.',
   'jlpt.historyRetry': '달성 기록을 확인하지 못했어요.',
+  // Anki sync keeps the config of whichever collection changed more recently, not the newest goal.
+  'jlpt.goalSyncHelp': '동기화할 때 다른 기기에 더 최근 기록이 있으면 목표도 그쪽 설정으로 바뀔 수 있어요. 목표를 바꾼 뒤에는 이 기기에서 먼저 동기화해 주세요.',
+  // Adding, removing or reordering fields or card templates marks the schema modified.
+  'notetype.schemaWarnTitle': '전체 동기화가 필요해요',
+  'notetype.schemaWarnBody': '필드나 카드 템플릿을 추가·삭제하거나 순서를 바꾸면 다음 동기화 때 전체 동기화가 필요해요. 한쪽 내용으로 다른 쪽을 완전히 덮어써서 아직 동기화하지 않은 다른 기기의 기록이 사라질 수 있어요. 저장하기 전에 다른 기기에서 먼저 동기화해 주세요.',
+  'notetype.schemaWarnConfirm': '그래도 저장',
 } as const;

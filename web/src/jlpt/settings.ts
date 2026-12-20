@@ -68,7 +68,8 @@ export function goalClock(stamp: string, goal: Goal, prefs?: HostPrefs, now = Da
   return { at, hosted: false };
 }
 
-// AnkiWeb synchronizes collection configuration as a whole. The last writer wins.
+// AnkiWeb synchronizes collection configuration as a whole: the more recently modified collection wins,
+// so a goal saved on one device can be replaced by the other device's collection.
 export async function saveGoal(previous: Goal, next: Goal): Promise<boolean> {
   const { level, examDate } = next;
   if (level === previous.level && examDate === previous.examDate) return false;
@@ -77,9 +78,23 @@ export async function saveGoal(previous: Goal, next: Goal): Promise<boolean> {
   return true;
 }
 
+const sameGoal = (a: Goal, b: Goal) => a.level === b.level && a.examDate === b.examDate;
+
+/** The goal fields of an open settings sheet: the goal it opened with and the user's picks. */
+export type GoalDraft = { opened: Goal; level: Level; examDate: string };
+export const openGoalDraft = (goal: Goal): GoalDraft => ({ opened: goal, level: goal.level, examDate: goal.examDate });
+
+/** A goal synced in while the sheet is open replaces untouched fields; the user's own edits stay. */
+export function syncGoalDraft(draft: GoalDraft, goal: Goal): GoalDraft {
+  if (sameGoal(draft.opened, goal)) return draft;
+  return sameGoal(draft, draft.opened) ? openGoalDraft(goal) : draft;
+}
+
+// Only a level or date the user changed in this sheet is written. Saving other settings never
+// writes back the goal the sheet opened with over one that synced in meanwhile.
 export async function saveSettings(goal: Goal, next: Goal, patch: HostPrefs,
-  bump: () => void, write: (patch: HostPrefs) => Promise<boolean>) {
-  if (await saveGoal(goal, next)) bump();
+  bump: () => void, write: (patch: HostPrefs) => Promise<boolean>, opened: Goal = goal) {
+  if (!sameGoal(next, opened) && await saveGoal(goal, next)) bump();
   return !Object.keys(patch).length || await write(patch);
 }
 

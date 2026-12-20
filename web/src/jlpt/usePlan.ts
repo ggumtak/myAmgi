@@ -12,7 +12,7 @@ import { levelSql } from './counts';
 import { readiness } from './companion';
 import { readRecords, records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
-import { duringRefresh, optionalDeadline, optionalRead, type ReadState } from './optionalRead';
+import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, type ReadState } from './optionalRead';
 import { copy } from '../copy/remaining';
 import { loadQuestions } from './questions/catalog';
 import { checklist, timeline, reviewLabels, type ReviewKind, type Today } from './plan';
@@ -70,7 +70,7 @@ async function load(version: number, day: string, tree: DeckTreeNode | undefined
 }
 
 type Result = Awaited<ReturnType<typeof load>>;
-type State = { key: string; id?: string; data?: Result | null; error?: string };
+type State = { key: string; id?: string; data?: Result | null; error?: string; at?: number };
 let cache: State | undefined;
 
 const noSubscription = () => () => {};
@@ -157,7 +157,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       if (tree && source) setResult({ key, id: source.id });
       const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, s), signal);
       if (signal.aborted) return;
-      cache = { key, data, id: source?.id };
+      cache = { key, data, id: source?.id, at: Date.now() };
       setResult(cache);
     }
     void Promise.resolve().then(() => signal.aborted ? undefined : refresh()).catch(() => {
@@ -167,16 +167,16 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   }, [key, day, tree, collectionVersion, request, prefsHydrated]);
   useEffect(() => {
     if (tree || section === '문제') return;
-    const refresh = () => {
-      if (document.hidden) return;
+    const { handler: refresh, cancel } = returnRefresh(() => {
       invalidatePlan();
       const previous = cache;
       if (previous?.key === key) setResult({ ...previous, key: [collectionVersion, planRevision, day].join('/') });
       retry(n => n + 1);
-    };
+    }, () => cache?.key === key ? cache.at : undefined);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
+      cancel();
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };

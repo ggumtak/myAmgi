@@ -4,8 +4,8 @@ import * as anki from '../../anki';
 import * as host from '../../host';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
 import { useStudyRollover } from '../stats/useStudyRollover';
-import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
+import { queueEndReads } from './queueEnd';
 import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
@@ -968,14 +968,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
         syncSessionState();
 
         if (cards.length === 0) {
-          const [cg, g, allDecks, tree] = await Promise.all([
-            anki.congratsInfo().catch(() => null),
-            anki
-              .graphs(deckObj.name ? anki.buildSearchTerm('deck', deckObj.name) : '', 1)
-              .catch(() => null),
-            anki.graphs('', STREAK_FETCH_DAYS).catch(() => null),
-            anki.deckTree().catch(() => null),
-          ]);
+          const { cg, full } = await queueEndReads(reviewsOnly, deckObj.name);
           if (isStale()) return;
           applyCommon();
           const completedNow = hadActiveCardRef.current && session.stats().answered > 0;
@@ -992,17 +985,21 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
           setActiveFlag(0);
           setIsMarked(false);
           setCongratsData(cg);
-          // The end screen may be reached without ever visiting Home, or after a sync/undo.
-          setHomeStreak(allDecks
-            ? computeHomeStreakMetrics(allDecks.reviews?.count, allDecks.rolloverHour, allDecks.today?.answerCount ?? 0)
-            : null
-          );
-          setDeckTotalCards(findDeckTotalCards(tree, deckId));
-          setNextDueDeck(reviewerMode === 'regular' ? findNextDueDeck(tree, deckId) : null);
-          setTodayStats({
-            answerCount: g?.today?.answerCount ?? 0,
-            answerMillis: g?.today?.answerMillis ?? 0,
-          });
+          // ReviewEnd (JLPT review-only) shows none of these, so it skips their reads.
+          if (full) {
+            const { g, allDecks, tree } = full;
+            // The end screen may be reached without ever visiting Home, or after a sync/undo.
+            setHomeStreak(allDecks
+              ? computeHomeStreakMetrics(allDecks.reviews?.count, allDecks.rolloverHour, allDecks.today?.answerCount ?? 0)
+              : null
+            );
+            setDeckTotalCards(findDeckTotalCards(tree, deckId));
+            setNextDueDeck(reviewerMode === 'regular' ? findNextDueDeck(tree, deckId) : null);
+            setTodayStats({
+              answerCount: g?.today?.answerCount ?? 0,
+              answerMillis: g?.today?.answerMillis ?? 0,
+            });
+          }
           const secsWait = anki.nextLearnSeconds(cg);
           if (secsWait > 0) {
             setNextLearnTargetMs(Date.now() + secsWait * 1000);
