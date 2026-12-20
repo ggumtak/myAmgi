@@ -1,6 +1,7 @@
 import { copy } from '../copy/remaining';
 import * as anki from '../anki';
 import proto from '../anki/generated';
+import { rows } from '../anki/noteFields';
 import { singleRead, studyRead } from '../anki/readScheduler';
 import { SessionProgress } from '../components/study/sessionProgress';
 import { isSameStudyCard, withRestoredTopCard } from '../components/study/shownCard';
@@ -13,6 +14,7 @@ import { remaining, reviewStages, type Stage, type studyPlan } from './studyPlan
 type Work = ReturnType<typeof studyPlan>;
 type Status = anki.UndoStatus | null;
 type Card = NonNullable<anki.QueuedCard['card']>;
+type Hidden = { card: Card; note: boolean };
 type Selection = { deckId: number; step: number; label: string };
 type Change = {
   stage: Stage; card: Card; due?: number; step: number; label: string; switches: Selection[];
@@ -103,6 +105,7 @@ export class TodayStudy {
   private sources = new Map<number, number>();
   private children = new Set<number>();
   private pending?: ReturnType<typeof pendingSnapshot>;
+  private hidden?: Hidden;
   private discardQueue = false;
   settled = false;
   notice = false;
@@ -142,6 +145,43 @@ export class TodayStudy {
     if (!pending) return;
     pending.controller.abort();
     if (!pending.retry) this.pending = pendingSnapshot(pending.level, this.cutoff, pending.version, true);
+  }
+
+  afterHide(card: Card, note: boolean) {
+    this.hidden = { card, note };
+    this.invalidateSnapshot();
+  }
+
+  // A note can have siblings in several decks, including local learning
+  // steps that the normal sync reconciliation deliberately preserves.
+  private async reconcileHidden({ card, note }: Hidden) {
+    const hidden = note
+      ? await rows<[number, number]>('select id,did from cards where nid=?', [String(card.noteId)])
+      : [[anki.toNumber(card.id), anki.toNumber(card.deckId)]];
+    for (const stage of this.work.stages) {
+      for (const [id] of hidden) stage.reds.delete(id);
+    }
+    if (this.pending) {
+      await this.refresh(this.pending.version);
+    } else {
+      const root = await studyRead('deckTree', () => anki.deckTree());
+      const affected = new Set(hidden.map(([, did]) => did));
+      // The tree also counts greens still blocked behind NEW. Remove the
+      // visible green from its serving stage before capping sibling counts.
+      if ((card.queue === 2 || card.queue === 3) && this.stage.greens) this.stage.greens--;
+      for (const stage of this.work.stages) {
+        if (stage !== this.stage && !affected.has(stage.deckId)) continue;
+        const deck = findDeck(root, stage.deckId);
+        if (!deck) continue;
+        // Never import blocked greens or make a hidden NEW spend a slot.
+        stage.greens = Math.min(stage.greens, deck.reviewCount + deck.interdayLearningUncapped);
+        if (stage.course !== 'review') {
+          stage.slots = Math.min(stage.slots, deck.newCount);
+          stage.stock = deckTarget(root, stage.deckId, stage.label)!.uncapped;
+        }
+      }
+    }
+    this.hidden = undefined;
   }
 
   async refresh(version: number) {
@@ -426,6 +466,7 @@ export class TodayStudy {
 
   async next(prefetched?: anki.QueuedCards, stale = () => false) {
     this.selectionStatus = undefined;
+    if (this.hidden) await this.reconcileHidden(this.hidden);
     const start = this.stage?.course;
     const failed = new Map<number, unknown>();
     while (!stale() && !this.expired()) {

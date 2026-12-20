@@ -2204,13 +2204,44 @@ describe('Today study reconciliation', () => {
   });
 
   for (const mode of [scheduler.BuryOrSuspendMode.BURY_USER, scheduler.BuryOrSuspendMode.SUSPEND]) {
+    it(`updates two greens plus another deck immediately after hiding a card, mode=${mode}`, async ctx => {
+      if (!proc) return ctx.skip();
+      const a = await coreDeck('EditA' + mode, 2, 2);
+      const b = await coreDeck('EditB' + mode, 1, 1);
+      ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId, b.deckId]); });
+      const flow = await make(a.review, b.review);
+      const shown = (await head(flow)).card!;
+      expect(flow.counts.reviews).toBe(3);
+      await scheduler.buryOrSuspendCards([shown.id!], [], mode);
+      flow.afterHide(shown, false);
+      const tree = vi.spyOn(decks, 'deckTree');
+      try {
+        const other = await head(flow);
+        expect(other.card!.id).not.toEqual(shown.id);
+        expect(toNumber(other.card!.deckId)).toBe(a.deckId);
+        expect(flow.counts.reviews).toBe(2);
+        const status = await scheduler.undoStatus();
+        flow.observeStatus(status);
+        expect(flow.canUndo(status)).toBe(false);
+        await answer(flow, other);
+        expect(toNumber((await head(flow)).card!.deckId)).toBe(b.deckId);
+        expect(flow.counts.reviews).toBe(1);
+        expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+        expect((await head(flow)).card!.id).toEqual(other.card!.id);
+        expect(flow.counts.reviews).toBe(2);
+        expect(tree).toHaveBeenCalledOnce();
+      } finally { tree.mockRestore(); }
+    });
+
     it(`does not treat hiding the only card as a grade after switching decks, mode=${mode}`, async ctx => {
       if (!proc) return ctx.skip();
       const a = await newLearningDeck('HideA' + mode, 1);
       const b = await newLearningDeck('HideB' + mode, 1);
       const flow = await make(stage(a), stage(b));
-      const id = (await head(flow)).card!.id!;
+      const shown = (await head(flow)).card!;
+      const id = shown.id!;
       await scheduler.buryOrSuspendCards([id], [], mode);
+      flow.afterHide(shown, false);
       expect(toNumber((await head(flow)).card!.deckId)).toBe(b);
       const status = await scheduler.undoStatus();
       expect(flow.canUndo(status)).toBe(false);
@@ -2218,6 +2249,39 @@ describe('Today study reconciliation', () => {
       expect((await search.getCard(id)).queue).toBe(mode === scheduler.BuryOrSuspendMode.SUSPEND ? -1 : -3);
     });
   }
+
+  it('removes hidden note siblings across decks, including a future learning step', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await coreDeck('SiblingA', 1, 1);
+    const b = await coreDeck('SiblingB', 1, 1);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId, b.deckId]); });
+    const type = await notetypes.addNotetype({
+      name: 'Synthetic siblings', config: { kind: notetypes.NotetypeKind.KIND_NORMAL },
+      fields: [{ name: 'Test', config: {} }],
+      templates: [0, 1, 2].map(i => ({ name: String(i), config: { qFormat: '{{Test}}' + i, aFormat: 'A' } })),
+    });
+    const added = await notes.addNote({ notetypeId: type.id, fields: ['S'], tags: [] }, a.deckId);
+    const [green, sibling, red] = await notes.cardsOfNote(added.noteId);
+    await search.setDeck([sibling, red], b.deckId);
+    const due = Math.floor(Date.now() / 1000) + 3000;
+    await search.updateCards(await Promise.all([green, sibling, red].map(async id => ({
+      ...await search.getCard(id), reps: 1, interval: 1,
+      ...(id === red ? { ctype: 1, queue: 1, due, remainingSteps: 1001 } : { ctype: 2, queue: 2, due: 0 }),
+    }))));
+    const flow = await make({ ...a.review, greens: 2 }, { ...b.review, greens: 2, reds: new Map([[red, due]]) });
+    let shown = await head(flow);
+    if (toNumber(shown.card!.id) !== green) {
+      await answer(flow, shown);
+      shown = await head(flow);
+    }
+    expect(toNumber(shown.card!.id)).toBe(green);
+    const before = flow.counts.reviews;
+    await scheduler.buryOrSuspendCards([], [added.noteId], scheduler.BuryOrSuspendMode.SUSPEND);
+    flow.afterHide(shown.card!, true);
+    expect(await head(flow)).toBeDefined();
+    expect(flow.counts.reviews).toBe(before - 3);
+    expect(flow.work.stages.some(s => s.reds.has(red))).toBe(false);
+  });
 
   for (const [slots, greens, untilGreen] of [[2, 1, 1], [25, 2, 8]]) {
     it(`reverses the mixed offer after introduction ${untilGreen} of ${slots} exactly once`, async ctx => {
@@ -2246,8 +2310,34 @@ describe('Today study reconciliation', () => {
         expect((await head(flow)).card!.id).toEqual(green.card!.id);
         expect(header()).toEqual(exposed);
       }
+      await scheduler.buryOrSuspendCards([green.card!.id!], [], scheduler.BuryOrSuspendMode.BURY_USER);
+      flow.afterHide(green.card!, false);
+      expect((await head(flow)).card!.queue).toBe(0);
+      expect(flow.counts.reviews).toBe(0);
     });
   }
+
+  it('keeps a newly discovered review when undoing a mixed offer', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await coreDeck('MixedLocal', 3, 1);
+    const b = await coreDeck('MixedRemote', 1, 1);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId, b.deckId]); });
+    const flow = await make(stage(a.deckId, 2));
+    const first = await head(flow);
+    await answer(flow, first);
+    const green = await head(flow);
+    expect(green.card!.queue).toBe(2);
+    await flow.refresh(2);
+    expect(flow.work.stages.find(s => s.deckId === b.deckId)?.greens).toBe(1);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    expect((await head(flow)).card!.id).toEqual(first.card!.id);
+    expect(flow.counts).toMatchObject({ fresh: 2, reviews: 1 });
+    expect(flow.goal).toBe(3);
+    expect(await flow.redo()).toBeTruthy();
+    expect((await head(flow)).card!.id).toEqual(green.card!.id);
+    expect(flow.counts).toMatchObject({ fresh: 1, reviews: 2 });
+    expect(flow.goal).toBe(4);
+  });
 
   it('quietly disables lost history without changing the question and accepts the next grade', async ctx => {
     if (!proc) return ctx.skip();

@@ -1795,7 +1795,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     } as const)[action];
     try {
       await anki.buryOrSuspendCards(note ? [] : [id], note ? [id] : [], mode);
-      flow?.invalidateSnapshot();
+      if (flow && activeCard?.card) flow.afterHide(activeCard.card, note);
       markLocalActivity();
       currentCardIdRef.current = null;
       showToast(success, 'info', actions.hideUndo(handleUndo));
