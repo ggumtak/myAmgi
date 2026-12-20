@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { host, type HostPrefs } from '../host';
+import { heldBase } from './homePrefs';
 import { invalidatePlan, planRevision } from './availability';
 import { loadSnapshot, readReviews } from './data';
 import { rows } from '../anki/noteFields';
@@ -54,8 +55,19 @@ async function load(version: number, day: string, tree: DeckTreeNode | undefined
 }
 
 type Result = Awaited<ReturnType<typeof load>>;
-type State = { key: string; id?: string; data?: Result | null; error?: string; at?: number; clock?: ClockWriter };
+type State<T = Result> = { key: string; id?: string; data?: T | null; error?: string; at?: number; clock?: ClockWriter };
 let cache: State | undefined;
+
+// While identity is pending keep same-day forms mounted. Once the identity
+// is known a different collection, goal or measurement start owns its own plan.
+export function planDuringRefresh<T>(key: string, update: State<T> | undefined, prior: State<T> | undefined) {
+  if (update?.data !== undefined || prior?.data == null || !prior.id) return update;
+  const [version, , day] = key.split('/');
+  if (prior.id.split('/')[1] !== day) return update;
+  if (update?.id) return heldBase(update.id) === heldBase(prior.id) ? prior : update;
+  if (update?.error && prior.key.split('/')[0] !== version) return update;
+  return prior;
+}
 
 const noSubscription = () => () => {};
 const empty = () => undefined;
@@ -111,7 +123,10 @@ function useJournal(source?: ReturnType<typeof optionalRead<Store>>) {
 function usePreviousRead<T>(value: T | undefined, pending?: boolean, id?: string) {
   const last = useRef<{ stamp: string; value: T } | undefined>(undefined);
   const stamp = id?.split('/')[0];
-  if (stamp && value) last.current = { stamp, value };
+  useEffect(() => {
+    if (stamp && value !== undefined) last.current = { stamp, value };
+    else if (!pending || last.current?.stamp !== stamp) last.current = undefined;
+  }, [stamp, value, pending]);
   return duringRefresh(value, pending, stamp, last.current);
 }
 
@@ -138,7 +153,9 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       id = source?.id;
       clock = source?.clock;
       void clock?.save(patchPrefsFromLatest);
-      if (tree && source) setResult({ key, id, clock });
+      if (source && (tree || (previous.current?.id && previous.current.id.split('/')[0] !== source.stamp))) {
+        setResult({ key, id, clock });
+      }
       const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, s), signal);
       if (signal.aborted) return;
       cache = { key, data, id, clock, at: Date.now() };
@@ -153,8 +170,6 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     if (tree || section === '문제') return;
     const { handler: refresh, cancel } = returnRefresh(() => {
       invalidatePlan();
-      const previous = cache;
-      if (previous?.key === key) setResult({ ...previous, key: [collectionVersion, planRevision, day].join('/') });
       retry(n => n + 1);
     }, () => cache?.key === key ? cache.at : undefined);
     window.addEventListener('focus', refresh);
@@ -166,8 +181,10 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     };
   }, [tree, section, key, day, collectionVersion]);
   const update = cache?.key === key ? cache : result?.key === key ? result : undefined;
-  if (update?.data !== undefined) previous.current = update;
-  const current = !prefsHydrated ? undefined : tree || update?.data !== undefined ? update : previous.current ?? update;
+  const current = !prefsHydrated ? undefined : tree ? update : planDuringRefresh(key, update, previous.current);
+  useEffect(() => {
+    previous.current = current?.data ? current : undefined;
+  }, [current]);
   // A failed refresh behind an earlier plan shows that plan as stale with a retry.
   const stale = !!update?.error && current !== update;
   const data = current?.data;
@@ -249,6 +266,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     },
     error: prefsHydrated === false ? copy['jlpt.prefsFailed'] : current?.error,
     stale,
+    ...(current && current !== update && { refreshing: true }),
     retry: prefsHydrated === false ? retryPrefs : reload,
     ...(clockFailed && clock && { retryClock: () => { void clock.save(patchPrefsFromLatest, true); } }),
   };

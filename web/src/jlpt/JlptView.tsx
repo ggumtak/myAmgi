@@ -44,10 +44,10 @@ export default function JlptView({ questions = false, practice, progress }: { pr
     return () => controller.abort();
   }, [collectionVersion]);
 
-  const { plan, error, stale, retry, retryClock } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
+  const { plan, error, stale, refreshing, retry, retryClock } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
   const [runnerIdle, setRunnerIdle] = useState(false);
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
-    (questions ? runnerIdle : section === '진도') && !!plan && completeHistory(plan));
+    !refreshing && (questions ? runnerIdle : section === '진도') && !!plan && completeHistory(plan));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
   const questionRetry = plan && !plan.questionsPending && ((!plan.questions && !plan.previewReady) || plan.questions?.partial)
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
