@@ -444,11 +444,11 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   // Maintain selectedDeckId for wide 2-pane layout
   useEffect(() => {
     // Do not auto-open the wrong overview while the resume hint is pending.
-    if (rows.length === 0 || currentDeckId === undefined) return;
+    if (!isWide || rows.length === 0 || currentDeckId === undefined) return;
     if (!selectedDeckId || !allRows.some((r) => r.deckId === selectedDeckId)) {
       setSelectedDeckId(pickInitialSelectedDeck(rows, initialSelectedDeckId, currentDeckId));
     }
-  }, [rows, allRows, selectedDeckId, initialSelectedDeckId, currentDeckId]);
+  }, [isWide, rows, allRows, selectedDeckId, initialSelectedDeckId, currentDeckId]);
 
   const topLevelNodes = useMemo(
     () => ((treeRoot?.children ?? []) as anki.DeckTreeNode[]),

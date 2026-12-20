@@ -29,13 +29,13 @@ try {
       if (path === '/_anki/deckTree') {
         trees++;
         return respond('decks.DeckTreeNode', { children: [
-          { deckId: 2, name: 'A', reviewCount: 1, totalIncludingChildren: 1 },
-          { deckId: 3, name: 'B', reviewCount: 1, totalIncludingChildren: 1 },
+          { deckId: 2, level: 1, name: 'A', reviewCount: 1, totalIncludingChildren: 1 },
+          { deckId: 3, level: 1, name: 'B', reviewCount: 1, totalIncludingChildren: 1 },
         ] });
       }
       if (path === '/_anki/getCurrentDeck') {
         current++;
-        return respond('decks.Deck', { id: 3 });
+        return respond('decks.Deck', { id: current === 1 ? 3 : 2 });
       }
       if (path === '/_anki/graphs') {
         graphs++;
@@ -51,6 +51,17 @@ try {
     await retry.locator('button').click();
     await page.locator('.amgi-week-link').waitFor();
     assert.deepEqual({ trees, current, graphs }, { trees: 1, current: 1, graphs: 2 });
+    if (!showHome) {
+      await page.keyboard.press('F5');
+      await retry.waitFor();
+      assert.equal(await retry.locator('[role=status]').textContent(), copy['read.stale']);
+      await page.waitForFunction(() => document.querySelector('.amgi-home-start-deck')?.textContent === 'A');
+      // On the first switch to a wide layout the overview should match the most recent selection.
+      await page.setViewportSize({ width: 1200, height: 900 });
+      const selected = page.locator('.amgi-deck-card-main[aria-current=true]');
+      await selected.waitFor();
+      assert.match(await selected.getAttribute('aria-label'), /^A,/);
+    }
     assert.deepEqual(errors, []);
     await page.close();
   }
