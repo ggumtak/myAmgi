@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
 import { checkedStates, currentToday } from '../../jlpt/TodayStudy';
+import { todayProgress } from '../../jlpt/studyPlan';
 import { invalidatePlan } from '../../jlpt/availability';
 import * as host from '../../host';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
@@ -2372,9 +2373,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   const intervals = prepared?.intervals ?? ['', '', '', ''];
   const counts = flow?.counts;
-  const { passed, goal } = flow && counts ? { passed: Math.max(0, flow.goal - counts.total), goal: flow.goal } : progress;
-  const progressPct = goal ? Math.min(100, Math.floor((100 * passed) / goal)) : 0;
-  const progressLabel = counts ? copy['jlpt.session.progress'](counts.total, goal) : `이번 학습 목표 ${goal}장 중 맞힌 카드 ${passed}장`;
+  const { done, goal } = counts ? todayProgress(sessionStats.answered, counts.total)
+    : { done: progress.passed, goal: progress.goal };
+  const percent = goal ? Math.min(100, (100 * done) / goal) : 0;
+  const progressPct = counts ? percent : Math.floor(percent);
+  const progressLabel = counts ? copy['jlpt.session.progress'](done, goal) : `이번 학습 목표 ${goal}장 중 맞힌 카드 ${done}장`;
 
   const remainingDueCount = counts ? counts.total : queued
     ? Math.min(newSlots(), queued.newCount ?? 0) + (queued.learningCount ?? 0) + (queued.reviewCount ?? 0)
@@ -2488,7 +2491,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       ]
     : [];
   // QueuedCards.Queue: 0 new, 1 learning, 2 review.
-  const activeCountQueue: number = flow?.stage?.course === 'review' ? 2 : activeQueue;
+  const activeCountQueue: number = flow && activeCard?.card?.queue === 3 ? 2 : activeQueue;
 
   const flagLabel = FLAG_OPTIONS.find((f) => f.flag === activeFlag)?.label ?? '깃발 없음';
   const focusRoundStats = onBreak ? session.focusRoundStats() : null;
@@ -2563,7 +2566,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
         {activeCard && (
           <span className="amgi-study-counts amgi-study-goal-count tabular" aria-hidden="true">
-            {passed}/{goal}
+            {done}/{goal}
           </span>
         )}
 
