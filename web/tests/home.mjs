@@ -14,7 +14,7 @@ try {
     page.setDefaultTimeout(5000);
     const errors = [];
     let trees = 0, current = 0, graphs = 0;
-    // C's count is unique. Neither a stats failure nor a retry changes that row.
+    // Test's count is unique. Neither a stats failure nor a retry changes that row.
     await page.addInitScript(() => {
       const format = Number.prototype.toLocaleString;
       window.rowFormats = 0;
@@ -40,8 +40,10 @@ try {
         return respond('decks.DeckTreeNode', { children: [
           { deckId: 2, level: 1, name: 'A', reviewCount: 1, totalIncludingChildren: 1 },
           { deckId: 3, level: 1, name: 'B', reviewCount: 1, totalIncludingChildren: 1 },
-          { deckId: 4, level: 1, name: 'C', reviewCount: 317, totalIncludingChildren: 317, children: [
-            { deckId: 5, level: 2, name: 'D' }, { deckId: 6, level: 2, name: 'E' }, { deckId: 7, level: 2, name: 'F' },
+          { deckId: 4, level: 1, name: 'Test', reviewCount: 317, totalIncludingChildren: 317, children: [
+            { deckId: 5, level: 2, name: 'D' },
+            { deckId: 6, level: 2, name: '어휘', children: [{ deckId: 8, level: 3, name: 'N5', reviewCount: 7 }] },
+            { deckId: 7, level: 2, name: '문법', children: [{ deckId: 9, level: 3, name: 'N5', reviewCount: 7 }] },
           ] },
         ] });
       }
@@ -66,9 +68,22 @@ try {
     assert.deepEqual({ trees, current, graphs }, { trees: 1, current: 1, graphs: 2 });
     assert.equal(await page.evaluate(() => window.rowFormats), 1);
     assert.equal(await page.locator('.amgi-goal-copy strong').textContent(), copy['home.scheduled'](319));
-    assert.equal(await page.locator('.amgi-home-answers').textContent(), copy['home.answers'](1, '0분 0초'));
+    assert.equal(await page.locator('.amgi-home-answers').textContent(), copy['home.answers'](1, '0초'));
     assert.equal(await page.locator('[data-deck-id="5"]').getAttribute('aria-label'),
-      copy['home.deckCounts']('C::D', 0, 0, 0));
+      copy['home.deckCounts']('Test::D', 0, 0, 0));
+    const measureColumns = () => page.locator('.amgi-deck-list [data-deck-id]').evaluateAll(rows => rows.map(row => {
+      const name = row.querySelector('.amgi-deck-name, .amgi-deck-row-name').getBoundingClientRect();
+      return Array.from(row.querySelectorAll('.amgi-deck-counts b'), number => {
+        const rect = number.getBoundingClientRect();
+        return rect.top < name.bottom && rect.bottom > name.top && rect.left >= name.right ? rect.right : null;
+      });
+    }));
+    const columns = await measureColumns();
+    for (const row of columns) {
+      assert.equal(row.length, 3);
+      assert(!row.includes(null));
+      assert.deepEqual(row, columns[0]);
+    }
     if (!showHome) {
       for (const trigger of ['.amgi-home-goal', '.amgi-deck-more-btn']) {
         const button = page.locator(trigger).first();
@@ -95,10 +110,25 @@ try {
       assert.equal(await page.locator('.amgi-deck-row--search').count(), 1);
       assert.deepEqual(await child.locator('.amgi-deck-counts b').allTextContents(), ['0', '0', '0']);
       assert.equal(await page.locator('.amgi-goal-copy strong').textContent(), copy['home.scheduled'](319));
+      await page.setViewportSize({ width: 320, height: 792 });
+      await page.locator('.amgi-deck-search input').fill('N5');
+      const results = page.locator('.amgi-deck-row--search');
+      await results.nth(1).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const names = results.locator('.amgi-deck-row-name');
+      assert.deepEqual(await names.allTextContents(), ['어휘 › N5', '문법 › N5']);
+      assert(await names.evaluateAll(nodes => nodes.every(el =>
+        el.scrollWidth <= el.clientWidth && getComputedStyle(el).whiteSpace === 'nowrap')));
+      assert.deepEqual(await results.locator('.amgi-deck-counts b').allTextContents(), ['0', '0', '7', '0', '0', '7']);
+      const [first, second] = await measureColumns();
+      assert(!first.includes(null));
+      assert.deepEqual(first, second);
       await page.locator('.amgi-search-clear').click();
       await child.waitFor({ state: 'detached' });
       await page.locator('.amgi-deck-chevron').click();
       await child.waitFor();
+      assert.deepEqual(await measureColumns().then(rows => rows[0]), first);
+      await page.setViewportSize({ width: 400, height: 900 });
       await page.keyboard.press('F5');
       await retry.waitFor();
       assert.equal(await retry.locator('[role=status]').textContent(), copy['read.stale']);
