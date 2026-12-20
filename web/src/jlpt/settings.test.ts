@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getConfigJson, setConfigJson } from '../anki/config';
 import {
-  goalClock, bookMinutes, bookPatch, dailyPatch, DEFAULT_DAILY, DEFAULT_GOAL, readDaily, readGoal, saveGoal, saveSettings,
+  goalClock, bookMinutes, bookPatch, dailyPatch, DEFAULT_DAILY, DEFAULT_GOAL, openGoalDraft, readDaily, readGoal, saveGoal,
+  saveSettings, syncGoalDraft,
 } from './settings';
 import { clockPatch, CLOCK_PREF, readClock } from './homePrefs';
 
@@ -16,6 +17,32 @@ describe('JLPT settings', () => {
     await expect(saveSettings(DEFAULT_GOAL, { ...DEFAULT_GOAL, level: 'N2' },
       { 'jlpt.minutes': 210 }, vi.fn(), write)).rejects.toThrow('offline');
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it('never writes back the opened goal over one synced in while the sheet is open', async () => {
+    const opened = { level: 'N2', examDate: '2027-07-04', savedAt: 1 } as const;
+    const synced = { level: 'N1', examDate: '2027-12-05', savedAt: 2 } as const;
+    const write = vi.fn().mockResolvedValue(true);
+    const bump = vi.fn();
+    // Only minutes were edited; the fields still hold the opened goal while the prop moved on.
+    expect(await saveSettings(synced, opened, { 'jlpt.minutes': 90 }, bump, write, opened)).toBe(true);
+    expect(setConfigJson).not.toHaveBeenCalled();
+    expect(bump).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledExactlyOnceWith({ 'jlpt.minutes': 90 });
+    // Untouched fields follow the synced goal, so a later save compares like with like.
+    const draft = openGoalDraft(opened);
+    expect(syncGoalDraft(draft, { ...opened, savedAt: 3 })).toBe(draft);
+    const refreshed = syncGoalDraft(draft, synced);
+    expect(refreshed).toEqual({ opened: synced, level: 'N1', examDate: '2027-12-05' });
+    expect(await saveSettings(synced, refreshed, {}, bump, write, refreshed.opened)).toBe(true);
+    expect(setConfigJson).not.toHaveBeenCalled();
+    // A level the user picked survives the sync and is a deliberate change that is written.
+    const edited = { ...draft, level: 'N3' } as const;
+    expect(syncGoalDraft(edited, synced)).toBe(edited);
+    await saveSettings(synced, edited, {}, bump, write, edited.opened);
+    expect(setConfigJson).toHaveBeenCalledExactlyOnceWith('myamgi.jlpt.v1',
+      { level: 'N3', examDate: '2027-07-04', savedAt: expect.any(Number) });
+    expect(bump).toHaveBeenCalledOnce();
   });
 
   it('only writes goal fields and their timestamp on a real change and reads them back', async () => {

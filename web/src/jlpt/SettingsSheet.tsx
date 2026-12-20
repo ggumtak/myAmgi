@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { SheetOrDialog, Switch, useToast } from '../ui';
 import { sittingSize } from './plan';
-import { dailyFields, dailyPatch, LEVELS, saveSettings, type DailySettings, type Goal } from './settings';
+import { dailyFields, dailyPatch, LEVELS, openGoalDraft, saveSettings, syncGoalDraft, type DailySettings, type Goal } from './settings';
 
 interface Props {
   goal: Goal;
@@ -13,7 +13,11 @@ interface Props {
 export function SettingsSheet({ goal, daily, close }: Props) {
   const { bumpCollection, setPrefs } = useApp();
   const { showToast } = useToast();
-  const [level, setLevel] = useState(goal.level);
+  const [draft, setDraft] = useState(() => openGoalDraft(goal));
+  // A goal that syncs in while the sheet is open refreshes the fields unless the user already edited them.
+  const synced = syncGoalDraft(draft, goal);
+  if (synced !== draft) setDraft(synced);
+  const { level, examDate } = synced;
   const [showHome, setShowHome] = useState(daily.showHome);
   const [weekly, setWeekly] = useState(daily.kanjiWeekly);
   const [saving, setSaving] = useState(false);
@@ -27,8 +31,8 @@ export function SettingsSheet({ goal, daily, close }: Props) {
     const patch = dailyPatch(daily, next);
     setSaving(true);
     try {
-      const saved = await saveSettings(goal, { level, examDate: String(fields.get('examDate')) },
-        patch, bumpCollection, setPrefs);
+      const saved = await saveSettings(goal, { level, examDate },
+        patch, bumpCollection, setPrefs, synced.opened);
       if (saved) close();
     } catch {
       showToast('목표 등급과 시험일을 저장하지 못했어요. 다시 시도해 주세요.', 'error');
@@ -51,12 +55,13 @@ export function SettingsSheet({ goal, daily, close }: Props) {
             <div>목표 등급</div>
             <div className="amgi-seg amgi-seg-block" role="group" aria-label="목표 등급">
               {LEVELS.map(value => <button key={value} type="button" aria-pressed={value === level}
-                onClick={() => setLevel(value)}>{value}</button>)}
+                onClick={() => setDraft(d => ({ ...d, level: value }))}>{value}</button>)}
             </div>
             {goal.level !== level && <strong role="status">{goal.level} → {level} · 저장하면 목표가 바뀌어요.</strong>}
           </div>
           <label>목표일 (시험일)
-            <input className="amgi-input" name="examDate" type="date" required defaultValue={goal.examDate}
+            <input className="amgi-input" name="examDate" type="date" required value={examDate}
+              onChange={e => { const value = e.currentTarget.value; setDraft(d => ({ ...d, examDate: value })); }}
               min="0001-01-01" max="9999-12-31" />
           </label>
         </div>
