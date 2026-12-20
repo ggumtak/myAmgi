@@ -1,15 +1,51 @@
 package com.ggumtak.myamgi.engine
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.*
 import org.junit.Test
 
 class EngineHealthTest {
+    @Test fun blockedAndThrowingDiagnosticsCannotStrandWrites() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val now = AtomicLong()
+        val monitor = EngineMonitor(Any(), now::get) {
+            entered.countDown()
+            release.await(10, TimeUnit.SECONDS)
+            error("diagnostic sink failed")
+        }
+        try {
+            val result = CompletableFuture.supplyAsync {
+                repeat(64) {
+                    monitor.measured("transfer") {
+                        monitor.measured("closeForTransfer") { now.addAndGet(3000) }
+                    }
+                }
+                monitor.health()
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertEquals(EngineHealth(waitMs = 0, execMs = 3000), result.get(2, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test fun exceptionalTimingAndRollbackRestoreCounters() {
+        var reads = 0
+        val monitor = EngineMonitor(Any(), { if (++reads % 3 == 1) 0L else error("clock") }) {}
+        assertThrows(IllegalArgumentException::class.java) {
+            monitor.measured<Unit>("suspendForRecovery") { throw IllegalArgumentException() }
+        }
+        assertEquals(EngineHealth(waitMs = 0, execMs = 0), monitor.health())
+    }
+
     @Test fun separatesWaitAndExecution() {
         val now = AtomicLong(10)
-        val warnings = mutableListOf<String>()
+        val warnings = LinkedBlockingQueue<String>()
         val monitor = EngineMonitor(Any(), now::get) { warnings.add(it) }
         val second = monitor.measured("getCard") {
             now.set(15)
@@ -44,12 +80,12 @@ class EngineHealthTest {
         }
         assertEquals("wait;dur=1001, exec;dur=17", second.get(5, TimeUnit.SECONDS))
         assertEquals(EngineHealth(waitMs = 1001, execMs = 17), monitor.health())
-        assertEquals(listOf("transfer wait=1001ms exec=17ms"), warnings)
+        assertEquals("transfer wait=1001ms exec=17ms", warnings.poll(5, TimeUnit.SECONDS))
         monitor.request { timing ->
             monitor.measured("getNote") { monitor.measured("getCard") { now.addAndGet(2001) } }
             assertEquals("wait;dur=0, exec;dur=2001", timing.header())
         }
-        assertEquals(2, warnings.size)
+        assertEquals("getNote wait=0ms exec=2001ms", warnings.poll(5, TimeUnit.SECONDS))
         monitor.request { assertEquals("wait;dur=0, exec;dur=0", it.header()) }
     }
 }

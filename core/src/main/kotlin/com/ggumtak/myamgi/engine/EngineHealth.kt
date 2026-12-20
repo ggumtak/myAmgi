@@ -1,5 +1,8 @@
 package com.ggumtak.myamgi.engine
 
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 data class EngineHealth(
@@ -35,6 +38,11 @@ internal class EngineMonitor(
     private val now: () -> Long = { System.nanoTime() / 1_000_000L },
     private val warn: (String) -> Unit
 ) {
+    // Diagnostic sinks can block on disk or other locks. Never backpressure an engine caller.
+    private val warnings = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32),
+        { task -> Thread(task, "engine-warnings").apply { isDaemon = true } },
+        ThreadPoolExecutor.DiscardPolicy())
+
     private val state = AtomicReference(EngineHealth())
     private val request = ThreadLocal<RequestTiming>()
 
@@ -61,7 +69,7 @@ internal class EngineMonitor(
         var warning: String? = null
         try {
             return synchronized(lock) {
-                val acquired = now()
+                val acquired = runCatching(now).getOrDefault(entered)
                 val previous = state.getAndUpdate {
                     it.copy(activeOp = op, activeSinceMs = acquired, queued = it.queued - queued)
                 }
@@ -69,7 +77,7 @@ internal class EngineMonitor(
                     block()
                 } finally {
                     val wait = acquired - entered
-                    val exec = now() - acquired
+                    val exec = runCatching(now).getOrDefault(acquired) - acquired
                     state.updateAndGet {
                         it.copy(activeOp = previous.activeOp, activeSinceMs = previous.activeSinceMs,
                             unsafe = it.unsafe - unsafe, waitMs = wait, execMs = exec)
@@ -81,7 +89,9 @@ internal class EngineMonitor(
                 }
             }
         } finally {
-            warning?.let { runCatching { warn(it) } }
+            warning?.let { message ->
+                runCatching { warnings.execute { runCatching { warn(message) } } }
+            }
         }
     }
 }
