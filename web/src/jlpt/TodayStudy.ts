@@ -14,7 +14,11 @@ type Work = ReturnType<typeof studyPlan>;
 type Status = anki.UndoStatus | null;
 type Card = NonNullable<anki.QueuedCard['card']>;
 type Selection = { deckId: number; step: number; label: string };
-type Change = { stage: Stage; card: Card; due?: number; step: number; label: string; switches: Selection[] };
+type Change = {
+  stage: Stage; card: Card; due?: number; step: number; label: string; switches: Selection[];
+  introduced: number;
+  offer?: { green?: Pick<Stage, 'deckId' | 'course'>; goalDelta: number };
+};
 
 const queue = (learning = false) => studyRead('getQueuedCards', () => anki.getQueuedCards(3, learning));
 const status = () => studyRead('getUndoStatus', anki.undoStatus);
@@ -247,19 +251,25 @@ export class TodayStudy {
 
     // Invert only this grade. A pre-sync array would discard unrelated
     // work discovered since the answer, even after a deck switch.
-    const { stage, card } = change;
+    const { stage, card, introduced, offer } = change;
     const id = anki.toNumber(card.id);
     this.invalidateSnapshot();
     const stages = this.work.stages;
+    if (offer?.green) {
+      const { deckId, course } = offer.green;
+      const exposed = stages.find(s => s.deckId === deckId && s.course === course);
+      if (exposed?.greens) exposed.greens--;
+      this.goal -= offer.goalDelta;
+    }
     const index = stages.findIndex(s => s.deckId === stage.deckId && s.course === stage.course);
     const current = index < 0 ? { ...stage, slots: 0, greens: 0, reds: new Map<number, number>(),
-      stock: stage.stock === undefined ? undefined : stage.stock - Number(card.queue === 0) } : stages.splice(index, 1)[0];
+      stock: stage.stock === undefined ? undefined : stage.stock - introduced } : stages.splice(index, 1)[0];
     for (const s of stages) s.reds.delete(id);
     current.reds.delete(id);
     if (card.queue === 1) current.reds.set(id, card.due!);
-    else if (card.queue === 0) {
-      current.slots++;
-      if (current.stock !== undefined) current.stock++;
+    else if (introduced) {
+      current.slots += introduced;
+      if (current.stock !== undefined) current.stock += introduced;
     } else current.greens++;
     stages.unshift(current);
     this.restored = card;
@@ -272,7 +282,8 @@ export class TodayStudy {
     const result = await anki.redo();
     const change = this.undone.pop()!;
     this.lastStep = result.newStatus?.lastStep ?? undefined;
-    this.history.push({ ...change, step: this.lastStep!, switches: [] });
+    // Recompute the offer against the live queue. Sync may already count it.
+    this.history.push({ ...change, step: this.lastStep!, switches: [], offer: undefined });
     this.replay = [...change.switches];
     this.applyGrade(change.card, change.due);
     this.restored = undefined;
@@ -297,7 +308,8 @@ export class TodayStudy {
     const verified = this.lastStep !== undefined && s?.lastStep === this.lastStep + 1 &&
       (s.undo === '카드 학습' || s.undo === 'Answer Card');
     if (verified) {
-      this.history.push({ stage: this.stage, card, due, step: s.lastStep, label: s.undo, switches: [] });
+      this.history.push({ stage: this.stage, card, introduced: Number(card.queue === 0),
+        due, step: s.lastStep, label: s.undo, switches: [] });
       if (this.history.length > 30) this.history.shift();
     } else this.history = [];
     this.lastStep = s?.lastStep;
@@ -375,6 +387,8 @@ export class TodayStudy {
     const id = anki.toNumber(card.id);
     const did = anki.toNumber(card.deckId);
     const stage = this.stage;
+    const previousGoal = this.goal;
+    let green;
     // A parent can serve work counted under a later child. Transfer it
     // once. Mixed ordering can also expose a previously blocked green.
     if (card.queue === 1) {
@@ -385,10 +399,15 @@ export class TodayStudy {
       const owner = this.work.stages.find(s => s.deckId === did && s.greens);
       if (owner && owner !== stage) { owner.greens--; stage.greens++; }
       else if (!stage.greens) {
+        green = { deckId: stage.deckId, course: stage.course };
         stage.greens++;
         this.goal++;
       }
     }
+    // Only the first offer belongs to this answer. An independent snapshot
+    // can raise the floor below, but that work must survive Undo.
+    const change = this.history.at(-1);
+    if (change && !change.offer) change.offer = { green, goalDelta: this.goal - previousGoal };
     this.goal = Math.max(this.goal, this.counts.total);
     this.notice = start === 'review' && stage.course !== 'review';
     let slots = stage.course === 'review' ? 0 : stage.slots;

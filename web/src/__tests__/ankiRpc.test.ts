@@ -2219,6 +2219,36 @@ describe('Today study reconciliation', () => {
     });
   }
 
+  for (const [slots, greens, untilGreen] of [[2, 1, 1], [25, 2, 8]]) {
+    it(`reverses the mixed offer after introduction ${untilGreen} of ${slots} exactly once`, async ctx => {
+      if (!proc) return ctx.skip();
+      const { deckId } = await coreDeck('MixedOffer' + slots, slots + greens, greens);
+      ctx.onTestFinished(async () => { await decks.removeDecks([deckId]); });
+      const deck = await decks.getDeck(deckId);
+      await decks.updateDeck({ ...deck, normal: { ...deck.normal, newLimit: 50 } });
+      const flow = await make(stage(deckId, slots));
+      for (let i = 1; i < untilGreen; i++) await answer(flow, await head(flow));
+      const before = await head(flow);
+      const header = () => ({ ...flow.counts, goal: flow.goal });
+      const original = header();
+      expect(before.card!.queue).toBe(0);
+      expect(original).toMatchObject({ reviews: 0, fresh: slots - untilGreen + 1, goal: slots });
+      await answer(flow, before);
+      const green = await head(flow);
+      const exposed = header();
+      expect(green.card!.queue).toBe(2);
+      expect(exposed).toMatchObject({ reviews: 1, fresh: slots - untilGreen, goal: slots + 1 });
+      for (let cycle = 0; cycle < 2; cycle++) {
+        expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+        expect((await head(flow)).card!.id).toEqual(before.card!.id);
+        expect(header()).toEqual(original);
+        expect(await flow.redo()).toBeTruthy();
+        expect((await head(flow)).card!.id).toEqual(green.card!.id);
+        expect(header()).toEqual(exposed);
+      }
+    });
+  }
+
   it('documents the non-atomic engine gap between checked states and answer submission', async ctx => {
     if (!proc) return ctx.skip();
     const flow = await make(stage(await newLearningDeck('LastGap', 1)));
