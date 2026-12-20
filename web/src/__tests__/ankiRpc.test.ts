@@ -649,6 +649,39 @@ describe('Live desktop host RPC integration', () => {
     expect(g.buttons).toBeDefined();
   });
 
+  it('serves due learning before new in a normal leaf after a jlpt-review stop', async ctx => {
+    if (!proc) return ctx.skip();
+    const did = await decks.createSimpleDeck('SyntheticLoop');
+    const ntid = (await notetypes.getNotetypeNames())[0].id!;
+    for (let i = 0; i < 4; i++) {
+      const note = await notes.newNote(ntid);
+      note.fields = ['Loop-' + i, 'A'];
+      await notes.addNote(note, did);
+    }
+    const [cid] = await search.searchCards('deck:SyntheticLoop');
+    const due = Math.floor(Date.now() / 1000) + 2;
+    await rpc('runDbCommand', anki.generic.Json, anki.generic.Json, {
+      json: encodeJsonBytes({ kind: 'query', first_row_only: false,
+        sql: 'update cards set queue=1,type=1,due=?,left=1001,reps=1 where id=?', args: [due, cid] }),
+    });
+    await decks.getStudyDeck(did);
+    const head = async () => (await scheduler.getQueuedCards(3, false)).cards[0];
+    const stopped = await head();
+    expect(stopped.queue).toBe(0);
+    // Continue on the same queue, without selecting the deck again.
+    const firstNew = await head();
+    await new Promise(resolve => setTimeout(resolve, due * 1000 + 100 - Date.now()));
+    await scheduler.answerCard(firstNew.card!.id!, firstNew.states!, scheduler.Rating.EASY, 1000);
+    const history = await scheduler.undoStatus();
+    const ready = await head();
+    expect(firstNew.card?.id?.toString()).toBe(stopped.card?.id?.toString());
+    expect(ready.queue).toBe(1);
+    expect(toNumber(ready.card?.id)).toBe(cid);
+    expect((await scheduler.undoStatus()).lastStep).toBe(history.lastStep);
+    await scheduler.undo();
+    expect((await head()).card?.id?.toString()).toBe(firstNew.card?.id?.toString());
+  }, 10000);
+
   it('unlocks the remaining new cards when a real daily limit is reached', async () => {
     if (!proc) return;
     const id = await decks.createSimpleDeck('한도 실험');

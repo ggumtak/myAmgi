@@ -15,10 +15,10 @@ beforeEach(() => {
 });
 
 describe('empty queue reads', () => {
-  it('reads only congratsInfo at the end of a JLPT review-only session', async () => {
+  it('leaves the JLPT wait to the boundary read', async () => {
     const result = await queueEndReads(true, 'N5');
-    expect(result).toEqual({ cg: { secsUntilNextLearn: 60 } });
-    expect(anki.congratsInfo).toHaveBeenCalledOnce();
+    expect(result).toEqual({ cg: null });
+    expect(anki.congratsInfo).not.toHaveBeenCalled();
     expect(anki.graphs).not.toHaveBeenCalled();
     expect(anki.deckTree).not.toHaveBeenCalled();
   });
@@ -33,6 +33,6 @@ describe('empty queue reads', () => {
 
   it('turns a failed learning wait read into no wait instead of an error', async () => {
     vi.mocked(anki.congratsInfo).mockRejectedValueOnce(new Error('busy'));
-    expect(await queueEndReads(true)).toEqual({ cg: null });
+    expect((await queueEndReads(false)).cg).toBeNull();
   });
 });

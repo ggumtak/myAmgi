@@ -101,7 +101,7 @@ import {
 } from './studyHelpers';
 import './study.css';
 
-import { learningWait, prunePrepared } from './reviewQueueState';
+import { prunePrepared } from './reviewQueueState';
 const ReviewEnd = React.lazy(() => import('../../jlpt/ReviewEnd'));
 
 export interface StudyViewProps {
@@ -944,19 +944,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
         // Anki only accepts the top card. Never skip, bury or reschedule a new
         // card to reach reviews behind it in a review-only session.
         if (reviewsOnly && cards[0]?.queue === 0) {
-          const pending = (qRes.learningCount ?? 0) > 0;
-          const info = pending ? await anki.congratsInfo().catch(() => null) : null;
-          if (isStale()) return;
-          const seconds = learningWait(qRes.learningCount ?? 0, anki.nextLearnSeconds(info));
-          setWaitSecsLeft(seconds);
           applyCommon();
           currentCardIdRef.current = null;
           shownCardRef.current = null;
           setPrepared(null);
           setShowAnswerSync(false);
-          setNextLearnTargetMs(seconds ? Date.now() + seconds * 1000 : null);
           setLoading(false);
-          return;
+          return 'new' as const;
         }
         const queueRemaining =
           (reviewsOnly ? 0 : qRes.newCount ?? 0) + (qRes.learningCount ?? 0) + (qRes.reviewCount ?? 0);
@@ -1000,7 +994,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
               answerMillis: g?.today?.answerMillis ?? 0,
             });
           }
-          const secsWait = anki.nextLearnSeconds(cg);
+          const secsWait = reviewsOnly ? 0 : anki.nextLearnSeconds(cg);
           if (secsWait > 0) {
             setNextLearnTargetMs(Date.now() + secsWait * 1000);
             setWaitSecsLeft(secsWait);
@@ -2667,8 +2661,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
         </div>
       ) : reviewsOnly && (waitingAtNew || !activeCard) ? (
         <React.Suspense fallback={null}>
-          <ReviewEnd deckId={deckId} atNew={!!waitingAtNew && !!queued?.reviewCount}
-            wait={waitSecsLeft ? formatCountdownKo(waitSecsLeft) : undefined} leave={leaveStudy} />
+          <ReviewEnd deckId={deckId} atNew={!!waitingAtNew && !!queued?.reviewCount} leave={leaveStudy}
+            resume={async () => {
+              if (answeringRef.current) return false;
+              return await loadQueueAndActiveCard(true, 'reset') === 'new';
+            }} />
         </React.Suspense>
       ) : pomodoro && onBreak && activeCard && prepared ? (
         <div className="amgi-study-congrats-wrap">
