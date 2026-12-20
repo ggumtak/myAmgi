@@ -54,9 +54,29 @@ export async function studyWords({ baseUrl, headers }) {
     }
     const word = name => page.frameLocator('iframe').first().locator('body').filter({ hasText: name }).waitFor();
     const counts = page.locator('.amgi-study-count');
+    async function progress(answered, total) {
+      assert.equal(await page.locator('.amgi-study-goal-count').textContent(), `${answered}/${total}`);
+      const bar = page.getByRole('progressbar', { name: '오늘 공부' });
+      assert.equal(await bar.getAttribute('aria-valuetext'), `오늘 공부 ${total}회 중 ${answered}회 답변`);
+      const pct = 100 * answered / total;
+      assert.equal(Number(await bar.getAttribute('aria-valuenow')), pct);
+      const width = await bar.locator('.amgi-progress-fill').evaluate(el => parseFloat(el.style.width));
+      assert.ok(Math.abs(width - pct) < 0.001);
+    }
+    async function checkAgain(before, total) {
+      await progress(before + 1, total + 1);
+      await page.getByRole('button', { name: '되돌리기', exact: true }).click();
+      await counts.filter({ hasText: '학습0' }).waitFor();
+      await progress(before, total);
+      await page.getByRole('button', { name: '학습 메뉴' }).click();
+      await page.getByText('다시 실행', { exact: true }).click();
+      await counts.filter({ hasText: '학습1' }).waitFor();
+      await progress(before + 1, total + 1);
+    }
     await grade('again');
     await page.locator('.amgi-study-count--review.is-current').filter({ hasText: '복습2' }).waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습2']);
+    await checkAgain(0, 28);
     await grade();
     await grade();
     await page.locator('.amgi-study-count--learn.is-current').waitFor();
@@ -65,15 +85,16 @@ export async function studyWords({ baseUrl, headers }) {
     await word('W01');
     await page.keyboard.press('-');
     await word('W02');
-    assert.equal(await page.locator('.amgi-study-goal-count').textContent(), '3/28');
+    await progress(4, 29);
     assert.equal(await page.locator('.amgi-study-count').first().textContent(), '새25');
     for (let i = 0; i < 24; i++) await grade();
     await word('W26');
-    assert.equal(await page.locator('.amgi-study-goal-count').textContent(), '27/28');
+    await progress(28, 29);
     assert.equal(await page.evaluate(() => window.settlements), 0);
     await grade('again');
     await page.locator('.amgi-study-count--learn.is-current').waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새0', '학습1', '복습0']);
+    await checkAgain(28, 29);
     assert.equal(await page.evaluate(() => window.settlements), 0);
     await grade();
     await page.getByText('오늘 끝', { exact: true }).waitFor();

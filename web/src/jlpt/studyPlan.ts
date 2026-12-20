@@ -126,3 +126,8 @@ export function remaining(stages: Stage[]) {
   }
   return { reviews, fresh, learning, total: reviews + fresh + learning };
 }
+
+// A miss counts as an answer even when the card still needs another step.
+export function todayProgress(answered: number, left: number) {
+  return { done: answered, goal: answered + left };
+}

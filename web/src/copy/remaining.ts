@@ -27,7 +27,7 @@ export const copy = {
   'jlpt.today.breakdown': (reviews: number, kanji: number, words: number, grammar: number) =>
     [reviews && `복습 ${reviews}장`, kanji && `새 한자 ${kanji}자`, words && `새 단어 ${words}개`,
       grammar && `문법 ${grammar}개`].filter(Boolean).join(' · '),
-  'jlpt.session.progress': (left: number, total: number) => `오늘 공부 ${total}장 중 ${left}장 남음`,
+  'jlpt.session.progress': (answered: number, total: number) => `오늘 공부 ${total}회 중 ${answered}회 답변`,
   transfer_jlpt_version: 'JLPT 기록도 함께 옮기려면 두 기기 모두 앱을 최신 버전으로 업데이트해 주세요.',
   transfer_jlpt_invalid: '파일의 JLPT 기록을 읽을 수 없어요. 기존 기록은 그대로 유지돼요.',
   'read.retry': '다시 시도',

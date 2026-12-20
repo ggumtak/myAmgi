@@ -1,9 +1,31 @@
 import { afterGrade, nextRed } from '../jlpt/TodayStudy';
 import { expect, it } from 'vitest';
 import anki from '../anki/generated';
+import { SessionProgress } from '../components/study/sessionProgress';
 import { checklist } from '../jlpt/plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from '../jlpt/settings';
-import { refill, remaining, studyPlan, type Stage } from '../jlpt/studyPlan';
+import { refill, remaining, studyPlan, todayProgress, type Stage } from '../jlpt/studyPlan';
+
+it.each([2, 0])('counts Again and repeated answers through undo/redo for queue %i', queue => {
+  const session = new SessionProgress();
+  const review: Stage = { deckId: 1, label: 'A', course: 'review', greens: 24, slots: 0, reds: new Map() };
+  const fresh: Stage = { ...review, course: 'words', greens: 0, slots: 20 };
+  const [active, other] = queue === 2 ? [review, fresh] : [fresh, review];
+  const progress = (stage: Stage) => todayProgress(session.stats().answered, remaining([stage, other]).total);
+  expect(progress(active)).toEqual({ done: 0, goal: 44 });
+  const missed = afterGrade(active, 7, queue, 10);
+  session.record(7, false, 1);
+  expect(progress(missed)).toEqual({ done: 1, goal: 45 });
+  session.undo(1, 2);
+  expect(progress(active)).toEqual({ done: 0, goal: 44 });
+  session.redo(2, 3);
+  expect(progress(missed)).toEqual({ done: 1, goal: 45 });
+  const repeated = afterGrade(missed, 7, 1, 20);
+  session.record(7, false, 4);
+  expect(progress(repeated)).toEqual({ done: 2, goal: 46 });
+  session.record(7, true, 5);
+  expect(progress(afterGrade(repeated, 7, 1))).toEqual({ done: 3, goal: 46 });
+});
 
 it('counts local unfinished cards only, in fixed order, independent of the red clock', () => {
   const review = (deckId: number) => ({ due: 8, steps: [
