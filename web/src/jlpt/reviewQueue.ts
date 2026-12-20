@@ -28,11 +28,31 @@ function bytes(hex: string) {
   return Uint8Array.from(hex.match(/../g) ?? [], x => parseInt(x, 16));
 }
 
-// Deck.KindContainer wraps the same Normal message used by getDeck. Reading
-// all presets together avoids selecting decks (which changes undo history).
-export async function readOrder(signal?: AbortSignal) {
+// Only a deck with both new and due cards can have its review prefix cut
+// short by the preset. A parent's limits need not apply to a child opened
+// directly. Skip the virtual root, and stay below older SQLite bind limits.
+function orderDecks(root: DeckTreeNode) {
+  const ids: string[] = [];
+  function visit(node: DeckTreeNode) {
+    if (node.newCount && (node.reviewCount || node.learnCount)) {
+      const id = String(node.deckId);
+      if (id !== '0') ids.push(id);
+    }
+    for (const child of node.children) visit(child as DeckTreeNode);
+  }
+  visit(root);
+  return ids.length <= 900 ? ids : undefined;
+}
+
+// Deck.KindContainer also includes the deck description. Avoid transmitting
+// unrelated blobs and never select a deck to read its preset (clears undo).
+export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode) {
+  const ids = root && orderDecks(root);
+  if (ids?.length === 0) return () => undefined;
+  const filter = ids ? ' where id in (' + ids.map(() => '?').join(',') + ')' : '';
   const data = await rows<[string, string, string]>(
-    "select cast(id as text),'preset',hex(config) from deck_config union all select cast(id as text),'deck',hex(kind) from decks", [], signal);
+    "select cast(id as text),'preset',hex(config) from deck_config union all select cast(id as text),'deck',hex(kind) from decks" + filter,
+    ids ?? [], signal);
   const presets = new Map<string, number>();
   const decks = new Map<string, string>();
   for (const [id, kind, hex] of data) {
