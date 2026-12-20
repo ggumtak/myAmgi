@@ -72,6 +72,8 @@ for (const rating of ['again', 'good'] as const) it('waits after the last new ' 
   expect(rows).not.toHaveBeenCalled();
   vi.advanceTimersByTime(600000);
   expect(studyPrefix(cards, session.remainingNew(1), 3)).toEqual([red(600)]);
+  expect(studyPrefix([red(1, 4), red(600)], 1, 3, cutoff)).toEqual([]);
+  expect(studyPrefix([red(1, 4), red(600)], 0, 3)).toHaveLength(2); // review-only unchanged
   session.record(8, false, 2, { rating: 'again' });
   session.undo(2, 3);
   expect(session.remainingNew(1)).toBe(0);

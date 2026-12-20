@@ -24,8 +24,8 @@ export async function redBoundary(deckId: number, cutoff: number, learning: Entr
 
 // Use only a prefix, including for speculative rendering. A rejected head
 // stays in Anki's queue and no card behind it becomes actionable.
-export function studyPrefix<T extends AnkiTypes.scheduler.QueuedCards.QueuedCard.$Properties>(
-  cards: T[], remaining: number, deckId: number,
+export function studyPrefix<T extends Entry>(
+  cards: T[], remaining: number, deckId: number, newCutoff: number | null = null,
 ) {
   if (remaining === Infinity) return cards;
   for (const [index, entry] of cards.entries()) {
@@ -33,7 +33,9 @@ export function studyPrefix<T extends AnkiTypes.scheduler.QueuedCards.QueuedCard
     if (entry.queue === 1 || entry.queue === 2) {
       if (card?.queue === 2 || card?.queue === 3) continue;
       // Anki may offer a future learning step when its main queue is empty.
-      if (card?.queue === 1 && typeof card.due === 'number' && card.due * 1000 <= Date.now()) continue;
+      if (card?.queue === 1 && typeof card.due === 'number' && card.due * 1000 <= Date.now() &&
+          (newCutoff === null || (toNumber(card.deckId) === deckId && !toNumber(card.originalDeckId) &&
+            card.due * 1000 < newCutoff))) continue;
     } else if (entry.queue === 0 && card?.queue === 0 && card.ctype === 0 && toNumber(card.id) > 0 && toNumber(card.deckId) === deckId &&
       !toNumber(card.originalDeckId) && remaining > 0) {
       remaining--;

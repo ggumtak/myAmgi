@@ -28,7 +28,7 @@ export function watchRed(dueAt: number, cutoff: number, tick: (seconds: number) 
       return;
     }
     tick(Math.max(1, Math.ceil(left / 1000)));
-    const unit = left >= 600000 ? 60000 : 1000;
+    const unit = left > 600000 ? 60000 : 1000;
     timer = setTimeout(wake, left <= 1000 ? left + 250 : left % unit || unit);
   }
   function cancel() {
@@ -43,16 +43,21 @@ export function watchRed(dueAt: number, cutoff: number, tick: (seconds: number) 
 }
 
 export function RedWaitView({ count, dueAt, cutoff, reload, leave }: RedWait & {
-  reload: () => void; leave: () => void;
+  reload: () => Promise<void>; leave: () => void;
 }) {
   const latest = useRef(reload);
   latest.current = reload;
+  const [checking, setChecking] = useState(false);
+  async function check() {
+    setChecking(true);
+    try { await latest.current(); } finally { setChecking(false); }
+  }
   const [seconds, setSeconds] = useState(() => Math.ceil((dueAt - Date.now()) / 1000));
-  useEffect(() => watchRed(dueAt, cutoff, setSeconds, () => latest.current()), [dueAt, cutoff]);
+  useEffect(() => watchRed(dueAt, cutoff, setSeconds, check), [dueAt, cutoff]);
   return <EmptyState fill className="amgi-review-end"
     title={seconds > 0 ? copy['loop.redWait'](count, formatCountdownKo(seconds)) : copy['loop.redPending'](count)}
     actions={<>
-      {seconds <= 0 && <button type="button" className="amgi-btn amgi-btn-primary" onClick={reload}>{copy['loop.recheck']}</button>}
+      {seconds <= 0 && !checking && <button type="button" className="amgi-btn amgi-btn-primary" onClick={check}>{copy['loop.recheck']}</button>}
       <button type="button" className="amgi-btn amgi-btn-secondary" onClick={leave}>{copy['loop.leave']}</button>
     </>} />;
 }

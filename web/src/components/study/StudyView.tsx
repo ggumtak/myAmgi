@@ -312,7 +312,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   version.current = collectionVersion;
   const newSlots = useCallback(() => loop ? session.remainingNew(version.current) : Infinity, [loop, session]);
   const allowed = useCallback((cards: anki.QueuedCards['cards']) =>
-    studyPrefix(cards, newSlots(), deckId), [deckId, newSlots]);
+    studyPrefix(cards, newSlots(), deckId, newCutoff.current), [deckId, newSlots]);
 
   // Latest load request; older in-flight loads must not touch state.
   const loadGenRef = useRef(0);
@@ -2709,7 +2709,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       )}
 
       {/* Main Content Area: Loading / Error / Pomodoro Break / Congrats / Card Stage */}
-      {loading || (loop && answering && !activeCard) ? (
+      {loading || (loop && !activeCard && (answering || (prepared && reviewerMode === 'jlpt'))) ? (
         <LoadingState fill label="카드를 불러오는 중…" />
       ) : error ? (
         <div className="amgi-study-congrats-wrap">
@@ -2730,7 +2730,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         </div>
       ) : redWait ? (
         <RedWaitView key={redWait.dueAt} {...redWait} leave={leaveStudy}
-          reload={() => { if (!answeringRef.current) void loadQueueAndActiveCard(true, 'reset'); }} />
+          reload={async () => { if (!answeringRef.current) await loadQueueAndActiveCard(true, 'reset'); }} />
       ) : loop && !activeCard ? (
         <React.Suspense fallback={null}>
           <ReviewEnd deckId={deckId} atNew={!!waitingAtNew && !!queued?.reviewCount} leave={leaveStudy}
