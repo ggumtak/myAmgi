@@ -206,12 +206,13 @@ export async function getStudyDeck(deckId: number): Promise<Deck> {
   return deck;
 }
 
-export async function congratsInfo(): Promise<CongratsInfoResponse> {
+export async function congratsInfo(signal?: AbortSignal): Promise<CongratsInfoResponse> {
   return rpc(
     'congratsInfo',
     anki.generic.Empty,
     anki.scheduler.CongratsInfoResponse,
-    {}
+    {},
+    signal
   );
 }
 

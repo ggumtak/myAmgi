@@ -1,4 +1,5 @@
 import * as anki from '../../anki';
+import { optionalDeadline } from '../../jlpt/optionalRead';
 import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
 
 /**
@@ -6,8 +7,11 @@ import { STREAK_FETCH_DAYS } from '../stats/statsLogic';
  * congratsInfo for the learning wait, so it skips the deck and whole-collection graphs and the
  * deck tree. The daily streak is kept current per answer (`addDailyReview`).
  */
-export async function queueEndReads(reviewsOnly: boolean, deckName?: string) {
-  if (reviewsOnly) return { cg: await anki.congratsInfo().catch(() => null) };
+export async function queueEndReads(reviewsOnly: boolean, deckName?: string, signal?: AbortSignal) {
+  if (reviewsOnly) {
+    const cg = await optionalDeadline(anki.congratsInfo, signal ?? new AbortController().signal).catch(() => null);
+    return { cg };
+  }
   const [cg, g, allDecks, tree] = await Promise.all([
     anki.congratsInfo().catch(() => null),
     anki

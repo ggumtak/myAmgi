@@ -303,6 +303,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
 
   // Latest load request; older in-flight loads must not touch state.
   const loadGenRef = useRef(0);
+  const reviewWaitRef = useRef<AbortController | null>(null);
   // Synchronous mirrors of state that guard against two triggers in one tick
   // (volume key + tap, Space + click).
   const showAnswerRef = useRef(false);
@@ -869,6 +870,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
     ) => {
       const gen = ++loadGenRef.current;
       const isStale = () => gen !== loadGenRef.current;
+      reviewWaitRef.current?.abort();
+      reviewWaitRef.current = null;
       if (!preserveCurrentCache) {
         preparedCacheRef.current.clear();
       }
@@ -945,7 +948,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
         // card to reach reviews behind it in a review-only session.
         if (reviewsOnly && cards[0]?.queue === 0) {
           const pending = (qRes.learningCount ?? 0) > 0;
-          const info = pending ? await anki.congratsInfo().catch(() => null) : null;
+          const wait = pending ? new AbortController() : null;
+          reviewWaitRef.current = wait;
+          const info = wait ? (await queueEndReads(true, deckObj.name, wait.signal)).cg : null;
           if (isStale()) return;
           const seconds = learningWait(qRes.learningCount ?? 0, anki.nextLearnSeconds(info));
           setWaitSecsLeft(seconds);
@@ -968,7 +973,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
         syncSessionState();
 
         if (cards.length === 0) {
-          const { cg, full } = await queueEndReads(reviewsOnly, deckObj.name);
+          const wait = reviewsOnly ? new AbortController() : null;
+          reviewWaitRef.current = wait;
+          const { cg, full } = await queueEndReads(reviewsOnly, deckObj.name, wait?.signal);
           if (isStale()) return;
           applyCommon();
           const completedNow = hadActiveCardRef.current && session.stats().answered > 0;
@@ -1135,6 +1142,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
     return () => {
       // Invalidate in-flight loads and release shell state on leave.
       loadGenRef.current++;
+      reviewWaitRef.current?.abort();
+      reviewWaitRef.current = null;
       loadedDeckIdRef.current = null;
       stopAudio();
       setCardInputFocused(false);
