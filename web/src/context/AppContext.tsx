@@ -136,6 +136,29 @@ export function startupSync(current: SyncStatus | null, loaded: SyncStatus | nul
   return { status, start };
 }
 
+// Resume status is advisory. An intervening sync event, logout or later return
+// takes precedence even when a transport ignores our abort signal.
+export function resumeStatusReader(current: () => SyncStatus | null, apply: (status: SyncStatus) => void) {
+  let pending: AbortController | undefined;
+  return {
+    async refresh() {
+      pending?.abort();
+      const request = new AbortController();
+      pending = request;
+      const before = current();
+      try {
+        const status = await host.syncStatus(request.signal);
+        if (!request.signal.aborted && current() === before) apply(status);
+      } catch {
+        // Keep the last known state until an event or the next resume.
+      } finally {
+        if (pending === request) pending = undefined;
+      }
+    },
+    cancel: () => pending?.abort(),
+  };
+}
+
 const AppContext = createContext<AppContextValue | null>(null);
 const AppSyncContext = createContext<AppSyncContextValue | null>(null);
 
@@ -583,23 +606,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const resumeSyncRef = useRef<(st: SyncStatus) => void>(() => undefined);
   const lastResumeAtRef = useRef(0);
   useEffect(() => {
+    const reader = resumeStatusReader(() => syncStatusRef.current, st => {
+      applySyncStatus(st);
+      reconcileSyncTransition(st);
+      if (!document.hidden) resumeSyncRef.current(st);
+    });
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
       const now = Date.now();
-      if (now - lastResumeAtRef.current < 1000) return;
+      const age = now - lastResumeAtRef.current;
+      if (age >= 0 && age < 1000) return;
       lastResumeAtRef.current = now;
-      void host
-        .syncStatus()
-        .then((st) => {
-          applySyncStatus(st);
-          reconcileSyncTransition(st);
-          resumeSyncRef.current(st);
-        })
-        .catch(() => undefined);
+      void reader.refresh();
     };
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);
     return () => {
+      reader.cancel();
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };

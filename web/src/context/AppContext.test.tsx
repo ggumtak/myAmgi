@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { host, type HostPrefs, type SyncStatus } from '../host';
 import { ToastProvider } from '../ui';
-import { AppProvider, startupSync, useApp, type AppContextValue } from './AppContext';
+import { AppProvider, resumeStatusReader, startupSync, useApp, type AppContextValue } from './AppContext';
 import { createPrefsQueue } from './prefsQueue';
 
 // Hold the callbacks from a single render. A promise in the preference queue
@@ -45,6 +45,35 @@ it('keeps newer sync events when the startup status arrives late or fails', () =
     expect(startupSync(current, null, prefs, '#/decks')).toEqual({ status: current, start: false });
   }
   expect(startupSync(null, null, prefs, '#/decks')).toBeNull();
+});
+
+it('ignores a late resume status after a logout, a second resume or unmount', async () => {
+  const loggedIn = { loggedIn: true } as SyncStatus;
+  const loggedOut = { loggedIn: false } as SyncStatus;
+  let status = loggedIn;
+  const apply = vi.fn((st: SyncStatus) => { status = st; });
+  const responses: ((st: SyncStatus) => void)[] = [];
+  const read = vi.spyOn(host, 'syncStatus').mockImplementation(() =>
+    new Promise(resolve => { responses.push(resolve); }));
+  const observer = resumeStatusReader(() => status, apply);
+  const afterLogout = observer.refresh();
+  status = loggedOut;
+  responses[0](loggedIn);
+  await afterLogout;
+  expect(apply).not.toHaveBeenCalled();
+  const old = observer.refresh();
+  const next = observer.refresh();
+  expect(read.mock.calls[1][0]?.aborted).toBe(true);
+  responses[2](loggedOut);
+  await next;
+  responses[1](loggedIn);
+  await old;
+  const late = observer.refresh();
+  observer.cancel();
+  expect(read.mock.calls[3][0]?.aborted).toBe(true);
+  responses[3](loggedIn);
+  await late;
+  expect(apply).toHaveBeenCalledExactlyOnceWith(loggedOut);
 });
 
 it('rechecks the active screen and current preferences before a late startup sync', () => {
