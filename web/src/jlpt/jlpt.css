@@ -112,14 +112,10 @@
 .jlpt-stop strong { font-size: 1rem; color: var(--blue-text); }
 .jlpt-step { padding-block: 3px; color: var(--text-2); font-size: .875rem; }
 .jlpt-step strong { display: inline-block; margin-right: 6px; }
-.jlpt-step[aria-current] { color: var(--blue-text); font-weight: 800; }
+.jlpt-breakdown { font-size: min(.875rem, 3.7vw); text-wrap: balance; }
+.jlpt-reviews .jlpt-step { padding-inline-start: 36px; }
+.jlpt-step strong { font-variant-numeric: tabular-nums; }
 .jlpt-step .amgi-btn { margin-left: auto; }
-.jlpt-tier, .jlpt-reviews summary {
-  display: block;
-  margin-top: 8px;
-  padding-top: 10px;
-  border-top: var(--outline) solid var(--line);
-}
 .jlpt-reviews summary {
   display: list-item;
   min-height: var(--target-min);
@@ -148,7 +144,7 @@
 .jlpt-amounts.has-kanji dt { font-size: min(.9375rem, 4.5vw); }
 .jlpt-related { margin: 8px 0 0 36px; }
 .jlpt-optional { margin-left: 8px; font-size: .875rem; color: var(--green-text); }
-.jlpt-amounts.has-kanji div:last-child dd.jlpt-optional { font-size: min(1.125rem, 5vw); margin: 0; }
+.jlpt-amounts.has-kanji dd.jlpt-optional { font-size: min(1.125rem, 5vw); margin: 0; }
 .jlpt-next-kanji summary, .jlpt-related summary {
   color: var(--blue-text);
   font-weight: 800;
@@ -170,8 +166,9 @@
 .jlpt-related dd span { color: var(--text-2); }
 @media (max-width: 360px) {
   .jlpt-related { margin-left: 0; }
-  .jlpt-amounts.has-kanji { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .jlpt-amounts.has-kanji div:nth-child(3) { border-left: 0; }
+  .jlpt-amounts.has-kanji dd { font-size: 1.35rem; }
+  .jlpt-amounts.has-kanji dt { font-size: .8rem; }
+  .jlpt-amounts.has-kanji dd span { font-size: .8rem; }
 }
 .jlpt-adjustment {
   color: var(--text-2);

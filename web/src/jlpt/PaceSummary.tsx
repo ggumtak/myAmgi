@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { coreKinds, effort, MIN_DAYS } from './plan';
+import { copy } from '../copy/remaining';
+import { effort, MIN_DAYS } from './plan';
 import type { Plan } from './usePlan';
 
 function monthDay(date: string) {
@@ -7,27 +8,15 @@ function monthDay(date: string) {
 }
 
 function guidance(plan: Plan) {
-  const { time, reviews, kanji, words, grammar, pace, next } = plan;
-  const work = [
-    kanji?.remaining ? `한자 ${kanji.remaining.toLocaleString()}자` : null,
-    words.target && `단어 ${words.remaining.toLocaleString()}개`,
-    grammar.target && `문법 ${grammar.remaining.toLocaleString()}개`,
-  ].filter(Boolean).join(', ');
-  const action = reviews.target ? `먼저 ${reviews.target.label} ${reviews.target.due ?? reviews.rows[reviews.current!]?.due ?? 0}장을 복습해요.`
-    : reviews.current && coreKinds.includes(reviews.current) ? '어휘와 한자부터 복습해요.'
-    : reviews.current === 'grammar' ? '이제 기본 문법 차례예요.'
-    : work ? `오늘은 ${work}를 공부해 봐요.`
-    : next === '덱 문제' ? '덱 문제를 15분 동안 풀어 봐요.'
-    : next === '독해·청해' ? '교재로 공부한 시간을 기록해요.'
-    : plan.done === plan.total && !reviews.incomplete ? '오늘 할 일을 다 마쳤어요.' : '';
-  if (time.pause) return `${time.pause}. ${action}`;
+  const { time, pace } = plan;
+  if (time.pause) return time.pause;
   const required = `하루 단어 약 ${Math.ceil(pace.words.required ?? 0)}개, 문법 약 ${Math.ceil(pace.grammar.required ?? 0)}개가 필요해요.`;
-  if (pace.status === '측정 중') return `목표 설정 후 ${MIN_DAYS}일 동안 속도를 측정해요. ${required} ${action}`;
-  if (pace.status === '측정 필요') return `${required} ${action}`;
-  if (pace.status === '순조로움') return `목표에 맞게 잘 가고 있어요. ${action}`;
+  if (pace.status === '측정 중') return `목표 설정 후 ${MIN_DAYS}일 동안 속도를 측정해요. ${required}`;
+  if (pace.status === '측정 필요') return `${required}`;
+  if (pace.status === '순조로움') return `목표에 맞게 잘 가고 있어요.`;
   const subject = !pace.grammar.gap ? '단어 ' : !pace.words.gap ? '문법 ' : '총 ';
   const gap = `지금 속도면 ${monthDay(time.deadline)} 복습 시작일에 ${subject}${pace.gap.toLocaleString()}개가 남을 수 있어요.`;
-  return `${gap} ${required} ${action}`;
+  return `${gap} ${required}`;
 }
 
 function StoppingPoint({ stop }: Pick<Plan, 'stop'>) {
@@ -75,27 +64,28 @@ export function PaceSummary({ plan, children }: {
   const { goal, reviews, words, grammar, pace } = plan;
   const { started, remaining } = pace.words;
   const showKanji = plan.kanji;
+  const due = reviews.total;
   const count = started + remaining;
   const percent = count ? started * 100 / count : 0;
   return (
     <section className="amgi-card jlpt-summary tabular jlpt-today" aria-label="오늘의 학습 계획" data-pace={pace.status}>
       <div className="jlpt-line jlpt-summary-top">
-        <h2 className="jlpt-title">오늘 남은 양</h2>
+        <h2 className="jlpt-title">{copy['jlpt.today.start']}</h2>
         <Status pace={pace} />
       </div>
-      <div className="jlpt-guidance">{guidance(plan)}</div>
+      <div className="jlpt-muted">{plan.needed !== undefined && `남은 학습 약 ${plan.needed}분 · `}하루 목표 {plan.daily.minutes}분</div>
       <div className="jlpt-work">
         <dl className={showKanji ? 'jlpt-amounts has-kanji' : 'jlpt-amounts'}>
-          <div><dt>핵심 복습</dt><dd>{reviews.incomplete && !reviews.due ? '…'
-            : <>{reviews.due.toLocaleString()}<span>장{reviews.incomplete && '+'}</span></>}</dd></div>
-          <div><dt>새 단어</dt><dd>{words.remaining.toLocaleString()}<span>개</span></dd></div>
-          <div><dt>문법</dt><dd>{grammar.remaining.toLocaleString()}<span>개</span></dd></div>
+          <div><dt>복습</dt><dd>{reviews.incomplete && !due ? '…'
+            : <>{due.toLocaleString()}<span>장{reviews.incomplete && '+'}</span></>}</dd></div>
           {showKanji && (
-            <div><dt>한자</dt>
+            <div><dt>새 한자</dt>
               {showKanji.done && showKanji.target ? <dd className="jlpt-optional">선택</dd>
                 : <dd>{showKanji.remaining.toLocaleString()}<span>자</span></dd>}
             </div>
           )}
+          <div><dt>새 단어</dt><dd>{words.remaining.toLocaleString()}<span>개</span></dd></div>
+          <div><dt>문법</dt><dd>{grammar.remaining.toLocaleString()}<span>개</span></dd></div>
         </dl>
       </div>
       {count > 0 && (
@@ -110,6 +100,7 @@ export function PaceSummary({ plan, children }: {
           </div>
         </div>
       )}
+      <div className="jlpt-guidance">{guidance(plan)}</div>
       <div className="jlpt-next">
         <StoppingPoint stop={pace.status === '지연' ? undefined : plan.stop} />
         {children}

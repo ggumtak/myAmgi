@@ -2,6 +2,7 @@ import { CustomStudySheet } from '../decks/CustomStudySheet';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
+import { currentToday } from '../../jlpt/TodayStudy';
 import { invalidatePlan } from '../../jlpt/availability';
 import * as host from '../../host';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
@@ -105,12 +106,14 @@ import './study.css';
 
 import { prunePrepared, ReviewBatch, studyPrefix } from './reviewQueueState';
 import { copy } from '../../copy/remaining';
+const TodayEnd = React.lazy(() => import('../../jlpt/TodayEnd'));
 const ReviewEnd = React.lazy(() => import('../../jlpt/ReviewEnd'));
 
 export interface StudyViewProps {
   deckId: number;
   reviewerMode?: ReviewerMode;
   planned?: boolean;
+  today?: boolean;
 }
 
 interface PreparedCardData {
@@ -280,10 +283,11 @@ async function recoverUndoneCardInQueue(cardId: number): Promise<{ queued: anki.
   };
 }
 
-export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: initialMode = 'regular', planned = false }) => {
+export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: initialMode = 'regular', planned = false, today = false }) => {
+  const flow = useMemo(() => today ? currentToday() : undefined, [today]);
   const [reviewerMode, setReviewerMode] = useState(initialMode);
   const recordedAudioOnly = reviewerMode !== 'regular';
-  const loop = initialMode === 'jlpt-review' || planned;
+  const loop = !!flow || initialMode === 'jlpt-review' || planned;
   const {
     prefs,
     setPref,
@@ -303,7 +307,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const homeStreak = useHomeStreak();
 
   // Deck-keyed SessionProgress survives Note Edit / Deck Options trips.
-  const session = useMemo(() => getSessionProgress(deckId), [deckId]);
+  const session = useMemo(() => flow?.progress ?? getSessionProgress(deckId), [deckId, flow]);
   // Same-deck continuation starts loading before React commits the mode change.
   const newCutoff = useRef<number | null>(planned ? session.newCutoff ?? 0 : null);
   const reviewBatch = useRef<ReviewBatch | null>(null);
@@ -311,11 +315,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   version.current = collectionVersion;
   const newSlots = useCallback(() => loop ? session.remainingNew(version.current) : Infinity, [loop, session]);
   const allowed = useCallback((cards: anki.QueuedCards['cards'], queue?: anki.QueuedCards) => {
+    if (flow) return cards;
     const cutoff = newCutoff.current;
     const slots = cutoff !== null && queue ? Math.min(newSlots(), queue.newCount) : newSlots();
     const through = queue && reviewBatch.current?.learningThrough(queue.reviewCount);
     return studyPrefix(cards, slots, deckId, cutoff, through);
-  }, [deckId, newSlots]);
+  }, [deckId, newSlots, flow]);
 
   // Latest load request; older in-flight loads must not touch state.
   const loadGenRef = useRef(0);
@@ -854,12 +859,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       }
       setActiveFlag((fresh.flags ?? 0) & 0b111);
       if (undoRes) {
-        setCanUndo(canUndoInStudy(undoRes));
-        setCanRedo(Boolean(undoRes.redo));
+        setCanUndo(flow ? flow.canUndo(undoRes) : canUndoInStudy(undoRes));
+        setCanRedo(flow ? flow.canRedo(undoRes) : Boolean(undoRes.redo));
       }
       return true;
     },
-    []
+    [flow]
   );
 
   /**
@@ -891,12 +896,19 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       }
       try {
         const shownId = currentCardIdRef.current;
+        if (flow && mode === 'quiet') {
+          if (shownId !== null) await refreshShownCard(shownId, isStale);
+          return;
+        }
         if (mode === 'quiet' && shownId !== null && newCutoff.current === null &&
             !(loop && shownCardRef.current?.queue === 0)) {
           const kept = await refreshShownCard(shownId, isStale);
           if (kept || isStale()) return;
         }
 
+        if (flow) await flow.refresh(version.current);
+        const dailyQueue = flow && await flow.next(opts?.prefetchedQueued, isStale);
+        if (isStale()) return;
         const useCachedMeta =
           preserveCurrentCache &&
           !opts?.forceMetaRefresh &&
@@ -910,6 +922,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           prefsRes = ankiPrefsCacheRef.current;
         } else {
           const [fetchedDeck, fetchedPrefs] = await Promise.all([
+            flow ? flow.deck ?? studyRead('getCurrentDeck', anki.getCurrentDeck) :
             newCutoff.current !== null && !opts?.entering ? studyRead('getCurrentDeck', anki.getCurrentDeck) : anki.getStudyDeck(deckId),
             studyRead('getPreferences', anki.getPreferences).catch(() => null),
           ]);
@@ -924,10 +937,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         }
 
         const [initialQRes, initialUndoRes] = await Promise.all([
-          opts?.prefetchedQueued
+          dailyQueue ?? (opts?.prefetchedQueued
             ? Promise.resolve(opts.prefetchedQueued)
-            : studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false)),
-          knownUndoStatus === undefined ? studyRead('getUndoStatus', anki.undoStatus).catch(() => null) : knownUndoStatus,
+            : studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false))),
+          flow?.selectionStatus ?? (knownUndoStatus === undefined
+            ? studyRead('getUndoStatus', anki.undoStatus).catch(() => null) : knownUndoStatus),
         ]);
         if (isStale()) return;
 
@@ -952,11 +966,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         const shortTitle = deckObj.name?.split('::').pop() || deckObj.name || '학습';
         const applyCommon = () => {
           setError(null);
-          setDeckName(shortTitle);
+          setDeckName(flow ? flow.title : shortTitle);
+          if (flow?.notice) {
+            showToast(copy['jlpt.session.transition'], 'info');
+            flow.notice = false;
+          }
           setAnkiPrefs(prefsRes);
           setQueued(qRes);
-          setCanUndo(canUndoInStudy(undoRes));
-          setCanRedo(Boolean(undoRes?.redo));
+          setCanUndo(flow ? flow.canUndo(undoRes) : canUndoInStudy(undoRes));
+          setCanRedo(flow ? flow.canRedo(undoRes) : Boolean(undoRes?.redo));
         };
 
         const cards = allowed(qRes.cards ?? [], qRes);
@@ -987,7 +1005,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           if (isStale()) return;
           applyCommon();
           const completedNow = hadActiveCardRef.current && session.stats().answered > 0;
-          if (game && completedNow) void game.settle();
+          if (game && completedNow && !flow?.settled && !flow?.rollover) {
+            if (flow) flow.settled = true;
+            void game.settle();
+          }
           hadActiveCardRef.current = false;
           currentCardIdRef.current = null;
           shownCardRef.current = null;
@@ -1096,6 +1117,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     [
       deckId,
       loop,
+      flow,
       allowed,
       newSlots,
       reviewerMode,
@@ -1119,6 +1141,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const loadedDeckIdRef = useRef<number | null>(null);
   const loadedVersionRef = useRef(collectionVersion);
   useEffect(() => {
+    if (today && !flow) {
+      window.location.replace('#/jlpt?start=1');
+      return;
+    }
     if (loadedDeckIdRef.current !== deckId) {
       deckConfigCacheRef.current.clear();
       notetypeCacheRef.current.clear();
@@ -1129,9 +1155,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (!homeStreak) void reloadDailyReviews();
       hadActiveCardRef.current = false;
       const snap = session.snapshot();
-      reviewBatch.current = loop && !planned ? new ReviewBatch() : null;
-      if (!planned) session.stopNew();
-      if (!planned && snap.goal > 0 && snap.passed >= snap.goal) {
+      reviewBatch.current = loop && !flow && !planned ? new ReviewBatch() : null;
+      if (!planned && !flow) session.stopNew();
+      if (!planned && !flow && snap.goal > 0 && snap.passed >= snap.goal) {
         session.reset();
         syncSessionState();
       }
@@ -1141,7 +1167,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       setLoading(true);
       void loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true, entering: true });
     } else if (loadedVersionRef.current !== collectionVersion && !answeringRef.current) {
-      if (loop) {
+      if (loop && !flow) {
         session.stopNew();
         if (newCutoff.current !== null || shownCardRef.current?.queue === 0) stopAudio();
       }
@@ -1180,7 +1206,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   useStudyRollover(homeStreak?.rolloverHour, () => {
     void reloadDailyReviews();
-    if (!loop) return;
+    if (!loop || flow) return;
     session.stopNew();
     if (!answeringRef.current && newCutoff.current !== null && shownCardRef.current) {
       stopAudio();
@@ -1525,9 +1551,19 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
       try {
         const msTaken = anki.recordedAnswerMs(timer.elapsed(), prepared?.deckConfig?.capAnswerTimeToSecs);
+        let states = activeCard.states;
+        if (flow && flow.version !== version.current) {
+          const fresh = await anki.getCard(cid);
+          if (!isSameStudyCard(activeCard.card, fresh)) {
+            showToast(copy['jlpt.session.syncRefreshed'], 'info');
+            await loadQueueAndActiveCard(false);
+            return;
+          }
+          states = await anki.getSchedulingStates(cid);
+        }
         await anki.answerCard(
           cid,
-          activeCard.states,
+          states,
           rating,
           msTaken
         );
@@ -1543,10 +1579,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           cachedEntry.intervalsStale = true;
         }
         // Link to Anki's undo step in parallel with fetching the updated queue.
-        const [status, prefetchedQueued] = await Promise.all([
+        const outcome = flow ? states[ratingKey]?.normal : undefined;
+        const learning = outcome?.learning ?? outcome?.relearning?.learning;
+        const [status, prefetchedQueued, graded] = await Promise.all([
           studyRead('getUndoStatus', anki.undoStatus).catch(() => null),
-          studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false)).catch(() => null),
+          flow && Date.now() >= flow.cutoff ? null :
+            studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false)).catch(() => null),
+          flow && learning ? studyRead('getCard', () => anki.getCard(cid)).catch(() => undefined) : undefined,
         ]);
+        flow?.record(activeCard.card, graded, status, learning?.scheduledSecs);
         session.record(cidNum, passed, status?.lastStep, {
           newCardId: loop && activeCard.queue === 0 ? cid.toString() : undefined,
           rating: ratingKey,
@@ -1557,7 +1598,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           prefetchedQueued: prefetchedQueued ?? undefined,
         });
       } catch (err) {
-        if (loop && activeCard.queue === 0) session.stopNew();
+        if (!flow && loop && activeCard.queue === 0) session.stopNew();
         if (err instanceof anki.AnkiError) {
           // The backend refused the answer: the card changed under the reviewer (edited or
           // reviewed elsewhere, the day rolled over). Nothing was saved, so show what the
@@ -1603,13 +1644,14 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     setAnswering(true);
     try {
       const beforeStatus = await studyRead('getUndoStatus', anki.undoStatus).catch(() => null);
-      if (beforeStatus && !canUndoInStudy(beforeStatus)) {
+      if (flow ? !flow.canUndo(beforeStatus) : beforeStatus && !canUndoInStudy(beforeStatus)) {
         setCanUndo(false);
-        setCanRedo(Boolean(beforeStatus.redo));
+        setCanRedo(Boolean(beforeStatus?.redo));
         showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
         return;
       }
-      const result = await anki.undo();
+      const result = flow ? await flow.undo(beforeStatus) : await anki.undo();
+      if (!result) return;
       invalidatePlan();
       void reloadDailyReviews();
       const undoneCardId = session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
@@ -1643,7 +1685,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     stopAudio();
     setAnswering(true);
     try {
-      const result = await anki.redo();
+      const result = await (flow ? flow.redo() : anki.redo());
       invalidatePlan();
       void reloadDailyReviews();
       session.redo(result.counter, result.newStatus?.lastStep ?? undefined);
@@ -1991,6 +2033,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   const leaveStudy = useCallback(() => {
     stopAudio();
+    if (flow) {
+      window.location.replace('#/jlpt');
+      return;
+    }
     if (!activeCard) {
       resetSessionProgress(deckId);
       if (reviewerMode !== 'regular') {
@@ -2398,11 +2444,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     : [];
 
   const intervals = prepared?.intervals ?? ['', '', '', ''];
-  const { passed, goal } = progress;
+  const counts = flow?.counts;
+  const { passed, goal } = flow && counts ? { passed: Math.max(0, flow.goal - counts.total), goal: flow.goal } : progress;
   const progressPct = goal ? Math.min(100, Math.floor((100 * passed) / goal)) : 0;
-  const progressLabel = `이번 학습 목표 ${goal}장 중 맞힌 카드 ${passed}장`;
+  const progressLabel = counts ? copy['jlpt.session.progress'](counts.total, goal) : `이번 학습 목표 ${goal}장 중 맞힌 카드 ${passed}장`;
 
-  const remainingDueCount = queued
+  const remainingDueCount = counts ? counts.total : queued
     ? Math.min(newSlots(), queued.newCount ?? 0) + (queued.learningCount ?? 0) + (queued.reviewCount ?? 0)
     : 0;
 
@@ -2508,13 +2555,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     tone: string;
   }> = queued
     ? [
-        { queue: 0, label: '새', name: '새 카드', value: Math.min(newSlots(), queued.newCount ?? 0), tone: 'new' },
-        { queue: 1, label: '학습', name: '학습 중', value: queued.learningCount ?? 0, tone: 'learn' },
-        { queue: 2, label: '복습', name: '복습', value: queued.reviewCount ?? 0, tone: 'review' },
+        { queue: 0, label: '새', name: '새 카드', value: counts?.fresh ?? Math.min(newSlots(), queued.newCount ?? 0), tone: 'new' },
+        { queue: 1, label: '학습', name: '학습 중', value: counts?.learning ?? queued.learningCount ?? 0, tone: 'learn' },
+        { queue: 2, label: '복습', name: '복습', value: counts?.reviews ?? queued.reviewCount ?? 0, tone: 'review' },
       ]
     : [];
   // QueuedCards.Queue: 0 new, 1 learning, 2 review.
-  const activeCountQueue: number = activeQueue;
+  const activeCountQueue: number = flow?.stage?.course === 'review' ? 2 : activeQueue;
 
   const flagLabel = FLAG_OPTIONS.find((f) => f.flag === activeFlag)?.label ?? '깃발 없음';
   const focusRoundStats = onBreak ? session.focusRoundStats() : null;
@@ -2575,7 +2622,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
             <div
               className="amgi-progress amgi-study-progress"
               role="progressbar"
-              aria-label="이번 학습에서 맞힌 카드"
+              aria-label={flow ? copy['jlpt.today.start'] : '이번 학습에서 맞힌 카드'}
               aria-valuetext={progressLabel}
               title={progressLabel}
               aria-valuemin={0}
@@ -2709,6 +2756,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
             />
           </div>
         </div>
+      ) : flow && !activeCard ? (
+        <React.Suspense fallback={null}>
+          <TodayEnd flow={flow} leave={leaveStudy} />
+        </React.Suspense>
       ) : loop && !activeCard ? (
         <React.Suspense fallback={null}>
           <ReviewEnd deckId={deckId} leave={leaveStudy}

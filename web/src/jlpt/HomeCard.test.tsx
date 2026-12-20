@@ -271,26 +271,29 @@ describe('JLPT home entry', () => {
     };
     const partial = targetPlan('N3', DEFAULT_GOAL.examDate, undefined, undefined, reviews);
     const html = renderToStaticMarkup(<Today plan={partial} />);
-    for (const text of ['핵심 복습 13장+', 'N5 어휘 · 다른 복습 포함 시작하기', '기초 한자 복습을 불러오지 못했어요.',
-      '나중에', '상용 한자 · 10장', '기본 문법 · 6장 · N5부터', '<details><summary>시간 날 때 (선택) 50장', '음성 복습 시작']) {
+    expect(html).not.toContain('class="amgi-btn amgi-btn-blue"');
+    for (const text of ['복습 29장+', 'N5 어휘 · 다른 복습 포함', '기초 한자 복습을 불러오지 못했어요.',
+      '상용 한자', 'N5 기본 문법', '<summary>시간 날 때 (선택) 50장', '음성 복습 시작']) {
       expect(html).toContain(text);
     }
     expect(html).not.toContain('핵심 복습 · 완료');
     expect(html.match(/다시 시도/g)).toHaveLength(1);
   });
 
-  it('offers the same learning deck from Today and the end screen only once it is due', () => {
+  it('offers a red from Today on either side of its timer without a per-deck launch', () => {
     const tree = { deckId: 7, children: [], reviewCount: 0, learnCount: 1, intradayLearning: 1,
       newCount: 0 } as unknown as DeckTreeNode;
     const later = Math.floor(Date.now() / 1000) + 60;
     for (const due of [0, 1]) {
-      const rows = reviewRows(tree, [['7', 'words', 'N5', 0, due, 1 - due, 0, 0, due ? null : later]], 'N3', () => 1);
+      const rows = reviewRows(tree, [['7', 'words', 'N5', 0, due, 1 - due, 0, 0, due ? null : later, 0, 0, `100:${later}`]], 'N3', () => 1);
       const plan = targetPlan('N3', DEFAULT_GOAL.examDate, undefined, undefined, rows);
       const boundary = reviewBoundary(rows, 7);
       const today = renderToStaticMarkup(<Today plan={plan} />);
       const end = renderToStaticMarkup(<EndActions deckId={7} atNew={false} leave={vi.fn()} start={vi.fn()}
         retry={vi.fn()} result={{ ...boundary, cutoff: Infinity, work: undefined }} />);
-      expect(today.includes('aria-label="N5 어휘 복습 시작"')).toBe(!!due);
+      expect(today).not.toContain('aria-label="N5 어휘 복습 시작"');
+      expect(today).toContain('복습 1장');
+      expect(today.match(/amgi-btn-blue/g)).toHaveLength(1);
       expect(end.includes('다음 복습 · N5 어휘 1장')).toBe(!!due);
       expect(plan.reviews.target?.deckId).toBe(due ? 7 : undefined);
       expect(boundary.target?.deckId).toBe(due ? 7 : undefined);
@@ -312,8 +315,8 @@ describe('JLPT home entry', () => {
     expect(pending.done).toBe(finished.done);
     expect(summary(pending)).toEqual({ ...summary(finished), due: 2 });
     const html = renderToStaticMarkup(<Today plan={pending} />);
-    expect(html).toContain('나중에</strong>A · 2장');
-    expect(html).toContain('aria-label="새 한자 시작"');
+    expect(html).toContain('복습 2장');
+    expect(html).toContain('새 한자 더 공부하기 · 30자');
     expect(html.split('data-course="새 한자"')[1].split('</li>')[0]).toContain('is-done');
   });
 
@@ -338,11 +341,11 @@ describe('JLPT home entry', () => {
     const late = targetPlan('N3','2027-02-15',undefined,undefined,reviews);
     const html = renderToStaticMarkup(<Today plan={late} />);
     expect(html).toContain('지연');
-    expect(html).toContain('먼저 N4 어휘 200장을 복습해요.');
+    expect(html).toContain('복습 200장');
     expect(html).not.toContain('여유 있을 때');
     expect(html).not.toContain('jlpt-stop');
-    expect(html).not.toContain('N3 어휘');
-    expect(html).toContain('완료</strong>N5 어휘');
+    expect(html).not.toContain('N3 어휘</span><strong>완료');
+    expect(html).toContain('N5 어휘</span><strong>완료');
   });
 
   it('extends the title, started bar, quota and status with the chosen level and deadline', () => {
