@@ -125,6 +125,16 @@ function isResumeSyncScreen(hash: string): boolean {
   return /^(#\/?|#\/decks|#\/deck\/\d+|#\/jlpt(?:\?.*)?)?$/.test(hash);
 }
 
+// An SSE event or an explicit status refresh can finish before startup.
+// The initial response must never sign the UI back in after a logout.
+export function startupSync(current: SyncStatus | null, loaded: SyncStatus | null, prefs: HostPrefs, hash: string) {
+  const status = current ?? loaded;
+  if (!status) return null;
+  const start = prefs['sync.auto'] === true && status.loggedIn && !status.running &&
+    !status.needsFullSync && isResumeSyncScreen(hash);
+  return { status, start };
+}
+
 const AppContext = createContext<AppContextValue | null>(null);
 const AppSyncContext = createContext<AppSyncContextValue | null>(null);
 
@@ -301,6 +311,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const applySyncStatus = useCallback(
     (st: SyncStatus) => {
+      syncStatusRef.current = st;
       setSyncStatus(st);
       observeLastSync(st.lastSync);
     },
@@ -810,22 +821,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     runAutoSync();
   };
 
-  const maybeStartupAutoSync = useCallback(
-    (st: SyncStatus, loadedPrefs: HostPrefs) => {
-      if (autoSyncAttemptedRef.current) return;
+  const finishStartupSync = useCallback((loaded: SyncStatus | null) => {
+    const current = syncStatusRef.current;
+    const decision = startupSync(current, loaded, prefsRef.current, window.location.hash);
+    if (!decision) return false;
+    if (!current) applySyncStatus(decision.status);
+    if (!autoSyncAttemptedRef.current) {
       autoSyncAttemptedRef.current = true;
-      if (
-        !syncInFlightRef.current &&
-        st.loggedIn &&
-        loadedPrefs['sync.auto'] === true &&
-        !st.running &&
-        !st.needsFullSync
-      ) {
-        runAutoSync();
-      }
-    },
-    [runAutoSync]
-  );
+      // A resume may have finished a sync while the initial request was pending.
+      if (decision.start && !syncInFlightRef.current && !lastAutoSyncAtRef.current &&
+          !autoSyncRetryRef.current.pending && !document.hidden) runAutoSync();
+    }
+    return true;
+  }, [applySyncStatus, runAutoSync]);
 
   // Initial load: info, prefs, syncStatus (+ conditional auto-sync)
   useEffect(() => {
@@ -839,21 +847,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const delay = Math.min(30_000, 1000 * 2 ** attempt);
       retryTimer = window.setTimeout(() => {
         if (cancelled) return;
-        if (syncStatusRef.current) {
-          // Loaded meanwhile (e.g. the user tapped sync, or an SSE sync-state arrived)
-          maybeStartupAutoSync(syncStatusRef.current, prefsRef.current);
-          return;
-        }
-        host
-          .syncStatus(controller.signal)
-          .then((st) => {
-            if (cancelled) return;
-            applySyncStatus(st);
-            maybeStartupAutoSync(st, prefsRef.current);
-          })
-          .catch(() => {
-            if (!cancelled) retrySyncStatus(attempt + 1);
-          });
+        if (finishStartupSync(null)) return;
+        void host.syncStatus(controller.signal).catch(() => null).then(st => {
+          if (!cancelled && !finishStartupSync(st)) retrySyncStatus(attempt + 1);
+        });
       }, delay);
     };
 
@@ -876,12 +873,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       host.syncStatus(controller.signal).catch(() => null),
     ]).then(([, loadedSync]) => {
       if (cancelled) return;
-      if (loadedSync) {
-        applySyncStatus(loadedSync);
-        maybeStartupAutoSync(loadedSync, prefsRef.current);
-      } else {
-        retrySyncStatus(0);
-      }
+      if (!finishStartupSync(loadedSync)) retrySyncStatus(0);
     });
 
     return () => {
@@ -889,7 +881,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       controller.abort();
     };
-  }, [applySyncStatus, maybeStartupAutoSync, prefsQueue, showToast]);
+  }, [finishStartupSync, prefsQueue, showToast]);
 
   // Studying counts as local activity for the hide-time auto-sync heuristic.
   useEffect(() => {

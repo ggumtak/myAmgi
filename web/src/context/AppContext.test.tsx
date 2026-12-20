@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { host, type HostPrefs } from '../host';
+import { host, type HostPrefs, type SyncStatus } from '../host';
 import { ToastProvider } from '../ui';
-import { AppProvider, useApp, type AppContextValue } from './AppContext';
+import { AppProvider, startupSync, useApp, type AppContextValue } from './AppContext';
 import { createPrefsQueue } from './prefsQueue';
 
 // Hold the callbacks from a single render. A promise in the preference queue
@@ -18,6 +18,29 @@ function callbacks() {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+it('keeps newer sync events when the startup status arrives late or fails', () => {
+  const initial = { loggedIn: true, running: false, needsFullSync: false } as SyncStatus;
+  const prefs = { 'sync.auto': true };
+  for (const current of [{ ...initial, loggedIn: false }, { ...initial, running: true },
+    { ...initial, needsFullSync: true }]) {
+    expect(startupSync(current, initial, prefs, '#/decks')).toEqual({ status: current, start: false });
+    expect(startupSync(current, null, prefs, '#/decks')).toEqual({ status: current, start: false });
+  }
+  expect(startupSync(null, null, prefs, '#/decks')).toBeNull();
+});
+
+it('rechecks the active screen and current preferences before a late startup sync', () => {
+  const st = { loggedIn: true, running: false, needsFullSync: false } as SyncStatus;
+  const prefs = { 'sync.auto': true };
+  for (const hash of ['#/note/new', '#/study/42', '#/jlpt/questions?practice=daily']) {
+    expect(startupSync(null, st, prefs, hash)?.start).toBe(false);
+  }
+  expect(startupSync(null, st, {}, '#/decks')?.start).toBe(false);
+  for (const hash of ['', '#/decks', '#/deck/42', '#/jlpt']) {
+    expect(startupSync(null, st, prefs, hash)).toEqual({ status: st, start: true });
+  }
+});
 
 it('derives a patch from the preceding host response before the next render, without an extra read', async () => {
   const get = vi.spyOn(host, 'prefsGet').mockRejectedValue(new Error('unexpected read'));
