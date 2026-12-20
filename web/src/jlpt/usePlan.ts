@@ -137,11 +137,13 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   const key = [collectionVersion, planRevision, day].join('/');
   const [request, retry] = useState(0);
   const [result, setResult] = useState<State>();
+  const reading = useRef(false);
   const previous = useRef<State | undefined>(undefined);
   useEffect(() => {
     // Unavailable settings can hide a higher kanji target and an earlier goal clock.
     if (!day || cache?.key === key || !prefsHydrated) return;
     const controller = new AbortController();
+    reading.current = true;
     const { signal } = controller;
     let id: string | undefined;
     let clock: ClockWriter;
@@ -163,15 +165,21 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     }
     void Promise.resolve().then(() => signal.aborted ? undefined : refresh()).catch(() => {
       if (!signal.aborted) setResult({ key, id, clock, error: copy['jlpt.readFailed'] });
+    }).finally(() => {
+      if (!signal.aborted) reading.current = false;
     });
-    return () => controller.abort();
-  }, [key, day, tree, collectionVersion, request, prefsHydrated]);
+    return () => {
+      controller.abort();
+      reading.current = false;
+    };
+  }, [key, day, tree, collectionVersion, request, prefsHydrated, patchPrefsFromLatest]);
   useEffect(() => {
-    if (tree || section === '문제') return;
+    if (tree || section === '문제' || !day || !prefsHydrated) return;
     const { handler: refresh, cancel } = returnRefresh(() => {
+      reading.current = true;
       invalidatePlan();
       retry(n => n + 1);
-    }, () => cache?.key === key ? cache.at : undefined);
+    }, () => reading.current ? null : cache?.key === key ? cache.at : undefined);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
@@ -179,7 +187,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [tree, section, key, day, collectionVersion]);
+  }, [tree, section, key, day, prefsHydrated]);
   const update = cache?.key === key ? cache : result?.key === key ? result : undefined;
   const current = !prefsHydrated ? undefined : tree ? update : planDuringRefresh(key, update, previous.current);
   useEffect(() => {

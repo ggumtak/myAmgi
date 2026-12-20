@@ -109,16 +109,22 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
 // that runs a single refresh on the next task, and none while the last successful load is
 // younger than `gap`. Collection, plan and day changes reload through their own keys.
 export const RETURN_REFRESH_GAP_MS = 30_000;
-export function returnRefresh(run: () => void, loadedAt: () => number | undefined,
+// A null timestamp marks a live request, undefined a missing or failed one.
+export function returnRefresh(run: () => void, loadedAt: () => number | null | undefined,
   hidden = () => typeof document !== 'undefined' && document.hidden, gap = RETURN_REFRESH_GAP_MS) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const handler = () => {
-    if (hidden() || timer !== undefined) return;
+  const needed = () => {
+    if (hidden()) return false;
     const at = loadedAt();
-    if (at !== undefined && Date.now() - at < gap) return;
+    if (at == null) return at === undefined;
+    const age = Date.now() - at;
+    return age < 0 || age >= gap;
+  };
+  const handler = () => {
+    if (timer !== undefined || !needed()) return;
     timer = setTimeout(() => {
       timer = undefined;
-      if (!hidden()) run();
+      if (needed()) run();
     }, 0);
   };
   const cancel = () => {

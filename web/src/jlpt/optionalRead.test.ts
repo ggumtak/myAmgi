@@ -193,3 +193,30 @@ it('runs one refresh when focus and visibility both fire, and none right after a
     vi.useRealTimers();
   }
 });
+
+it('rechecks an ongoing or just finished load on the next task and tolerates a clock rollback', async () => {
+  vi.useFakeTimers();
+  try {
+    let at: number | null | undefined;
+    const run = vi.fn(() => { at = null; });
+    const { handler } = returnRefresh(run, () => at);
+    handler();
+    at = Date.now();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).not.toHaveBeenCalled();
+    vi.setSystemTime(at - 1000);
+    handler();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(run).toHaveBeenCalledOnce();
+    handler(); // visibilitychange in a later task, while the first read still owns the refresh
+    await vi.advanceTimersByTimeAsync(10);
+    expect(run).toHaveBeenCalledOnce();
+    at = undefined; // that read failed, so a later return can try again
+    handler();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
