@@ -14,7 +14,7 @@ import {
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
 import { notetypeByName, questionReader, rows, wordRows } from '../anki/noteFields';
-import { previewNote } from '../components/notetypes/notetypePreview';
+import { previewFields, previewNote } from '../components/notetypes/notetypePreview';
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
 import { readRetention } from '../jlpt/readinessLogic';
@@ -720,6 +720,14 @@ describe('Live desktop host RPC integration', () => {
     const source = await notes.getNote(sample!.id);
     expect(sample?.fields).toEqual(source.fields);
     expect(sample?.tags).toEqual(source.tags);
+    // The renderer still resolves field names against the persisted type before a save.
+    const stored = wordType.fields;
+    const draft = [stored[1], stored[0], ...stored.slice(2)];
+    const values = stored.map((_, i) => 'synthetic-field-' + i);
+    const preview = await scheduler.renderUncommittedCard({
+      ...sample!, fields: previewFields(values, stored, draft),
+    }, 0, { name: 'T', config: { qFormat: '{{' + stored[0].name + '}}', aFormat: '{{FrontSide}}' } }, true);
+    expect(preview.questionNodes.map(n => n.text).join('')).toContain('synthetic-field-0');
     expect(wordType.name).toBe('JLPT MAX덱 어휘');
     const [base, extra, audio, reverse, other, later, grammar, tomorrow, interday] = await Promise.all([
       'Word:W1 card:어휘', 'Word:W2 card:어휘', 'Word:W1 card:음성', 'Word:W1 "card:어휘(한국어→일본어)"',

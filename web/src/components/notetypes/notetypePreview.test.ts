@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { rows } from '../../anki/noteFields';
-import { previewField, previewNote } from './notetypePreview';
+import { previewFields, previewNote } from './notetypePreview';
 
 vi.mock('../../anki/noteFields', () => ({ rows: vi.fn() }));
 
@@ -16,9 +16,10 @@ it('reads one sample in a bound query and preserves both large ids', async () =>
   expect(sample?.fields).toEqual(['A', 'B']);
 });
 
-it('uses the original field ordinal for previews after moves and deletions', () => {
+it('fills the stored positions even after a pending reorder, deletion or replacement', () => {
   const sample = ['A', 'B', 'C'];
-  expect(previewField(sample, { ord: { val: 2 } })).toBe('C');
-  expect(previewField(sample, { ord: { val: 0 } })).toBe('A');
-  expect(previewField(sample, {})).toBeUndefined();
+  const stored = sample.map((name, val) => ({ name, ord: { val } }));
+  expect(previewFields(sample, stored, [stored[2], stored[0], stored[1]])).toEqual(sample);
+  expect(previewFields(sample, stored, [stored[2], stored[0]])).toEqual(['A', '', 'C']);
+  expect(previewFields(sample, stored, [stored[0], { name: 'D' }, stored[2]])).toEqual(['A', '', 'C']);
 });

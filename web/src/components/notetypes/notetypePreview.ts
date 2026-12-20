@@ -15,7 +15,9 @@ export async function previewNote(type: string, signal: AbortSignal) {
     tags: tags.split(' ').filter(Boolean), fields: fields.split('\u001f') };
 }
 
-export function previewField(values: readonly string[] | null | undefined, field: FieldItem) {
-  const ord = field.ord?.val;
-  return ord == null ? undefined : values?.[ord];
+// renderUncommittedCard takes a draft template, but resolves field names on
+// the stored type. A deletion must leave a gap until the new schema is saved.
+export function previewFields(values: readonly string[] | null | undefined, stored: readonly FieldItem[], draft: readonly FieldItem[]) {
+  const kept = new Set(draft.map(field => field.ord?.val));
+  return stored.map((_, index) => kept.has(index) ? values?.[index] ?? '' : '');
 }

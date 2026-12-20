@@ -20,7 +20,7 @@ import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { ChunkedCodeEditor, type ChunkedCodeEditorHandle } from './ChunkedCodeEditor';
 import { copy } from '../../copy/remaining';
 import { saveAndReadBack } from './notetypeSave';
-import { previewField, previewNote } from './notetypePreview';
+import { previewFields, previewNote } from './notetypePreview';
 import { optionalDeadline } from '../../jlpt/optionalRead';
 import {
   adoptSavedOrds,
@@ -271,9 +271,10 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         }
       }
 
-      const hydratedFields = (fields ?? []).map((f, idx) => {
-        const existing = previewField(sampleNote.fields, f);
+      const stored = notetype.fields ?? [];
+      const hydratedFields = previewFields(sampleNote.fields, stored, fields).map((existing, idx) => {
         if (existing && existing.trim()) return existing;
+        const f = stored[idx];
         return isCloze && idx === 0
           ? '예시 {{c1::빈칸}} 문장입니다.'
           : `${f.name || `필드 ${idx + 1}`} 예시`;
