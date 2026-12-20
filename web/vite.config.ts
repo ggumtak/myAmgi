@@ -34,6 +34,18 @@ function uiBundle(): Plugin {
         source: JSON.stringify({ version, minBuild, flavor: 'pro', profileProtocol: 2 }) + '\n',
       });
       const chunks = Object.values(bundle).filter(chunk => chunk.type === 'chunk');
+      // Follow static imports only. Even a small import of a plan helper can
+      // move the whole module ahead of the first usable deck list.
+      const startup = new Set(chunks.filter(chunk => chunk.isEntry));
+      for (const chunk of startup) {
+        const eager = chunk.moduleIds.find(id =>
+          /\/src\/jlpt\/(?:plan|usePlan|HomeCard|JlptView|homePrefs)\.tsx?$/.test(id.replaceAll('\\', '/')));
+        if (eager) this.error(`JLPT planning must load after the deck list: ${eager}`);
+        for (const name of chunk.imports) {
+          const child = bundle[name];
+          if (child?.type === 'chunk') startup.add(child);
+        }
+      }
       const entryFor = (suffix: string) => chunks.find(c => c.isDynamicEntry &&
         c.moduleIds.some(id => id.replaceAll('\\', '/').endsWith(suffix)));
       const entry = entryFor('/src/game/ProGame.tsx');

@@ -4,7 +4,7 @@ import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
 import { invalidatePlan } from '../../jlpt/availability';
-import { HOME_PREF } from '../../jlpt/settings';
+import { HOME_PREF } from '../../jlpt/constants';
 import { InlineRetry } from '../../jlpt/InlineRetry';
 import { copy } from '../../copy/remaining';
 import { useStudyGame } from '../../gameGate';

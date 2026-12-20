@@ -1,9 +1,9 @@
 import { getConfigJson, setConfigJson } from '../anki/config';
 import type { HostPrefs } from '../host';
 import { clockWriter, MAX_CLOCKS, readClock } from './homePrefs';
+import { HOME_PREF, LEVELS, type Level } from './constants';
 
-export const LEVELS = ['N5', 'N4', 'N3', 'N2', 'N1'] as const;
-export type Level = typeof LEVELS[number];
+export { HOME_PREF, LEVELS, type Level };
 export interface Goal {
   level: Level;
   examDate: string;
@@ -19,7 +19,6 @@ export interface DailySettings {
 }
 
 const GOAL_KEY = 'myamgi.jlpt.v1';
-export const HOME_PREF = 'jlpt.showHome';
 const BOOK_PREF = 'jlpt.bookMinutes.v1';
 export const DEFAULT_GOAL: Goal = { level: 'N3', examDate: '2027-07-04' };
 export const DEFAULT_DAILY: DailySettings = {
