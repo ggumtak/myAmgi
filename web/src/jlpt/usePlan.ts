@@ -51,8 +51,7 @@ function saveClock(clock: NonNullable<UnsavedClock>, patch: (make: (prefs: HostP
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
   source: NonNullable<Awaited<ReturnType<typeof identity>>>, signal: AbortSignal) {
   const base = await loadSnapshot(tree, signal, source.goal);
-  const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, s);
-  const hour = new Date(base.clock.start).getHours();
+  const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, base.clock, s);
   let initial = base.reviews;
   const reviews = optionalRead(async s => {
     const result = initial ?? await readReviews(base.goal.level, base.root, base.clock, s);
@@ -63,7 +62,7 @@ async function load(version: number, day: string, tree: DeckTreeNode | undefined
     return optionalRead(s => readRecords(domain, s, source.stamp));
   }
   return { ...base, reviews, kanji: optionalRead(detailed),
-    dailyKanji: optionalRead(s => dailyKanji(base.root, day, hour, base.goal.level, s)),
+    dailyKanji: optionalRead(s => dailyKanji(base.root, day, base.clock, base.goal.level, s)),
     questions: optionalRead(s => loadQuestions(base.goal.level, s)),
     dailyQuestions: optionalRead(s => dailyQuestions(base.goal.level, s)),
     practice: journal('practice'), mock: journal('mock') };

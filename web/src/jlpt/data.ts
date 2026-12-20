@@ -37,7 +37,7 @@ export async function nextReview(deck: number, signal: AbortSignal, headStillNew
   const date = studyDayKey(new Date(clock.start), hour);
   const [base, kanji] = await Promise.all([
     courses(goal.level, clock, root, deckTarget, signal, goal.savedAt),
-    kanjiQuota(root, date, hour, signal),
+    kanjiQuota(root, date, clock, signal),
   ]);
   signal.throwIfAborted();
   if (base.failed.size) throw Error('Incomplete course counts');

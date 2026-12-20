@@ -33,6 +33,14 @@ export interface CourseDay {
   introduced: number;
   target?: DeckTarget;
   available?: number;
+  reds?: { deckId: number; count: number };
+}
+
+// A course can span several decks. Resume one at a time, including the
+// previous deck when the next new card has already moved to another volume.
+export function addReds(reds: CourseDay['reds'], deckId: number, count: number) {
+  if (!count || (reds && reds.deckId !== deckId)) return reds;
+  return { deckId, count: (reds?.count ?? 0) + count };
 }
 export const reviewLabels = {
   words: '어휘', basic: '기초 한자', book: '상용 한자', grammar: '기본 문법',
@@ -84,13 +92,13 @@ function quota(day: CourseDay, baseline: number, unseen: number, time: Timeline)
     ? Math.min(morning, Math.max(baseline, Math.ceil(morning / time.studyDays)))
     : 0;
   const remaining = Math.max(0, limit - introduced);
-  const active = limit > 0 && (target !== undefined || remaining === 0);
-  const done = active && !remaining;
+  const active = !!day.reds || (limit > 0 && (target !== undefined || remaining === 0));
+  const done = active && !remaining && !day.reds;
   const limited = !!target && active && Math.min(remaining, target.uncapped) > target.newCount;
   return {
     active, done, limited, remaining, introduced, limit, baseline, available: day.available,
     recommended: target ? Math.min(remaining, target.newCount, day.available ?? target.uncapped) : 0,
-    target: active && !done ? target : undefined,
+    reds: day.reds, target: active && remaining ? target : undefined,
     reason: time.pause || (!active ? '새로 볼 카드가 없어요' : ''),
   };
 }
@@ -109,17 +117,17 @@ function kanjiPlan(day: KanjiDay, weekly: number) {
   // A scope or a deck can end mid-sitting. Only the end of both sources
   // can shorten the available work, never the exam date or a daily limit.
   const stock = day.stats.basic - day.stats.basicStarted + day.stats.bookRemaining;
-  const done = studied >= block || onPace || (studied > 0 && !stock);
+  const reached = studied >= block || onPace || (studied > 0 && !stock);
   const { target } = day;
-  const active = !!target || done;
+  const active = !!target || reached || !!day.reds;
   const left = Math.min(stock, Math.max(0, block - studied));
   const inDeck = Math.min(left, day.available ?? target?.uncapped ?? 0);
   const extra = target ? Math.max(0, inDeck - target.newCount) : 0;
   const nudge = !!target && stock >= block && oldest >= 3 && !counts.slice(0, 3).some(Boolean);
   return {
-    ...day, block, studied, week, weekly, onPace, done, active, nudge, extra,
-    limited: !!target && (!target.newCount || (extra > 0 && (!done || studied > 0))),
-    remaining: target && !done ? left : 0,
+    ...day, block, studied, week, weekly, onPace, done: reached && !day.reds, active, nudge, extra,
+    limited: !!target && (!target.newCount || (extra > 0 && (!reached || studied > 0))),
+    remaining: target && !reached ? left : 0,
   };
 }
 
@@ -189,7 +197,7 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
     + Number(!!(slot?.available || slot?.done));
   const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;
   const next = reviews.current ? (reviews.target ? '오늘 복습' : null)
-    : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법'
+    : kanji?.remaining || kanji?.reds ? '새 한자' : words.target || words.reds ? '새 단어' : grammar.target || grammar.reds ? '기본 문법'
     : slot?.available && !slot.done && !(prioritizePractice && hasPractice && !minutes) ? '덱 문제'
     : minutes || !hasPractice ? null : '독해·청해';
   return { time, reviews, stop, kanji, words, grammar, total, done, next, pace, ...estimate, slot };

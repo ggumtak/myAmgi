@@ -696,6 +696,79 @@ describe('Live desktop host RPC integration', () => {
     expect(session.remainingNew(1)).toBe(0);
   }, 10000);
 
+  for (const ahead of [1200, 0]) it(`checks a 600s step behind a capped NEW head (learnAheadSecs=${ahead})`, async ctx => {
+    if (!proc) return ctx.skip();
+    const full = !!(globalThis as { process?: { env: Record<string, string> } }).process?.env.MYAMGI_FULL_STEP;
+    const prefs = await tools.getPreferences();
+    try {
+      await tools.setPreferences({ ...prefs, scheduling: { ...prefs.scheduling, learnAheadSecs: ahead } });
+      const name = 'Drain' + ahead;
+      const did = await decks.createSimpleDeck(name);
+      const ntid = (await notetypes.getNotetypeNames())[0].id!;
+      for (let i = 0; i < 3; i++) {
+        const note = await notes.newNote(ntid);
+        note.fields = [name + i, 'A'];
+        await notes.addNote(note, did);
+      }
+      await decks.getStudyDeck(did);
+      const head = async () => (await scheduler.getQueuedCards(3, false)).cards[0];
+      const learning = async () => (await scheduler.getQueuedCards(3, true)).cards;
+      const last = await head();
+      const cid = toNumber(last.card?.id);
+      const step = last.states!.good!.normal!.learning!;
+      expect(step.scheduledSecs).toBe(600);
+      // MYAMGI_FULL_STEP=1 runs the full idle interval. Keep the usual suite fast.
+      if (!full) step.scheduledSecs = 2;
+      await scheduler.answerCard(cid, last.states!, scheduler.Rating.GOOD, 1000);
+      const due = (await search.getCard(cid)).due;
+      expect(due * 1000).toBeGreaterThan(Date.now());
+      const history = await scheduler.undoStatus();
+      const next = await head();
+      expect(next.queue).toBe(0);
+      expect(studyPrefix(await learning(), 0, did)).toEqual([]);
+      await new Promise(resolve => setTimeout(resolve, due * 1000 + 250 - Date.now()));
+      const ready = studyPrefix(await learning(), 0, did);
+      if (ahead === 0) {
+        // With no look-ahead the cached queue can stay empty even past due.
+        expect(ready).toEqual([]);
+        expect((await search.getCard(cid)).queue).toBe(1);
+        expect((await head()).card?.id).toEqual(next.card?.id);
+        expect(await scheduler.undoStatus()).toEqual(history);
+        return;
+      }
+      expect(ready.map(q => toNumber(q.card?.id))).toEqual([cid]);
+      expect(await scheduler.undoStatus()).toEqual(history);
+      ready[0].states!.again!.normal!.learning!.scheduledSecs = 2;
+      await scheduler.answerCard(cid, ready[0].states!, scheduler.Rating.AGAIN, 1000);
+      const logs = () => rows('select cid,ease from revlog where cid=? order by id', [cid]);
+      const expected = [[cid, 3], [cid, 1]];
+      expect(await logs()).toEqual(expected);
+      expect((await head()).card?.id).toEqual(next.card?.id);
+      expect(studyPrefix(await learning(), 0, did)).toEqual([]);
+      await scheduler.undo();
+      expect((await learning())[0].card?.id).toEqual(ready[0].card?.id);
+      expect((await scheduler.undoStatus()).redo).toBeTruthy();
+      await scheduler.undo();
+      expect(await logs()).toEqual([]);
+      expect((await head()).card?.id).toEqual(last.card?.id);
+      await scheduler.redo();
+      await learning();
+      expect((await scheduler.undoStatus()).redo).toBeTruthy();
+      await scheduler.redo();
+      expect(await logs()).toEqual(expected);
+      expect((await head()).card?.id).toEqual(next.card?.id);
+      const againDue = (await search.getCard(cid)).due;
+      await new Promise(resolve => setTimeout(resolve, againDue * 1000 + 250 - Date.now()));
+      const [again] = studyPrefix(await learning(), 0, did);
+      expect(toNumber(again.card?.id)).toBe(cid);
+      await scheduler.answerCard(cid, again.states!, scheduler.Rating.AGAIN, 1000);
+      expect(await logs()).toEqual([...expected, [cid, 1]]);
+      expect((await head()).card?.id).toEqual(next.card?.id);
+    } finally {
+      await tools.setPreferences(prefs);
+    }
+  }, 800000);
+
   it('unlocks the remaining new cards when a real daily limit is reached', async () => {
     if (!proc) return;
     const id = await decks.createSimpleDeck('한도 실험');
@@ -844,17 +917,25 @@ describe('Live desktop host RPC integration', () => {
     expect((await decks.getDeck(ids.base)).normal?.newLimit).toBe(1);
     await decks.updateDeck(base);
 
-    async function introduce(deckId: number) {
+    async function introduce(deckId: number, rating: scheduler.Rating = scheduler.Rating.EASY) {
       await decks.getStudyDeck(deckId);
       const card = (await scheduler.getQueuedCards(1)).cards[0];
-      await scheduler.answerCard(card.card!.id!, card.states!, scheduler.Rating.EASY, 1000);
+      await scheduler.answerCard(card.card!.id!, card.states!, rating, 1000);
     }
     await introduce(ids.audio);
     expect((await read()).words.introduced).toBe(0);
+    await introduce(ids.base, scheduler.Rating.AGAIN);
+    expect((await read()).words.reds).toEqual({ deckId: ids.base, count: 1 });
+    expect((await boundary()).work).toMatchObject({ course: 'words', deckId: ids.base, cap: 0 });
+    await scheduler.undo();
+    expect((await read()).words.reds).toBeUndefined();
     await introduce(ids.base);
     const last = await scheduler.undoStatus();
     expect((await boundary()).work).toMatchObject({ course: 'words', deckId: ids.extra, cap: 1 });
     expect((await scheduler.undoStatus()).lastStep).toBe(last.lastStep);
+    await introduce(ids.grammar, scheduler.Rating.GOOD);
+    expect((await read()).grammar.reds).toEqual({ deckId: ids.grammar, count: 1 });
+    await scheduler.undo();
     await introduce(ids.grammar);
     const next = await read();
     expect(next.words).toMatchObject({ introduced: 1, target: { deckId: ids.extra, label: 'N5 추가' } });
@@ -959,7 +1040,8 @@ describe('Live desktop host RPC integration', () => {
   it('reads kanji and recognition words across moved decks, honoring limits, previews, learning and undo', async ctx => {
     if (!proc) return ctx.skip();
     const day = studyDayKey(new Date(), (await tools.getPreferences()).scheduling?.rollover ?? 4);
-    const kanji = optionalRead(async () => loadKanji(0, 'N3', day, await decks.deckTree()));
+    const clock = await timing();
+    const kanji = optionalRead(async () => loadKanji(0, 'N3', day, await decks.deckTree(), clock));
     await kanji.load();
     expect(kanji.get().failed).toBe(true);
     const { basic, book, ids, glyphs } = await seedKanji();
@@ -1000,7 +1082,7 @@ describe('Live desktop host RPC integration', () => {
       get.mockRestore();
     }
     expect(kanji.get().value?.stats.basic).toBe(3);
-    const read = async (level: 'N3' | 'N2' = 'N3') => (await loadKanji(1, level, day, await decks.deckTree()))!;
+    const read = async (level: 'N3' | 'N2' = 'N3') => (await loadKanji(1, level, day, await decks.deckTree(), clock))!;
     const [seen] = await search.searchCards('nid:' + ids[2] + ' card:어휘');
     const [audio] = await search.searchCards('nid:' + ids[0] + ' card:3');
     const bookIds = (await search.searchCards('deck:Synthetic::B')).sort((a, b) => a - b);
@@ -1015,9 +1097,9 @@ describe('Live desktop host RPC integration', () => {
     expect(before.stats.next).toMatchObject({ level: 'N2', total: 5, started: 1, remaining: 4 });
     expect((await read('N2')).stats.total).toBe(5);
     const practice = await startCustomStudy(basic, 'practice', 3);
-    async function answer() {
+    async function answer(rating: scheduler.Rating = scheduler.Rating.EASY) {
       const [queued] = (await scheduler.getQueuedCards(1)).cards;
-      await scheduler.answerCard(queued.card!.id!, queued.states!, scheduler.Rating.EASY, 1000);
+      await scheduler.answerCard(queued.card!.id!, queued.states!, rating, 1000);
     }
     await answer();
     expect(await read()).toMatchObject({ introduced: 0, stats: { basicStarted: 0 } });
@@ -1025,12 +1107,13 @@ describe('Live desktop host RPC integration', () => {
     expect((await loadReview('N3', 'basic')).due).toBe(0);
     await decks.emptyFilteredDeck(practice);
     await decks.getStudyDeck(basic);
-    await answer();
+    await answer(scheduler.Rating.AGAIN);
     const after = await read();
     expect(after).toMatchObject({ introduced: 1, upcoming: 3, target: { deckId: book },
       history: { counts: [1, 0, 0, 0, 0, 0, 0] }, stats: { basicStarted: 1, started: 1, recent: 0 } });
-    const compact = await dailyKanji(await decks.deckTree(), day, (await tools.getPreferences()).scheduling?.rollover ?? 4,
-      'N3', new AbortController().signal);
+    const compact = await dailyKanji(await decks.deckTree(), day, clock, 'N3', new AbortController().signal);
+    expect(after.reds).toEqual({ deckId: basic, count: 1 });
+    expect(compact?.reds).toEqual(after.reds);
     expect(compact?.related).toEqual(after.related);
     expect(compact?.upcoming).toBe(after.upcoming);
     expect(after.related[0].glyph).toBe(glyphs[0]);
@@ -1046,10 +1129,10 @@ describe('Live desktop host RPC integration', () => {
     const word = await notes.getNote(ids[3]);
     word.fields[0] = `<p><font color="red">${glyphs[4]}</font>${glyphs[3]}</p>`;
     await notes.updateNotes([word]);
-    const changed = await loadKanji(2, 'N3', day, await decks.deckTree());
+    const changed = await loadKanji(2, 'N3', day, await decks.deckTree(), clock);
     expect(changed?.stats).toMatchObject({ total: 4, started: 1, remaining: 3, missing: 0 });
     await scheduler.undo();
-    expect((await loadKanji(3, 'N3', day, await decks.deckTree()))?.stats.remaining).toBe(2);
+    expect((await loadKanji(3, 'N3', day, await decks.deckTree(), clock))?.stats.remaining).toBe(2);
   }, 20000);
 
   it('loads recorded examples, linked kanji and scoped true retention after the int64 import', async ctx => {
