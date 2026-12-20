@@ -4,6 +4,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UiWatchdogTest {
+    @Test fun responsiveWritesNeverConsumeTheOneWarning() {
+        val watch = UiWatchdog()
+        watch.arm(0)
+        for (now in 0L..60_000L step 2000L) {
+            watch.answered(watch.probe(now)!!)
+            assertEquals(WatchdogAction.NONE, watch.sample(now, true, true, now, true))
+        }
+        watch.probe(60_000)
+        assertEquals(WatchdogAction.NONE, watch.sample(74_999, true, true, 74_999, true))
+        assertEquals(WatchdogAction.WAIT, watch.sample(75_000, true, true, 75_000, true))
+        watch.cancel()
+        watch.arm(80_000)
+        assertEquals(WatchdogAction.NONE, watch.sample(100_000, true, true, 20_000, false))
+    }
+
+    @Test fun responsiveSlowReadNeedsContinuousForegroundTime() {
+        val watch = UiWatchdog()
+        watch.arm(0)
+        watch.cancel(keepProbe = true)
+        watch.arm(50_000)
+        watch.answered(watch.probe(50_000)!!)
+        assertEquals(WatchdogAction.NONE, watch.sample(64_999, true, true, 64_999, false))
+        assertEquals(WatchdogAction.NONE, watch.sample(65_000, true, true, 14_999, false))
+        assertEquals(WatchdogAction.OFFER_RECOVERY, watch.sample(65_001, true, true, 15_000, false))
+    }
+
     @Test fun offersRecoveryOnlyForStalledForegroundOta() {
         assertEquals(WatchdogAction.NONE, decideWatchdog(false, true, 60_000, false))
         assertEquals(WatchdogAction.NONE, decideWatchdog(true, false, 60_000, false))
@@ -35,7 +61,7 @@ class UiWatchdogTest {
             arm(100)
             sample(15100, true, ready, if (ready) 20000 else 0, busy)
         }
-        assertEquals(WatchdogAction.WAIT, stalled(true, true))
+        assertEquals(WatchdogAction.NONE, stalled(true, true))
         assertEquals(WatchdogAction.WAIT, stalled(false, true))
         assertEquals(WatchdogAction.OFFER_RECOVERY, stalled(true, false))
         assertEquals(WatchdogAction.OFFER_RECOVERY, stalled(false, false))
