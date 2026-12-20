@@ -1,5 +1,26 @@
 import type { AnkiTypes } from '../../anki/generated';
+import { rows } from '../../anki/noteFields';
 import { toNumber } from '../../anki/rpc';
+
+type Entry = AnkiTypes.scheduler.QueuedCards.QueuedCard.$Properties;
+export type RedWait = { count: number; dueAt: number; cutoff: number };
+
+// A learning-only response can include future steps and exceed the fetch limit.
+export function deckReds<T extends Entry>(cards: T[], deckId: number, cutoff: number) {
+  return cards.filter(({ queue, card }) => queue === 1 && card?.queue === 1 &&
+    toNumber(card.deckId) === deckId && !toNumber(card.originalDeckId) &&
+    typeof card.due === 'number' && card.due * 1000 < cutoff);
+}
+
+// Only at a would-be end. An empty engine window does not mean a finished deck.
+export async function redBoundary(deckId: number, cutoff: number, learning: Entry[]): Promise<RedWait | null> {
+  if (Date.now() >= cutoff) return null;
+  if (learning.length) return { count: learning.length, dueAt: learning[0].card!.due! * 1000, cutoff };
+  const [[count, due]] = await rows<[number, number | null]>(
+    'select count(*), min(due) from cards where did=? and odid=0 and queue=1 and due<?',
+    [deckId, cutoff / 1000]);
+  return count && due !== null && Date.now() < cutoff ? { count, dueAt: due * 1000, cutoff } : null;
+}
 
 // Use only a prefix, including for speculative rendering. A rejected head
 // stays in Anki's queue and no card behind it becomes actionable.
