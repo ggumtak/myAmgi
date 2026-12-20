@@ -55,6 +55,10 @@ data class MediaFingerprint(val dirMtime: Long, val dbMtime: Long)
  */
 object AnkiEngine {
     private val lock = Any()
+    @Volatile internal var slowOperation: (String) -> Unit = {}
+    internal val monitor = EngineMonitor(lock) { slowOperation(it) }
+    fun health() = monitor.health()
+    private fun <T> measured(op: String, block: () -> T): T = monitor.measured(op, block)
 
     @Volatile
     private var backend: Backend? = null
@@ -113,7 +117,7 @@ object AnkiEngine {
 
     /** For JVM unit tests or custom storage roots. */
     fun setCollectionDir(dir: File) {
-        synchronized(lock) {
+        measured("setCollectionDir") {
             if (collectionDir?.absolutePath != dir.absolutePath || canonicalMediaDir == null) {
                 closeCollectionOnlyLocked()
                 if (!dir.exists()) dir.mkdirs()
@@ -152,7 +156,7 @@ object AnkiEngine {
         return created
     }
 
-    fun ensureOpen(): Backend = synchronized(lock) {
+    fun ensureOpen(): Backend = measured("ensureOpen") {
         val b = getOrCreateBackendLocked()
         if (!collectionOpened) {
             val colFile = getCollectionFile()
@@ -173,15 +177,15 @@ object AnkiEngine {
         collectionOpened = false
     }
 
-    fun closeCollection() = synchronized(lock) {
+    fun closeCollection() = measured("closeCollection") {
         closeCollectionOnlyLocked()
     }
 
     /** Hold the same lock as all collection operations from the final backup through reopen/rollback. */
-    internal fun <T> transferExclusive(block: () -> T): T = synchronized(lock, block)
+    internal fun <T> transferExclusive(block: () -> T): T = measured("transfer", block)
 
     /** A failed close must stop the transfer before it moves any files. */
-    internal fun closeForTransfer() = synchronized(lock) {
+    internal fun closeForTransfer() = measured("closeForTransfer") {
         if (collectionOpened) {
             checkNotNull(backend).closeCollection(false)
             collectionOpened = false
@@ -189,7 +193,7 @@ object AnkiEngine {
     }
 
     /** On rollback failure only startup recovery may reinstall the collection directory. */
-    internal fun suspendForRecovery() = synchronized(lock) {
+    internal fun suspendForRecovery() = measured("suspendForRecovery") {
         closeAll()
         collectionDir = null
         canonicalMediaDir = null
@@ -201,24 +205,26 @@ object AnkiEngine {
         return BackendFactory.getBackend(listOf("ko", "en")).use { it.stageCollection(pkg, target) }
     }
 
-    fun closeAll() = synchronized(lock) {
+    fun closeAll() = measured("closeAll") {
         closeCollectionOnlyLocked()
         runCatching { backend?.close() }
         backend = null
     }
 
-    fun <T> withBackend(block: (Backend) -> T): T = synchronized(lock) {
+    fun <T> withBackend(block: (Backend) -> T): T = withBackend("backend", block)
+
+    private fun <T> withBackend(op: String, block: (Backend) -> T): T = measured(op) {
         block(ensureOpen())
     }
 
     // --- Decks ---
 
     // A zero timestamp makes the backend skip due-count calculation (all counts 0), so pass "now" in seconds.
-    fun deckTree(): DeckTreeNode = withBackend { it.deckTree(System.currentTimeMillis() / 1000L) }
+    fun deckTree(): DeckTreeNode = withBackend("deckTree") { it.deckTree(System.currentTimeMillis() / 1000L) }
 
-    fun getDeckNames(): List<DeckNameId> = withBackend { it.getDeckNames(false, true) }
+    fun getDeckNames(): List<DeckNameId> = withBackend("getDeckNames") { it.getDeckNames(false, true) }
 
-    fun createDeck(name: String): Long = withBackend { b ->
+    fun createDeck(name: String): Long = withBackend("createDeck") { b ->
         val deck = Deck.newBuilder()
             .setName(name.trim())
             .setCommon(Deck.Common.getDefaultInstance())
@@ -227,29 +233,29 @@ object AnkiEngine {
         b.addDeck(deck).id
     }
 
-    fun renameDeck(deckId: Long, newName: String) = withBackend { b ->
+    fun renameDeck(deckId: Long, newName: String) = withBackend("renameDeck") { b ->
         b.renameDeck(deckId, newName.trim())
     }
 
-    fun deleteDeck(deckId: Long) = withBackend { b ->
+    fun deleteDeck(deckId: Long) = withBackend("deleteDeck") { b ->
         b.removeDecks(listOf(deckId))
     }
 
-    fun setDeckCollapsed(deckId: Long, collapsed: Boolean) = withBackend { b ->
+    fun setDeckCollapsed(deckId: Long, collapsed: Boolean) = withBackend("setDeckCollapsed") { b ->
         b.setDeckCollapsed(deckId, collapsed, SetDeckCollapsedRequest.Scope.REVIEWER)
     }
 
-    fun setCurrentDeck(deckId: Long) = withBackend { b ->
+    fun setCurrentDeck(deckId: Long) = withBackend("setCurrentDeck") { b ->
         b.setCurrentDeck(deckId)
     }
 
     // --- Study & Scheduling ---
 
-    fun getQueuedCards(fetchLimit: Int = 5): QueuedCards = withBackend { b ->
+    fun getQueuedCards(fetchLimit: Int = 5): QueuedCards = withBackend("getQueuedCards") { b ->
         b.getQueuedCards(fetchLimit, false)
     }
 
-    fun describeNextStates(states: SchedulingStates): List<String> = withBackend { b ->
+    fun describeNextStates(states: SchedulingStates): List<String> = withBackend("describeNextStates") { b ->
         b.describeNextStates(states)
     }
 
@@ -258,7 +264,7 @@ object AnkiEngine {
         states: SchedulingStates,
         rating: CardAnswer.Rating,
         millisecondsTaken: Int
-    ): OpChanges = withBackend { b ->
+    ): OpChanges = withBackend("answerCard") { b ->
         val newState = when (rating) {
             CardAnswer.Rating.AGAIN -> states.again
             CardAnswer.Rating.HARD -> states.hard
@@ -277,35 +283,35 @@ object AnkiEngine {
         b.answerCard(answer)
     }
 
-    fun renderExistingCard(cardId: Long, browser: Boolean = false): RenderCardResponse = withBackend { b ->
+    fun renderExistingCard(cardId: Long, browser: Boolean = false): RenderCardResponse = withBackend("renderExistingCard") { b ->
         b.renderExistingCard(cardId, browser, false)
     }
 
-    fun getCard(cardId: Long): Card = withBackend { it.getCard(cardId) }
+    fun getCard(cardId: Long): Card = withBackend("getCard") { it.getCard(cardId) }
 
-    fun getNote(noteId: Long): Note = withBackend { it.getNote(noteId) }
+    fun getNote(noteId: Long): Note = withBackend("getNote") { it.getNote(noteId) }
 
-    fun cardsOfNote(noteId: Long): List<Long> = withBackend { it.cardsOfNote(noteId) }
+    fun cardsOfNote(noteId: Long): List<Long> = withBackend("cardsOfNote") { it.cardsOfNote(noteId) }
 
-    fun suspendCards(cardIds: List<Long>) = withBackend { b ->
+    fun suspendCards(cardIds: List<Long>) = withBackend("suspendCards") { b ->
         b.buryOrSuspendCards(cardIds, emptyList(), BuryOrSuspendCardsRequest.Mode.SUSPEND)
     }
 
-    fun buryCards(cardIds: List<Long>) = withBackend { b ->
+    fun buryCards(cardIds: List<Long>) = withBackend("buryCards") { b ->
         b.buryOrSuspendCards(cardIds, emptyList(), BuryOrSuspendCardsRequest.Mode.BURY_USER)
     }
 
-    fun undo(): Boolean = withBackend { b ->
+    fun undo(): Boolean = withBackend("undo") { b ->
         runCatching { b.undo() }.isSuccess
     }
 
-    fun redo(): Boolean = withBackend { b ->
+    fun redo(): Boolean = withBackend("redo") { b ->
         runCatching { b.redo() }.isSuccess
     }
 
     // --- Notes & Search ---
 
-    fun addNote(notetypeId: Long, deckId: Long, fields: List<String>, tags: List<String>): Long = withBackend { b ->
+    fun addNote(notetypeId: Long, deckId: Long, fields: List<String>, tags: List<String>): Long = withBackend("addNote") { b ->
         val note = b.newNote(notetypeId).toBuilder()
             .clearFields()
             .addAllFields(fields)
@@ -315,7 +321,7 @@ object AnkiEngine {
         b.addNote(note, deckId).noteId
     }
 
-    fun updateNote(noteId: Long, fields: List<String>, tags: List<String>) = withBackend { b ->
+    fun updateNote(noteId: Long, fields: List<String>, tags: List<String>) = withBackend("updateNote") { b ->
         val existing = b.getNote(noteId)
         val updated = existing.toBuilder()
             .clearFields()
@@ -326,31 +332,31 @@ object AnkiEngine {
         b.updateNotes(listOf(updated), false)
     }
 
-    fun removeNotes(noteIds: List<Long>) = withBackend { b ->
+    fun removeNotes(noteIds: List<Long>) = withBackend("removeNotes") { b ->
         b.removeNotes(noteIds, emptyList())
     }
 
-    fun searchNotes(query: String): List<Long> = withBackend { b ->
+    fun searchNotes(query: String): List<Long> = withBackend("searchNotes") { b ->
         b.searchNotes(query, SortOrder.newBuilder().setNone(Empty.getDefaultInstance()).build())
     }
 
-    fun searchCards(query: String): List<Long> = withBackend { b ->
+    fun searchCards(query: String): List<Long> = withBackend("searchCards") { b ->
         b.searchCards(query, SortOrder.newBuilder().setNone(Empty.getDefaultInstance()).build())
     }
 
-    fun moveCardsToDeck(cardIds: List<Long>, deckId: Long) = withBackend { b ->
+    fun moveCardsToDeck(cardIds: List<Long>, deckId: Long) = withBackend("moveCardsToDeck") { b ->
         b.setDeck(cardIds, deckId)
     }
 
     // --- Notetypes & Unlimited Templates/CSS ---
 
-    fun getNotetypeNames(): List<NotetypeNameId> = withBackend { it.getNotetypeNames() }
+    fun getNotetypeNames(): List<NotetypeNameId> = withBackend("getNotetypeNames") { it.getNotetypeNames() }
 
-    fun getNotetype(notetypeId: Long): Notetype = withBackend { it.getNotetype(notetypeId) }
+    fun getNotetype(notetypeId: Long): Notetype = withBackend("getNotetype") { it.getNotetype(notetypeId) }
 
-    fun updateNotetype(notetype: Notetype): OpChanges = withBackend { it.updateNotetype(notetype) }
+    fun updateNotetype(notetype: Notetype): OpChanges = withBackend("updateNotetype") { it.updateNotetype(notetype) }
 
-    fun updateNotetypeCss(notetypeId: Long, css: String): OpChanges = withBackend { b ->
+    fun updateNotetypeCss(notetypeId: Long, css: String): OpChanges = withBackend("updateNotetypeCss") { b ->
         val nt = b.getNotetype(notetypeId)
         val updated = nt.toBuilder()
             .setConfig(nt.config.toBuilder().setCss(css).build())
@@ -363,7 +369,7 @@ object AnkiEngine {
         ord: Int,
         questionFormat: String? = null,
         answerFormat: String? = null
-    ): OpChanges = withBackend { b ->
+    ): OpChanges = withBackend("updateNotetypeTemplate") { b ->
         val nt = b.getNotetype(notetypeId)
         val templates = nt.templatesList.toMutableList()
         if (ord !in templates.indices) throw IndexOutOfBoundsException("Template ord $ord out of range")
@@ -378,7 +384,7 @@ object AnkiEngine {
 
     // --- Deck Options & FSRS ---
 
-    fun getDeckConfigsForUpdate(deckId: Long): DeckConfigsForUpdate = withBackend { b ->
+    fun getDeckConfigsForUpdate(deckId: Long): DeckConfigsForUpdate = withBackend("getDeckConfigsForUpdate") { b ->
         b.getDeckConfigsForUpdate(deckId)
     }
 
@@ -390,7 +396,7 @@ object AnkiEngine {
         relearnSteps: List<Float>,
         desiredRetention: Float,
         fsrsEnabled: Boolean
-    ) = withBackend { b ->
+    ) = withBackend("updateSimpleDeckOptions") { b ->
         val state = b.getDeckConfigsForUpdate(deckId)
         val targetConfigId = state.currentDeck.configId
         val updatedConfigs = state.allConfigList.map { cwe ->
@@ -423,13 +429,13 @@ object AnkiEngine {
         )
     }
 
-    fun isFsrsEnabled(deckId: Long = 1L): Boolean = withBackend { b ->
+    fun isFsrsEnabled(deckId: Long = 1L): Boolean = withBackend("isFsrsEnabled") { b ->
         b.getDeckConfigsForUpdate(deckId).fsrs
     }
 
     // --- Import / Export ---
 
-    fun importApkg(path: String): ImportResponse = withBackend { b ->
+    fun importApkg(path: String): ImportResponse = withBackend("importApkg") { b ->
         val options = ImportAnkiPackageOptions.newBuilder()
             .setMergeNotetypes(true)
             .setUpdateNotes(ImportAnkiPackageUpdateCondition.IMPORT_ANKI_PACKAGE_UPDATE_CONDITION_IF_NEWER)
@@ -440,7 +446,7 @@ object AnkiEngine {
         b.importAnkiPackage(path, options)
     }
 
-    fun importColpkg(colpkgPath: String) = synchronized(lock) {
+    fun importColpkg(colpkgPath: String) = measured("importColpkg") {
         val b = getOrCreateBackendLocked()
         closeCollectionOnlyLocked()
         collectionOpened = false
@@ -468,7 +474,7 @@ object AnkiEngine {
         includeScheduling: Boolean = true,
         includeMedia: Boolean = true,
         legacy: Boolean = false
-    ): Int = withBackend { b ->
+    ): Int = withBackend("exportApkg") { b ->
         val opts = ExportAnkiPackageOptions.newBuilder()
             .setWithScheduling(includeScheduling)
             .setWithDeckConfigs(true)
@@ -487,7 +493,7 @@ object AnkiEngine {
      * Exports the whole collection as `.colpkg`. The backend closes the collection while exporting,
      * so it is reopened afterwards (also on failure).
      */
-    fun exportColpkg(outPath: String, includeMedia: Boolean = true, legacy: Boolean = false) = synchronized(lock) {
+    fun exportColpkg(outPath: String, includeMedia: Boolean = true, legacy: Boolean = false) = measured("exportColpkg") {
         val b = ensureOpen()
         try {
             b.exportCollectionPackage(outPath, includeMedia, legacy)
@@ -504,12 +510,12 @@ object AnkiEngine {
      * Anki also thins old backups in that folder by its daily/weekly/monthly limits.
      * Returns false if the backend decided no backup was needed.
      */
-    fun createBackup(backupDir: File, force: Boolean = true): Boolean = withBackend { b ->
+    fun createBackup(backupDir: File, force: Boolean = true): Boolean = withBackend("createBackup") { b ->
         backupDir.mkdirs()
         b.createBackup(backupDir.absolutePath, force, true)
     }
 
-    fun importCsvUtf8(utf8Path: String, deckId: Long, notetypeId: Long): ImportResponse = withBackend { b ->
+    fun importCsvUtf8(utf8Path: String, deckId: Long, notetypeId: Long): ImportResponse = withBackend("importCsvUtf8") { b ->
         val req = CsvMetadataRequest.newBuilder()
             .setPath(utf8Path)
             .setDeckId(deckId)
@@ -522,7 +528,7 @@ object AnkiEngine {
 
     // --- AnkiWeb Sync ---
 
-    fun ankiWebLogin(username: String, password: String, endpoint: String = ""): SyncAuth = withBackend { b ->
+    fun ankiWebLogin(username: String, password: String, endpoint: String = ""): SyncAuth = withBackend("ankiWebLogin") { b ->
         val req = SyncLoginRequest.newBuilder()
             .setUsername(username)
             .setPassword(password)
@@ -531,7 +537,7 @@ object AnkiEngine {
         b.syncLogin(req)
     }
 
-    fun ankiWebSyncCollection(auth: SyncAuth): SyncCollectionResponse = withBackend { b ->
+    fun ankiWebSyncCollection(auth: SyncAuth): SyncCollectionResponse = withBackend("ankiWebSyncCollection") { b ->
         b.syncCollection(auth, false)
     }
 
@@ -539,7 +545,7 @@ object AnkiEngine {
      * Full upload or download. [serverMediaUsn] is the `server_media_usn` from the preceding
      * normal sync, when there was one (lets the backend skip a needless media sync check).
      */
-    fun ankiWebFullSync(auth: SyncAuth, upload: Boolean, serverMediaUsn: Int? = null) = synchronized(lock) {
+    fun ankiWebFullSync(auth: SyncAuth, upload: Boolean, serverMediaUsn: Int? = null) = measured("ankiWebFullSync") {
         val b = ensureOpen()
         val colFile = getCollectionFile()
         val req = FullUploadOrDownloadRequest.newBuilder()
@@ -556,10 +562,10 @@ object AnkiEngine {
         }
     }
 
-    fun ankiWebSyncStatus(auth: SyncAuth): SyncStatusResponse = withBackend { it.syncStatus(auth) }
+    fun ankiWebSyncStatus(auth: SyncAuth): SyncStatusResponse = withBackend("ankiWebSyncStatus") { it.syncStatus(auth) }
 
     /** Starts media sync; the backend runs it in the background (poll [mediaSyncStatus]). */
-    fun ankiWebSyncMedia(auth: SyncAuth) = withBackend { b ->
+    fun ankiWebSyncMedia(auth: SyncAuth) = withBackend("ankiWebSyncMedia") { b ->
         b.syncMedia(auth)
     }
 
@@ -630,7 +636,7 @@ object AnkiEngine {
             val live = liveBackend()
             if (live != null) return invokeRaw(live, methodName, body)
         }
-        return withBackend { b -> invokeRaw(b, methodName, body) }
+        return withBackend(methodName) { b -> invokeRaw(b, methodName, body) }
     }
 
     private fun invokeRaw(b: Backend, methodName: String, body: ByteArray): ByteArray {

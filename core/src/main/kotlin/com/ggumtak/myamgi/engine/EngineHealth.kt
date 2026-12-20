@@ -1,0 +1,87 @@
+package com.ggumtak.myamgi.engine
+
+import java.util.concurrent.atomic.AtomicReference
+
+data class EngineHealth(
+    val activeOp: String? = null,
+    val activeSinceMs: Long? = null,
+    val queued: Int = 0,
+    val waitMs: Long? = null,
+    val execMs: Long? = null,
+    val elapsedMs: Long? = null,
+    internal val unsafe: Int = 0
+) {
+    val busyWrite: Boolean get() = unsafe > 0
+}
+
+// Only proven reads. In particular, a raw DB command could be a mutation.
+private val reads = setOf(
+    "schedTimingToday", "deckTree", "getCurrentDeck", "getPreferences", "getConfigJson",
+    "getConfigBool", "getConfigString", "getAllConfig", "searchCards", "searchNotes",
+    "getNotetypeNames", "getNotetype", "getDeckNames", "getDeck", "getCard", "getNote",
+    "graphs", "congratsInfo", "getDeckConfigsForUpdate", "getSchedulingStates"
+)
+
+/** A host request can make multiple engine calls. Count outer spans once on its own worker. */
+internal class RequestTiming {
+    private var wait = 0L
+    private var exec = 0L
+    fun add(waitMs: Long, execMs: Long) { wait += waitMs; exec += execMs }
+    fun header() = "wait;dur=$wait, exec;dur=$exec"
+}
+
+internal class EngineMonitor(
+    private val lock: Any,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val warn: (String) -> Unit
+) {
+    private val state = AtomicReference(EngineHealth())
+    private val request = ThreadLocal<RequestTiming>()
+
+    fun health(): EngineHealth {
+        val sample = state.get()
+        return sample.copy(elapsedMs = sample.activeSinceMs?.let { (now() - it).coerceAtLeast(0) })
+    }
+
+    fun <T> request(block: (RequestTiming) -> T): T {
+        val previous = request.get()
+        val current = RequestTiming()
+        request.set(current)
+        return try { block(current) } finally {
+            if (previous == null) request.remove() else request.set(previous)
+        }
+    }
+
+    fun <T> measured(op: String, block: () -> T): T {
+        val entered = now()
+        val nested = Thread.holdsLock(lock)
+        val queued = if (nested) 0 else 1
+        val unsafe = if (op in reads) 0 else 1
+        state.updateAndGet { it.copy(queued = it.queued + queued, unsafe = it.unsafe + unsafe) }
+        var warning: String? = null
+        try {
+            return synchronized(lock) {
+                val acquired = now()
+                val previous = state.getAndUpdate {
+                    it.copy(activeOp = op, activeSinceMs = acquired, queued = it.queued - queued)
+                }
+                try {
+                    block()
+                } finally {
+                    val wait = acquired - entered
+                    val exec = now() - acquired
+                    state.updateAndGet {
+                        it.copy(activeOp = previous.activeOp, activeSinceMs = previous.activeSinceMs,
+                            unsafe = it.unsafe - unsafe, waitMs = wait, execMs = exec)
+                    }
+                    if (!nested) {
+                        request.get()?.add(wait, exec)
+                        if (wait > 1000 || wait + exec > 2000) warning = "$op wait=${wait}ms exec=${exec}ms"
+                    }
+                }
+            }
+        } finally {
+            warning?.let { runCatching { warn(it) } }
+        }
+    }
+}

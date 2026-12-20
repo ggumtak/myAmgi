@@ -44,7 +44,17 @@ class HostApi(
     private val transfer by lazy { OfflineTransfer(this) }
     private val collectionAccess = ReentrantReadWriteLock()
 
+    private val unsafeCalls = java.util.concurrent.atomic.AtomicInteger()
+    val busyWrite: Boolean get() = unsafeCalls.get() > 0 || sync.busy || AnkiEngine.health().busyWrite
+
+    private fun health(): JsonObject {
+        val h = AnkiEngine.health()
+        return jsonOf("activeOp" to h.activeOp, "activeSinceMs" to h.activeSinceMs, "queued" to h.queued,
+            "waitMs" to h.waitMs, "execMs" to h.execMs, "elapsedMs" to h.elapsedMs)
+    }
+
     private val handlers: Map<String, (JsonObject) -> JsonElement> = mapOf(
+        "health" to { _ -> health() },
         "info" to { _ -> info() },
         "prefs.get" to { _ -> prefs.all() },
         "prefs.set" to { changes ->
@@ -121,6 +131,7 @@ class HostApi(
             else -> return h(args)
         }
         if (!lock.tryLock()) throw HostError(409, "다른 작업이 끝난 뒤 다시 시도해 주세요.", "busy")
+        unsafeCalls.incrementAndGet()
         try {
             return h(args)
         } catch (e: Exception) {
@@ -128,6 +139,7 @@ class HostApi(
             throw HostError(500, "파일 이전 중 오류가 발생했습니다. 저장 공간과 안전 백업을 확인해 주세요.", "transfer-failed", e)
         } finally {
             lock.unlock()
+            unsafeCalls.decrementAndGet()
         }
     }
 
@@ -136,11 +148,13 @@ class HostApi(
         val importing = method == "importAnkiPackage"
         val lock = if (importing) collectionAccess.writeLock() else collectionAccess.readLock()
         if (!lock.tryLock()) throw HostError(409, "파일 이전이 진행 중입니다.", "busy")
+        if (importing) unsafeCalls.incrementAndGet()
         return try {
             if (importing) profile.replace { AnkiEngine.rawCall(method, body) }
             else AnkiEngine.rawCall(method, body)
         } finally {
             lock.unlock()
+            if (importing) unsafeCalls.decrementAndGet()
         }
     }
 

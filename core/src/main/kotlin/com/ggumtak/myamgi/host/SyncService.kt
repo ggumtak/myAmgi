@@ -143,6 +143,7 @@ class SyncService(
     private val abortRequested = AtomicBoolean(false)
 
     private val mediaRunning = AtomicBoolean(false)
+    internal val busy: Boolean get() = running.get() || mediaRunning.get()
     private val mediaAbortRequested = AtomicBoolean(false)
     private val mediaRunId = AtomicLong(0L)
     private val mediaCacheEpoch = AtomicLong(0L)
