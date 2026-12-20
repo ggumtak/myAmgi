@@ -386,6 +386,12 @@
   font-weight: 700;
 }
 
+/* Clip the start of the path while the inner bdi keeps parent › leaf in order. */
+.amgi-deck-row--search .amgi-deck-row-name {
+  direction: rtl;
+  text-align: left;
+}
+
 /* Reserve the same three columns regardless of depth, disclosure and zeros. */
 .amgi-deck-counts {
   display: grid;

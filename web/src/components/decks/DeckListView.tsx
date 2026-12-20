@@ -933,6 +933,22 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   );
 };
 
+// Start with parent and leaf. Only ties need another ancestor.
+function searchDeckNames(matches: FlatDeckRow[]) {
+  const names = new Map<number, string>();
+  let pending = matches.map(row => ({ id: row.deckId, parts: row.fullName.split('::'), name: '' }));
+  for (let depth = 2; pending.length; depth++) {
+    const counts = new Map<string, number>();
+    for (const path of pending) {
+      path.name = path.parts.slice(-depth).join(' › ');
+      names.set(path.id, path.name);
+      counts.set(path.name, (counts.get(path.name) ?? 0) + 1);
+    }
+    pending = pending.filter(({ parts, name }) => parts.length > depth && counts.get(name) !== 1);
+  }
+  return names;
+}
+
 // A statistics refresh or a preference write should not rebuild every card,
 // its controls and its touch handlers. Only pass inputs that affect the rows.
 export const DeckRows = React.memo(function DeckRows({
@@ -1049,10 +1065,11 @@ export const DeckRows = React.memo(function DeckRows({
     </button>
   );
 
+  const searchNames = useMemo(() => matches && searchDeckNames(matches), [matches]);
   const renderRowContent = (row: FlatDeckRow, mode: 'root' | 'child' | 'search') => (
     <>
       <span className={mode === 'root' ? 'amgi-deck-name' : 'amgi-deck-row-name'} title={row.fullName}>
-        {row.shortName}
+        {mode === 'search' ? <bdi dir="ltr">{searchNames?.get(row.deckId)}</bdi> : row.shortName}
       </span>
       {mode !== 'search' && row.hasChildren && renderChevron(row)}
       <DeckCounts counts={row} />

@@ -38,5 +38,14 @@ it.each([false, true])('keeps full accessible names and numeric rows in the list
     expect(html.match(/>0<\/b>/g)).toHaveLength(3);
     expect(html).not.toMatch(/amgi-chip|amgi-deck-breadcrumb/);
   }
-  expect(search.replace(/<[^>]+>/g, '')).toBe('B000');
+  expect(list.replace(/<[^>]+>/g, '')).toContain('B000');
+  expect(list).not.toContain(' › ');
+  expect(search.replace(/<[^>]+>/g, '')).toBe('A › B000');
+
+  const matches = ['Test::어휘::N5', 'Test::문법::N5', 'Other::문법::N5'].map((fullName, i) =>
+    ({ ...child, deckId: i + 3, depth: 2, shortName: 'N5', fullName }));
+  const results = renderToStaticMarkup(<DeckRows {...props} matches={matches} />);
+  expect(results).toContain('>어휘 › N5<');
+  expect(results).toContain('>Test › 문법 › N5<');
+  expect(results).toContain('>Other › 문법 › N5<');
 });
