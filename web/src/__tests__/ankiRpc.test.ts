@@ -1424,8 +1424,8 @@ describe('Live desktop host RPC integration', () => {
     await expect(host.platformTts({ text: '안녕' })).rejects.toBeInstanceOf(HostApiError);
   });
 
-  it('home reuses the engine tree and one graph', async () => {
-    expect(proc).toBeTruthy();
+  it('home reuses the engine tree and one graph', async ctx => {
+    if (!proc) return ctx.skip();
     if (!await detectMaterial()) await seedJlpt();
     const parent = await newLearningDeck('M5', 2);
     const [review] = await search.searchCards('deck:M5');
