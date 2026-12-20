@@ -50,7 +50,8 @@ export async function readOrder(signal?: AbortSignal) {
 }
 
 export type Bucket = [deck: number, kind: ReviewKind | '', level: string, review: number,
-  learning: number, later: number, buried: number, finished: number, readyAt?: number | null, rated?: number];
+  learning: number, later: number, buried: number, finished: number, readyAt?: number | null, rated?: number,
+  dayLearning?: number];
 
 export function beforeNew(reviews: number, fresh: number, mix: number) {
   if (!fresh || mix === 1) return reviews;
@@ -97,12 +98,17 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         const limited = own - available + sum(4) - learn;
         const tomorrow = sum(6) + limited;
         const mix = order(did);
-        if (mix === undefined && available && node.newCount) {
+        // Day learning shares the review limit, but neither learning queue
+        // can be blocked by the new/review order.
+        const day = Math.min(available, local.reduce((n, b) => n + (b[10] ?? 0), 0));
+        if (mix !== 0 && mix !== 1 && mix !== 2 && available > day && node.newCount) {
           result[kind] = { due: 0, failed: true };
           continue;
         }
-        const prefix = did === stopped ? 0 : beforeNew(all, node.newCount, mix ?? 0);
-        const ownReady = did === stopped ? 0 : Math.min(available, prefix) + learn;
+        const prefix = day + beforeNew(all - day, node.newCount, mix ?? 0);
+        const accessible = Math.min(available, prefix);
+        const blocked = mix === 1 ? 0 : available - accessible;
+        const ownReady = did === stopped ? 0 : accessible + learn;
         dueTotal += ownReady;
         // A mixed session will also serve other due cards. Count those on the
         // button, but never charge them to this tier's checklist a second time.
@@ -113,7 +119,7 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         const label = (level + ' ' + reviewLabels[kind]).trim();
         if (own || learn || tomorrow || sum(5) || sum(7)) group.push({
           deckId: did, label, level, due, mixed, tomorrow, finished: sum(7), later: sum(5),
-          limited, blocked: available + learn - ownReady,
+          limited, blocked,
         });
       }
       // A parent may contain cards of its own. Drain leaf decks first.
