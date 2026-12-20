@@ -19,4 +19,5 @@ export const copy = {
   'notetype.schemaWarnTitle': '전체 동기화가 필요해요',
   'notetype.schemaWarnBody': '필드나 카드 템플릿을 추가·삭제하거나 순서를 바꾸면 다음 동기화 때 전체 동기화가 필요해요. 한쪽 내용으로 다른 쪽을 완전히 덮어써서 아직 동기화하지 않은 다른 기기의 기록이 사라질 수 있어요. 저장하기 전에 다른 기기에서 먼저 동기화해 주세요.',
   'notetype.schemaWarnConfirm': '그래도 저장',
+  'notetype.savedReloadFailed': '저장했어요. 변경 내용을 다시 불러와 주세요.',
 } as const;

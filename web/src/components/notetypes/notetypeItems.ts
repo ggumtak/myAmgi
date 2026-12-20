@@ -63,10 +63,10 @@ export function adoptSavedOrds<T extends FieldItem | TemplateItem>(
   saved: readonly T[]
 ): Keyed<T>[] | null {
   if (local.length !== saved.length) return null;
-  if (local.some((it, i) => saved[i]?.name !== it.name)) return null;
+  if (local.some((it, i) => saved[i]?.name !== it.name || saved[i]?.ord?.val !== i)) return null;
   return local.map((it, i) => {
     const s = saved[i];
-    const next = { ...it, ord: s.ord ? { val: s.ord.val } : undefined } as unknown as Keyed<T>;
+    const next = { ...it, ...s, ord: { val: i }, clientKey: it.clientKey };
     if ('mtimeSecs' in s) {
       // The engine may rewrite template text on save (e.g. removing references to a
       // deleted field), so the saved text is authoritative for the next save.

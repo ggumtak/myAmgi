@@ -19,6 +19,7 @@ import {
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { ChunkedCodeEditor, type ChunkedCodeEditorHandle } from './ChunkedCodeEditor';
 import { copy } from '../../copy/remaining';
+import { saveAndReadBack } from './notetypeSave';
 import {
   adoptSavedOrds,
   changesSchema,
@@ -57,6 +58,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const saveRef = useRef<AbortController | null>(null);
+  useEffect(() => () => saveRef.current?.abort(), []);
   // Ref-backed so the back handler and save/discard paths never read a stale value.
   const dirtyRef = useRef(false);
   const [dirty, setDirtyState] = useState(false);
@@ -216,6 +219,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   // Open sheets take Android back first via SheetOrDialog; this only guards unsaved edits.
   useEffect(() => {
     return registerBackHandler(() => {
+      if (saveRef.current) return false;
       if (dirtyRef.current) {
         setDiscardOpen(true);
         return true;
@@ -325,7 +329,9 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   }, [rendered, previewSide, resolvedTheme]);
 
   const handleSave = async () => {
-    if (!notetype || saving) return;
+    if (!notetype || !dirtyRef.current || saveRef.current) return;
+    const controller = new AbortController();
+    saveRef.current = controller;
     setSaving(true);
     try {
       let nextCss = cssText;
@@ -359,12 +365,18 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         fields: toPayloadItems(fields),
         templates: toPayloadItems(nextTemplates),
       };
-      await anki.updateNotetype(payload);
-      bumpCollection();
-      showToast('노트 유형 변경 사항을 저장했습니다.', 'success');
       // Refresh mtime/usn and the engine-assigned ords quietly, keeping the selected
       // template, the code editor's caret/scroll and the current tab.
-      const fresh = await anki.getNotetype(anki.notetypeLong(notetypeId));
+      const fresh = await saveAndReadBack(payload, () => {
+        bumpCollection();
+        if (!controller.signal.aborted) setDirty(false);
+      }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!fresh) {
+        setError(copy['notetype.savedReloadFailed']);
+        return;
+      }
+      showToast('노트 유형 변경 사항을 저장했습니다.', 'success');
       const nextFields = adoptSavedOrds(fields, fresh.fields ?? []);
       const savedTemplates = adoptSavedOrds(nextTemplates, fresh.templates ?? []);
       if (nextFields && savedTemplates) {
@@ -382,7 +394,6 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         setFields(nextFields);
         setTemplates(savedTemplates);
         setCssText(freshCss);
-        setDirty(false);
         if (editorChanged) setCodeDocVersion((v) => v + 1);
       } else {
         await loadNotetype();
@@ -393,14 +404,15 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         'error'
       );
     } finally {
-      setSaving(false);
+      saveRef.current = null;
+      if (!controller.signal.aborted) setSaving(false);
     }
   };
 
   // Adding, removing or reordering fields or templates forces a full sync on the next sync.
   // Ask first; renames and template text edits save directly.
   const requestSave = () => {
-    if (!notetype || saving) return;
+    if (!notetype || !dirtyRef.current || saveRef.current) return;
     if (changesSchema(notetype.fields ?? [], fields) || changesSchema(notetype.templates ?? [], templates)) {
       setSchemaWarnOpen(true);
       return;
@@ -567,7 +579,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
     optionFieldIdx !== null ? fields[optionFieldIdx] ?? null : null;
 
   return (
-    <div className="amgi-nt-editor-root" data-testid="notetype-editor-view">
+    <div className="amgi-nt-editor-root" data-testid="notetype-editor-view" aria-busy={saving}>
       <header className="amgi-topbar has-back">
         <div className="amgi-topbar-left">
           <button
@@ -584,7 +596,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
           </span>
         </div>
 
-        <div className="amgi-topbar-right amgi-topbar-actions">
+        <div className="amgi-topbar-right amgi-topbar-actions" inert={saving}>
           {!isWide && activeTab !== 'fields' && (
             <button
               type="button"
@@ -600,7 +612,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
           )}
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !dirty}
             className="amgi-btn amgi-btn-primary amgi-btn-sm"
             onClick={requestSave}
           >
@@ -610,7 +622,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         </div>
       </header>
 
-      <div className="amgi-nt-tabs-bar">
+      <div className="amgi-nt-tabs-bar" inert={saving}>
         <div className="amgi-seg amgi-seg-block" role="tablist" aria-label="노트 유형 편집 탭">
         <button
           type="button"
@@ -640,7 +652,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
       </div>
 
       {activeTab === 'fields' ? (
-        <div className="amgi-nt-fields-wrap">
+        <div className="amgi-nt-fields-wrap" inert={saving}>
           <div className="amgi-nt-header-bar">
             <span className="amgi-nt-hint">
               필드 순서를 바꾸거나 옵션을 설정한 뒤 상단 ‘저장’을 누르세요.
@@ -724,7 +736,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
           </div>
         </div>
       ) : (
-        <div className={`amgi-nt-split ${isWide ? 'with-preview' : ''}`}>
+        <div className={`amgi-nt-split ${isWide ? 'with-preview' : ''}`} inert={saving}>
           <div className="amgi-nt-template-pane">
             {activeTab === 'templates' && (
               <>
