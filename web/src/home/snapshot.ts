@@ -32,7 +32,7 @@ const exact = (v: unknown, ...keys: string[]): v is HostPrefs =>
 export function readHome(prefs: HostPrefs, scope: HomeScope): HomeSnapshot | undefined {
   const value = prefs[HOME_CACHE];
   if (!exact(value, 'schema', 'collectionId', 'studyDay', 'revision', 'generatedAt', 'data') ||
-      value.schema !== 1 || !decimal(scope.collectionId) || !scope.revision ||
+      value.schema !== 1 || !decimal(scope.collectionId) || typeof scope.revision !== 'string' || !scope.revision ||
       value.collectionId !== scope.collectionId || value.revision !== scope.revision ||
       value.studyDay !== scope.studyDay) return;
   const { generatedAt, data } = value;
@@ -69,7 +69,18 @@ export function homeWrite(value: HomeSnapshot, signal: AbortSignal) {
     if (prior && prior.generatedAt > value.generatedAt) return {};
     const patch = homePatch(value);
     const next = readHome(patch, value);
-    if (!next || (prior && JSON.stringify(prior.data) === JSON.stringify(next.data))) return {};
+    if (!next || (prior && sameData(prior.data, next.data))) return {};
     return patch;
   };
+}
+
+// The host can reorder object fields when it serializes preferences.
+function sameData(a: HomeSnapshot['data'], b: HomeSnapshot['data']) {
+  return a.scheduled === b.scheduled && a.rolloverHour === b.rolloverHour &&
+    a.today?.answerCount === b.today?.answerCount && a.today?.answerMillis === b.today?.answerMillis &&
+    Object.keys(a.rows).length === Object.keys(b.rows).length && Object.entries(a.rows).every(([id, row]) => {
+      const other = b.rows[id];
+      return other && row.newCount === other.newCount && row.learnCount === other.learnCount &&
+        row.reviewCount === other.reviewCount;
+    });
 }

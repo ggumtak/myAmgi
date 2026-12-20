@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { host, type HostPrefs } from '../host';
 import { heldBase } from './homePrefs';
 import { invalidatePlan, planRevision } from './availability';
-import { loadSnapshot, readReviews } from './data';
+import { loadSnapshot, planQueries, readReviews } from './data';
 import { singleRead } from '../anki/readScheduler';
 import { timing } from './reviewQueue';
 import { studyDayKey } from '../components/decks/deckListLogic';
@@ -42,9 +42,10 @@ async function identity(day: string | undefined, signal: AbortSignal, prefs?: Ho
     day = studyDayKey(start, start.getHours());
   }
   signal.throwIfAborted();
+  if (!day) throw Error('Missing study day');
   const clock = goalClock(source[0], goal, prefs);
   const dated = { ...goal, savedAt: clock.at };
-  return { stamp: source[0], revision: source[1], timingToday, day: day!, goal: dated, clock: clock.writer,
+  return { stamp: source[0], revision: source[1], timingToday, day, goal: dated, clock: clock.writer,
     id: [source[0], day, dated.savedAt, goal.level, goal.examDate, source[1]].join('/') };
 }
 
@@ -61,7 +62,7 @@ async function load(version: number, day: string, tree: DeckTreeNode | undefined
   const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, base.clock, s);
   // loadSnapshot already submitted both review reads. Publish even a failed
   // result immediately and only dispatch another pair on explicit retry.
-  const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s), base.reviews ?? null);
+  const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s, undefined, planQueries()), base.reviews ?? null);
   return { ...base, reviews, kanji: optionalRead(detailed),
     dailyKanji: optionalRead(s => dailyKanji(base.root, day, base.clock, base.goal.level, s)),
     journals: planJournals(source.stamp, base.goal.level) };

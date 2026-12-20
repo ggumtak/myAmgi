@@ -87,7 +87,7 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
     [clock.cutoff*1000-1,since.getTime(),since.getTime(),words,wordType,grammarType,savedAt,clock.start],signal);
   const failed = new Set<string>();
   const data = await read(words,grammar).catch(async error => {
-    if (error instanceof Error && ['DeadlineError', 'ReadTimeoutError'].includes(error.name)) throw error;
+    if (query !== rows && error instanceof Error && ['DeadlineError', 'ReadTimeoutError'].includes(error.name)) throw error;
     signal?.throwIfAborted();
     // Isolate a malformed source without penalizing the normal batched read.
     const [vocab, rules] = await Promise.allSettled([read(words,''), read('',grammar)]);

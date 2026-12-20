@@ -5,7 +5,7 @@ import { useApp } from '../context/AppContext';
 import { useToast } from '../ui/Toast';
 import { getHomeStreak, setHomeStreak, useHomeStreak } from '../ui/homeStreak';
 import { readHomeStats, readHomeTree, shouldRefreshHome, todayStreak, type HomeLoad } from '../components/decks/homeReads';
-import { scheduledTotal } from '../components/decks/deckListLogic';
+import { scheduledTotal, studyDayKey } from '../components/decks/deckListLogic';
 import { useStudyRollover } from '../components/stats/useStudyRollover';
 import { invalidatePlan, planRevision } from '../jlpt/availability';
 import { HOME_PREF } from '../jlpt/constants';
@@ -60,6 +60,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   const streak = todayStreak(useHomeStreak());
   const [display, setDisplay] = useState(() => {
     const cached = deckListCache;
+    if (cached?.day && cached.day !== streak?.dayKey) return;
     return cached?.version === collectionVersion && cached.epoch === homeGeneration() ? cached : undefined;
   });
   const current = display?.version === collectionVersion ? display : undefined;
@@ -67,7 +68,8 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   const [active, setActive] = useState<AbortSignal>();
   const [error, setError] = useState<string>();
   const [refreshing, setRefreshing] = useState(false);
-  const verifiedStats = useRef(false);
+  const statsDay = useRef<string | undefined>(undefined);
+  const statsLoading = useRef(false);
   const [statsFailed, setStatsFailed] = useState(false);
   const [statsPending, setStatsPending] = useState(false);
   const [prepared, setPrepared] = useState<HomePlan>();
@@ -93,18 +95,19 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   const retryStats = useCallback(async () => {
     const owner = controller.current;
     if (!owner || owner.signal.aborted) return;
+    const epoch = homeGeneration();
     stats.current?.abort();
     const request = stats.current = new AbortController();
-    verifiedStats.current = false;
+    statsLoading.current = true;
     setStatsFailed(false);
     setStatsPending(true);
     // Surface a fallback without changing the optional read's 8 s deadline.
-    const timer = setTimeout(() => { if (!request.signal.aborted) setStatsFailed(true); }, 2000);
+    const timer = setTimeout(() => { if (!request.signal.aborted && epoch === homeGeneration()) setStatsFailed(true); }, 2000);
     try {
       const result = await readHomeStats(request.signal, deckListCache?.average ?? null);
-      if (!result || request.signal.aborted || owner !== controller.current) return;
+      if (!result || request.signal.aborted || owner !== controller.current || epoch !== homeGeneration()) return;
       setStatsPending(false);
-      verifiedStats.current = !result.failed;
+      statsDay.current = result.streak?.dayKey;
       setStatsFailed(result.failed);
       if (result.streak !== getHomeStreak()) setHomeStreak(result.streak);
       const entry = deckListCache;
@@ -114,6 +117,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
       deckListCache = { ...entry, day, today, average: result.average };
       setDisplay(deckListCache);
     } finally {
+      if (stats.current === request) statsLoading.current = false;
       clearTimeout(timer);
     }
   }, [collectionVersion]);
@@ -122,29 +126,32 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
     cancel();
     if (document.hidden) return;
     const started = Date.now();
+    const epoch = homeGeneration();
     last.current = { started };
     const owner = controller.current = new AbortController();
     const { signal } = owner;
     setStatsPending(false);
+    if (mode !== 'quiet') setStatsFailed(false);
     setRefreshing(mode === 'user');
     setPrepared(undefined);
     setPlanFailed(false);
     onDeadline(Infinity);
     frame.current = afterPaint(() => {
       if (signal.aborted) return;
-      const prior = deckListCache?.version === collectionVersion ? deckListCache : undefined;
+      const prior = deckListCache?.version === collectionVersion && deckListCache.epoch === epoch
+        ? deckListCache : undefined;
       let hint = prior?.currentDeckId;
       let committed = false;
       const selection = (currentDeckId: number | null) => {
         hint = currentDeckId;
         if (!committed) return;
-        if (!signal.aborted && deckListCache?.version === collectionVersion) {
+        if (!signal.aborted && deckListCache?.version === collectionVersion && deckListCache.epoch === homeGeneration()) {
           deckListCache = { ...deckListCache, currentDeckId };
           setDisplay(deckListCache);
         }
       };
       void readHomeTree(signal, selection, prior?.currentDeckId).then(tree => {
-        if (signal.aborted) return;
+        if (signal.aborted || epoch !== homeGeneration()) return;
         if (mode !== 'initial') invalidatePlan();
         committed = true;
         const previous = todayStreak(getHomeStreak());
@@ -157,7 +164,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
         setActive(signal);
         setError(undefined);
         toasted.current = undefined;
-        if (mode !== 'quiet' || !reuse || !verifiedStats.current)
+        if (mode !== 'quiet' || !reuse || statsDay.current !== previous.dayKey)
           void retryStats();
       }).catch(err => {
         if (signal.aborted) return;
@@ -186,7 +193,12 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
       cancel();
       setActive(undefined);
       setPrepared(undefined);
-    } else if (shouldRefreshHome(last.current, hour)) reload('quiet');
+    } else {
+      const load = last.current;
+      // A focus burst must not supersede a slow graph on the same study day.
+      const check = statsLoading.current && load ? { started: load.started } : load;
+      if (shouldRefreshHome(check, hour)) reload('quiet');
+    }
   }, [cancel, reload, hour]);
   useStudyRollover(hour, wake);
   useEffect(() => {
@@ -219,7 +231,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
     setPlanFailed(false);
     setPlanTree(root);
     void homePlan(root, latest.current, own.signal).then(plan => {
-      if (!plan || own.signal.aborted) return;
+      if (!plan || own.signal.aborted || deckListCache?.epoch !== homeGeneration()) return;
       const scope = homeScope(plan.stamp, plan.revision, plan.day, collectionVersion, planRevision);
       if (deckListCache) {
         deckListCache = { ...deckListCache, scope };
@@ -235,10 +247,12 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
 
   const scheduled = useMemo(() => tree ? scheduledTotal(tree) : 0, [tree]);
   const scope = current?.scope;
-  const cached = useMemo(() => scope && current?.epoch === homeGeneration() && readHome(prefs, scope) || undefined,
-    [scope, current?.epoch, prefs]);
+  const epoch = homeGeneration();
+  const cached = useMemo(() => enabled && scope && current?.epoch === epoch ? readHome(prefs, scope) : undefined,
+    [enabled, scope, current?.epoch, epoch, prefs]);
   const day = prepared?.day ?? streak?.dayKey ?? cached?.studyDay;
-  const today = (current?.day === day ? current?.today : undefined) ?? cached?.data.today;
+  const today = hour !== undefined && day !== studyDayKey(new Date(), hour) ? undefined
+    : (current?.day === day ? current?.today : undefined) ?? cached?.data.today;
   useEffect(() => {
     if (!active || active.aborted || !tree || !scope || !prepared || !enabled || !fresh ||
         hour === undefined || statsPending || scope.studyDay !== day) return;
@@ -256,7 +270,10 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
     setDisplay(deckListCache);
   }, [collectionVersion]);
 
-  return { tree, displayOnly: !!tree && confirmed !== collectionVersion, currentDeckId: current?.currentDeckId, day, streak, today, scheduled,
+  const displayOnly = !!tree && confirmed !== collectionVersion;
+  return { tree, displayOnly, currentDeckId: current?.currentDeckId, day, streak, today,
+    scheduled: displayOnly && cached ? cached.data.scheduled : scheduled,
+    cachedRows: displayOnly ? cached?.data.rows : undefined,
     pending: !tree && !error, error, reload, cancel, refreshing, statsFailed, statsPending, retryStats,
     avgMsPerCard: current?.average ?? null, updateTree, onDeadline, planTree,
     prepared: fresh && enabled ? prepared : undefined,

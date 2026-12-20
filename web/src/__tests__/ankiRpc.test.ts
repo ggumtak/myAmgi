@@ -21,7 +21,12 @@ import { readRetention } from '../jlpt/readinessLogic';
 import { seedEar, seedGrammar, seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
 
 import { fastFixture } from './fastFixture';
-import { studyDayKey } from '../components/decks/deckListLogic';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { HomeAnswers } from '../components/decks/DeckCounts';
+import { readHomeStats, readHomeTree } from '../components/decks/homeReads';
+import { homePlan } from '../home/useHomeData';
+import { scheduledTotal, studyDayKey } from '../components/decks/deckListLogic';
 import { SessionProgress } from '../components/study/sessionProgress';
 import { ReviewBatch, studyPrefix } from '../components/study/reviewQueueState';
 import { loadKanji } from '../jlpt/kanjiData';
@@ -1418,4 +1423,52 @@ describe('Live desktop host RPC integration', () => {
     await expect(decks.getDeck(987654321)).rejects.toBeInstanceOf(AnkiError);
     await expect(host.platformTts({ text: '안녕' })).rejects.toBeInstanceOf(HostApiError);
   });
+
+  it('home reuses the engine tree and one graph', async () => {
+    expect(proc).toBeTruthy();
+    if (!await detectMaterial()) await seedJlpt();
+    const parent = await newLearningDeck('M5', 2);
+    const [review] = await search.searchCards('deck:M5');
+    await search.updateCards([{ ...await search.getCard(review), queue: 2, ctype: 2, due: 0, interval: 1, reps: 1 }]);
+    await newLearningDeck('M5::Child', 1);
+    const before = (await stats.graphs('', 30)).today!;
+    const head = async () => (await scheduler.getQueuedCards(1, false)).cards[0];
+    const first = await head();
+    await scheduler.answerCard(first.card!.id!, first.states!, scheduler.Rating.AGAIN, 1200);
+    const repeat = await head();
+    expect(String(repeat.card!.id)).toBe(String(first.card!.id));
+    await scheduler.answerCard(repeat.card!.id!, repeat.states!, scheduler.Rating.EASY, 2600);
+    const engine = await decks.deckTree();
+    const expected = engine.children.find(d => Number(d.deckId) === parent)!;
+    expect(expected.children).toHaveLength(1);
+    expect(expected.newCount).toBe(1);
+    expect(expected.reviewCount).toBe(1);
+
+    const probe = vi.spyOn(globalThis, 'fetch');
+    try {
+      const { signal } = new AbortController();
+      const tree = await readHomeTree(signal, () => {});
+      const [result, source] = await Promise.all([readHomeStats(signal, null), homePlan(tree, {}, signal)]);
+      const plan = await loadSnapshot(tree, signal, source!.goal, source!.timingToday, source!.id);
+      expect(plan.root).toBe(tree);
+      const row = tree.children.find(d => Number(d.deckId) === parent)!;
+      expect([row.newCount, row.learnCount, row.reviewCount]).toEqual([expected.newCount, expected.learnCount, expected.reviewCount]);
+      expect(scheduledTotal(tree)).toBe(engine.children.reduce((sum, d) =>
+        sum + d.newCount! + d.learnCount! + d.reviewCount!, 0));
+      const count = before.answerCount! + 2;
+      const millis = before.answerMillis! + 3800;
+      expect(result?.today).toEqual({ answerCount: count, answerMillis: millis });
+      const seconds = Math.floor(millis / 1000);
+      expect(renderToStaticMarkup(createElement(HomeAnswers, { today: result!.today })))
+        .toContain(`오늘 답한 횟수 ${count.toLocaleString()}회 · ${Math.floor(seconds / 60)}분 ${seconds % 60}초`);
+      const methods: Record<string, number> = {};
+      for (const [url] of probe.mock.calls) {
+        const name = String(url).split('/').pop()!;
+        methods[name] = (methods[name] ?? 0) + 1;
+      }
+      console.log('Home methods', JSON.stringify(methods));
+      expect(methods).toEqual({ deckTree: 1, getCurrentDeck: 1, graphs: 1, schedTimingToday: 1,
+        getConfigJson: 1, runDbCommand: 4 });
+    } finally { probe.mockRestore(); }
+  }, 15000);
 });

@@ -1759,6 +1759,10 @@ button.amgi-chip {
 }
 
 .amgi-wordmark {
+  /* Preserve the logo's intrinsic width under Android text zoom. */
+  -webkit-text-size-adjust: 100%;
+  min-width: 0;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 6px;

@@ -11,7 +11,7 @@ import {
   resolveDailyGoal,
   type DailyGoalMode,
 } from '../../studyPrefs';
-import { DeckCounts } from './DeckCounts';
+import { DeckCounts, HomeAnswers } from './DeckCounts';
 import { DailyGoal } from './DailyGoal';
 import { useKeptScroll } from './useKeptScroll';
 import {
@@ -170,7 +170,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   const { tree: treeRoot, displayOnly, currentDeckId, pending: loading, refreshing, error, reload: loadDecks,
     updateTree, streak, avgMsPerCard, prepared, planTree, onDeadline, planFailed, retryPlan,
-    scheduled: totalDue, statsFailed, retryStats } = useHomeData(collectionVersion, prefs);
+    scheduled: totalDue, cachedRows, today, statsFailed, retryStats } = useHomeData(collectionVersion, prefs);
   const [deckFilterQuery, setDeckFilterQuery] = useState('');
   const [selectedDeckId, setSelectedDeckId] = useState<number | null>(
     initialSelectedDeckId ?? null
@@ -276,7 +276,16 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     });
   }, [emptyCreateOpen, colpkgConfirm, goalSheetOpen, busyModal, savingGoal, registerBackHandler]);
 
-  const { rows, allRows, unsupported } = useMemo(() => homeDeckRows(treeRoot), [treeRoot]);
+  const { rows, allRows, unsupported } = useMemo(() => {
+    const result = homeDeckRows(treeRoot);
+    // Both arrays reference the same newly flattened rows. A summary can
+    // decorate these inert rows, never create a route or expand the tree.
+    if (cachedRows) for (const row of result.allRows) {
+      const counts = cachedRows[String(row.deckId)];
+      if (counts) Object.assign(row, counts);
+    }
+    return result;
+  }, [treeRoot, cachedRows]);
 
   // Maintain selectedDeckId for wide 2-pane layout
   useEffect(() => {
@@ -296,7 +305,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     () => topLevelNodes.reduce((sum, n) => sum + (n.totalIncludingChildren ?? 0), 0),
     [topLevelNodes]
   );
-  const showStatsRetry = statsFailed && totalCardsAll > 0;
 
   const handleRowTap = useCallback((row: FlatDeckRow) => {
     if (isWide) setSelectedDeckId(row.deckId);
@@ -343,6 +351,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         'goal.targetCards': targetCards,
       });
       if (!saved) return;
+      if (dailyGoal.mode !== goalDraftMode || dailyGoal.targetCards !== targetCards) loadDecks('quiet');
       setGoalSheetOpen(false);
       showToast('오늘 목표를 저장했습니다.', 'success');
     } finally {
@@ -391,8 +400,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   };
 
   const heroTarget = useMemo(
-    () => pickHeroDeck(allRows, rows, currentDeckId ?? null),
-    [allRows, rows, currentDeckId]
+    () => displayOnly ? null : pickHeroDeck(allRows, rows, currentDeckId ?? null),
+    [displayOnly, allRows, rows, currentDeckId]
   );
 
   const deckGroups = useMemo(() => groupFlatDeckRows(rows), [rows]);
@@ -417,12 +426,13 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   const onlyEmptyDefault = rows.length === 1 && rows[0].deckId === 1 && totalCardsAll === 0;
   const renderGoal = () => {
-    if (!rows.length || (displayOnly && error)) return null;
+    if (!rows.length) return null;
     if (onlyEmptyDefault) {
       return (
-        <section className="amgi-welcome">
+        <section className="amgi-welcome" inert={displayOnly}>
           {game && <game.Companion />}
           <div>
+            <strong className="tabular">{copy['home.scheduled'](totalDue)}</strong>
             <h2>첫 카드를 만들어 볼까요?</h2>
             <p>새 노트를 추가하거나 가지고 있는 Anki 덱을 가져오세요.</p>
           </div>
@@ -476,7 +486,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       return <LoadingState label="덱을 불러오는 중…" />;
     }
 
-    if (error && (displayOnly || rows.length === 0)) {
+    if (error && rows.length === 0) {
       return (
         <ErrorState
           title="덱 목록을 불러오지 못했습니다"
@@ -587,7 +597,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           </label>
         )}
 
-        <div className="amgi-deck-list" role="list" aria-label="덱 목록">
+        <div inert={displayOnly} className="amgi-deck-list" role="list" aria-label="덱 목록">
           {isFiltering ? (
             filteredRows.length === 0 ? (
               <p className="amgi-deck-empty-search">검색 조건과 일치하는 덱이 없습니다.</p>
@@ -611,7 +621,14 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             items
           )}
         </div>
-
+        <footer className="amgi-home-statistics">
+          <HomeAnswers today={today} />
+          {error ? <InlineRetry message={copy['read.stale']} retry={() => loadDecks('user')} />
+            : displayOnly && <span role="status">{copy['read.stale']}</span>}
+          {statsFailed && (
+            <InlineRetry message={today || streak ? copy['read.stale'] : copy['home.statsFailed']} retry={retryStats} />
+          )}
+        </footer>
       </>
     );
   };
@@ -619,7 +636,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   return (
     <div
       ref={pageRef}
-      inert={displayOnly && !error}
       className={`amgi-decks-page ${isWide ? 'is-split' : ''}`}
       onTouchStart={(e) => {
         // Resolve the scroll container once on touchstart; no getComputedStyle during touchmove.
@@ -689,12 +705,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
       {unsupported && rows.length > 0 && <p role="status" className="amgi-card">{copy['deck.largeId']}</p>}
       {renderGoal()}
-      {showStatsRetry && (
-        <div className="amgi-card amgi-home-statistics">
-          <InlineRetry message={streak ? copy['read.stale'] : copy['home.statsFailed']}
-            retry={retryStats} />
-        </div>
-      )}
       {planFailed && totalCardsAll > 0 && (
         <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={retryPlan} />
       )}

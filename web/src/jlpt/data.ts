@@ -14,7 +14,7 @@ export { deckTarget } from './deckTarget';
 
 // Only the plan's audited SELECTs use this path. Queue each actual query,
 // including the two independent reads used to isolate a malformed course.
-function planQueries(identity?: string): typeof rows {
+export function planQueries(identity?: string): typeof rows {
   const generation = nextGeneration();
   return <T>(sql: string, args: (string | number)[], signal?: AbortSignal) =>
     scheduleRead({ key: JSON.stringify(['runDbCommand', sql, args, identity ?? generation]),

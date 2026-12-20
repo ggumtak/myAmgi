@@ -55,10 +55,11 @@ export async function readHomeStats(signal: AbortSignal, previousAverage: number
   if (signal.aborted) return;
   const answerCount = toNumber(g?.today?.answerCount, NaN);
   const answerMillis = toNumber(g?.today?.answerMillis, NaN);
-  if (!g || ![answerCount, answerMillis].every(v => Number.isSafeInteger(v) && v >= 0)) {
+  if (!g || !Number.isInteger(g.rolloverHour) || g.rolloverHour < 0 || g.rolloverHour > 23 ||
+      ![answerCount, answerMillis].every(v => Number.isSafeInteger(v) && v >= 0)) {
     const streak = todayStreak(getHomeStreak());
     return { failed: true, streak, average: streak ? previousAverage : null };
   }
-  const streak = computeHomeStreakMetrics(g.reviews?.count, g.rolloverHour ?? 0, answerCount);
+  const streak = computeHomeStreakMetrics(g.reviews?.count, g.rolloverHour, answerCount);
   return { failed: false, streak, today: { answerCount, answerMillis }, average: computeAverageMsPerCard(g) };
 }

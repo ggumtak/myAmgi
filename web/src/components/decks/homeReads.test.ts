@@ -135,3 +135,21 @@ it('ignores the superseded selection and never rounds a large id onto a neighbor
   expect(current.mock.calls).toEqual([[null], [42]]);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('accepts a real zero and rejects missing or unsafe graph values', async () => {
+  vi.useFakeTimers();
+  const { signal } = new AbortController();
+  for (const today of [undefined, { answerCount: 1 }, { answerCount: 0, answerMillis: -1 },
+    { answerCount: 2 ** 53, answerMillis: 0 }]) {
+    vi.mocked(graphs).mockResolvedValueOnce({ rolloverHour: 0, today } as never);
+    const pending = readHomeStats(signal, null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await pending).toMatchObject({ failed: true });
+  }
+  vi.mocked(graphs).mockResolvedValueOnce({ rolloverHour: 0,
+    today: { answerCount: 0, answerMillis: { toNumber: () => 0 } } } as never);
+  const pending = readHomeStats(signal, null);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await pending).toMatchObject({ failed: false, today: { answerCount: 0, answerMillis: 0 } });
+  expect(vi.getTimerCount()).toBe(0);
+});

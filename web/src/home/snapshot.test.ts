@@ -32,6 +32,8 @@ it('rejects stale and cross-collection summaries', () => {
   const controller = new AbortController();
   const write = homeWrite(value, controller.signal);
   expect(write(prefs)).toEqual({});
+  expect(write(homePatch({ ...value, data: { today: data.today, rows: data.rows,
+    scheduled: data.scheduled, rolloverHour: 4 } }))).toEqual({});
   expect(write({})).toEqual(prefs);
   invalidateHome();
   expect(write({})).toEqual({});

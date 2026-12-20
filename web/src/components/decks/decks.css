@@ -101,10 +101,22 @@
   letter-spacing: -.035em;
 }
 
-.amgi-goal-copy strong b {
-  font-size: clamp(30px, 8.6vw, 36px);
-  line-height: 1.12;
-  font-weight: 900;
+.amgi-home-statistics {
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 650;
+  text-align: center;
+  word-break: keep-all;
+}
+
+.amgi-home-statistics:empty { display: none; }
+.amgi-home-answers { margin: 0; padding: 4px 0 12px; text-wrap: balance; }
+.amgi-home-statistics .jlpt-retry {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .amgi-goal-detail {
@@ -236,11 +248,12 @@
 @media (max-width: 359px) {
   .amgi-home-goal { padding: 14px; }
   .amgi-goal-detail { font-size: 13px; }
-  .amgi-home-start.amgi-btn-primary { gap: 5px; padding-inline: 9px; }
+  .amgi-home-start.amgi-btn-primary { gap: 5px; padding: 5px 9px; }
 }
 
 .amgi-home-start {
   min-width: 0;
+  flex-wrap: wrap;
   max-width: 100%;
   padding-inline: 14px;
 }
@@ -329,7 +342,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 76px;
+  min-height: 72px;
   padding: 8px 6px 8px 14px;
   cursor: pointer;
   outline-offset: -4px;
@@ -571,17 +584,23 @@
     flex-basis: 100%;
     padding-right: 6px;
   }
-  .amgi-deck-list .amgi-tile { width: 34px; height: 34px; }
+  .amgi-deck-list .amgi-tile { width: 34px; height: 34px; -webkit-text-size-adjust: 100%; }
   .amgi-deck-row--child .amgi-deck-row-text { margin-inline-start: min(var(--deck-indent), 12cqi); }
 }
 
 @container (22rem <= width < 36rem) {
-  .amgi-deck-counts > span {
-    flex-flow: row wrap;
+  .amgi-deck-list :is(.amgi-deck-card-main, .amgi-deck-row) {
+    gap: 0 6px;
+    padding-block: 2px 7px;
+  }
+  .amgi-deck-list:not(:has(.long-count)) .amgi-deck-counts > span {
+    flex-direction: row;
     align-items: baseline;
     justify-content: center;
-    gap: 0 6px;
+    gap: 6px;
   }
+  .amgi-deck-list:not(:has(.long-count)) .amgi-deck-counts > span > span { width: 3.25em; text-align: end; }
+  .amgi-deck-list:not(:has(.long-count)) .amgi-deck-counts b { width: 3ch; }
 }
 
 /* A subdeck's due total, centred under the root card's due pill */

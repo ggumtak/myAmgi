@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { DeckTreeNode } from '../../anki/decks';
 import { copy } from '../../copy/remaining';
 import { DeckRows } from './DeckListView';
-import { DeckCounts } from './DeckCounts';
+import { HomeAnswers, DeckCounts } from './DeckCounts';
 import { homeDeckRows } from './deckTree';
 import { filterAndSortDeckGroups, scheduledTotal } from './deckListLogic';
 
@@ -38,4 +38,12 @@ it('counts top levels once and labels all zeros', () => {
   expect(counts.match(/is-zero/g)).toHaveLength(3);
   expect(filterAndSortDeckGroups(groups, true, 'due')[0].descendants).toEqual([b]);
   expect(scheduledTotal(tree)).toBe(11);
+});
+
+it('answers include repetitions and unknown stays unknown', () => {
+  expect(renderToStaticMarkup(<HomeAnswers />)).toBe('');
+  expect(renderToStaticMarkup(<HomeAnswers today={{ answerCount: 0, answerMillis: 0 }} />))
+    .toContain('오늘 답한 횟수 0회 · 0분 0초');
+  expect(renderToStaticMarkup(<HomeAnswers today={{ answerCount: 3, answerMillis: 125999 }} />))
+    .toContain('오늘 답한 횟수 3회 · 2분 5초');
 });
