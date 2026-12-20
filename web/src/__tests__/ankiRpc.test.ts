@@ -13,7 +13,7 @@ import {
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
-import { notetypeByName, questionReader, rows, wordRows } from '../anki/noteFields';
+import { notetypeByName, questionReader, questionSource, rows, wordRows } from '../anki/noteFields';
 import { previewFields, previewNote } from '../components/notetypes/notetypePreview';
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
@@ -28,9 +28,9 @@ import { buildSet, loadQuestions } from '../jlpt/questions/catalog';
 import { grade } from '../jlpt/questions/logic';
 import { allAttempts, readLog, repairLog, storeAttempt } from '../jlpt/questions/storage';
 import type { HostPrefs } from '../host';
-import { detectMaterial } from '../jlpt/scope';
+import { detectMaterial, questions, grammar } from '../jlpt/scope';
 import { loadSnapshot, nextReview, readReviews } from '../jlpt/data';
-import { dailyKanji } from '../jlpt/dailyExtras';
+import { dailyKanji, dailyQuestions } from '../jlpt/dailyExtras';
 import { timing } from '../jlpt/reviewQueue';
 import type { ReviewKind } from '../jlpt/plan';
 import type { Level } from '../jlpt/settings';
@@ -854,6 +854,17 @@ describe('Live desktop host RPC integration', () => {
     const ids = await seedQuestions();
     const data = (await loadQuestions('N3'))!;
     expect(data.ids).toHaveLength(14);
+    const primary = (await notetypes.getNotetypeNames()).find(nt => nt.name === questions);
+    expect(data.log.collection.split('/')[1]).toBe(primary?.id?.toString());
+    const probe = vi.spyOn(globalThis, 'fetch');
+    try {
+      const preview = await dailyQuestions('N3', new AbortController().signal, async collection => {
+        expect(collection).toBe(data.log.collection);
+        return data.log;
+      });
+      expect(preview).toEqual({ available: true, log: data.log });
+      expect(probe).toHaveBeenCalledOnce();
+    } finally { probe.mockRestore(); }
     const { selected, excluded } = await buildSet(data, ['N3'], 'mixed', 20, [], undefined, 'exam');
     expect(excluded).toBe(1);
     expect(selected.map(q => q.noteId).sort()).toEqual(ids.slice(0, 12).sort());
@@ -907,6 +918,9 @@ describe('Live desktop host RPC integration', () => {
       });
     }
     expect((await notetypes.getNotetype(Long.fromString('9007199254740995'))).name).toBe(name);
+    const fallback = await questionSource('absent', grammar);
+    expect(fallback?.collection.split('/')[1]).toBe('9007199254740995');
+    expect(await questionSource('absent', 'missing')).toBeNull();
     const pool = (await loadQuestions('N3'))!;
     const build = (t: 'grammar_form' | 'sentence_arrangement' | 'passage_blank') => buildSet(pool, ['N3'], t, 1, []);
     const form = (await build('grammar_form')).selected[0];

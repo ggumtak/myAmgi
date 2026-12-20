@@ -8,7 +8,7 @@ vi.mock('../anki/noteFields', () => ({ questionSource: vi.fn(), questionIndex: a
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(questionSource).mockResolvedValue({ name: 'test', collection: '123/9007199254740993' });
+  vi.mocked(questionSource).mockResolvedValue({ available: true, collection: '123/9007199254740993' });
 });
 
 it('shares one plan config response across journals and never mixes their namespaces', async () => {

@@ -10,7 +10,7 @@ import { vocabularyTypes, type Attempt, type QuestionType } from './types';
 
 export async function loadQuestions(target: Level, signal?: AbortSignal, journal = readLog) {
   // Preserve the exact collection identity used by existing v1 journals.
-  const source = await questionSource(questions, signal) ?? await questionSource(grammar, signal);
+  const source = await questionSource(questions, grammar, signal);
   if (!source) return null;
   const [log, [vocab, rules]] = await Promise.all([
     journal(source.collection, signal),

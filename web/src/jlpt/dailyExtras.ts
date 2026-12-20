@@ -57,19 +57,18 @@ export async function dailyKanji(tree: DeckTreeNode, day: string, hour: number, 
 }
 
 export async function dailyQuestions(level: Level, signal: AbortSignal, journal = readLog) {
-  const source = await questionSource(questions,signal) ?? await questionSource(grammar,signal);
-  if (!source) return null;
   const levels = levelsThrough(level);
-  const [match,log] = await Promise.all([
-    rows<[number]>(`select 1 from notetypes nt join notes n on n.mid=nt.id
+  const source = await questionSource(questions, grammar, signal, {
+    sql: `select 1 from notetypes nt join notes n on n.mid=nt.id
       join fields f on f.ntid=nt.id and f.name=case when nt.name=? then 'JLPT' else 'Level' end
       join fields k on k.ntid=nt.id and k.name=case when nt.name=? then 'QuestionType' else 'UnitID' end
       where nt.name in (?,?) and field_at_index(n.flds,f.ord) in (${levels.map(()=>'?')})
       and (field_at_index(n.flds,k.ord) in (${vocabularyTypes.map(()=>'?')})
         or (nt.name=? and (field_at_index(n.flds,k.ord) glob 'form-gr-*'
           or field_at_index(n.flds,k.ord) glob 'arrangement-gr-*' or field_at_index(n.flds,k.ord) glob 'passage-blank-*')))
-      limit 1`,[questions,questions,questions,grammar,...levels,...vocabularyTypes,grammar],signal),
-    journal(source.collection, signal),
-  ]);
-  return { available: !!match.length, log };
+      limit 1`,
+    args: [questions, questions, questions, grammar, ...levels, ...vocabularyTypes, grammar],
+  });
+  if (!source) return null;
+  return { available: source.available, log: await journal(source.collection, signal) };
 }

@@ -32,7 +32,7 @@ it('bounds manual and quick sets and never excludes questions from a late batch'
 
 it('shares a failed question RPC across routes and retries just that read on demand', async () => {
   const source = vi.mocked(questionSource).mockRejectedValueOnce(new Error('RPC failed'))
-    .mockResolvedValue({ name: 'Synthetic', collection: 'test' });
+    .mockResolvedValue({ available: false, collection: 'test' });
   const questions = optionalRead(() => loadQuestions('N3'));
   const other = vi.fn(async () => 'ready');
   const kanji = optionalRead(other);

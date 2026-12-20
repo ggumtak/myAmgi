@@ -82,10 +82,15 @@ export async function collectionStamp(signal?: AbortSignal) {
   return stamp;
 }
 
-export async function questionSource(name: string, signal?: AbortSignal) {
-  const [row] = await rows<[string]>(
-    "select c.crt||'/'||nt.id from col c cross join notetypes nt where nt.name = ?", [name], signal);
-  return row ? { collection: row[0], name } : null;
+// Preserve the v1 journal key even when both types exist. Today's availability
+// probe uses the same snapshot, without a second trip through the engine.
+export async function questionSource(primary: string, fallback: string, signal?: AbortSignal,
+  probe?: { sql: string; args: string[] }) {
+  const [row] = await rows<[string | null, number]>(
+    `select crt||'/'||coalesce((select id from notetypes where name=?),
+      (select id from notetypes where name=?)), ${probe ? 'exists(' + probe.sql + ')' : '0'} from col`,
+    [primary, fallback, ...(probe?.args ?? [])], signal);
+  return row?.[0] ? { collection: row[0], available: !!row[1] } : null;
 }
 
 // Return only index fields until the runner requests a batch. Anki note IDs
