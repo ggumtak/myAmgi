@@ -142,12 +142,17 @@ class UiUpdateCoordinatorTest {
         assertFalse(updates.recover(stale))
         assertEquals("other", index())
         val current = updates.active!!
-        assertFalse(updates.recover(current) { false })
+        assertFalse(updates.recover(current) {
+            assertTrue(updates.switching)
+            false
+        })
+        assertFalse(updates.switching)
         val obstacle = temp.newFolder("ota.failed.v1.tmp")
         assertFalse(updates.recover(current))
         assertEquals("other", index())
         assertTrue(obstacle.delete())
         assertTrue(updates.recover(current))
+        assertFalse(updates.switching)
         assertEquals("builtin", index())
         assertFalse(updates.recover(current))
         bundle("ui-ota", "2.0.100.0", "changed bytes")

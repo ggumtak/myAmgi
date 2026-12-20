@@ -129,6 +129,11 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
         return selected
     }
 
+    // A replacement WebView must not start between quarantine/rename and publication.
+    // Network checks and downloads do not block it.
+    @Volatile var switching = false
+        private set
+
     fun installLocked(staging: File, validate: (String) -> UiIdentity) {
         var next: UiIdentity? = null
         val old = active
@@ -139,6 +144,7 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
                 store.recordInstalled(id)
                 remember(staging, id)
                 next = id
+                switching = true
                 active = null
             }
             active = checkNotNull(next)
@@ -149,21 +155,28 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
             }
             throw e
         } finally {
+            switching = false
             invalidate()
         }
     }
 
     fun recover(expected: UiIdentity, safe: () -> Boolean = { true }): Boolean = tryExclusive {
-        runCatching {
+        switching = true
+        try {
             if (active != expected || store.installed() != expected ||
-                isBlocked(expected.version, store.failed()) || !safe()) return@runCatching false
+                isBlocked(expected.version, store.failed()) || !safe()) return@tryExclusive false
             store.quarantine(expected, System.currentTimeMillis())
             active = null
             invalidate()
+            switching = false
             // Failure to unlink is harmless: selection and all future checks honor the durable floor.
             runCatching { target.deleteRecursively() }
             true
-        }.getOrDefault(false)
+        } catch (_: Exception) {
+            false
+        } finally {
+            switching = false
+        }
     } == true
 
     val inProgress: Boolean get() = !reconciled || admission.isLocked
