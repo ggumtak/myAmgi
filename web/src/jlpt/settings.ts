@@ -80,21 +80,31 @@ export async function saveGoal(previous: Goal, next: Goal): Promise<boolean> {
 
 const sameGoal = (a: Goal, b: Goal) => a.level === b.level && a.examDate === b.examDate;
 
-/** The goal fields of an open settings sheet: the goal it opened with and the user's picks. */
+/** The most recent unedited baseline and the values shown in the open sheet. */
 export type GoalDraft = { opened: Goal; level: Level; examDate: string };
 export const openGoalDraft = (goal: Goal): GoalDraft => ({ opened: goal, level: goal.level, examDate: goal.examDate });
 
 /** A goal synced in while the sheet is open replaces untouched fields; the user's own edits stay. */
 export function syncGoalDraft(draft: GoalDraft, goal: Goal): GoalDraft {
   if (sameGoal(draft.opened, goal)) return draft;
-  return sameGoal(draft, draft.opened) ? openGoalDraft(goal) : draft;
+  return {
+    opened: goal,
+    level: draft.level === draft.opened.level ? goal.level : draft.level,
+    examDate: draft.examDate === draft.opened.examDate ? goal.examDate : draft.examDate,
+  };
 }
 
 // Only a level or date the user changed in this sheet is written. Saving other settings never
 // writes back the goal the sheet opened with over one that synced in meanwhile.
 export async function saveSettings(goal: Goal, next: Goal, patch: HostPrefs,
   bump: () => void, write: (patch: HostPrefs) => Promise<boolean>, opened: Goal = goal) {
-  if (!sameGoal(next, opened) && await saveGoal(goal, next)) bump();
+  if (!sameGoal(next, opened)) {
+    // A sync or a previous successful goal write can precede the next plan render.
+    // Recheck only on an explicit edit and preserve the other field as stored.
+    const latest = await readGoal();
+    const edited = syncGoalDraft({ ...next, opened }, latest);
+    if (await saveGoal(latest, edited)) bump();
+  }
   return !Object.keys(patch).length || await write(patch);
 }
 

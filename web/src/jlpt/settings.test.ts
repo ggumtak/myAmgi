@@ -36,13 +36,46 @@ describe('JLPT settings', () => {
     expect(refreshed).toEqual({ opened: synced, level: 'N1', examDate: '2027-12-05' });
     expect(await saveSettings(synced, refreshed, {}, bump, write, refreshed.opened)).toBe(true);
     expect(setConfigJson).not.toHaveBeenCalled();
-    // A level the user picked survives the sync and is a deliberate change that is written.
+    // Only the level was edited. The new exam date belongs to the synced goal.
     const edited = { ...draft, level: 'N3' } as const;
-    expect(syncGoalDraft(edited, synced)).toBe(edited);
+    expect(syncGoalDraft(edited, synced)).toEqual({ opened: synced, level: 'N3', examDate: synced.examDate });
+    vi.mocked(getConfigJson).mockResolvedValueOnce(synced);
     await saveSettings(synced, edited, {}, bump, write, edited.opened);
     expect(setConfigJson).toHaveBeenCalledExactlyOnceWith('myamgi.jlpt.v1',
-      { level: 'N3', examDate: '2027-07-04', savedAt: expect.any(Number) });
+      { level: 'N3', examDate: synced.examDate, savedAt: expect.any(Number) });
     expect(bump).toHaveBeenCalledOnce();
+  });
+
+  it('preserves a synced level even if the prop is still refreshing when a date edit is saved', async () => {
+    const opened = { level: 'N1', examDate: '2027-07-04' } as const;
+    const latest = { ...opened, level: 'N2', savedAt: 123 } as const;
+    const dateOnly = { ...openGoalDraft(opened), examDate: '2027-12-05' };
+    const rebased = syncGoalDraft(dateOnly, latest);
+    expect(rebased).toEqual({ ...dateOnly, opened: latest, level: 'N2' });
+    expect(syncGoalDraft(rebased, latest)).toBe(rebased);
+    const bump = vi.fn();
+    vi.mocked(getConfigJson).mockResolvedValueOnce(latest);
+    await saveSettings(opened, dateOnly, {}, bump, vi.fn());
+    expect(setConfigJson).toHaveBeenCalledExactlyOnceWith('myamgi.jlpt.v1',
+      { level: 'N2', examDate: dateOnly.examDate, savedAt: expect.any(Number) });
+    expect(bump).toHaveBeenCalledOnce();
+  });
+
+  it('does not reset savedAt on a repeated save or read the goal for a daily-only edit', async () => {
+    const opened = { level: 'N3', examDate: '2027-07-04' } as const;
+    const selected = { ...opened, level: 'N2' } as const;
+    const bump = vi.fn();
+    const write = vi.fn().mockResolvedValue(true);
+    await saveSettings(opened, opened, { 'jlpt.minutes': 90 }, bump, write);
+    expect(getConfigJson).not.toHaveBeenCalled();
+    // A sync (or the preceding save before a device prefs failure) already stored the edit.
+    vi.mocked(getConfigJson).mockResolvedValueOnce({ ...selected, savedAt: 123 });
+    await saveSettings(opened, selected, {}, bump, write);
+    expect(setConfigJson).not.toHaveBeenCalled();
+    expect(bump).not.toHaveBeenCalled();
+    vi.mocked(getConfigJson).mockRejectedValueOnce(Error('read failed'));
+    await expect(saveSettings(opened, selected, {}, bump, write)).rejects.toThrow('read failed');
+    expect(setConfigJson).not.toHaveBeenCalled();
   });
 
   it('only writes goal fields and their timestamp on a real change and reads them back', async () => {
