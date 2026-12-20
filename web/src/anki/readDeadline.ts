@@ -39,7 +39,12 @@ export async function withReadDeadline<T>(parent: AbortSignal | undefined,
         parent.addEventListener('abort', forward, { once: true });
       }
       timer = setTimeout(() => stop(new Timeout()), ms);
-      read(controller.signal).then(resolve, reject);
+      // A failed Promise.all can leave other readers queuing work on the engine.
+      try {
+        read(controller.signal).then(resolve, stop);
+      } catch (error) {
+        stop(error);
+      }
     });
   } finally {
     clearTimeout(timer);

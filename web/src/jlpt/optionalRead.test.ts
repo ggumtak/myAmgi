@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { questionSource } from '../anki/noteFields';
-import { optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS } from './optionalRead';
+import { DeadlineError, OPTIONAL_DEADLINE_MS, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS } from './optionalRead';
 import { loadQuestions } from './questions/catalog';
 
 vi.mock('../anki/noteFields', () => ({ questionSource: vi.fn(), questionIndex: async () => [{ id: 1, fields: { JLPT: 'N3', QuestionType: 'usage' }, tags: '' }] }));
@@ -31,7 +31,6 @@ it('shares a failed question RPC across routes and retries just that read on dem
 it('settles at the optional deadline and ignores a late generation', async () => {
   vi.useFakeTimers();
   try {
-    const { OPTIONAL_DEADLINE_MS, optionalDeadline, DeadlineError } = await import('./optionalRead');
     // The loader ignores its signal and answers late. Each call resolves to its own generation.
     const resolvers: ((value: string | null) => void)[] = [];
     const rejecters: ((error: Error) => void)[] = [];
@@ -137,10 +136,26 @@ it('uses the snapshot review result immediately and retries a failed one only on
   expect(failed.get().value).toBe('new');
 });
 
+it('cancels the other branches of a failed batch before they can queue more engine reads', async () => {
+  const parent = new AbortController();
+  const failure = Error('first read failed');
+  let sibling!: AbortSignal;
+  for (const sync of [false, true]) {
+    const batch = optionalDeadline(signal => {
+      sibling = signal;
+      if (sync) throw failure;
+      return Promise.all([Promise.reject(failure), new Promise(() => {})]);
+    }, parent.signal);
+    await expect(batch).rejects.toBe(failure);
+    expect(sibling.aborted).toBe(true);
+    expect(sibling.reason).toBe(failure);
+    expect(parent.signal.aborted).toBe(false);
+  }
+});
+
 it('cleans up a synchronous optional loader failure and releases parent listeners on success', async () => {
   vi.useFakeTimers();
   try {
-    const { optionalDeadline } = await import('./optionalRead');
     const parent = new AbortController();
     const remove = vi.spyOn(parent.signal, 'removeEventListener');
     const failed = optionalRead(() => { throw new Error('invalid query'); });
