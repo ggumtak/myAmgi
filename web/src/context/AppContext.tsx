@@ -309,15 +309,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
   syncStatusRef.current = syncStatus;
   const deferredHide = useRef(false);
   const transfers = useRef(0);
+  const resumeReader = useRef<ReturnType<typeof resumeStatusReader> | null>(null);
+  const resumeSyncRef = useRef<(st: SyncStatus, deferredOnly?: boolean) => void>(() => undefined);
+  const recheckDeferred = useCallback(() => {
+    const reader = resumeReader.current;
+    const st = syncStatusRef.current;
+    if (deferredHide.current && reader && !reader.reading && st && !document.hidden) {
+      resumeSyncRef.current(st, true);
+    }
+  }, []);
   useEffect(() => watchCollectionTransfer((operation, replaces) => {
     if (!deferStudySync(prefsRef.current)) return;
     transfers.current++;
-    const finish = () => { transfers.current--; };
+    const finish = () => {
+      if (--transfers.current === 0) recheckDeferred();
+    };
     void operation.then(() => {
       if (replaces) deferredHide.current = false;
       finish();
     }, finish);
-  }), []);
+  }), [recheckDeferred]);
 
   /** Something was studied or edited since the last completed sync (cheap heuristic). */
   const localActivityRef = useRef(false);
@@ -367,8 +378,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       syncStatusRef.current = st;
       setSyncStatus(st);
       observeLastSync(st.lastSync);
+      if (previous?.running && !st.running) recheckDeferred();
     },
-    [observeLastSync]
+    [observeLastSync, recheckDeferred]
   );
 
   const navigate = useCallback((hash: string) => {
@@ -545,9 +557,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         })
         .finally(() => {
           syncInFlightRef.current = false;
+          recheckDeferred();
         });
     },
-    [clearAutoSyncRetry, refreshSyncStatus, observeLastSync, showToast]
+    [clearAutoSyncRetry, refreshSyncStatus, observeLastSync, showToast, recheckDeferred]
   );
 
   const mediaSyncInFlightRef = useRef(false);
@@ -633,38 +646,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
     wasMediaRunningRef.current = Boolean(syncStatus?.mediaRunning);
   }, [syncStatus?.running, syncStatus?.mediaRunning]);
 
-  // Set below, once runAutoSync exists.
-  const resumeSyncRef = useRef<(st: SyncStatus, deferredOnly?: boolean) => void>(() => undefined);
   const lastResumeAtRef = useRef(0);
   useEffect(() => {
+    let hadDeferredHide = false;
     const reader = resumeStatusReader(() => syncStatusRef.current, st => {
       applySyncStatus(st);
       reconcileSyncTransition(st);
-      if (!document.hidden) resumeSyncRef.current(st);
+      // A replacement or equivalent sync may have consumed the hide during the read.
+      if (!document.hidden && (!hadDeferredHide || deferredHide.current)) resumeSyncRef.current(st);
     });
+    resumeReader.current = reader;
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
       const now = Date.now();
       const age = now - lastResumeAtRef.current;
-      if (age >= 0 && age < 1000) return;
-      lastResumeAtRef.current = now;
-      void reader.refresh(onRoute);
+      const debounced = age >= 0 && age < 1000;
+      if (debounced && (!deferredHide.current || reader.reading || !isResumeSyncScreen(window.location.hash))) return;
+      if (!debounced) lastResumeAtRef.current = now;
+      hadDeferredHide = deferredHide.current;
+      void reader.refresh(recheckDeferred);
     };
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);
-    const onRoute = () => {
-      const st = syncStatusRef.current;
-      // A foreground status read may still report logout or a completed sync.
-      if (deferredHide.current && st && !reader.reading) resumeSyncRef.current(st, true);
-    };
-    window.addEventListener('hashchange', onRoute);
+    window.addEventListener('hashchange', recheckDeferred);
     return () => {
+      resumeReader.current = null;
       reader.cancel();
-      window.removeEventListener('hashchange', onRoute);
+      window.removeEventListener('hashchange', recheckDeferred);
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };
-  }, [applySyncStatus, reconcileSyncTransition]);
+  }, [applySyncStatus, reconcileSyncTransition, recheckDeferred]);
 
   const openSyncSheet = useCallback(() => setSyncSheetOpen(true), []);
   const closeSyncSheet = useCallback(() => setSyncSheetOpen(false), []);
@@ -836,6 +848,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!isResumeSyncScreen(window.location.hash || '')) return;
     if (st.running || syncInFlightRef.current) return;
     if (deferStudySync(prefsRef.current) && transfers.current) return;
+    // Only the successful read calls with restart. Timers and hash changes
+    // must wait for it or the skipped-read callback to recheck the hide.
+    if (!restart && deferredHide.current && resumeReader.current?.reading) return;
     if (restart) retry.attempt = 0;
     if (retry.timer !== undefined) window.clearTimeout(retry.timer);
     retry.timer = undefined;
@@ -871,8 +886,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const safe = isResumeSyncScreen(window.location.hash || '');
     if (!safe) return;
     if (autoSyncRetryRef.current.pending) {
-      // The existing hash listener owns retries on navigation.
-      if (!deferredOnly) retryAutoSyncRef.current(true);
+      retryAutoSyncRef.current(!deferredOnly);
       return;
     }
     const lastAt = Math.max(lastAutoSyncAtRef.current, st.lastSync ?? 0);
@@ -977,11 +991,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         : since >= HIDDEN_SYNC_MIN_INTERVAL_MS;
       const defer = deferStudySync(prefsRef.current);
       const hash = defer ? window.location.hash : '';
-      if (defer && (transfers.current || /^#\/(?:note|notetype|deck-options|change-notetype|image-occlusion)(?:[/?]|$)/.test(hash))) return;
       const decision = decideHidden(due, hash, defer);
-      if (decision === 'defer') {
+      if (decision === 'ignore') return;
+      if (decision === 'defer' || (defer && (transfers.current || resumeReader.current?.reading))) {
         deferredHide.current = true;
-      } else if (decision === 'run') {
+      } else {
         runAutoSync();
       }
     };

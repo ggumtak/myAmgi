@@ -130,10 +130,52 @@ for (const pref of [undefined, false, 'true', 1, {}, null]) {
     expect(read).toHaveBeenCalledTimes(11);
     expect(save).not.toHaveBeenCalled();
   });
+
+  it('off preserves current hide behavior during cancellation, debounce and retry', async () => {
+    const { app, hide, route, trace, run, read, save } = await mount(pref);
+    let finish!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+    const cancel = api.host.transferCancel('test');
+    route('#study/1?jlpt=review');
+    hide(true);
+    await settle();
+    hide(false);
+    await settle();
+    vi.advanceTimersByTime(300);
+    hide(true);
+    route('#/decks');
+    vi.advanceTimersByTime(300);
+    hide(false);
+    finish(new Response('{}'));
+    await cancel;
+    await settle();
+    expect(trace).toEqual(['0 status', '0 normal', '0 status', '0 status']);
+    vi.advanceTimersByTime(600000);
+    route('#note/42');
+    run.mockRejectedValueOnce(new TypeError('offline'));
+    hide(true);
+    await settle();
+    hide(false);
+    await settle();
+    vi.advanceTimersByTime(2999);
+    expect(run).toHaveBeenCalledTimes(2);
+    window.location.hash = '#/decks';
+    read.mockReturnValueOnce(new Promise(() => {}));
+    window.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(trace.slice(4)).toEqual(['600600 status', '600600 status', '603600 normal', '603600 status']);
+    vi.advanceTimersByTime(600000);
+    run.mockRejectedValueOnce(new TypeError('offline'));
+    app.startBackgroundSync('normal', { silentStartToast: true });
+    await settle();
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(trace.slice(8)).toEqual(['1203600 status']);
+    expect(save).not.toHaveBeenCalled();
+  });
 }
 
 const study = ['#/study/1', '#/study/9007199254740993?jlpt=1&loop=1', '#/study/2?jlpt=review',
-  '#/study/1/', '#/study/2/?jlpt=review',
+  '#/study/1/', '#/study/2/?jlpt=review', '#study/1?jlpt=review', '#jlpt/questions?set=daily',
   '#/jlpt/questions', '#/jlpt/questions?set=daily', '#/jlpt/questions?set=retry'];
 
 it('coalesces and flushes once on a safe screen', async () => {
@@ -322,7 +364,7 @@ it('observes transfer promises without a history guard and excludes ordinary syn
   try {
     const { host } = api;
     const operations = [
-      host.transferPreview({ path: 'test' }), host.transferExport(),
+      host.transferPreview({ path: 'test' }), host.transferExport(), host.transferCancel('test'),
       host.transferApply({ id: 'test', replace: true }), host.backupRestore('test'),
       host.importFile({ path: 'test', replace: true }), host.syncRun('download'),
     ];
@@ -330,12 +372,189 @@ it('observes transfer promises without a history guard and excludes ordinary syn
     expect(observe).toHaveBeenCalledTimes(operations.length);
     operations.forEach((operation, i) => {
       expect(observe.mock.calls[i][0]).toBe(operation);
-      expect(observe.mock.calls[i][1]).toBe(i >= 2);
+      expect(observe.mock.calls[i][1]).toBe(i >= 3);
     });
   } finally {
     stop();
   }
 });
+
+it.each([undefined, false, true])('preserves guarded promises and unguarded cancel with pref %j', async pref => {
+  await mount(pref);
+  let returned: Promise<unknown> | undefined;
+  const stop = api.watchHistory((_kind, run) => returned = run());
+  const error = new Error('synthetic failure');
+  vi.stubGlobal('fetch', vi.fn(async () => { throw error; }));
+  try {
+    const { host } = api;
+    await expect(host.transferCancel('test')).rejects.toBe(error);
+    expect(returned).toBeUndefined();
+    for (const make of [
+      () => host.transferExport(), () => host.transferPreview({ path: 'test' }),
+      () => host.transferApply({ id: 'test', replace: true }), () => host.backupRestore('test'),
+      () => host.importFile({ path: 'test', replace: true }),
+    ]) {
+      const operation = make();
+      expect(operation).toBe(returned);
+      await expect(operation).rejects.toBe(error);
+    }
+  } finally {
+    stop();
+  }
+});
+
+it.each(['cancel', 'export', 'preview', 'rejected restore'])(
+  'flushes on the safe screen only after transfer settlement (%s)', async kind => {
+    const { hide, route, run } = await mount(true);
+    hide(true);
+    hide(false);
+    await settle();
+    route('#/settings/data');
+    let finish!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+    const { host } = api;
+    const transfer = kind === 'cancel' ? host.transferCancel('test')
+      : kind === 'export' ? host.transferExport()
+      : kind === 'preview' ? host.transferPreview({ path: 'test' }) : host.backupRestore('test');
+    await settle();
+    route('#/decks');
+    expect(run).not.toHaveBeenCalled();
+    finish(new Response('{}', { status: kind === 'rejected restore' ? 409 : 200 }));
+    if (kind === 'rejected restore') await expect(transfer).rejects.toMatchObject({ status: 409 });
+    else await transfer;
+    await settle();
+    expect(run).toHaveBeenCalledExactlyOnceWith('normal');
+    await vi.advanceTimersByTimeAsync(600000);
+    route('#/deck/2');
+    expect(run).toHaveBeenCalledOnce();
+  }
+);
+
+it.each(['read last', 'cancel last', 'unmount'])('waits for both cleanup and status (%s)', async order => {
+  const { hide, route, run, read } = await mount(true);
+  let finish!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+  let failRead!: () => void;
+  read.mockImplementationOnce(() => new Promise((_, reject) => {
+    failRead = () => reject(new TypeError('offline'));
+  }));
+  hide(true);
+  hide(false);
+  const cancel = api.host.transferCancel('test');
+  route('#/decks');
+  if (order !== 'read last') failRead();
+  await settle();
+  expect(run).not.toHaveBeenCalled();
+  if (order === 'unmount') unmount();
+  finish(new Response('{}'));
+  await cancel;
+  if (order === 'read last') {
+    expect(run).not.toHaveBeenCalled();
+    failRead();
+  }
+  await settle();
+  expect(run).toHaveBeenCalledTimes(order === 'unmount' ? 0 : 1);
+});
+
+it('keeps a hide that first becomes due during cleanup until a visible safe return', async () => {
+  const { hide, route, run } = await mount(true);
+  let finish!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+  const cancel = api.host.transferCancel('test');
+  hide(true);
+  finish(new Response('{}'));
+  await cancel;
+  expect(run).not.toHaveBeenCalled();
+  hide(false);
+  await settle();
+  route('#/decks');
+  expect(run).toHaveBeenCalledExactlyOnceWith('normal');
+});
+
+it.each(['manual failure', 'host idle'])('rechecks the pending hide after %s without navigation', async kind => {
+  const { app, hide, route, run, update } = await mount(true);
+  hide(true);
+  hide(false);
+  await settle();
+  if (kind === 'manual failure') {
+    run.mockRejectedValueOnce(new TypeError('offline'));
+    app.startBackgroundSync('normal', { silentStartToast: true });
+    expect(run).toHaveBeenCalledOnce();
+    run.mockClear();
+  } else update({ running: true });
+  route('#/decks');
+  expect(run).not.toHaveBeenCalled();
+  if (kind === 'host idle') update({ running: false });
+  await settle();
+  expect(run).toHaveBeenCalledExactlyOnceWith('normal');
+  await vi.advanceTimersByTimeAsync(600000);
+  route('#/deck/2');
+  expect(run).toHaveBeenCalledOnce();
+});
+
+it.each(['logout', 'failure', 'event', 'success', 'debounce'])(
+  'waits for the foreground read before retrying a deferred hide (%s)', async outcome => {
+    const { hide, route, run, read, update } = await mount(true);
+    run.mockRejectedValueOnce(new TypeError('offline'));
+    hide(true);
+    hide(false);
+    await settle();
+    route('#/decks');
+    await settle();
+    expect(run).toHaveBeenCalledOnce();
+    route('#/study/1');
+    if (outcome === 'logout') await vi.advanceTimersByTimeAsync(5000);
+    else vi.advanceTimersByTime(outcome === 'debounce' ? 600 : 2000);
+    hide(true);
+    let finish!: () => void;
+    read.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => outcome === 'failure' ? reject(new TypeError('offline'))
+        : resolve({ loggedIn: outcome !== 'logout', running: false, user: 'a', endpoint: null } as api.SyncStatus);
+    }));
+    if (outcome === 'debounce') route('#/decks');
+    hide(false);
+    route('#/decks');
+    if (outcome === 'event') update({ mediaRunning: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).toHaveBeenCalledOnce();
+    finish();
+    await settle();
+    expect(run).toHaveBeenCalledTimes(outcome === 'logout' ? 1 : 2);
+  }
+);
+
+it('flushes on a debounced return after hidden navigation and shares the status read', async () => {
+  const { hide, route, run, read } = await mount(true);
+  hide(true);
+  hide(false);
+  await settle();
+  vi.advanceTimersByTime(300);
+  hide(true);
+  route('#/decks');
+  vi.advanceTimersByTime(300);
+  hide(false);
+  window.dispatchEvent(new Event('focus'));
+  expect(run).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledTimes(3);
+  await settle();
+  expect(run).toHaveBeenCalledExactlyOnceWith('normal');
+  await vi.advanceTimersByTimeAsync(600000);
+  route('#/deck/2');
+  expect(run).toHaveBeenCalledOnce();
+});
+
+it.each(['#study/1?jlpt=review', '#jlpt/questions?set=daily', '#note/42'])(
+  'protects router hashes without a leading slash (%s)', async hash => {
+    const { hide, route, run } = await mount(true);
+    route(hash);
+    hide(true);
+    expect(run).not.toHaveBeenCalled();
+    hide(false);
+    await settle();
+    route('#/decks');
+    expect(run).toHaveBeenCalledTimes(hash === '#note/42' ? 0 : 1);
+  }
+);
 
 it('blocks deferred work during an offline transfer and drops it on replacement', async () => {
   const { hide, route, run } = await mount(true);
@@ -379,6 +598,10 @@ it('defers only eligible study and question routes with explicit opt-in', () => 
   for (const hash of ['', '#/decks', '#/jlpt', '#/study/', '#/study/1/edit', '#/jlpt/questions2']) {
     expect(decideHidden(true, hash, true)).toBe('run');
     expect(decideHidden(false, hash, false)).toBe('ignore');
+  }
+  for (const hash of ['#note/42', '#/note/42', '#deck-options/1', '#notetype/2', '#change-notetype', '#image-occlusion']) {
+    expect(decideHidden(true, hash, true)).toBe('ignore');
+    expect(decideHidden(true, hash, false)).toBe('run');
   }
 });
 

@@ -282,7 +282,10 @@ function postHost<TReq extends object | undefined, TRes>(
       return operation;
     }
   }
-  return sendHost<TReq, TRes>(fn, args, signal);
+  // Cancellation holds the collection lock but has no history checkpoint.
+  const operation = sendHost<TReq, TRes>(fn, args, signal);
+  if (fn === 'transfer.cancel') transferObserver?.(operation, false);
+  return operation;
 }
 
 // Audited host reads that get the transport timeout. Writes, sync, transfer,
