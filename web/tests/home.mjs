@@ -14,6 +14,15 @@ try {
     page.setDefaultTimeout(5000);
     const errors = [];
     let trees = 0, current = 0, graphs = 0;
+    // C's count is unique. Neither a stats failure nor a retry changes that row.
+    await page.addInitScript(() => {
+      const format = Number.prototype.toLocaleString;
+      window.rowFormats = 0;
+      Number.prototype.toLocaleString = function (...args) {
+        if (Number(this) === 317) window.rowFormats++;
+        return format.apply(this, args);
+      };
+    });
     page.on('pageerror', error => errors.push(error.name));
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -31,8 +40,12 @@ try {
         return respond('decks.DeckTreeNode', { children: [
           { deckId: 2, level: 1, name: 'A', reviewCount: 1, totalIncludingChildren: 1 },
           { deckId: 3, level: 1, name: 'B', reviewCount: 1, totalIncludingChildren: 1 },
+          { deckId: 4, level: 1, name: 'C', reviewCount: 317, totalIncludingChildren: 317, children: [
+            { deckId: 5, level: 2, name: 'D' }, { deckId: 6, level: 2, name: 'E' }, { deckId: 7, level: 2, name: 'F' },
+          ] },
         ] });
       }
+      if (path === '/_anki/setDeckCollapsed') return respond('collection.OpChanges', {});
       if (path === '/_anki/getCurrentDeck') {
         current++;
         return respond('decks.Deck', { id: current === 1 ? 3 : 2 });
@@ -51,7 +64,19 @@ try {
     await retry.locator('button').click();
     await page.locator('.amgi-week-link').waitFor();
     assert.deepEqual({ trees, current, graphs }, { trees: 1, current: 1, graphs: 2 });
+    assert.equal(await page.evaluate(() => window.rowFormats), 1);
     if (!showHome) {
+      const child = page.locator('[data-deck-id="5"]');
+      await child.waitFor();
+      await page.locator('.amgi-deck-chevron').click();
+      await child.waitFor({ state: 'detached' });
+      await page.locator('.amgi-deck-search input').fill('D');
+      await child.waitFor();
+      assert.equal(await page.locator('.amgi-deck-row--search').count(), 1);
+      await page.locator('.amgi-search-clear').click();
+      await child.waitFor({ state: 'detached' });
+      await page.locator('.amgi-deck-chevron').click();
+      await child.waitFor();
       await page.keyboard.press('F5');
       await retry.waitFor();
       assert.equal(await retry.locator('[role=status]').textContent(), copy['read.stale']);

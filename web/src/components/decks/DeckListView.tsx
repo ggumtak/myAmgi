@@ -260,11 +260,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     }
   };
 
-  // Long-press tracking with 10px touch forgiveness slop
-  const longPressTimerRef = useRef<number | null>(null);
-  const longPressFiredRef = useRef(false);
-  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
-
   // File input for empty-state import
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const fileImport = useFileImport();
@@ -472,12 +467,12 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     treeVersion === collectionVersion && !!streak && totalCardsAll > 0);
   const showStatsRetry = treeLoaded && treeVersion === collectionVersion && statsFailed && totalCardsAll > 0;
 
-  const handleRowTap = (row: FlatDeckRow) => {
+  const handleRowTap = useCallback((row: FlatDeckRow) => {
     if (isWide) setSelectedDeckId(row.deckId);
     else navigate(rowDueCount(row) > 0 ? `#/study/${row.deckId}` : `#/deck/${row.deckId}`);
-  };
+  }, [isWide, navigate]);
 
-  const handleToggleCollapse = async (e: React.MouseEvent, row: FlatDeckRow) => {
+  const handleToggleCollapse = useCallback(async (e: React.MouseEvent, row: FlatDeckRow) => {
     e.stopPropagation();
     const nextCollapsed = !row.collapsed;
     // Optimistic: flip the row now so the list does not jump under the finger.
@@ -498,45 +493,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       );
       void loadDecks('quiet');
     }
-  };
-
-  const cancelLongPress = useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-    longPressOriginRef.current = null;
-  }, []);
-  // A route or collection change can remove the row before touchend.
-  useEffect(() => cancelLongPress, [cancelLongPress, collectionVersion]);
-
-  const startLongPress = (row: FlatDeckRow, e: React.TouchEvent) => {
-    cancelLongPress();
-    longPressFiredRef.current = false;
-    const touch = e.touches[0];
-    if (touch) {
-      longPressOriginRef.current = { x: touch.clientX, y: touch.clientY };
-    }
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTimerRef.current = null;
-      longPressFiredRef.current = true;
-      longPressOriginRef.current = null;
-      deckActions.openMenu(row);
-    }, 480);
-  };
-
-  const handleLongPressMove = (e: React.TouchEvent) => {
-    const origin = longPressOriginRef.current;
-    if (!origin) return;
-    const touch = e.touches[0];
-    if (!touch) {
-      cancelLongPress();
-      return;
-    }
-    if (Math.hypot(touch.clientX - origin.x, touch.clientY - origin.y) > LONG_PRESS_SLOP_PX) {
-      cancelLongPress();
-    }
-  };
+  }, [loadDecks, showToast]);
 
   const openGoalSheet = () => {
     setGoalDraftMode(dailyGoal.mode);
@@ -622,12 +579,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     [showControls, deckGroups, dueOnly, sortBy]
   );
 
-  /** Keep due pills aligned on wide split view when any root deck has a chevron. */
-  const anyRootHasChildren = useMemo(
-    () => visibleDeckGroups.some((g) => g.root.hasChildren),
-    [visibleDeckGroups]
-  );
-
   const isFiltering = deckFilterQuery.trim().length > 0;
 
   const filteredRows = useMemo(() => {
@@ -695,187 +646,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     );
   };
 
-  /** Tap / keyboard / long-press / context-menu handlers shared by every deck target. */
-  const deckTargetHandlers = (row: FlatDeckRow) => ({
-    role: 'button' as const,
-    tabIndex: 0,
-    'data-deck-id': row.deckId,
-    onClick: () => {
-      if (longPressFiredRef.current) {
-        longPressFiredRef.current = false;
-        return;
-      }
-      void handleRowTap(row);
-    },
-    onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-        e.preventDefault();
-        void handleRowTap(row);
-      }
-    },
-    onTouchStart: (e: React.TouchEvent) => startLongPress(row, e),
-    onTouchMove: handleLongPressMove,
-    onTouchEnd: cancelLongPress,
-    onTouchCancel: cancelLongPress,
-    onContextMenu: (e: React.MouseEvent) => {
-      e.preventDefault();
-      cancelLongPress();
-      deckActions.openMenu(row);
-    },
-  });
-
-  const renderChevron = (row: FlatDeckRow) => (
-    <button
-      type="button"
-      className={`amgi-btn amgi-btn-icon amgi-deck-chevron ${!row.collapsed ? 'is-expanded' : ''}`}
-      aria-label={row.collapsed ? `${row.shortName} 펼치기` : `${row.shortName} 접기`}
-      aria-expanded={!row.collapsed}
-      onClick={(e) => void handleToggleCollapse(e, row)}
-      onTouchStart={(e) => e.stopPropagation()}
-    >
-      <IconChevronDown size={22} />
-    </button>
-  );
-
-  const renderMobileMoreButton = (row: FlatDeckRow) => (
-    <button
-      type="button"
-      className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-deck-more-btn"
-      aria-label={`${row.shortName} 메뉴`}
-      aria-haspopup="menu"
-      onClick={(e) => {
-        e.stopPropagation();
-        deckActions.openMenu(row);
-      }}
-      onTouchStart={(e) => e.stopPropagation()}
-    >
-      <IconMore size={18} />
-    </button>
-  );
-
-  /** Due count of a subdeck / search row: bold number, or a muted check when nothing is due. */
-  const renderRowDue = (row: FlatDeckRow) => {
-    const due = rowDueCount(row);
-    return (
-      <span
-        className={`amgi-deck-row-due tabular ${due === 0 ? 'is-zero' : ''}`}
-        aria-label={
-          due > 0
-            ? `오늘 ${due}장 (새 카드 ${row.newCount}, 학습 중 ${row.learnCount}, 복습 ${row.reviewCount})`
-            : '오늘 학습할 카드 없음'
-        }
-      >
-        {due > 0 ? due.toLocaleString() : <IconCheck size={16} strokeWidth={3} />}
-      </span>
-    );
-  };
-
-  // A root deck: one chunky card with subtle queue breakdown; expanded children live inside.
-  const renderDeckCard = (group: DeckGroup, reserveChevron: boolean) => {
-    const row = group.root;
-    const rowDue = rowDueCount(row);
-    const isSelected = isWide && selectedDeckId === row.deckId;
-    const hasVisibleChildren = group.descendants.length > 0;
-
-    return (
-      <div
-        key={row.deckId}
-        role="listitem"
-        className={`amgi-card amgi-deck-card ${deckToneClass(row.fullName)} ${
-          hasVisibleChildren ? 'has-children' : 'amgi-card-pressable'
-        } ${isSelected ? 'is-selected' : ''} ${row.filtered ? 'is-filtered' : ''}`}
-      >
-        <div
-          className="amgi-deck-card-main"
-          aria-current={isSelected ? 'true' : undefined}
-          aria-label={`${row.shortName}, 오늘 ${rowDue}장 (새 카드 ${row.newCount}, 학습 중 ${row.learnCount}, 복습 ${row.reviewCount})`}
-          {...deckTargetHandlers(row)}
-        >
-          <DeckTile name={row.fullName} filtered={row.filtered} />
-          <div className="amgi-deck-text-col">
-            <span className="amgi-deck-name-wrap">
-              <span className="amgi-deck-name">{row.shortName}</span>
-              {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
-            </span>
-            {rowDue > 0 && (
-              <span className="amgi-deck-breakdown tabular" aria-hidden="true">
-                {row.newCount > 0 && (
-                  <span className="amgi-deck-breakdown-item is-new">새 {row.newCount}</span>
-                )}
-                {row.learnCount > 0 && (
-                  <span className="amgi-deck-breakdown-item is-learn">학습 {row.learnCount}</span>
-                )}
-                {row.reviewCount > 0 && (
-                  <span className="amgi-deck-breakdown-item is-review">복습 {row.reviewCount}</span>
-                )}
-              </span>
-            )}
-          </div>
-          <span className="amgi-deck-end">
-            <span
-              className={`amgi-deck-due tabular ${rowDue === 0 ? 'is-zero' : ''}`}
-              aria-hidden="true"
-            >
-              {rowDue > 0 ? rowDue.toLocaleString() : <IconCheck size={18} strokeWidth={3} />}
-            </span>
-            {row.hasChildren && !isFiltering ? (
-              renderChevron(row)
-            ) : isWide && reserveChevron ? (
-              <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
-            ) : null}
-            {!isWide && renderMobileMoreButton(row)}
-          </span>
-        </div>
-
-        {hasVisibleChildren && (
-          <div className="amgi-deck-children" role="group" aria-label={`${row.shortName} 하위 덱`}>
-            {group.descendants.map((child) => renderChildRow(child, 'child'))}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  // A subdeck row inside its root's card, or a search result row.
-  const renderChildRow = (row: FlatDeckRow, mode: 'child' | 'search') => {
-    const isSelected = isWide && selectedDeckId === row.deckId;
-    const breadcrumb = mode === 'search' ? getParentBreadcrumb(row.fullName) : null;
-    const indentStyle =
-      mode === 'child'
-        ? ({ '--deck-indent': `${childIndentPx(row.depth)}px` } as React.CSSProperties)
-        : undefined;
-
-    return (
-      <div
-        key={row.deckId}
-        className={`amgi-deck-row amgi-deck-row--${mode} ${isSelected ? 'is-selected' : ''} ${
-          row.filtered ? 'is-filtered' : ''
-        }`}
-        style={indentStyle}
-        aria-current={isSelected ? 'true' : undefined}
-        {...deckTargetHandlers(row)}
-      >
-        {mode === 'search' && <DeckTile name={row.fullName} filtered={row.filtered} small />}
-        <span className="amgi-deck-row-text">
-          {breadcrumb && <span className="amgi-deck-breadcrumb">{breadcrumb}</span>}
-          <span className="amgi-deck-row-name-wrap">
-            <span className="amgi-deck-row-name">{row.shortName}</span>
-            {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
-          </span>
-        </span>
-        <span className="amgi-deck-end">
-          {renderRowDue(row)}
-          {mode === 'child' && row.hasChildren ? (
-            renderChevron(row)
-          ) : isWide ? (
-            <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
-          ) : null}
-          {!isWide && renderMobileMoreButton(row)}
-        </span>
-      </div>
-    );
-  };
-
   // Home blocks 3–5: "내 덱" label, optional search, quick filter/sort, deck cards / empty states.
   const renderDeckSection = () => {
     if (loading && rows.length === 0) {
@@ -928,6 +698,19 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     }
 
     const deckCountDisplay = isFiltering ? filteredRows.length : allRows.length;
+
+    const items = (
+      <DeckRows
+        groups={visibleDeckGroups}
+        matches={isFiltering ? filteredRows : undefined}
+        isWide={isWide}
+        selectedDeckId={selectedDeckId}
+        collectionVersion={collectionVersion}
+        openMenu={deckActions.openMenu}
+        handleRowTap={handleRowTap}
+        handleToggleCollapse={handleToggleCollapse}
+      />
+    );
 
     return (
       <>
@@ -986,7 +769,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
               <p className="amgi-deck-empty-search">검색 조건과 일치하는 덱이 없습니다.</p>
             ) : (
               <div role="listitem" className="amgi-card amgi-deck-card amgi-deck-card--search">
-                {filteredRows.map((row) => renderChildRow(row, 'search'))}
+                {items}
               </div>
             )
           ) : visibleDeckGroups.length === 0 && dueOnly ? (
@@ -1001,7 +784,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
               </button>
             </div>
           ) : (
-            visibleDeckGroups.map((group) => renderDeckCard(group, anyRootHasChildren))
+            items
           )}
         </div>
 
@@ -1322,5 +1105,248 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     </div>
   );
 };
+
+// A statistics refresh or a preference write should not rebuild every card,
+// its controls and its touch handlers. Only pass inputs that affect the rows.
+const DeckRows = React.memo(function DeckRows({
+  groups, matches, isWide, selectedDeckId, collectionVersion, openMenu, handleRowTap, handleToggleCollapse,
+}: {
+  groups: DeckGroup[];
+  matches?: FlatDeckRow[];
+  isWide: boolean;
+  selectedDeckId: number | null;
+  collectionVersion: number;
+  openMenu: (row: FlatDeckRow) => void;
+  handleRowTap: (row: FlatDeckRow) => void;
+  handleToggleCollapse: (e: React.MouseEvent, row: FlatDeckRow) => void;
+}) {
+  // Long-press tracking with 10px touch forgiveness slop
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressFiredRef = useRef(false);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  }, []);
+  // A route or collection change can remove the row before touchend.
+  useEffect(() => cancelLongPress, [cancelLongPress, collectionVersion, groups, matches]);
+
+  const startLongPress = (row: FlatDeckRow, e: React.TouchEvent) => {
+    cancelLongPress();
+    longPressFiredRef.current = false;
+    const touch = e.touches[0];
+    if (touch) {
+      longPressOriginRef.current = { x: touch.clientX, y: touch.clientY };
+    }
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressFiredRef.current = true;
+      longPressOriginRef.current = null;
+      openMenu(row);
+    }, 480);
+  };
+
+  const handleLongPressMove = (e: React.TouchEvent) => {
+    const origin = longPressOriginRef.current;
+    if (!origin) return;
+    const touch = e.touches[0];
+    if (!touch) {
+      cancelLongPress();
+      return;
+    }
+    if (Math.hypot(touch.clientX - origin.x, touch.clientY - origin.y) > LONG_PRESS_SLOP_PX) {
+      cancelLongPress();
+    }
+  };
+
+  /** Tap / keyboard / long-press / context-menu handlers shared by every deck target. */
+  const deckTargetHandlers = (row: FlatDeckRow) => ({
+    role: 'button' as const,
+    tabIndex: 0,
+    'data-deck-id': row.deckId,
+    onClick: () => {
+      if (longPressFiredRef.current) {
+        longPressFiredRef.current = false;
+        return;
+      }
+      void handleRowTap(row);
+    },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        void handleRowTap(row);
+      }
+    },
+    onTouchStart: (e: React.TouchEvent) => startLongPress(row, e),
+    onTouchMove: handleLongPressMove,
+    onTouchEnd: cancelLongPress,
+    onTouchCancel: cancelLongPress,
+    onContextMenu: (e: React.MouseEvent) => {
+      e.preventDefault();
+      cancelLongPress();
+      openMenu(row);
+    },
+  });
+
+  const renderChevron = (row: FlatDeckRow) => (
+    <button
+      type="button"
+      className={`amgi-btn amgi-btn-icon amgi-deck-chevron ${!row.collapsed ? 'is-expanded' : ''}`}
+      aria-label={row.collapsed ? `${row.shortName} 펼치기` : `${row.shortName} 접기`}
+      aria-expanded={!row.collapsed}
+      onClick={(e) => void handleToggleCollapse(e, row)}
+      onTouchStart={(e) => e.stopPropagation()}
+    >
+      <IconChevronDown size={22} />
+    </button>
+  );
+
+  const renderMobileMoreButton = (row: FlatDeckRow) => (
+    <button
+      type="button"
+      className="amgi-btn amgi-btn-icon amgi-btn-sm amgi-deck-more-btn"
+      aria-label={`${row.shortName} 메뉴`}
+      aria-haspopup="menu"
+      onClick={(e) => {
+        e.stopPropagation();
+        openMenu(row);
+      }}
+      onTouchStart={(e) => e.stopPropagation()}
+    >
+      <IconMore size={18} />
+    </button>
+  );
+
+  /** Due count of a subdeck / search row: bold number, or a muted check when nothing is due. */
+  const renderRowDue = (row: FlatDeckRow) => {
+    const due = rowDueCount(row);
+    return (
+      <span
+        className={`amgi-deck-row-due tabular ${due === 0 ? 'is-zero' : ''}`}
+        aria-label={
+          due > 0
+            ? `오늘 ${due}장 (새 카드 ${row.newCount}, 학습 중 ${row.learnCount}, 복습 ${row.reviewCount})`
+            : '오늘 학습할 카드 없음'
+        }
+      >
+        {due > 0 ? due.toLocaleString() : <IconCheck size={16} strokeWidth={3} />}
+      </span>
+    );
+  };
+
+  // A root deck: one chunky card with subtle queue breakdown; expanded children live inside.
+  const renderDeckCard = (group: DeckGroup, reserveChevron: boolean) => {
+    const row = group.root;
+    const rowDue = rowDueCount(row);
+    const isSelected = isWide && selectedDeckId === row.deckId;
+    const hasVisibleChildren = group.descendants.length > 0;
+
+    return (
+      <div
+        key={row.deckId}
+        role="listitem"
+        className={`amgi-card amgi-deck-card ${deckToneClass(row.fullName)} ${
+          hasVisibleChildren ? 'has-children' : 'amgi-card-pressable'
+        } ${isSelected ? 'is-selected' : ''} ${row.filtered ? 'is-filtered' : ''}`}
+      >
+        <div
+          className="amgi-deck-card-main"
+          aria-current={isSelected ? 'true' : undefined}
+          aria-label={`${row.shortName}, 오늘 ${rowDue}장 (새 카드 ${row.newCount}, 학습 중 ${row.learnCount}, 복습 ${row.reviewCount})`}
+          {...deckTargetHandlers(row)}
+        >
+          <DeckTile name={row.fullName} filtered={row.filtered} />
+          <div className="amgi-deck-text-col">
+            <span className="amgi-deck-name-wrap">
+              <span className="amgi-deck-name">{row.shortName}</span>
+              {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
+            </span>
+            {rowDue > 0 && (
+              <span className="amgi-deck-breakdown tabular" aria-hidden="true">
+                {row.newCount > 0 && (
+                  <span className="amgi-deck-breakdown-item is-new">새 {row.newCount}</span>
+                )}
+                {row.learnCount > 0 && (
+                  <span className="amgi-deck-breakdown-item is-learn">학습 {row.learnCount}</span>
+                )}
+                {row.reviewCount > 0 && (
+                  <span className="amgi-deck-breakdown-item is-review">복습 {row.reviewCount}</span>
+                )}
+              </span>
+            )}
+          </div>
+          <span className="amgi-deck-end">
+            <span
+              className={`amgi-deck-due tabular ${rowDue === 0 ? 'is-zero' : ''}`}
+              aria-hidden="true"
+            >
+              {rowDue > 0 ? rowDue.toLocaleString() : <IconCheck size={18} strokeWidth={3} />}
+            </span>
+            {row.hasChildren ? (
+              renderChevron(row)
+            ) : isWide && reserveChevron ? (
+              <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
+            ) : null}
+            {!isWide && renderMobileMoreButton(row)}
+          </span>
+        </div>
+
+        {hasVisibleChildren && (
+          <div className="amgi-deck-children" role="group" aria-label={`${row.shortName} 하위 덱`}>
+            {group.descendants.map((child) => renderChildRow(child, 'child'))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // A subdeck row inside its root's card, or a search result row.
+  const renderChildRow = (row: FlatDeckRow, mode: 'child' | 'search') => {
+    const isSelected = isWide && selectedDeckId === row.deckId;
+    const breadcrumb = mode === 'search' ? getParentBreadcrumb(row.fullName) : null;
+    const indentStyle =
+      mode === 'child'
+        ? ({ '--deck-indent': `${childIndentPx(row.depth)}px` } as React.CSSProperties)
+        : undefined;
+
+    return (
+      <div
+        key={row.deckId}
+        className={`amgi-deck-row amgi-deck-row--${mode} ${isSelected ? 'is-selected' : ''} ${
+          row.filtered ? 'is-filtered' : ''
+        }`}
+        style={indentStyle}
+        aria-current={isSelected ? 'true' : undefined}
+        {...deckTargetHandlers(row)}
+      >
+        {mode === 'search' && <DeckTile name={row.fullName} filtered={row.filtered} small />}
+        <span className="amgi-deck-row-text">
+          {breadcrumb && <span className="amgi-deck-breadcrumb">{breadcrumb}</span>}
+          <span className="amgi-deck-row-name-wrap">
+            <span className="amgi-deck-row-name">{row.shortName}</span>
+            {row.filtered && <span className="amgi-chip amgi-deck-filtered-chip">맞춤</span>}
+          </span>
+        </span>
+        <span className="amgi-deck-end">
+          {renderRowDue(row)}
+          {mode === 'child' && row.hasChildren ? (
+            renderChevron(row)
+          ) : isWide ? (
+            <span className="amgi-deck-chevron-spacer" aria-hidden="true" />
+          ) : null}
+          {!isWide && renderMobileMoreButton(row)}
+        </span>
+      </div>
+    );
+  };
+
+  if (matches) return matches.map(row => renderChildRow(row, 'search'));
+  const reserveChevron = isWide && groups.some(group => group.root.hasChildren);
+  return groups.map(group => renderDeckCard(group, reserveChevron));
+});
 
 export default DeckListView;
