@@ -101,6 +101,37 @@ class TransferPreferencesTest {
         assertEquals(excluded, prefs.all())
     }
 
+    @Test fun legacyRowsAndEmptyWriterValuesSurviveBothDirections() {
+        val writer = "0123456789abcdef01234567"
+        val records = jsonOf("books" to emptyList<Int>(), "sessions" to emptyList<Int>(), "mocks" to emptyList<Int>())
+        val journal = jsonOf("stamp" to "0", "writer" to writer, "records" to records)
+        val empty = jsonOf(
+            "jlpt.showHome" to false, "jlpt.kanjiWeekly" to 1, "jlpt.words" to 0, "jlpt.grammar" to 0,
+            "jlpt.minutes" to 1, "jlpt.weeks" to 0, "jlpt.bookMinutes.v1" to jsonOf(),
+            "jlpt.goalClock.v1" to jsonOf("entries" to emptyList<Int>()),
+            "jlpt.milestones.v1" to emptyList<Int>(),
+            "jlpt.ear1" to jsonOf("stamp" to "0", "ids" to emptyList<Int>()),
+            "jlpt.attempts.v1" to jsonOf("writer" to writer, "collection" to "0/1", "months" to jsonOf()),
+            "jlpt.practice.v1" to journal, "jlpt.mock.v1" to journal
+        )
+        assertEquals(empty, TransferPreferences.validate(TransferPreferences.portable(empty)))
+        val row = listOf(1, 20240229, 42, 8, 5, "A", 2, 0, -1)
+        val legacy = jsonOf("jlpt.attempts.v1" to jsonOf("writer" to writer, "collection" to "0/1",
+            "months" to jsonOf("01" to emptyList<Int>(), "02" to listOf(row))))
+        assertEquals(legacy, TransferPreferences.validate(TransferPreferences.portable(legacy)))
+        assertEquals(empty, TransferPreferences.changes(legacy, empty))
+    }
+
+    @Test fun browserBookLinksAndClockSkewDoNotBlockSafetyBackup() {
+        for (host in listOf("0xamgi", "a..b", "😄.kr", "a".repeat(64) + ".example", "例え.jp")) {
+            val json = jlptFixture().toString().replace("example.org", host)
+                .replace("\"at\":123", "\"at\":${System.currentTimeMillis() + 60_000}")
+            val prefs = Json.parseToJsonElement(json).jsonObject
+            assertEquals(prefs, TransferPreferences.validate(TransferPreferences.portable(prefs)))
+            assertEquals(prefs.keys, TransferPreferences.changes(prefs, jsonOf()).keys)
+        }
+    }
+
     @Test fun jlptLimitsAreInclusiveAndKeepTheFullJournal() {
         val data = jlptFixture()
         fun boundary(key: String, max: Int, build: (Int) -> JsonObject) {

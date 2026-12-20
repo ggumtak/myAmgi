@@ -50,11 +50,12 @@ internal object JlptTransferPreferences {
         if (v !is JsonObject || v.keys != setOf("entries")) return false
         val entries = v["entries"] as? JsonArray ?: return false
         val seen = mutableSetOf<Triple<String?, String?, String?>>()
-        val now = System.currentTimeMillis()
+        // Device clocks can disagree or move backwards after an observation. Preserve the
+        // timestamp verbatim. The web reader decides when the observation is usable.
         return entries.size <= 32 && entries.all { e ->
             e is JsonObject && e.keys == setOf("stamp", "level", "examDate", "at") &&
                 e["stamp"].matches(stamp) && e["level"].text() in levels && day(e["examDate"].text()) &&
-                e["at"].number() in 1L..now && seen.add(Triple(e["stamp"].text(), e["level"].text(), e["examDate"].text()))
+                e["at"].at() && seen.add(Triple(e["stamp"].text(), e["level"].text(), e["examDate"].text()))
         }
     }
 
@@ -97,8 +98,9 @@ internal object JlptTransferPreferences {
         if (flags >= 4 && v[5] != JsonNull || flags < 4 && !v[5].matches(choice)) return false
         if (v.size >= 9) {
             val reason = v[8].number() ?: return false
-            // pack() inserts -1 before finished, including on a correct final exam answer.
-            if (reason !in -1..4 || (flags and 2 != 0 && (reason != -1L || v.size != 10))) return false
+            // unpack() accepts an explicit absent reason even without a final score.
+            // merge() copies these older synced tuples into the local journal verbatim.
+            if (reason !in -1..4 || (flags and 2 != 0 && reason != -1L)) return false
         }
         return v.size < 10 || flags and 1 != 0 && v[9].number() in 0L..100
     }
@@ -147,13 +149,16 @@ internal object JlptTransferPreferences {
             if (host.startsWith('[')) return '%' !in host && URI("http://$host").host != null
             val decoded = URLDecoder.decode(host.replace("+", "%2B"), "UTF-8")
             decoded.isNotBlank() && decoded.none { it <= ' ' || it in "#%/:<>?@[\\]^|\u007f\ufffd" } &&
-                validDomain(IDN.toASCII(decoded))
+                validDomain(decoded.split('.', '。', '．', '｡').joinToString(".") { label ->
+                    // URL hosts need not meet DNS label length limits. Preserve empty labels.
+                    if (label.all { it.code < 128 }) label else IDN.toASCII(label, IDN.ALLOW_UNASSIGNED)
+                })
         }.getOrDefault(false)
     }
 
     // A numeric last label invokes the web URL parser's IPv4 rules, including short addresses.
     private fun validDomain(domain: String): Boolean {
-        if (domain.isEmpty()) return false
+        if (domain.isEmpty() || domain.any { it <= ' ' || it in "#%/:<>?@[\\]^|\u007f" }) return false
         val parts = domain.removeSuffix(".").split('.')
         fun number(label: String): Long? = when {
             label.startsWith("0x", ignoreCase = true) -> label.drop(2).ifEmpty { "0" }.toLongOrNull(16)
@@ -161,7 +166,8 @@ internal object JlptTransferPreferences {
             else -> label.toLongOrNull()
         }
         val last = parts.last()
-        if (last.isEmpty() || last.any { it !in '0'..'9' } && !last.startsWith("0x", ignoreCase = true)) return true
+        val hexNumber = last.startsWith("0x", ignoreCase = true) && last.drop(2).all { it.digitToIntOrNull(16) != null }
+        if (last.isEmpty() || last.any { it !in '0'..'9' } && !hexNumber) return true
         if (parts.size > 4) return false
         return parts.indices.all { i ->
             val limit = if (i == parts.lastIndex) 1L shl (8 * (4 - i)) else 256L
