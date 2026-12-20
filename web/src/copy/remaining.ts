@@ -4,7 +4,7 @@ import { retryLabel } from '../jlpt/InlineRetry';
 // (docs/REMAINING_PLAN.md). Add new user-facing text here with an id first.
 export const copy = {
   'read.retry': retryLabel,
-  'loop.reviewDone': '지금 볼 복습을 마쳤어요.',
+  'loop.reviewDone': '지금 할 복습을 마쳤어요.',
   'loop.waitLine': (count: number, minutes: number) => `다시 볼 카드 ${count}장이 ${minutes}분 뒤에 나와요.`,
   'loop.nextReview': (label: string, count: number) => `다음 복습 · ${label} ${count}장`,
   'loop.waitingOnly': '다시 볼 카드를 기다리고 있어요.',
@@ -16,7 +16,7 @@ export const copy = {
   'loop.checking': '다음 학습을 확인하고 있어요.',
   'loop.unknown': '다음 학습을 확인하지 못했어요.',
   'loop.order': '새 카드 뒤에 복습이 남았어요.',
-  'loop.orderHelp': '남은 복습을 먼저 보려면 덱 설정에서 카드 순서를 확인해 주세요.',
+  'loop.orderHelp': '남은 복습을 먼저 보려면 덱 설정 › 고급 설정 › 카드 표시 순서 › 새 카드와 복습 순서에서 \'복습 완료 후 새 카드 표시\'로 바꿔 주세요.',
   'loop.options': '덱 설정',
   'read.stale': '이전에 불러온 내용이에요.',
   'jlpt.readFailed': 'JLPT 학습 기록을 불러오지 못했어요.',
