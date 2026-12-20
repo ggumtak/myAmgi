@@ -1,7 +1,7 @@
 import type { DeckTreeNode } from '../anki/decks';
 import type { DeckTarget } from './plan';
 
-function findDeck(root: DeckTreeNode, id: number): DeckTreeNode | undefined {
+export function findDeck(root: DeckTreeNode, id: number): DeckTreeNode | undefined {
   if (String(root.deckId) === String(id)) return root;
   for (const child of root.children) {
     const match = findDeck(child as DeckTreeNode, id);

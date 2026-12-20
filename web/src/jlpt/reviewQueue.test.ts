@@ -83,3 +83,16 @@ it('bounds deck ids and descriptions even beyond the bind budget', async () => {
   expect(vi.mocked(rows).mock.calls.map(([, ids]) => ids.length)).toEqual([900, 200]);
   for (const [sql] of vi.mocked(rows).mock.calls) expect(sql).toContain('hex(substr(kind,1,32)) from decks where id in');
 });
+
+it('loads only the needed deck and its preset on a version refresh', async () => {
+  const tree = node('0', 2, 2, 0, [node('11', 1, 1), node('12', 1, 1)]);
+  const message = anki.decks.Deck.Normal.encode({ configId: 42 }).finish();
+  const normal = hex(Writer.create().uint32(10).bytes(message).finish());
+  const config = hex(anki.deck_config.DeckConfig.Config.encode({ newMix: 1 }).finish());
+  vi.mocked(rows).mockResolvedValueOnce([['12', 'deck', normal]]).mockResolvedValueOnce([['42', config]]);
+  const order = await readOrder(undefined, tree, rows, new Set(['12']));
+  expect(order(12)).toBe(1);
+  expect(order(11)).toBeUndefined();
+  expect(vi.mocked(rows).mock.calls.map(([, args]) => args)).toEqual([['12'], ['42']]);
+  expect(vi.mocked(rows).mock.calls[0][0]).not.toContain('deck_config');
+});

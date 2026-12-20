@@ -1,4 +1,4 @@
-import { TodayStudy } from '../jlpt/TodayStudy';
+import { checkedStates, TodayStudy } from '../jlpt/TodayStudy';
 import type { Stage } from '../jlpt/studyPlan';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import Long from 'long';
@@ -972,6 +972,204 @@ describe('Live desktop host RPC integration', () => {
     }
   }, 800000);
 
+  const stage = (deckId: number, slots = 1): Stage =>
+    ({ course: 'words', deckId, label: 'Z', slots, stock: slots, greens: 0, reds: new Map() });
+  const make = async (...stages: Stage[]) => new TodayStudy(
+    { stages, limits: [], blocked: new Set(), started: false }, (await timing()).cutoff * 1000, 1, 'N2');
+  const head = async (flow: TodayStudy) => (await flow.next()).cards[0];
+  async function answer(flow: TodayStudy, entry: scheduler.QueuedCards['cards'][number], rate = scheduler.Rating.EASY) {
+    const card = entry.card!;
+    await scheduler.answerCard(card.id!, entry.states!, rate, 300);
+    flow.record(card, await search.getCard(card.id!), await scheduler.undoStatus());
+  }
+
+  for (const review of [true, false]) it(`keeps a child step served through a parent, review=${review}`, async ctx => {
+    if (!proc) return ctx.skip();
+    const name = 'MixedSource' + review;
+    const a = await newLearningDeck(name, 1);
+    const b = await newLearningDeck(name + '::Child', 1);
+    const prefs = await tools.getPreferences();
+    try {
+      await tools.setPreferences({ ...prefs, scheduling: { ...prefs.scheduling, learnAheadSecs: 0 } });
+      const ids = await search.searchCards('deck:' + name);
+      const cards = await Promise.all(ids.map(id => search.getCard(id)));
+      await search.updateCards(cards.filter(c => review || toNumber(c.deckId) === a)
+        .map(c => ({ ...c, ctype: 2, queue: 2, due: 0, interval: 1, reps: 1 })));
+      const flow = await make(review ? { ...stage(a, 0), course: 'review', greens: 1 } : stage(a, 2));
+      const child = cards.find(c => toNumber(c.deckId) === b)!;
+      for (let i = 0; i < 2; i++) {
+        const next = await head(flow);
+        await answer(flow, next, toNumber(next.card!.deckId) !== b ? scheduler.Rating.EASY :
+          review ? scheduler.Rating.AGAIN : scheduler.Rating.GOOD);
+      }
+      expect((await search.getCard(child.id)).queue).toBe(1);
+      const red = await head(flow);
+      expect(red.card!.id).toEqual(child.id);
+      expect(flow.counts.total).toBeGreaterThan(0);
+      await flow.refresh(2);
+      const resumed = await head(flow);
+      expect(resumed.card!.id).toEqual(child.id);
+      await answer(flow, resumed);
+      expect(await head(flow)).toBeUndefined();
+    } finally { await tools.setPreferences(prefs); }
+  });
+
+  it('retains a local step missing from core rows after sync', async ctx => {
+    if (!proc) return ctx.skip();
+    const prefs = await tools.getPreferences();
+    try {
+      await tools.setPreferences({ ...prefs, scheduling: { ...prefs.scheduling, learnAheadSecs: 0 } });
+      const flow = await make(stage(await newLearningDeck('MixedTemplate', 1)));
+      const entry = await head(flow);
+      await answer(flow, entry, scheduler.Rating.GOOD);
+      await flow.refresh(2);
+      expect(flow.counts.learning).toBe(1);
+      expect((await head(flow)).card!.id).toEqual(entry.card!.id);
+    } finally { await tools.setPreferences(prefs); }
+  });
+
+  it('prunes a deleted red on repeated reads', async ctx => {
+    if (!proc) return ctx.skip();
+    const flow = await make(stage(await newLearningDeck('GoneCard', 1)));
+    await answer(flow, await head(flow), scheduler.Rating.GOOD);
+    const red = await head(flow);
+    await notes.removeNotes([red.card!.noteId!], []);
+    expect(await head(flow)).toBeUndefined();
+    expect(await head(flow)).toBeUndefined();
+    expect(flow.counts.total).toBe(0);
+  });
+
+  it('skips a deleted middle deck during sync', async ctx => {
+    if (!proc) return ctx.skip();
+    const b = await newLearningDeck('GoneDeck', 1);
+    const c = await newLearningDeck('LiveDeck', 1);
+    const a = await newLearningDeck('FirstDeck', 1);
+    const flow = await make(stage(a), stage(b), stage(c));
+    const first = await head(flow);
+    await decks.removeDecks([b]);
+    await answer(flow, first);
+    await flow.refresh(2);
+    expect(toNumber((await head(flow)).card!.deckId)).toBe(c);
+  });
+
+  it('does not undo a bury hidden behind a selection', async ctx => {
+    if (!proc) return ctx.skip();
+    const b = await newLearningDeck('BuryNext', 1);
+    const a = await newLearningDeck('BuryFirst', 2);
+    const flow = await make(stage(a, 2), stage(b));
+    await answer(flow, await head(flow));
+    const id = (await head(flow)).card!.id!;
+    await scheduler.buryOrSuspendCards([id], [], scheduler.BuryOrSuspendMode.BURY_USER);
+    await head(flow);
+    const history = await scheduler.undoStatus();
+    expect(flow.canUndo(history)).toBe(false);
+    expect(await flow.undo(history)).toBeUndefined();
+    expect((await search.getCard(id)).queue).toBeLessThan(0);
+  });
+
+  for (const move of [false, true]) it(`abandons a conflicting grade between reads, move=${move}`, async ctx => {
+    if (!proc) return ctx.skip();
+    const dest = await newLearningDeck('Other' + move, 1);
+    const flow = await make(stage(await newLearningDeck('Conflict' + move, 1)));
+    await answer(flow, await head(flow), scheduler.Rating.GOOD);
+    const red = (await head(flow)).card!;
+    const id = red.id!;
+    const original = scheduler.getSchedulingStates;
+    const spy = vi.spyOn(scheduler, 'getSchedulingStates').mockImplementationOnce(async cid => {
+      if (move) await search.updateCards([{ ...await search.getCard(id), deckId: dest }]);
+      else await scheduler.buryOrSuspendCards([id], [], scheduler.BuryOrSuspendMode.SUSPEND);
+      return original(cid);
+    });
+    try {
+      const states = await checkedStates(red, () => 2);
+      expect(spy).toHaveBeenCalledOnce();
+      expect(states).toBeUndefined();
+      expect((await search.getCard(id)).queue).toBe(move ? 1 : -1);
+      expect(await rows('select ease from revlog where cid=? order by id', [toNumber(id)])).toEqual([[3]]);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('undoes and redoes two grades across three decks', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await newLearningDeck('ReplayA', 1);
+    const b = await newLearningDeck('ReplayB', 1);
+    const c = await newLearningDeck('ReplayC', 1);
+    const flow = await make(stage(a), stage(b), stage(c));
+    await answer(flow, await head(flow));
+    await answer(flow, await head(flow));
+    await head(flow);
+    for (const deck of [b, a]) {
+      expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+      expect(toNumber((await head(flow)).card!.deckId)).toBe(deck);
+    }
+    for (const deck of [b, c]) {
+      expect(flow.canRedo(await scheduler.undoStatus())).toBe(true);
+      expect(await flow.redo()).toBeTruthy();
+      expect(toNumber((await head(flow)).card!.deckId)).toBe(deck);
+    }
+    expect(flow.counts.fresh).toBe(1);
+  });
+
+  it('blocks a reset NEW on a Phase 1 restoration', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await newLearningDeck('ReviewRestore', 1);
+    const [id] = await search.searchCards('deck:ReviewRestore');
+    const orig = await search.getCard(id);
+    await search.updateCards([{ ...orig, ctype: 2, queue: 2, due: 0, interval: 1, reps: 1 }]);
+    const flow = await make({ ...stage(a, 0), course: 'review', greens: 1 });
+    await answer(flow, await head(flow));
+    await head(flow);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    await search.updateCards([orig]);
+    expect(await head(flow)).toBeUndefined();
+  });
+
+  it('stops when the cutoff crosses during selection', async ctx => {
+    if (!proc) return ctx.skip();
+    const flow = await make(stage(await newLearningDeck('Late', 1)));
+    const saved = Date.now();
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(saved);
+    flow.cutoff = saved + 1000;
+    try {
+      const result = flow.next();
+      spy.mockReturnValue(saved + 2000);
+      expect((await result).cards).toHaveLength(0);
+      expect(flow.rollover).toBe(true);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('discards foreign prefetch across sync', async ctx => {
+    if (!proc) return ctx.skip();
+    const b = await newLearningDeck('StaleQueue', 1);
+    const a = await newLearningDeck('CurrentA', 2);
+    const flow = await make(stage(a, 2));
+    await answer(flow, await head(flow));
+    await decks.getStudyDeck(b);
+    const prefetched = await scheduler.getQueuedCards();
+    await decks.getStudyDeck(a);
+    await flow.refresh(2);
+    expect(toNumber((await flow.next(prefetched)).cards[0].card!.deckId)).toBe(a);
+    expect(toNumber((await flow.next(prefetched)).cards[0].card!.deckId)).toBe(a);
+  });
+
+  it('counts an exposed green after the last planned NEW', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await newLearningDeck('MixedPlanned', 3);
+    const [id] = await search.searchCards('deck:MixedPlanned');
+    await search.updateCards([{ ...await search.getCard(id), ctype: 2, queue: 2, due: 0, interval: 1, reps: 1 }]);
+    const flow = await make(stage(a));
+    flow.work.blocked.add(a);
+    const first = await head(flow);
+    expect(first.card!.queue).toBe(0);
+    await answer(flow, first);
+    const second = await head(flow);
+    expect(second.card!.queue).toBe(2);
+    expect(flow.counts).toMatchObject({ reviews: 1, total: 1 });
+    expect(flow.goal).toBe(2);
+    await answer(flow, second);
+    expect(await head(flow)).toBeUndefined();
+  });
+
   it('unlocks the remaining new cards when a real daily limit is reached', async () => {
     if (!proc) return;
     const id = await decks.createSimpleDeck('한도 실험');
@@ -1633,5 +1831,134 @@ describe('Live desktop host RPC integration', () => {
         [b, 'words', 'N5', 0, ready, 1 - ready, 0, 0, ready ? null : due, 0, 0, c + ':' + due]], 'N2', () => 0);
       expect(reviewPlan(buckets).total).toBe(1);
     }
+  });
+
+  async function coreStep(name: string) {
+    const type = 'JLPT 기초한자';
+    if (!(await notetypes.getNotetypeNames()).some(t => t.name === type)) await seedKanji();
+    const ntid = (await notetypes.getNotetypeNames()).find(t => t.name === type)!.id!;
+    const deckId = await decks.createSimpleDeck(name);
+    const note = await notes.newNote(ntid);
+    note.fields[0] = '例';
+    await notes.addNote(note, deckId);
+    const [id] = await search.searchCards('deck:' + name);
+    const due = Math.floor(Date.now() / 1000) + 3000;
+    const start = async () => search.updateCards([{ ...await search.getCard(id), queue: 1, ctype: 1,
+      due, reps: 1, remainingSteps: 1001 }]);
+    return { id, deckId, due, start };
+  }
+
+  it('retains a synced red through undo, a slot refund and regrading', async ctx => {
+    if (!proc) return ctx.skip();
+    const other = await coreStep('UndoExternal');
+    const flow = await make(stage(await newLearningDeck('UndoCurrent', 1)));
+    const first = await head(flow);
+    await other.start();
+    await answer(flow, first);
+    await flow.refresh(2);
+    const hasRed = () => flow.work.stages.some(s => s.reds.has(other.id));
+    expect(hasRed()).toBe(true);
+    expect((await head(flow)).card!.queue).not.toBe(0);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    expect(hasRed()).toBe(true);
+    expect(flow.counts.fresh).toBe(1);
+    const restored = await head(flow);
+    expect(restored.card!.id).toEqual(first.card!.id);
+    await answer(flow, restored);
+    expect(await head(flow)).toBeDefined();
+    expect(hasRed()).toBe(true);
+    expect((await search.getCard(other.id)).queue).toBe(1);
+  });
+
+  it('pins the unfinished review deck when an earlier one gains a red', async ctx => {
+    if (!proc) return ctx.skip();
+    const earlier = await coreStep('EarlyReview');
+    const current = await coreStep('LateReview');
+    await current.start();
+    const flow = await make({ ...stage(current.deckId, 0), course: 'review', reds: new Map([[current.id, current.due]]) });
+    const shown = await head(flow);
+    await earlier.start();
+    await flow.refresh(2);
+    expect(flow.stage.deckId).toBe(current.deckId);
+    expect((await head(flow)).card!.id).toEqual(shown.card!.id);
+    expect(flow.work.stages.some(s => s.reds.has(earlier.id))).toBe(true);
+  });
+
+  it('defers an unreadable red, makes progress and never ends on failure', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await newLearningDeck('FailedStep', 2);
+    const ids = await search.searchCards('deck:FailedStep');
+    const due = Math.floor(Date.now() / 1000) + 3000;
+    const reds = new Map(ids.map((id, i) => [id, due + i]));
+    await search.updateCards(await Promise.all(ids.map(async id => ({
+      ...await search.getCard(id), ctype: 1, queue: 1, due: reds.get(id), reps: 1, remainingSteps: 1001,
+    }))));
+    const flow = await make({ ...stage(a, 0), course: 'review', reds });
+    const original = scheduler.getSchedulingStates;
+    const spy = vi.spyOn(scheduler, 'getSchedulingStates').mockImplementation(async cid => {
+      if (toNumber(cid) === ids[0]) throw Error('retry');
+      return original(cid);
+    });
+    try {
+      const next = await head(flow);
+      expect(toNumber(next.card!.id)).toBe(ids[1]);
+      await answer(flow, next);
+      await expect(head(flow)).rejects.toThrow('retry');
+      expect(flow.counts.total).toBe(1);
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally { spy.mockRestore(); }
+    expect(toNumber((await head(flow)).card!.id)).toBe(ids[0]);
+  });
+
+  it('checks redo status again after an external operation', async ctx => {
+    if (!proc) return ctx.skip();
+    const flow = await make(stage(await newLearningDeck('StaleRedo', 1)));
+    const card = await head(flow);
+    await answer(flow, card);
+    await flow.undo(await scheduler.undoStatus());
+    await head(flow);
+    expect(flow.canRedo(await scheduler.undoStatus())).toBe(true);
+    await scheduler.buryOrSuspendCards([card.card!.id!], [], scheduler.BuryOrSuspendMode.SUSPEND);
+    expect(await flow.redo()).toBeUndefined();
+    expect((await search.getCard(card.card!.id!)).queue).toBe(-1);
+  });
+
+  it('keeps entry, grading and deck switches live during a slow version refresh', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await newLearningDeck('SlowFirst', 2);
+    const b = await newLearningDeck('SlowNext', 1);
+    const flow = await make(stage(a, 2), stage(b));
+    const root = await decks.deckTree();
+    let release!: () => void;
+    const held = new Promise<decks.DeckTreeNode>(resolve => { release = () => resolve(root); });
+    const read = vi.spyOn(decks, 'deckTree').mockReturnValue(held);
+    try {
+      const entry = head(flow);
+      flow.prepareRefresh(2);
+      const first = await entry;
+      expect(toNumber(first.card!.deckId)).toBe(a);
+      expect(read).toHaveBeenCalledOnce();
+      expect(flow.version).toBe(1);
+      await answer(flow, first);
+      const second = await head(flow);
+      expect(second.card!.id).not.toEqual(first.card!.id);
+      await answer(flow, second);
+      expect(toNumber((await head(flow)).card!.deckId)).toBe(b);
+      expect(flow.version).toBe(1);
+      flow.prepareRefresh(3);
+      release();
+      await flow.refresh(3);
+      expect(flow.version).toBe(3);
+      expect(flow.stage.deckId).toBe(b);
+    } finally { release(); read.mockRestore(); }
+  });
+
+  it('rejects a new version after states even if the card still matches', async ctx => {
+    if (!proc) return ctx.skip();
+    const flow = await make(stage(await newLearningDeck('StateVersion', 1)));
+    const first = await head(flow);
+    let version = 1;
+    expect(await checkedStates(first.card!, () => version++)).toBeUndefined();
+    expect((await search.getCard(first.card!.id!)).queue).toBe(0);
   });
 });

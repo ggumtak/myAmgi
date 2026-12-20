@@ -2,7 +2,7 @@ import { CustomStudySheet } from '../decks/CustomStudySheet';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
-import { currentToday } from '../../jlpt/TodayStudy';
+import { checkedStates, currentToday } from '../../jlpt/TodayStudy';
 import { invalidatePlan } from '../../jlpt/availability';
 import * as host from '../../host';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
@@ -888,7 +888,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         expectedTopCardId?: number;
         prefetchedQueued?: anki.QueuedCards;
       }
-    ) => {
+    ): Promise<'stopped' | void> => {
+      if (flow) {
+        flow.prepareRefresh(version.current);
+        // A quiet refresh owns no queue generation, even during entry.
+        if (mode === 'quiet') return;
+      }
       const gen = ++loadGenRef.current;
       const isStale = () => gen !== loadGenRef.current;
       if (!preserveCurrentCache) {
@@ -896,17 +901,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       }
       try {
         const shownId = currentCardIdRef.current;
-        if (flow && mode === 'quiet') {
-          if (shownId !== null) await refreshShownCard(shownId, isStale);
-          return;
-        }
         if (mode === 'quiet' && shownId !== null && newCutoff.current === null &&
             !(loop && shownCardRef.current?.queue === 0)) {
           const kept = await refreshShownCard(shownId, isStale);
           if (kept || isStale()) return;
         }
 
-        if (flow) await flow.refresh(version.current);
         const dailyQueue = flow && await flow.next(opts?.prefetchedQueued, isStale);
         if (isStale()) return;
         const useCachedMeta =
@@ -1003,6 +1003,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         if (cards.length === 0) {
           const { cg, full } = await queueEndReads(loop, deckObj.name);
           if (isStale()) return;
+          if (flow && !flow.expired() && flow.version !== version.current) {
+            return loadQueueAndActiveCard(false, 'reset');
+          }
           applyCommon();
           const completedNow = hadActiveCardRef.current && session.stats().answered > 0;
           if (game && completedNow && !flow?.settled && !flow?.rollover) {
@@ -1066,7 +1069,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
         const firstPrepared = await prepareQueuedCard(firstCard, hidePlayBtns);
         if (isStale()) return;
-        if (!allowed(cards).length) return stopAtHead();
+        if (flow?.expired() || !allowed(cards).length) return stopAtHead();
 
         applyCommon();
         hadActiveCardRef.current = true;
@@ -1553,13 +1556,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         const msTaken = anki.recordedAnswerMs(timer.elapsed(), prepared?.deckConfig?.capAnswerTimeToSecs);
         let states = activeCard.states;
         if (flow && flow.version !== version.current) {
-          const fresh = await anki.getCard(cid);
-          if (!isSameStudyCard(activeCard.card, fresh)) {
+          const verified = await checkedStates(activeCard.card, () => version.current);
+          if (!verified) {
             showToast(copy['jlpt.session.syncRefreshed'], 'info');
             await loadQueueAndActiveCard(false);
             return;
           }
-          states = await anki.getSchedulingStates(cid);
+          states = verified;
         }
         await anki.answerCard(
           cid,
@@ -1646,7 +1649,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       const beforeStatus = await studyRead('getUndoStatus', anki.undoStatus).catch(() => null);
       if (flow ? !flow.canUndo(beforeStatus) : beforeStatus && !canUndoInStudy(beforeStatus)) {
         setCanUndo(false);
-        setCanRedo(Boolean(beforeStatus?.redo));
+        setCanRedo(flow ? flow.canRedo(beforeStatus) : Boolean(beforeStatus?.redo));
         showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
         return;
       }
@@ -1686,6 +1689,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     setAnswering(true);
     try {
       const result = await (flow ? flow.redo() : anki.redo());
+      if (!result) { setCanRedo(false); return; }
       invalidatePlan();
       void reloadDailyReviews();
       session.redo(result.counter, result.newStatus?.lastStep ?? undefined);

@@ -8,6 +8,8 @@ import { PaceSummary } from './PaceSummary';
 import { Today } from './Today';
 import { EndActions } from './ReviewEnd';
 import { reviewBoundary } from './data';
+import * as fields from '../anki/noteFields';
+import { dailyKanji } from './dailyExtras';
 import { reviewRows } from './reviewQueue';
 import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
@@ -309,6 +311,25 @@ describe('JLPT home entry', () => {
       expect(html).toContain('음성</span><strong>1장</strong>');
       expect(html.includes('음성 복습 시작')).toBe(!!due);
     }
+  });
+
+  it('offers resume before related words load and keeps it on enrichment failure', async () => {
+    const tree = { deckId: 7, children: [], newCount: 1, newUncapped: 1 } as unknown as DeckTreeNode;
+    const start = new Date(day + 'T04:00:00').getTime();
+    const spy = vi.spyOn(fields, 'rows').mockResolvedValueOnce([
+      ['JLPT 기초한자', '例', '7', 1, 1, 0, start + 1000],
+      ['JLPT 기초한자', '字', '7', 0, 0, 0, null],
+    ]).mockRejectedValueOnce(Error('enrichment'));
+    try {
+      const quota = await dailyKanji(tree, day, { start, cutoff: start / 1000 + 86400, today: 1 },
+        'N3', new AbortController().signal);
+      const show = () => renderToStaticMarkup(<Today plan={targetPlan('N3', undefined, quota!, undefined, {})} />);
+      expect(spy).toHaveBeenCalledOnce();
+      expect(show()).toContain('오늘 공부 이어하기');
+      await quota!.enrichment!.load();
+      expect(quota!.enrichment!.get().failed).toBe(true);
+      expect(show()).toContain('오늘 공부 이어하기');
+    } finally { spy.mockRestore(); }
   });
 
   it('keeps a completed kanji sitting checked when the previous volume has pending learning', () => {

@@ -60,14 +60,14 @@ function orderDecks(root: DeckTreeNode) {
 
 // Deck.KindContainer also includes the deck description. Avoid transmitting
 // unrelated blobs and never select a deck to read its preset (clears undo).
-export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query = rows) {
-  const ids = root && orderDecks(root);
+export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query = rows, needed?: Set<string>) {
+  const ids = root && orderDecks(root).filter(id => !needed || needed.has(id));
   if (ids?.length === 0) return () => undefined;
   const data: [string, string, string][] = [];
   for (let i = 0; i < (ids?.length ?? 1); i += 900) {
     const batch = ids?.slice(i, i + 900);
     const filter = batch ? ' where id in (' + batch.map(() => '?').join(',') + ')' : '';
-    const presets = i ? '' : "select cast(id as text),'preset',hex(config) from deck_config union all ";
+    const presets = i || needed ? '' : "select cast(id as text),'preset',hex(config) from deck_config union all ";
     // Normal.config_id precedes the potentially very large description.
     data.push(...await query<[string, string, string]>(presets +
       "select cast(id as text),case when length(kind)>32 then 'prefix' else 'deck' end,hex(substr(kind,1,32)) from decks" + filter,
@@ -90,6 +90,18 @@ export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query
         decks.set(id, normal.configId.toString());
       }
     } catch { /* A malformed preset must not hide unrelated decks. */ }
+  }
+  // Reconciliation already knows the relevant decks. Read just their
+  // distinct presets, even in collections with many unrelated presets.
+  if (needed) {
+    const configIds = [...new Set(decks.values())];
+    for (let i = 0; i < configIds.length; i += 900) {
+      const batch = configIds.slice(i, i + 900);
+      const configs = await query<[string, string]>(
+        'select cast(id as text),hex(config) from deck_config where id in (' + batch.map(() => '?').join(',') + ')',
+        batch, signal);
+      for (const [id, hex] of configs) presets.set(id, anki.deck_config.DeckConfig.Config.decode(bytes(hex)).newMix);
+    }
   }
   return (did: number | string) => typeof did === 'number' && !Number.isSafeInteger(did)
     ? undefined : presets.get(decks.get(String(did)) ?? '');

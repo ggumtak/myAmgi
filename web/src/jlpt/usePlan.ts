@@ -19,7 +19,7 @@ import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_RE
 import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
 import { planJournals } from './planJournals';
-import { checklist, timeline, reviewLabels, type ReviewKind, type Today } from './plan';
+import { checklist, timeline, optionalKinds, reviewLabels, type ReviewKind, type Today } from './plan';
 import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
 import { bookMinutes, readDaily, readGoal, goalClock } from './settings';
@@ -214,7 +214,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
     return [kind, row ?? { due: 0, pending: review?.pending, retry: review?.failed ? data?.reviews.retry : undefined }];
   })), [data, review]);
   const expire = useMemo(snapshotExpiry, [collectionVersion, day]);
-  const readyAt = Math.min(...Object.values(reviews).map(row => row?.readyAt ?? Infinity));
+  const readyAt = Math.min(...optionalKinds.map(kind => reviews[kind]?.readyAt ?? Infinity));
   useEffect(() => {
     if (tree || section !== '오늘' || !Number.isFinite(readyAt) || current?.key !== key) return;
     return expire(readyAt + 100, () => {
