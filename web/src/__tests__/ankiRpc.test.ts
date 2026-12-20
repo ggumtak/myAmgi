@@ -23,7 +23,7 @@ import { seedEar, seedGrammar, seedJlpt, seedKanji, seedQuestions } from './jlpt
 import { fastFixture } from './fastFixture';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { HomeAnswers } from '../components/decks/DeckCounts';
+import { HomeAnswers, answerDuration } from '../components/decks/DeckCounts';
 import { readHomeStats, readHomeTree } from '../components/decks/homeReads';
 import { homePlan } from '../home/useHomeData';
 import { scheduledTotal, studyDayKey } from '../components/decks/deckListLogic';
@@ -1458,9 +1458,8 @@ describe('Live desktop host RPC integration', () => {
       const count = before.answerCount! + 2;
       const millis = before.answerMillis! + 3800;
       expect(result?.today).toEqual({ answerCount: count, answerMillis: millis });
-      const seconds = Math.floor(millis / 1000);
       expect(renderToStaticMarkup(createElement(HomeAnswers, { today: result!.today })))
-        .toContain(`오늘 답한 횟수 ${count.toLocaleString()}회 · ${Math.floor(seconds / 60)}분 ${seconds % 60}초`);
+        .toContain(`오늘 ${count.toLocaleString()}번 답했어요 · ${answerDuration(millis)}`);
       const methods: Record<string, number> = {};
       for (const [url] of probe.mock.calls) {
         const name = String(url).split('/').pop()!;

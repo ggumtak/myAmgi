@@ -29,7 +29,15 @@ export function DeckCounts({ counts }: { counts: Counts }) {
 
 export function HomeAnswers({ today }: { today?: Answers }) {
   if (!today) return null;
-  const seconds = Math.floor(today.answerMillis / 1000);
-  const duration = `${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
-  return <p className="amgi-home-answers tabular">{copy['home.answers'](today.answerCount, duration)}</p>;
+  return <p className="amgi-home-answers tabular">{copy['home.answers'](today.answerCount, answerDuration(today.answerMillis))}</p>;
+}
+
+// 18초 · 12분 5초 · 1시간 15분 (copy rule from the copywriter).
+export function answerDuration(ms: number) {
+  const total = Math.floor(ms / 1000);
+  if (total < 60) return `${total}초`;
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return total % 60 ? `${minutes}분 ${total % 60}초` : `${minutes}분`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? `${hours}시간 ${minutes % 60}분` : `${hours}시간`;
 }

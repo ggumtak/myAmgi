@@ -46,6 +46,7 @@
 
 Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 쌓는다. 한도가 풀리면 gpt-6.3-astra persistent로 검토·개선하고, 최적화·안정성 점검을 따로 한 번 더 한다.
 
+- M5 문구 커밋 (Claude Opus 5.5, "홈 숫자 문구 다듬기 (네온)"): 네온 문구 `home.scheduled` "예정된 카드 {count}장", `home.answers` "오늘 {count}번 답했어요 · {duration}", `DeckCounts.tsx`의 `answerDuration`(18초 / 12분 5초 / 1시간 15분). 위험: 문구·표시만. 확인: web 72파일 851건, tsc, 빌드. 상태: Codex persistent 재검토 대기.
 - `d8ae121` (Claude Opus 5.5): `web/src/jlpt/ReviewEnd.tsx`가 prefs 전체 대신 JLPT 하루 설정 값이 바뀔 때만 다음 학습을 다시 읽게 함(게임 저장마다 courses/kanjiQuota 재조회 방지). 확인: ReviewEnd 테스트, tsc. 상태: Codex persistent 재검토 대기.
 - `aea1c51` (Claude Opus 5.5): 복습 끝 문구 다듬기(네온): `loop.reviewDone`, `loop.orderHelp`(실제 설정 경로와 선택지 이름). 상태: Codex persistent 재검토 대기.
 
