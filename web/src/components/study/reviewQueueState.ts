@@ -10,8 +10,10 @@ export function studyPrefix<T extends AnkiTypes.scheduler.QueuedCards.QueuedCard
   for (const [index, entry] of cards.entries()) {
     const card = entry.card;
     if (entry.queue === 1 || entry.queue === 2) {
-      if (card?.queue === 1 || card?.queue === 2 || card?.queue === 3 || card?.queue === 4) continue;
-    } else if (entry.queue === 0 && card?.queue === 0 && card.id && toNumber(card.deckId) === deckId &&
+      if (card?.queue === 2 || card?.queue === 3) continue;
+      // Anki may offer a future learning step when its main queue is empty.
+      if (card?.queue === 1 && typeof card.due === 'number' && card.due * 1000 <= Date.now()) continue;
+    } else if (entry.queue === 0 && card?.queue === 0 && card.ctype === 0 && toNumber(card.id) > 0 && toNumber(card.deckId) === deckId &&
       !toNumber(card.originalDeckId) && remaining > 0) {
       remaining--;
       continue;

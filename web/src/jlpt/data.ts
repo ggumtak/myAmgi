@@ -1,27 +1,14 @@
 import { deckTree, type DeckTreeNode } from '../anki/decks';
-import { toNumber } from '../anki/rpc';
+import { deckTarget } from './deckTarget';
 import { courses, readBuckets } from './counts';
 import { readOrder, reviewRows, timing } from './reviewQueue';
-import { coreKinds, reviewPlan, type DeckTarget, type Today } from './plan';
-import { readGoal, type Level } from './settings';
+import { checklist, coreKinds, reviewPlan, type Today } from './plan';
+import { readGoal, type DailySettings, type Level } from './settings';
+import { studyDayKey } from '../components/decks/deckListLogic';
+import { kanjiQuota } from './dailyExtras';
+import { plannedNew } from './continuation';
 
-function findDeck(root: DeckTreeNode, id: number): DeckTreeNode | undefined {
-  if (toNumber(root.deckId) === id) return root;
-  for (const child of root.children) {
-    const match = findDeck(child as DeckTreeNode, id);
-    if (match) return match;
-  }
-}
-
-// DeckTreeNode.newCount includes children, while newUncapped is local to each deck.
-function availableNew(deck: DeckTreeNode): number {
-  return deck.children.reduce((sum, child) => sum + availableNew(child as DeckTreeNode), deck.newUncapped);
-}
-
-export function deckTarget(tree: DeckTreeNode, deckId: number, label: string): DeckTarget {
-  const deck = findDeck(tree, deckId);
-  return { deckId, label, newCount: deck?.newCount ?? 0, uncapped: deck ? availableNew(deck) : 0 };
-}
+export { deckTarget } from './deckTarget';
 
 export async function readReviews(level: Level, root: DeckTreeNode, clock: Awaited<ReturnType<typeof timing>>,
   signal?: AbortSignal, stopped?: number) {
@@ -31,18 +18,31 @@ export async function readReviews(level: Level, root: DeckTreeNode, clock: Await
 }
 
 export function reviewBoundary(rows: Today['reviews'], deck: number) {
-  if (Object.values(rows).some(row => row.failed)) throw Error('Missing deck order');
   const required = [...coreKinds.map(kind => rows[kind]), rows.grammar];
+  if (required.some(row => row?.failed)) throw Error('Missing deck order');
   const blocked = required.some(row => row?.steps?.some(s => s.deckId === deck && s.blocked));
   const later = required.reduce((n, row) => n + (row?.later ?? 0), 0);
   const readyAt = Math.min(...required.map(row => row?.readyAt ?? Infinity));
   return { ...reviewPlan(rows), blocked, later, readyAt };
 }
 
-export async function nextReview(deck: number, signal: AbortSignal, headStillNew = false) {
+export async function nextReview(deck: number, signal: AbortSignal, headStillNew = false, daily?: DailySettings) {
   const [goal, root, clock] = await Promise.all([readGoal(signal), deckTree(undefined, signal), timing(signal)]);
   const rows = await readReviews(goal.level, root, clock, signal, headStillNew ? deck : undefined);
-  return reviewBoundary(rows, deck);
+  const result = reviewBoundary(rows, deck);
+  const cutoff = clock.cutoff * 1000;
+  if (result.target || !daily) return { ...result, cutoff, work: undefined };
+
+  const hour = new Date(clock.start).getHours();
+  const date = studyDayKey(new Date(clock.start), hour);
+  const [base, kanji] = await Promise.all([
+    courses(goal.level, clock, root, deckTarget, signal, goal.savedAt),
+    kanjiQuota(root, date, hour, signal),
+  ]);
+  signal.throwIfAborted();
+  if (base.failed.size) throw Error('Incomplete course counts');
+  const plan = checklist({ ...base.today, reviews: rows, kanji: kanji?.base }, date, goal, daily, 0, base.progress);
+  return { ...result, cutoff, work: plannedNew(plan, cutoff) };
 }
 
 export async function loadSnapshot(tree?: DeckTreeNode, signal?: AbortSignal, knownGoal?: Awaited<ReturnType<typeof readGoal>>) {

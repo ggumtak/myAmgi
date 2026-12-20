@@ -63,6 +63,7 @@ export class SessionProgress {
   get capReached() {
     return !!this.allowance && this.allowance.ids.size >= this.allowance.cap;
   }
+
   private readonly latest = new Map<number, boolean>();
   private readonly answers: Answer[] = [];
   private readonly undone: Answer[] = [];
@@ -101,7 +102,7 @@ export class SessionProgress {
     const msTaken = clampAnswerMs(opts?.msTaken);
     const id = opts?.newCardId;
     const ids = this.allowance?.ids;
-    if (id && step === undefined) this.stopNew();
+    if (id && !Number.isSafeInteger(step)) this.stopNew();
     this.apply(cardId, passed, rating, msTaken, step, id && ids && !ids.has(id) ? { id, ids } : undefined);
   }
 

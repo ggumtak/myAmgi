@@ -23,6 +23,7 @@ export function timeline(today: string, examDate: string, weeks: number) {
 }
 
 export interface DeckTarget {
+  leaf?: boolean;
   deckId: number;
   label: string;
   newCount: number;
@@ -87,7 +88,7 @@ function quota(day: CourseDay, baseline: number, unseen: number, time: Timeline)
   const done = active && !remaining;
   const limited = !!target && active && Math.min(remaining, target.uncapped) > target.newCount;
   return {
-    active, done, limited, remaining, introduced, limit, baseline,
+    active, done, limited, remaining, introduced, limit, baseline, available: day.available,
     recommended: target ? Math.min(remaining, target.newCount, day.available ?? target.uncapped) : 0,
     target: active && !done ? target : undefined,
     reason: time.pause || (!active ? '새로 볼 카드가 없어요' : ''),

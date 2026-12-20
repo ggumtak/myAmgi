@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { plannedNew } from './continuation';
 import { glyphs, relatedWords, summarizeKanji, vocabularyIndex, type Character, type KanjiDay } from './kanji';
 import { earnedMilestones, milestoneUpdate } from './milestoneLogic';
 import { checklist, type Today } from './plan';
@@ -85,6 +86,10 @@ function work(counts: number[], oldest = 12, carried = 0) {
 }
 
 describe('rolling kanji plan', () => {
+  it('continues the full sitting before words even during exam review', () => {
+    const today = plan({ ...data, target: { ...data.target!, leaf: true, newCount: 50 } }, DEFAULT_GOAL.examDate);
+    expect(plannedNew(today, 1000)).toMatchObject({ course: 'kanji', cap: 30 });
+  });
   it('keeps reviews first, kanji before words, and the vocabulary and grammar plan unchanged', () => {
     const before = plan(undefined);
     const today = plan(data);

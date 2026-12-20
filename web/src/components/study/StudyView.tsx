@@ -277,9 +277,10 @@ async function recoverUndoneCardInQueue(cardId: number): Promise<{ queued: anki.
   };
 }
 
-export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 'regular', planned = false }) => {
+export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: initialMode = 'regular', planned = false }) => {
+  const [reviewerMode, setReviewerMode] = useState(initialMode);
   const recordedAudioOnly = reviewerMode !== 'regular';
-  const loop = reviewerMode === 'jlpt-review' || planned;
+  const loop = initialMode === 'jlpt-review' || planned;
   const {
     prefs,
     setPref,
@@ -948,18 +949,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
         const cards = allowed(qRes.cards ?? []);
         const liveIds = new Set(cards.map(c => anki.toNumber(c.card?.id)));
         prunePrepared(preparedCacheRef.current, liveIds);
-        // Anki only accepts the top card. Never skip, bury or reschedule a new
-        // card to reach reviews behind it in a review-only session.
-        const stopAtNew = () => {
+        // Leave Anki's head in place at the cap or a future learning step.
+        const stopAtHead = () => {
           applyCommon();
           currentCardIdRef.current = null;
           shownCardRef.current = null;
           setPrepared(null);
           setShowAnswerSync(false);
           setLoading(false);
-          return 'new' as const;
+          return qRes.cards[0]?.queue === 0 ? 'new' as const : undefined;
         };
-        if (!cards.length && qRes.cards?.length) return stopAtNew();
+        if (!cards.length && qRes.cards?.length) return stopAtHead();
         const queueRemaining =
           Math.min(newSlots(), qRes.newCount ?? 0) + (qRes.learningCount ?? 0) + (qRes.reviewCount ?? 0);
         if (opts?.expandGoal) {
@@ -1032,7 +1032,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
 
         const firstPrepared = await prepareQueuedCard(firstCard, hidePlayBtns);
         if (isStale()) return;
-        if (!allowed(cards).length) return stopAtNew();
+        if (!allowed(cards).length) return stopAtHead();
 
         applyCommon();
         hadActiveCardRef.current = true;
@@ -1063,8 +1063,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
         }
 
         // Background pre-render next 1-2 cards
-        for (let i = 1; i < cards.length; i++) {
-          void prepareQueuedCard(cards[i], hidePlayBtns).catch(() => undefined);
+        const prefetch = allowed(cards);
+        for (let i = 1; i < prefetch.length; i++) {
+          void prepareQueuedCard(prefetch[i], hidePlayBtns).catch(() => undefined);
         }
       } catch (err) {
         if (isStale()) return;
@@ -1126,7 +1127,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
       setLoading(true);
       void loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true });
     } else if (loadedVersionRef.current !== collectionVersion && !answeringRef.current) {
-      if (loop) session.stopNew();
+      if (loop) {
+        session.stopNew();
+        if (shownCardRef.current?.queue === 0) stopAudio();
+      }
       void reloadDailyReviews();
       // A sync during undo must refresh the restored card after the reset has finished.
       loadedVersionRef.current = collectionVersion;
@@ -1150,7 +1154,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
 
   // The type-answer box lives in the card iframe; the frame reports its focus. Clear the
   // flag whenever no card frame is on screen.
-  const activeCard = queued ? allowed(queued.cards)[0] ?? null : null;
+  const activeCard = queued && (!loop || prepared) ? allowed(queued.cards)[0] ?? null : null;
   const waitingAtNew = !activeCard && queued?.cards?.[0]?.queue === 0;
   const frameVisible = !loading && !error && prepared !== null && !!activeCard;
   useEffect(() => {
@@ -2691,9 +2695,14 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode = 're
       ) : loop && !activeCard ? (
         <React.Suspense fallback={null}>
           <ReviewEnd deckId={deckId} atNew={!!waitingAtNew && !!queued?.reviewCount} leave={leaveStudy}
-            resume={async () => {
+            capReached={session.capReached} resume={async work => {
               if (answeringRef.current) return false;
-              return await loadQueueAndActiveCard(true, 'reset') === 'new';
+              setReviewerMode(work ? 'jlpt' : 'jlpt-review');
+              if (work) {
+                session.startNew(work.cap, work.cutoff, collectionVersion);
+                setLoading(true);
+              } else if (!session.capReached) session.stopNew();
+              return await loadQueueAndActiveCard(true, 'reset', undefined, { expandGoal: !!work }) === 'new';
             }} />
         </React.Suspense>
       ) : pomodoro && onBreak && activeCard && prepared ? (

@@ -5,9 +5,12 @@ import { copy } from '../copy/remaining';
 import { EmptyState } from '../ui';
 import { nextReview } from './data';
 import { optionalDeadline } from './optionalRead';
+import { plannedPath, type NewWork } from './continuation';
+import { readDaily } from './settings';
 
 type Result = Awaited<ReturnType<typeof nextReview>>;
-type Props = { deckId: number; atNew: boolean; leave: () => void; resume: () => Promise<boolean> };
+type Props = { deckId: number; atNew: boolean; capReached?: boolean; leave: () => void;
+  resume: (work?: NewWork) => Promise<boolean> };
 
 // One wake-up, even when Android sends focus and visibilitychange together.
 export function watchBoundary(at: number, refresh: () => void) {
@@ -28,8 +31,8 @@ export function watchBoundary(at: number, refresh: () => void) {
   return cancel;
 }
 
-export default function ReviewEnd({ deckId, atNew, leave, resume }: Props) {
-  const { collectionVersion } = useApp();
+export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: Props) {
+  const { collectionVersion, prefs, prefsHydrated } = useApp();
   const [result, setResult] = useState<Result | null>();
   const [request, retry] = useState(0);
   const busy = useRef(false);
@@ -39,12 +42,13 @@ export default function ReviewEnd({ deckId, atNew, leave, resume }: Props) {
     const { signal } = controller;
     let cancel: (() => void) | undefined;
     setResult(undefined);
-    void optionalDeadline(s => nextReview(deckId, s, stillNew.current), signal).then(data => {
+    const daily = prefsHydrated ? readDaily(prefs) : undefined;
+    void optionalDeadline(s => nextReview(deckId, s, stillNew.current, daily), signal).then(data => {
       if (signal.aborted) return;
       stillNew.current = false;
       busy.current = false;
       setResult(data);
-      cancel = watchBoundary(data.readyAt, () => retry(n => n + 1));
+      cancel = watchBoundary(Math.min(data.readyAt, data.cutoff), () => retry(n => n + 1));
     }).catch(() => {
       if (!signal.aborted) {
         busy.current = false;
@@ -52,49 +56,58 @@ export default function ReviewEnd({ deckId, atNew, leave, resume }: Props) {
       }
     });
     return () => { controller.abort(); cancel?.(); };
-  }, [collectionVersion, deckId, request]);
+  }, [collectionVersion, deckId, request, prefsHydrated, prefs]);
 
   async function start() {
     if (busy.current) return;
-    const next = result?.target;
-    if (!next) return;
+    const next = result?.target ?? result?.work;
+    if (!result || !next) return;
+    if (Date.now() >= Math.min(result.readyAt, result.cutoff)) {
+      retry(n => n + 1);
+      return;
+    }
     busy.current = true;
     if (next.deckId !== deckId) {
-      window.location.replace(studyPath(next.deckId, 'jlpt-review'));
+      window.location.replace(result.work ? plannedPath(result.work, collectionVersion) : studyPath(next.deckId, 'jlpt-review'));
       return;
     }
     // An idle Anki queue can still have a new head after the SQL deadline.
     // Only defer this deck for that specific read. Never reset Anki's history.
-    if (await resume()) {
+    if (await resume(result.work)) {
       stillNew.current = true;
       retry(n => n + 1);
     } else busy.current = false;
   }
-  return <EndActions result={result} atNew={atNew} deckId={deckId} leave={leave}
+  return <EndActions result={result} atNew={atNew} capReached={capReached} deckId={deckId} leave={leave}
     start={start} retry={() => retry(n => n + 1)} />;
 }
 
-export function EndActions({ result, deckId, atNew, leave, start, retry }: Omit<Props, 'resume'> & {
+export function EndActions({ result, deckId, atNew, capReached, leave, start, retry }: Omit<Props, 'resume'> & {
   result?: Result | null; start: () => void; retry: () => void;
 }) {
   const { navigate } = useApp();
   const next = result?.target;
+  const work = result?.work;
+  const action = next ? copy['loop.nextReview'](result.label!, next.due!)
+    : work && (work.course === 'kanji' ? copy['loop.newKanji'] : work.course === 'words'
+      ? copy['loop.newWords'] : copy['loop.newGrammar'])(work.cap);
   const wait = result?.later && Number.isFinite(result.readyAt)
     ? copy['loop.waitLine'](result.later, Math.max(1, Math.ceil((result.readyAt - Date.now()) / 60000))) : undefined;
   const blocked = !wait && atNew && result?.blocked;
   const title = result === undefined ? copy['loop.checking'] : !result ? copy['loop.unknown']
-    : blocked ? copy['loop.order'] : wait && !next ? copy['loop.waitingOnly'] : copy['loop.reviewDone'];
+    : blocked ? copy['loop.order'] : wait && !action ? copy['loop.waitingOnly']
+    : capReached ? copy['loop.capReached'] : copy['loop.reviewDone'];
   return <EmptyState fill className="amgi-review-end" title={title}
     body={blocked ? <>{copy['loop.orderHelp']} <button type="button" className="amgi-btn amgi-btn-secondary"
       onClick={() => navigate(`#/deck-options/${deckId}`)}>{copy['loop.options']}</button></> : wait}
     actions={<>
-      {next && <button type="button" className="amgi-btn amgi-btn-primary" onClick={start}>
-        {copy['loop.nextReview'](result.label!, next.due!)}
+      {action && <button type="button" className="amgi-btn amgi-btn-primary" onClick={start}>
+        {action}
       </button>}
       {result === null && <button type="button" className="amgi-btn amgi-btn-primary" onClick={retry}>
         {copy['read.retry']}
       </button>}
-      <button type="button" className={next || result === null ? 'amgi-btn amgi-btn-secondary' : 'amgi-btn amgi-btn-primary'}
+      <button type="button" className={action || result === null ? 'amgi-btn amgi-btn-secondary' : 'amgi-btn amgi-btn-primary'}
         onClick={leave}>{copy['loop.leave']}</button>
     </>} />;
 }
