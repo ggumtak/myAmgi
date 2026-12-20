@@ -246,6 +246,10 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     plan: data && computed && {
       ...(data.failed.size ? { failedCourses: data.failed, retryCourses: reload } : {}),
       goal: data.goal, progress: data.progress, day, daily, minutes, attempts,
+      // Held forms and question sets are usable while their replacement loads,
+      // but they must never establish the baseline for a new achievement.
+      historyPending: detail && (!practiceRead || !mockRead || !questions?.value || questions.pending
+        || questions.failed || !!review?.pending || !!review?.failed),
       practice, mock, readiness: readinessData,
       retryPractice: data.practice.get().failed ? data.practice.retry : undefined,
       retryMock: data.mock.get().failed ? data.mock.retry : undefined,

@@ -12,7 +12,7 @@ it('does not blank an active form on refresh or carry it over to another collect
 it('defers the first visit until all sources are available', () => {
   const ok = { questions: {}, mock: {}, practice: {}, reviews: { rows: {} } } as Plan;
   expect(completeHistory(ok)).toBe(true);
-  for (const patch of [{ questions: { partial: true } }, { mock: undefined }, { practice: undefined },
+  for (const patch of [{ historyPending: true }, { questions: { partial: true } }, { mock: undefined }, { practice: undefined },
     { kanjiError: 'x' }, { failedCourses: new Set(['words']) }, { reviews: { rows: { basic: { pending: true } } } }]) {
     expect(completeHistory({ ...ok, ...patch } as Plan)).toBe(false);
   }

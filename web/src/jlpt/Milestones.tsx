@@ -5,7 +5,8 @@ import { useApp } from '../context/AppContext';
 import { IconAward, IconCheck, SheetOrDialog } from '../ui';
 import { copy } from '../copy/remaining';
 import { InlineRetry } from './InlineRetry';
-import { optionalDeadline } from './optionalRead';
+import { optionalRead } from './optionalRead';
+import { useOptional } from './useOptional';
 import {
   earnedMilestones, longestStudyStreak, milestoneUpdate, practiceAwards, MILESTONE_PREF, type Milestone, type ReviewCounts,
   type CompletedLevel,
@@ -22,6 +23,7 @@ export async function otherLevels(goal: Level, signal: AbortSignal): Promise<Com
     .filter(group => !levelsThrough(goal).includes(group.level));
   const rows = await Promise.all(groups.map(async ({ query, level, course }) => {
     if ((await searchNoteIds(query + ' is:new -is:suspended', undefined, signal)).length) return [];
+    signal.throwIfAborted();
     const count = new Set((await searchNoteIds(query + ' -is:new', undefined, signal)).map(String)).size;
     return count ? [{ level, course, count }] : [];
   }));
@@ -29,21 +31,15 @@ export async function otherLevels(goal: Level, signal: AbortSignal): Promise<Com
 }
 
 interface HistoryData { counts?: ReviewCounts; other?: CompletedLevel[] }
-const reviewCache = new WeakMap<object, Promise<HistoryData>>();
 
-export function loadReviews(key: object, goal: Level, signal: AbortSignal, kanjiQuery?: string) {
-  let result = reviewCache.get(key);
-  if (!result) {
-    // Zero asks Anki for all study days, including streaks earned more than a year ago.
-    const query = kanjiQuery ? `(${allTypes} or ${kanjiQuery})` : allTypes;
-    result = optionalDeadline(s => Promise.all([graphs(query, 0, s), otherLevels(goal, s)]), signal)
-      .then(([data, other]) => ({ counts: data.reviews?.count, other }));
-    reviewCache.set(key, result);
-    void result.catch(() => reviewCache.delete(key));
-  }
-  return result;
+export function historyRead(progress: Plan['progress'], goal: Level, kanjiQuery?: string) {
+  // Zero asks Anki for all study days, including streaks earned more than a year ago.
+  const query = kanjiQuery ? `(${allTypes} or ${kanjiQuery})` : allTypes;
+  return optionalRead(async signal => {
+    const [data, other] = await Promise.all([graphs(query, 0, signal), otherLevels(goal, signal)]);
+    return { progress, counts: data.reviews?.count, other };
+  });
 }
-
 type Update = ReturnType<typeof milestoneUpdate>;
 
 /** Null unless the review history for exactly this progress loaded completely. Null awards and stores nothing. */
@@ -68,28 +64,11 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   const goal = plan?.goal.level;
   const kanjiQuery = plan?.kanji?.query;
   const stats = plan?.kanji?.stats;
-  const [loaded, setLoaded] = useState<{ progress: Plan['progress'] } & HistoryData>();
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!ready || !progress || !goal) return;
-    const controller = new AbortController();
-    const key = stats ?? progress;
-    setFailed(false);
-    void loadReviews(key, goal, controller.signal, kanjiQuery).then(data => {
-      if (!controller.signal.aborted) setLoaded({ progress, ...data });
-    }).catch(() => {
-      // A partial history must never become the first-visit baseline.
-      if (controller.signal.aborted) return;
-      setLoaded(undefined);
-      setFailed(true);
-    });
-    return () => {
-      controller.abort();
-      reviewCache.delete(key);
-    };
-  }, [ready, progress, goal, kanjiQuery, stats, attempt]);
-
+  // Each visit owns its read. A cancelled visit cannot cancel or satisfy a new one.
+  const source = useMemo(() => ready && progress && goal ? historyRead(progress, goal, kanjiQuery) : undefined,
+    [ready, progress, goal, kanjiQuery, stats]);
+  const result = useOptional(source, true);
+  const loaded = result?.value;
   const day = plan?.day;
   const books = plan?.practice?.books;
   const sessions = plan?.practice?.sessions;
@@ -101,7 +80,7 @@ export function useMilestones(plan: Plan | null | undefined, attempts: readonly 
   return {
     history: update?.history ?? milestoneUpdate(prefs[MILESTONE_PREF], []).history,
     celebration: <Celebration update={update} />,
-    retry: failed ? () => setAttempt(n => n + 1) : undefined,
+    retry: result?.failed ? source?.retry : undefined,
   };
 }
 
