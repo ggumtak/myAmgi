@@ -54,11 +54,15 @@ object OtaUiUpdater {
         UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, "ui-bundle.zip", repo)
 
     /** Used for both the remote announcement and the extracted ZIP, before replacing any files. */
-    internal fun parseNewerVersion(bytes: ByteArray, currentUiVersion: String?, failed: FailedUi? = null): ParsedVersionMeta? {
+    internal fun parseNewerVersion(
+        bytes: ByteArray, currentUiVersion: String?, failed: FailedUi? = null, installed: Boolean = false
+    ): ParsedVersionMeta? {
+        if (bytes.size !in 1..65536) return null
         val obj = runCatching {
             Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
         }.getOrNull() ?: return null
-        if (obj["flavor"] != JsonPrimitive(BuildConfig.FLAVOR_NAME) ||
+        // APK 75 also admitted unlabelled Pro caches. New announcements and ZIPs must be explicit.
+        if ((!installed && "flavor" !in obj) || !UiBundle.matchesFlavor(obj, BuildConfig.FLAVOR_NAME) ||
             !runCatching { UiBundle.compatible(obj) }.getOrDefault(false)) return null
         val version = (obj["version"] as? JsonPrimitive)?.contentOrNull?.trim()
             ?.takeIf { it.length <= 128 && it.matches(Regex("[0-9]+([.][0-9]+)*")) }
@@ -93,7 +97,7 @@ object OtaUiUpdater {
 
         val versionBytes = httpClient.newCall(versionReq).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            resp.body?.bytes() ?: return null
+            resp.peekBody(65537).bytes()
         }
         val meta = parseNewerVersion(versionBytes, currentUiVersion, failed) ?: return null
         val remoteVersion = meta.version
@@ -157,7 +161,7 @@ object OtaUiUpdater {
             require(indexFile.isFile && indexFile.length() > 0L) {
                 "UI 번들에 index.html이 없습니다."
             }
-            require(versionFile.isFile) {
+            require(versionFile.isFile && versionFile.length() in 1..65536L) {
                 "UI 번들에 ui-version.json이 없습니다."
             }
 

@@ -46,8 +46,8 @@ class MyAmgiApp : Application() {
     fun ensureHostServer(): HostServer? {
         hostServer?.let { return it }
         return try {
-            val uiOtaDir = File(filesDir, "ui-ota")
-            val hostDataDir = File(filesDir, "host_data")
+            val uiOtaDir = File(hostPlatform.filesRoot, "ui-ota")
+            val hostDataDir = File(hostPlatform.filesRoot, "host_data")
             val collectionDir = AndroidEngine.collectionDir(this)
             fun startOnPort(port: Int): HostServer {
                 val candidate = HostServer(

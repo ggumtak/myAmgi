@@ -38,8 +38,8 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
     private fun stats(dir: File, id: UiIdentity): String = buildString {
         appendLine(id.json())
         dir.walkTopDown().onFail { _, e -> throw e }.filter { it.isFile }
-            .sortedBy { it.relativeTo(dir).invariantSeparatorsPath }.forEach { file ->
-                val path = file.relativeTo(dir).invariantSeparatorsPath
+            .map { it.relativeTo(dir).invariantSeparatorsPath to it }
+            .sortedBy { it.first }.forEach { (path, file) ->
                 val attr = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
                 append(path.length).append(':').append(path).append(':').append(attr.fileKey())
                     .append(':').append(attr.size()).append(':').appendLine(attr.lastModifiedTime())
@@ -53,11 +53,11 @@ internal class UiUpdateCoordinator(private val root: File, private val invalidat
     private fun inspect(dir: File, baseline: String, build: Int, failed: FailedUi?): UiIdentity? = runCatching {
         val file = File(dir, UiBundle.VERSION_FILE)
         if (file.length() !in 1..65536L) return null
-        val meta = OtaUiUpdater.parseNewerVersion(file.readBytes(), baseline, failed) ?: return null
+        val meta = OtaUiUpdater.parseNewerVersion(file.readBytes(), baseline, failed, installed = true) ?: return null
         if (meta.minBuild > build) return null
         val known = runCatching { store.installed() }.getOrNull()
         if (known != null && known.version == meta.version && known.minBuild == meta.minBuild &&
-            runCatching { receipt.isFile && stats(dir, known) == receipt.readText() }.getOrDefault(false)) {
+            runCatching { receipt.length() in 1..4_194_304L && stats(dir, known) == receipt.readText() }.getOrDefault(false)) {
             return known
         }
         val id = UiIdentity(meta.version, UiBundle.validatedDigest(dir) ?: return null, "pro", meta.minBuild)

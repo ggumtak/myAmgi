@@ -20,10 +20,15 @@ class UiUpdateCoordinatorTest {
     @get:Rule val temp = TemporaryFolder()
     private val id = UiIdentity("2.0.100", "a".repeat(64), "pro", 75)
 
-    private fun bundle(name: String, version: String, index: String = "index"): File {
+    private fun bundle(name: String, version: String, index: String = "index", labelled: Boolean = true): File {
         val dir = temp.newFolder(name)
         val files = mapOf("index.html" to index, "card-frame.html" to "frame",
-            UiBundle.VERSION_FILE to """{"version":"$version","minBuild":75,"profileProtocol":2,"flavor":"pro"}""")
+            UiBundle.VERSION_FILE to buildJsonObject {
+                put("version", version)
+                put("minBuild", 75)
+                put("profileProtocol", 2)
+                if (labelled) put("flavor", "pro")
+            }.toString())
         val checks = buildJsonObject {
             files.forEach { (path, content) ->
                 File(dir, path).writeText(content)
@@ -33,6 +38,15 @@ class UiUpdateCoordinatorTest {
         }
         File(dir, UiBundle.CHECKS).writeText(checks.toString())
         return dir
+    }
+
+    @Test fun unlabelledProIsOnlyAllowedForVerifiedLegacyInstallations() {
+        val dir = bundle("ui-ota", id.version, labelled = false)
+        val bytes = File(dir, UiBundle.VERSION_FILE).readBytes()
+        assertNull(OtaUiUpdater.parseNewerVersion(bytes, "2.0.90"))
+        assertEquals(id.version, restart().active?.version)
+        File(dir, "index.html").writeText("damaged")
+        assertNull(restart().active)
     }
 
     @Test fun identityIsIndependentOfDirectoryButBindsContents() {

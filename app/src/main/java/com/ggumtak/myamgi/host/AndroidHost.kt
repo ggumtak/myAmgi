@@ -376,7 +376,8 @@ class AndroidPlatform(context: Context) : Platform {
         launchIntent(reminder.settingsIntent(), "기기 알림 설정을 열 수 없습니다.")
     }
 
-    internal val updates by lazy { UiUpdateCoordinator(app.filesDir, ::clearUiLocked) }
+    internal val filesRoot by lazy { app.filesDir }
+    internal val updates by lazy { UiUpdateCoordinator(filesRoot, ::clearUiLocked) }
 
     private fun admitted(work: () -> JsonObject): JsonObject = updates.tryExclusive(work)
         ?: jsonOf("started" to false, "applied" to false, "inProgress" to true)
