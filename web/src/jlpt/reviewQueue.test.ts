@@ -37,6 +37,20 @@ const node = (deckId: string, fresh: number, reviews: number, learning = 0, chil
     intradayLearning: 0, children }) as unknown as DeckTreeNode;
 const clock = { today: 3, start: 86400000, cutoff: 172800 };
 
+it('reads a long deck description and isolates malformed hex instead of silently dropping a nibble', async () => {
+  const bytes = anki.decks.Deck.Normal.encode({ configId: Long.fromInt(41), description: 'x'.repeat(64 * 1024) }).finish();
+  const large = hex(Writer.create().uint32(10).bytes(bytes).finish()).toUpperCase();
+  const config = hex(anki.deck_config.DeckConfig.Config.encode({ newMix: 1 }).finish());
+  vi.mocked(rows).mockResolvedValue([
+    ['41', 'preset', config], ['12', 'deck', large],
+    ['13', 'deck', '0A020829F'], ['14', 'deck', '0A020829??'],
+  ]);
+  const order = await readOrder();
+  expect(order(12)).toBe(1);
+  expect(order(13)).toBeUndefined();
+  expect(order(14)).toBeUndefined();
+});
+
 it('skips order metadata entirely when no deck can mix new cards and reviews', async () => {
   const tree = node('0', 4, 9, 0, [node('11', 4, 0), node('12', 0, 9)]);
   vi.mocked(rows).mockImplementation(async sql => sql.includes('deck_config') ? [] : [['12', 'words', 'N5', 9, 0, 0, 0, 0]]);

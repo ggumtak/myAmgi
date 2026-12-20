@@ -24,8 +24,22 @@ export async function timing(signal?: AbortSignal) {
   return { today, cutoff, start: start.getTime() };
 }
 
+function digit(code: number) {
+  if (code >= 48 && code <= 57) return code - 48; // 0–9
+  if (code >= 65 && code <= 70) return code - 55; // A–F
+  if (code >= 97 && code <= 102) return code - 87; // a–f
+  throw new Error('Invalid hex digit');
+}
+
+// Decode SQLite hex directly. A description can be hundreds of KB, so
+// materializing a separate two-character string for each byte is expensive.
 function bytes(hex: string) {
-  return Uint8Array.from(hex.match(/../g) ?? [], x => parseInt(x, 16));
+  if (hex.length % 2) throw new Error('Incomplete hex byte');
+  const result = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < hex.length; i += 2) {
+    result[i / 2] = digit(hex.charCodeAt(i)) * 16 + digit(hex.charCodeAt(i + 1));
+  }
+  return result;
 }
 
 // Only a deck with both new and due cards can have its review prefix cut
