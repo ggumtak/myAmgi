@@ -11,6 +11,47 @@ vi.mock('../anki/config', () => ({ getConfigJson: vi.fn(), setConfigJson: vi.fn(
 beforeEach(() => vi.resetAllMocks());
 
 describe('JLPT settings', () => {
+  it('shares a failed home clock with Today until one explicit retry succeeds', async () => {
+    const now = Date.now() - 1000;
+    const home = goalClock('2001', DEFAULT_GOAL, {}, now).writer!;
+    let finish!: (ok: boolean) => void;
+    const patch = vi.fn().mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }))
+      .mockResolvedValue(true);
+    const first = home.save(patch);
+    const today = goalClock('2001', DEFAULT_GOAL, {}, now + 100).writer!;
+    const changed = vi.fn();
+    const unsubscribe = today.subscribe(changed);
+    const second = today.save(patch);
+    finish(false);
+    expect(await Promise.all([first, second])).toEqual([false, false]);
+    expect(today.failed()).toBe(true);
+    expect(await today.save(patch)).toBe(false);
+    expect(patch).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledOnce();
+    unsubscribe();
+    expect(await today.save(patch, true)).toBe(true);
+    expect(home.failed()).toBe(false);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(await today.save(patch, true)).toBe(true);
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(readClock(patch.mock.calls[1][0]({}), '2001', DEFAULT_GOAL, now)).toBe(now);
+    expect(setConfigJson).not.toHaveBeenCalled();
+  });
+
+  it('bounds the memory fallback to 32 recent clocks and rejects time travel', () => {
+    const now = Date.now() - 1000;
+    const active = goalClock('3001', DEFAULT_GOAL, {}, now);
+    goalClock('3002', DEFAULT_GOAL, {}, now);
+    for (let i = 3; i < 33; i++) goalClock(String(3000 + i), DEFAULT_GOAL, {}, now);
+    expect(goalClock('3001', DEFAULT_GOAL, {}, now + 10).at).toBe(active.at);
+    goalClock('3033', DEFAULT_GOAL, {}, now);
+    expect(goalClock('3002', DEFAULT_GOAL, {}, now + 20).at).toBe(now + 20);
+    expect(goalClock('3001', DEFAULT_GOAL, {}, now - 50).at).toBe(now - 50);
+    const future = { [CLOCK_PREF]: { entries: [{ ...DEFAULT_GOAL, stamp: '3001', at: Date.now() + 60000 }] } };
+    expect(readClock(clockPatch(future, '3001', DEFAULT_GOAL, now), '3001', DEFAULT_GOAL, now)).toBe(now);
+    expect(setConfigJson).not.toHaveBeenCalled();
+  });
+
   it('leaves local preferences untouched if the goal cannot be written', async () => {
     const write = vi.fn();
     vi.mocked(setConfigJson).mockRejectedValueOnce(new Error('offline'));
@@ -112,7 +153,7 @@ describe('JLPT settings', () => {
       // Origin A: legacy local observation is imported once into host prefs.
       localStorage.setItem(legacyKey, String(now - 5000));
       const first = goalClock(stamp, goal, unrelated, now);
-      expect(first).toEqual({ at: now - 5000, hosted: false });
+      expect(first).toMatchObject({ at: now - 5000, hosted: false });
       const patch = clockPatch(unrelated, stamp, goal, first.at);
       const prefs = { ...unrelated, ...patch };
       expect(readClock(prefs, stamp, goal, now)).toBe(now - 5000);
@@ -124,7 +165,7 @@ describe('JLPT settings', () => {
       expect(localStorage.getItem(legacyKey)).toBeNull();
       // A collection savedAt still takes precedence, and a new triple starts at its own first observation.
       expect(goalClock(stamp, { ...goal, savedAt: 42 }, prefs).at).toBe(42);
-      expect(goalClock(stamp, other, prefs, now + 2000)).toEqual({ at: now + 2000, hosted: false });
+      expect(goalClock(stamp, other, prefs, now + 2000)).toMatchObject({ at: now + 2000, hosted: false });
       // A failed host write leaves the in-memory clock stable for the session.
       expect(goalClock(stamp, other, prefs, now + 9000).at).toBe(now + 2000);
       // Corrupt, future, duplicate and extra-field entries are ignored, never repaired by a reset.

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { host, type HostPrefs } from '../host';
-import { clockPatch } from './homePrefs';
 import { invalidatePlan, planRevision } from './availability';
 import { loadSnapshot, readReviews } from './data';
 import { rows } from '../anki/noteFields';
@@ -30,23 +29,11 @@ async function identity(day: string, signal: AbortSignal, prefs?: HostPrefs) {
   if (!source) return null;
   const clock = goalClock(source[0], goal, prefs);
   const dated = { ...goal, savedAt: clock.at };
-  return { stamp: source[0], goal: dated, unsaved: clock.hosted ? undefined : { stamp: source[0], goal, at: clock.at },
+  return { stamp: source[0], goal: dated, clock: clock.writer,
     id: [source[0], day, dated.savedAt, goal.level, goal.examDate, source[1]].join('/') };
 }
 
-// A first observation is written to host prefs once per triple. A failed write keeps the
-// in-memory clock and waits for an explicit retry.
-const savingClocks = new Set<string>();
-type UnsavedClock = NonNullable<Awaited<ReturnType<typeof identity>>>['unsaved'];
-function saveClock(clock: NonNullable<UnsavedClock>, patch: (make: (prefs: HostPrefs) => HostPrefs) => Promise<boolean>) {
-  const key = [clock.stamp, clock.goal.level, clock.goal.examDate].join('/');
-  if (savingClocks.has(key)) return Promise.resolve(true);
-  savingClocks.add(key);
-  return patch(prefs => clockPatch(prefs, clock.stamp, clock.goal, clock.at)).then(ok => {
-    if (!ok) savingClocks.delete(key);
-    return ok;
-  });
-}
+type ClockWriter = ReturnType<typeof goalClock>['writer'];
 
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
   source: NonNullable<Awaited<ReturnType<typeof identity>>>, signal: AbortSignal) {
@@ -67,11 +54,12 @@ async function load(version: number, day: string, tree: DeckTreeNode | undefined
 }
 
 type Result = Awaited<ReturnType<typeof load>>;
-type State = { key: string; id?: string; data?: Result | null; error?: string; at?: number };
+type State = { key: string; id?: string; data?: Result | null; error?: string; at?: number; clock?: ClockWriter };
 let cache: State | undefined;
 
 const noSubscription = () => () => {};
 const empty = () => undefined;
+const noFailure = () => false;
 
 export function useOptional<T>(source?: ReturnType<typeof optionalRead<T>>, idle = false) {
   const state = useSyncExternalStore<ReadState<T> | undefined>(source?.subscribe ?? noSubscription, source?.get ?? empty, empty);
@@ -131,7 +119,6 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, retryPrefs, patchPrefsFromLatest } = useApp();
   const latestPrefs = useRef(prefs);
   latestPrefs.current = prefs;
-  const [clockFailed, setClockFailed] = useState<NonNullable<UnsavedClock>>();
   const key = [collectionVersion, planRevision, day].join('/');
   const [request, retry] = useState(0);
   const [result, setResult] = useState<State>();
@@ -142,22 +129,23 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     const controller = new AbortController();
     const { signal } = controller;
     let id: string | undefined;
+    let clock: ClockWriter;
     // Each read gets the optional deadline. A failure keeps the proven identity so a
     // matching cached summary can stay visible as stale.
     async function refresh() {
       const source = await optionalDeadline(s => identity(day, s, latestPrefs.current), signal);
       if (signal.aborted) return;
       id = source?.id;
-      const unsaved = source?.unsaved;
-      if (unsaved) void saveClock(unsaved, patchPrefsFromLatest).then(ok => { if (!ok) setClockFailed(unsaved); });
-      if (tree && source) setResult({ key, id: source.id });
+      clock = source?.clock;
+      void clock?.save(patchPrefsFromLatest);
+      if (tree && source) setResult({ key, id, clock });
       const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, s), signal);
       if (signal.aborted) return;
-      cache = { key, data, id: source?.id, at: Date.now() };
+      cache = { key, data, id, clock, at: Date.now() };
       setResult(cache);
     }
     void Promise.resolve().then(() => signal.aborted ? undefined : refresh()).catch(() => {
-      if (!signal.aborted) setResult({ key, id, error: copy['jlpt.readFailed'] });
+      if (!signal.aborted) setResult({ key, id, clock, error: copy['jlpt.readFailed'] });
     });
     return () => controller.abort();
   }, [key, day, tree, collectionVersion, request, prefsHydrated]);
@@ -183,6 +171,8 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
   // A failed refresh behind an earlier plan shows that plan as stale with a retry.
   const stale = !!update?.error && current !== update;
   const data = current?.data;
+  const clock = tree ? undefined : current?.clock;
+  const clockFailed = useSyncExternalStore(clock?.subscribe ?? noSubscription, clock?.failed ?? noFailure, noFailure);
   const review = useOptional(data?.reviews);
   const reviews = useMemo<Today['reviews']>(() => Object.fromEntries((Object.keys(reviewLabels) as ReviewKind[]).map(kind => {
     const row = review?.value?.[kind];
@@ -260,10 +250,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘') {
     error: prefsHydrated === false ? copy['jlpt.prefsFailed'] : current?.error,
     stale,
     retry: prefsHydrated === false ? retryPrefs : reload,
-    ...(clockFailed && { retryClock: () => {
-      setClockFailed(undefined);
-      void saveClock(clockFailed, patchPrefsFromLatest).then(ok => { if (!ok) setClockFailed(clockFailed); });
-    } }),
+    ...(clockFailed && clock && { retryClock: () => { void clock.save(patchPrefsFromLatest, true); } }),
   };
 }
 

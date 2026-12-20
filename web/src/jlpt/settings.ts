@@ -1,6 +1,6 @@
 import { getConfigJson, setConfigJson } from '../anki/config';
 import type { HostPrefs } from '../host';
-import { readClock } from './homePrefs';
+import { clockWriter, MAX_CLOCKS, readClock } from './homePrefs';
 
 export const LEVELS = ['N5', 'N4', 'N3', 'N2', 'N1'] as const;
 export type Level = typeof LEVELS[number];
@@ -47,25 +47,31 @@ export async function readGoal(signal?: AbortSignal): Promise<Goal> {
 // Legacy goals have no savedAt. Their measurement start is the first observation of the
 // (collection, level, date) triple: the host copy first because it survives a port change,
 // then this origin's legacy key, then now. Callers persist a non-host result once.
-const firstSeen = new Map<string, number>();
-export function goalClock(stamp: string, goal: Goal, prefs?: HostPrefs, now = Date.now()) {
+type Observation = { at: number; hosted: boolean; writer?: ReturnType<typeof clockWriter> };
+const firstSeen = new Map<string, Observation>();
+export function goalClock(stamp: string, goal: Goal, prefs?: HostPrefs, now = Date.now()): Observation {
   if (goal.savedAt) return { at: goal.savedAt, hosted: true };
   const key = ['jlpt.goalClock', stamp, goal.level, goal.examDate].join('/');
   const hosted = prefs && readClock(prefs, stamp, goal, now);
-  if (hosted) {
-    firstSeen.set(key, hosted);
-    return { at: hosted, hosted: true };
-  }
   const cached = firstSeen.get(key);
-  if (cached) return { at: cached, hosted: false };
-  let at = now;
-  try {
-    const saved = Number(localStorage.getItem(key));
-    if (Number.isSafeInteger(saved) && saved > 0 && saved <= now) at = saved;
-    else localStorage.setItem(key, String(at));
-  } catch { /* Memory fallback when WebView storage is unavailable. */ }
-  firstSeen.set(key, at);
-  return { at, hosted: false };
+  firstSeen.delete(key);
+  let entry: Observation;
+  if (hosted) entry = { at: hosted, hosted: true };
+  else if (cached && cached.at <= now && cached.writer) entry = cached;
+  else {
+    let at = cached && cached.at <= now ? cached.at : now;
+    if (!cached || cached.at > now) {
+      try {
+        const saved = Number(localStorage.getItem(key));
+        if (Number.isSafeInteger(saved) && saved > 0 && saved <= now) at = saved;
+        else localStorage.setItem(key, String(at));
+      } catch { /* Memory fallback when WebView storage is unavailable. */ }
+    }
+    entry = { at, hosted: false, writer: clockWriter(stamp, goal, at) };
+  }
+  firstSeen.set(key, entry);
+  if (firstSeen.size > MAX_CLOCKS) firstSeen.delete(firstSeen.keys().next().value!);
+  return entry;
 }
 
 // AnkiWeb synchronizes collection configuration as a whole: the more recently modified collection wins,

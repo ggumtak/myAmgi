@@ -6,7 +6,7 @@ import type { Plan } from './usePlan';
 // A changed loopback port is a new origin, so these survive it. Both are validated on read.
 export const CLOCK_PREF = 'jlpt.goalClock.v1';
 export const SUMMARY_PREF = 'jlpt.home.summary.v1';
-const MAX_CLOCKS = 32;
+export const MAX_CLOCKS = 32;
 const MAX_LABEL = 64;
 
 type ClockEntry = { stamp: string; level: Level; examDate: string; at: number };
@@ -21,34 +21,69 @@ const validAt = (at: unknown, now: number): at is number =>
 const sameTriple = (a: ClockEntry, stamp: string, goal: Goal) =>
   a.stamp === stamp && a.level === goal.level && a.examDate === goal.examDate;
 
-function clockEntries(prefs: HostPrefs, now: number): ClockEntry[] {
+function* clockEntries(prefs: HostPrefs, now: number): Generator<ClockEntry> {
   const stored = prefs[CLOCK_PREF];
-  if (!isObject(stored) || !Array.isArray(stored.entries)) return [];
-  const kept: ClockEntry[] = [];
+  if (!isObject(stored) || !Array.isArray(stored.entries)) return;
   for (const entry of stored.entries) {
     if (!isObject(entry) || !exactKeys(entry, ['stamp', 'level', 'examDate', 'at'])) continue;
     const { stamp, level, examDate, at } = entry;
     if (!validStamp(stamp) || !LEVELS.includes(level as Level) || typeof examDate !== 'string'
       || !validDate(examDate) || !validAt(at, now)) continue;
-    const valid = { stamp, level: level as Level, examDate, at };
-    if (!kept.some(k => sameTriple(k, stamp, valid))) kept.push(valid);
+    yield { stamp, level: level as Level, examDate, at };
   }
-  return kept;
 }
 
 export function readClock(prefs: HostPrefs, stamp: string, goal: Goal, now: number): number | undefined {
-  return clockEntries(prefs, now).find(e => sameTriple(e, stamp, goal))?.at;
+  for (const entry of clockEntries(prefs, now)) {
+    if (sameTriple(entry, stamp, goal)) return entry.at;
+  }
 }
 
 /** Empty when the triple already has a clock: an existing observation is never reset. */
 export function clockPatch(prefs: HostPrefs, stamp: string, goal: Goal, at: number): HostPrefs {
-  if (!validStamp(stamp) || !validDate(goal.examDate) || !validAt(at, Date.now())) return {};
-  const entries = clockEntries(prefs, Number.MAX_SAFE_INTEGER);
-  if (entries.some(e => sameTriple(e, stamp, goal))) return {};
-  const newest = [...entries].sort((a, b) => b.at - a.at).slice(0, MAX_CLOCKS - 1);
-  const next = entries.filter(e => newest.includes(e));
+  const now = Date.now();
+  if (!validStamp(stamp) || !LEVELS.includes(goal.level) || !validDate(goal.examDate) || !validAt(at, now)) return {};
+  const next: ClockEntry[] = [];
+  for (const entry of clockEntries(prefs, now)) {
+    if (sameTriple(entry, stamp, goal)) return {};
+    if (next.some(e => sameTriple(e, entry.stamp, entry))) continue;
+    next.push(entry);
+    if (next.length === MAX_CLOCKS) {
+      const oldest = next.reduce((a, b) => a.at < b.at ? a : b);
+      next.splice(next.indexOf(oldest), 1);
+    }
+  }
   next.push({ stamp, level: goal.level, examDate: goal.examDate, at });
   return { [CLOCK_PREF]: { entries: next } };
+}
+
+// One shared result per first observation, including failures. A new screen
+// subscribes to the existing write and only the retry button submits it again.
+export function clockWriter(stamp: string, goal: Goal, at: number) {
+  const listeners = new Set<() => void>();
+  let result: Promise<boolean> | undefined;
+  let failed = false;
+  function publish(value: boolean) {
+    if (failed === value) return;
+    failed = value;
+    listeners.forEach(listener => listener());
+  }
+  return {
+    failed: () => failed,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    save(patch: (make: (prefs: HostPrefs) => HostPrefs) => Promise<boolean>, retry = false) {
+      if (result && !(retry && failed)) return result;
+      result = patch(prefs => clockPatch(prefs, stamp, goal, at)).catch(() => false).then(ok => {
+        publish(!ok);
+        return ok;
+      });
+      publish(false);
+      return result;
+    },
+  };
 }
 
 export function summary(plan: Plan) {
