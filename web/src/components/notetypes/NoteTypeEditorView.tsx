@@ -18,8 +18,10 @@ import {
 } from '../../ui';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { ChunkedCodeEditor, type ChunkedCodeEditorHandle } from './ChunkedCodeEditor';
+import { copy } from '../../copy/remaining';
 import {
   adoptSavedOrds,
+  changesSchema,
   newFieldItem,
   newTemplateItem,
   toPayloadItems,
@@ -89,6 +91,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
 
   // Discard confirm
   const [discardOpen, setDiscardOpen] = useState(false);
+  // Full-sync warning before a structural save
+  const [schemaWarnOpen, setSchemaWarnOpen] = useState(false);
 
   // Code editor ref + live preview state
   const codeEditorRef = useRef<ChunkedCodeEditorHandle | null>(null);
@@ -393,6 +397,17 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
     }
   };
 
+  // Adding, removing or reordering fields or templates forces a full sync on the next sync.
+  // Ask first; renames and template text edits save directly.
+  const requestSave = () => {
+    if (!notetype || saving) return;
+    if (changesSchema(notetype.fields ?? [], fields) || changesSchema(notetype.templates ?? [], templates)) {
+      setSchemaWarnOpen(true);
+      return;
+    }
+    void handleSave();
+  };
+
   // --- Field operations (preserve each field's original ord!) ---
   const handleAddField = () => {
     const clean = newFieldName.trim();
@@ -587,7 +602,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
             type="button"
             disabled={saving}
             className="amgi-btn amgi-btn-primary amgi-btn-sm"
-            onClick={() => void handleSave()}
+            onClick={requestSave}
           >
             <IconCheck size={16} />
             <span>{saving ? '저장 중...' : '저장'}</span>
@@ -1193,6 +1208,36 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
           <strong>{activeTemplate?.name}</strong> 카드 템플릿과 해당 템플릿으로 생성된 카드가
           삭제됩니다. 계속할까요?
         </p>
+      </SheetOrDialog>
+
+      {/* Full Sync Warning */}
+      <SheetOrDialog
+        open={schemaWarnOpen}
+        onClose={() => setSchemaWarnOpen(false)}
+        title={copy['notetype.schemaWarnTitle']}
+        footer={
+          <>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-secondary"
+              onClick={() => setSchemaWarnOpen(false)}
+            >
+              취소
+            </button>
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-primary"
+              onClick={() => {
+                setSchemaWarnOpen(false);
+                void handleSave();
+              }}
+            >
+              {copy['notetype.schemaWarnConfirm']}
+            </button>
+          </>
+        }
+      >
+        <p className="amgi-prose amgi-sheet-text">{copy['notetype.schemaWarnBody']}</p>
       </SheetOrDialog>
 
       {/* Discard Changes Confirm */}

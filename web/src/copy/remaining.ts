@@ -10,4 +10,8 @@ export const copy = {
   'jlpt.historyRetry': '달성 기록을 확인하지 못했어요.',
   // Anki sync keeps the config of whichever collection changed more recently, not the newest goal.
   'jlpt.goalSyncHelp': '목표는 동기화할 때 더 최근에 바뀐 기기의 기록을 따라가요. 목표를 바꾼 뒤에는 이 기기에서 먼저 동기화해 주세요.',
+  // Adding, removing or reordering fields or card templates marks the schema modified.
+  'notetype.schemaWarnTitle': '전체 동기화가 필요해요',
+  'notetype.schemaWarnBody': '필드나 카드 템플릿을 추가·삭제하거나 순서를 바꾸면 다음 동기화 때 전체 동기화가 필요해요. 이때는 한쪽 기기의 컬렉션으로 전체를 덮어써서, 아직 동기화하지 않은 다른 기기의 기록은 사라질 수 있어요. 저장하기 전에 다른 기기에서 먼저 동기화해 주세요.',
+  'notetype.schemaWarnConfirm': '저장하기',
 } as const;

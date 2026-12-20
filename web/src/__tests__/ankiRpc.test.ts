@@ -13,7 +13,7 @@ import {
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
-import { notetypeByName, questionReader, wordRows } from '../anki/noteFields';
+import { notetypeByName, questionReader, rows, wordRows } from '../anki/noteFields';
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
 import { readRetention } from '../jlpt/readinessLogic';
@@ -923,9 +923,13 @@ describe('Live desktop host RPC integration', () => {
     const original = await notetypes.getNotetype(other.id!);
     const firstField = original.fields[0].name;
     original.fields[0].name = 'Renamed field';
+    const schema = async () => (await rows<[string]>('select cast(scm as text) from col', []))[0][0];
+    const scm = await schema();
     await notetypes.updateNotetype(original);
     try {
       expect((await notetypeByName(other.name!))!.fields[0].name).toBe('Renamed field');
+      // A rename is not a schema change, so the editor does not warn about a full sync for it.
+      expect(await schema()).toBe(scm);
     } finally {
       const renamed = await notetypes.getNotetype(other.id!);
       renamed.fields[0].name = firstField;

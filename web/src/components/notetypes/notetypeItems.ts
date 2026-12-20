@@ -81,3 +81,16 @@ export function adoptSavedOrds<T extends FieldItem | TemplateItem>(
     return next;
   });
 }
+
+/**
+ * True when saving would add, remove or reorder fields or templates. Anki marks the schema
+ * modified for these, so the next sync must be a one-way full sync. Renames and template
+ * text edits keep each item's previous `ord` in place and are not structural.
+ */
+export function changesSchema(
+  before: readonly (FieldItem | TemplateItem)[],
+  after: readonly (FieldItem | TemplateItem)[]
+): boolean {
+  const ord = (item: FieldItem | TemplateItem) => item.ord?.val ?? null;
+  return before.length !== after.length || after.some((item, i) => ord(item) === null || ord(item) !== ord(before[i]));
+}
