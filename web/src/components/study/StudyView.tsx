@@ -983,7 +983,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           return !wait && qRes.cards[0]?.queue === 0 ? 'new' as const : undefined;
         };
         if (!cards.length && cutoff !== null) {
-          const wait = await redBoundary(deckId, cutoff, learningOnly ? qRes.cards : []);
+          const wait = await redBoundary(deckId, cutoff);
           if (isStale()) return;
           if (wait) return stopAtHead(wait);
         }
