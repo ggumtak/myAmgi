@@ -696,6 +696,79 @@ describe('Live desktop host RPC integration', () => {
     expect(session.remainingNew(1)).toBe(0);
   }, 10000);
 
+  for (const ahead of [1200, 0]) it(`checks a 600s step behind a capped NEW head (learnAheadSecs=${ahead})`, async ctx => {
+    if (!proc) return ctx.skip();
+    const full = !!(globalThis as { process?: { env: Record<string, string> } }).process?.env.MYAMGI_FULL_STEP;
+    const prefs = await tools.getPreferences();
+    try {
+      await tools.setPreferences({ ...prefs, scheduling: { ...prefs.scheduling, learnAheadSecs: ahead } });
+      const name = 'Drain' + ahead;
+      const did = await decks.createSimpleDeck(name);
+      const ntid = (await notetypes.getNotetypeNames())[0].id!;
+      for (let i = 0; i < 3; i++) {
+        const note = await notes.newNote(ntid);
+        note.fields = [name + i, 'A'];
+        await notes.addNote(note, did);
+      }
+      await decks.getStudyDeck(did);
+      const head = async () => (await scheduler.getQueuedCards(3, false)).cards[0];
+      const learning = async () => (await scheduler.getQueuedCards(3, true)).cards;
+      const last = await head();
+      const cid = toNumber(last.card?.id);
+      const step = last.states!.good!.normal!.learning!;
+      expect(step.scheduledSecs).toBe(600);
+      // MYAMGI_FULL_STEP=1 runs the full idle interval. Keep the usual suite fast.
+      if (!full) step.scheduledSecs = 2;
+      await scheduler.answerCard(cid, last.states!, scheduler.Rating.GOOD, 1000);
+      const due = (await search.getCard(cid)).due;
+      expect(due * 1000).toBeGreaterThan(Date.now());
+      const history = await scheduler.undoStatus();
+      const next = await head();
+      expect(next.queue).toBe(0);
+      expect(studyPrefix(await learning(), 0, did)).toEqual([]);
+      await new Promise(resolve => setTimeout(resolve, due * 1000 + 250 - Date.now()));
+      const ready = studyPrefix(await learning(), 0, did);
+      if (ahead === 0) {
+        // With no look-ahead the cached queue can stay empty even past due.
+        expect(ready).toEqual([]);
+        expect((await search.getCard(cid)).queue).toBe(1);
+        expect((await head()).card?.id).toEqual(next.card?.id);
+        expect(await scheduler.undoStatus()).toEqual(history);
+        return;
+      }
+      expect(ready.map(q => toNumber(q.card?.id))).toEqual([cid]);
+      expect(await scheduler.undoStatus()).toEqual(history);
+      ready[0].states!.again!.normal!.learning!.scheduledSecs = 2;
+      await scheduler.answerCard(cid, ready[0].states!, scheduler.Rating.AGAIN, 1000);
+      const logs = () => rows('select cid,ease from revlog where cid=? order by id', [cid]);
+      const expected = [[cid, 3], [cid, 1]];
+      expect(await logs()).toEqual(expected);
+      expect((await head()).card?.id).toEqual(next.card?.id);
+      expect(studyPrefix(await learning(), 0, did)).toEqual([]);
+      await scheduler.undo();
+      expect((await learning())[0].card?.id).toEqual(ready[0].card?.id);
+      expect((await scheduler.undoStatus()).redo).toBeTruthy();
+      await scheduler.undo();
+      expect(await logs()).toEqual([]);
+      expect((await head()).card?.id).toEqual(last.card?.id);
+      await scheduler.redo();
+      await learning();
+      expect((await scheduler.undoStatus()).redo).toBeTruthy();
+      await scheduler.redo();
+      expect(await logs()).toEqual(expected);
+      expect((await head()).card?.id).toEqual(next.card?.id);
+      const againDue = (await search.getCard(cid)).due;
+      await new Promise(resolve => setTimeout(resolve, againDue * 1000 + 250 - Date.now()));
+      const [again] = studyPrefix(await learning(), 0, did);
+      expect(toNumber(again.card?.id)).toBe(cid);
+      await scheduler.answerCard(cid, again.states!, scheduler.Rating.AGAIN, 1000);
+      expect(await logs()).toEqual([...expected, [cid, 1]]);
+      expect((await head()).card?.id).toEqual(next.card?.id);
+    } finally {
+      await tools.setPreferences(prefs);
+    }
+  }, 800000);
+
   it('unlocks the remaining new cards when a real daily limit is reached', async () => {
     if (!proc) return;
     const id = await decks.createSimpleDeck('한도 실험');
