@@ -4,6 +4,7 @@ export const copy = {
   'read.retry': '다시 시도',
   'read.timeout': '응답이 늦어 불러오지 못했어요.',
   'read.stale': '이전에 불러온 내용이에요.',
+  'home.statsFailed': '오늘 학습 통계를 불러오지 못했어요.',
   'deck.largeId': '번호가 너무 큰 덱은 여기서 열 수 없어요.',
   'jlpt.prefsFailed': '학습 설정을 불러오지 못했어요.',
   'jlpt.journalsFailed': '교재·모의고사·문제 기록을 불러오지 못했어요.',

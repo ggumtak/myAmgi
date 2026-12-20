@@ -1084,7 +1084,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       {renderGoal()}
       {showStatsRetry && (
         <div className="amgi-card">
-          <InlineRetry message={streak ? copy['read.stale'] : prefs[HOME_PREF] !== false ? copy['jlpt.readFailed'] : undefined}
+          <InlineRetry message={streak ? copy['read.stale'] : copy['home.statsFailed']}
             retry={() => {
               if (loadAbortRef.current?.signal.aborted) loadAbortRef.current = new AbortController();
               if (loadAbortRef.current) void loadStats(loadAbortRef.current.signal);
