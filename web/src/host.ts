@@ -256,19 +256,36 @@ export function watchHistory(guard: HistoryGuard) {
   return () => { if (historyGuard === guard) historyGuard = undefined; };
 }
 
+// Observe the entire guarded operation, including time waiting for the host.
+// Offline transfers have no sync-state event. Keep the original promise intact.
+type TransferObserver = (operation: Promise<unknown>, replaces: boolean) => void;
+let transferObserver: TransferObserver | undefined;
+export function watchCollectionTransfer(observer: TransferObserver) {
+  transferObserver = observer;
+  return () => { if (transferObserver === observer) transferObserver = undefined; };
+}
+
 function postHost<TReq extends object | undefined, TRes>(
   fn: string, args?: TReq, signal?: AbortSignal
 ): Promise<TRes> {
-  if (historyGuard) {
+  if (historyGuard || transferObserver) {
     const { mode, replace } = (args ?? {}) as { mode?: string; replace?: boolean };
     const kind = fn === 'backup.restore' || (fn === 'import.file' && replace)
       || (fn === 'sync.run' && mode === 'download') ? 'replace'
       : fn === 'sync.run' && mode === 'normal' ? 'sync'
       : fn === 'transfer.preview' || fn === 'transfer.export' ? 'snapshot'
       : fn === 'transfer.apply' ? 'transfer' : null;
-    if (kind) return historyGuard(kind, () => sendHost<TReq, TRes>(fn, args, signal));
+    if (kind) {
+      const run = () => sendHost<TReq, TRes>(fn, args, signal);
+      const operation = historyGuard ? historyGuard(kind, run) : run();
+      if (kind !== 'sync') transferObserver?.(operation, kind !== 'snapshot');
+      return operation;
+    }
   }
-  return sendHost<TReq, TRes>(fn, args, signal);
+  // Cancellation holds the collection lock but has no history checkpoint.
+  const operation = sendHost<TReq, TRes>(fn, args, signal);
+  if (fn === 'transfer.cancel') transferObserver?.(operation, false);
+  return operation;
 }
 
 // Audited host reads that get the transport timeout. Writes, sync, transfer,

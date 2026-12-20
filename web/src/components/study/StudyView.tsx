@@ -2,6 +2,7 @@ import { CustomStudySheet } from '../decks/CustomStudySheet';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
+import { resolveVoice } from '../../audio/voice';
 import { checkedStates, currentToday } from '../../jlpt/TodayStudy';
 import { todayProgress } from '../../jlpt/studyPlan';
 import { invalidatePlan } from '../../jlpt/availability';
@@ -575,10 +576,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         for (const tag of tags) {
           if (token.aborted) break;
           if (tag.soundOrVideo) {
+            const url = recordedAudioOnly
+              ? resolveVoice(tag.soundOrVideo, 'avTag')?.url
+              : `/media/${encodeURIComponent(tag.soundOrVideo)}`;
+            if (!url) continue;
             await new Promise<void>((resolve) => {
-              const audio = new Audio(
-                `/media/${encodeURIComponent(tag.soundOrVideo!)}`
-              );
+              const audio = new Audio(url);
               audio.playbackRate = audioRateRef.current;
               audioElRef.current = audio;
               const done = () => {

@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createElement, type EffectCallback } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { host } from '../host';
+import { Ear } from './Ear';
 import { exampleHtml } from '../__tests__/jlptFixture';
 import { combineRings, groupWords, mergeRing, readingOf, requeue, selectWords } from './earData';
 import { detailGlyphs, examples, recording } from './questions/parser';
@@ -9,7 +12,65 @@ const other = String.fromCodePoint(0x5001);
 const html = exampleHtml(glyph);
 const audio = '<audio src="test.wav"></audio>';
 
+const effects: EffectCallback[] = [];
+vi.mock('react', async importOriginal => ({
+  ...await importOriginal<typeof import('react')>(),
+  useEffect: (effect: EffectCallback) => effects.push(effect),
+}));
+vi.mock('../context/AppContext', () => ({ useApp: () => ({ prefs: {} }) }));
+vi.mock('./usePlan', () => ({
+  useOptional: () => ({ value: {
+    items: ['../unsafe.wav', 'missing.wav', 'rejected.wav', '次 の文.wav'].map(file => ({ example: { file } })),
+  } }),
+}));
+
 describe('recorded listening', () => {
+  it('missing recording skips without speech', async () => {
+    const speech = vi.spyOn(host, 'platformTts').mockResolvedValue({ ok: true });
+    const tracks: Track[] = [];
+    class Track {
+      onerror?: () => void;
+      pause = vi.fn();
+      constructor(readonly url: string) { tracks.push(this); }
+      play() {
+        return this.url.endsWith('rejected.wav') ? Promise.reject(new Error('decode')) : Promise.resolve();
+      }
+    }
+    vi.stubGlobal('Audio', Track);
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('document', new EventTarget());
+    // Capture the start button from the actual component with a synthetic queue.
+    let start!: () => void;
+    function Capture() {
+      const panel = Ear({ level: 'N2' })!;
+      start = panel.props.children[0].props.onClick;
+      return null;
+    }
+    const cleanup: ReturnType<EffectCallback>[] = [];
+    try {
+      renderToStaticMarkup(createElement(Capture));
+      cleanup.push(...effects.splice(0).map(effect => effect()));
+      start();
+      expect(tracks.map(t => t.url)).toEqual(['/media/missing.wav']);
+      tracks[0].onerror!(); // 404
+      await Promise.resolve();
+      expect(tracks.map(t => t.url)).toEqual(['/media/missing.wav', '/media/rejected.wav',
+        '/media/' + encodeURIComponent('次 の文.wav')]);
+      start();
+      expect(tracks[2].pause).toHaveBeenCalledOnce();
+      tracks[2].onerror!(); // stale failure after rapid restart
+      for (const stop of cleanup.splice(0)) stop?.();
+      expect(tracks[3].pause).toHaveBeenCalledOnce();
+      tracks[3].onerror!(); // unmounted
+      expect(tracks).toHaveLength(4);
+      expect(speech).not.toHaveBeenCalled();
+    } finally {
+      for (const stop of cleanup) stop?.();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('keeps the ruby sentence and translation in the same scope without pitch or remote media', () => {
     const items = examples(html + html);
     expect(items).toHaveLength(2);

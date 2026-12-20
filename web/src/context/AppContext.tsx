@@ -14,6 +14,7 @@ import {
   host,
   HostApiError,
   subscribeHostEvents,
+  watchCollectionTransfer,
   type AnkiPageEvent,
   type HostInfo,
   type HostKeyEvent,
@@ -27,6 +28,7 @@ import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs, deckOptionsSync } from './autoSyncRetry';
 import { GameContext, mergeSettings, useGameState } from '../gameGate';
 import { createPrefsQueue } from './prefsQueue';
+import { decideHidden, shouldFlush } from './studySync';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -118,6 +120,7 @@ const HIDDEN_SYNC_MIN_INTERVAL_MS = 10 * 60_000;
 const HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS = 60_000;
 /** Coming back to the app fetches what other devices changed, at most this often. */
 const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
+const deferStudySync = (prefs: HostPrefs) => prefs['sync.deferWhileStudying'] === true;
 
 /**
  * Screens where a sync on return is welcome: the deck list and a deck's page, where the
@@ -143,19 +146,22 @@ export function startupSync(current: SyncStatus | null, loaded: SyncStatus | nul
 export function resumeStatusReader(current: () => SyncStatus | null, apply: (status: SyncStatus) => void) {
   let pending: AbortController | undefined;
   return {
-    async refresh() {
+    get reading() { return !!pending; },
+    async refresh(onSkipped?: () => void) {
       pending?.abort();
       const request = new AbortController();
       pending = request;
       const before = current();
       try {
         const status = await host.syncStatus(request.signal);
-        if (!request.signal.aborted && current() === before) apply(status);
+        if (!request.signal.aborted && current() === before) return apply(status);
       } catch {
         // Keep the last known state until an event or the next resume.
       } finally {
         if (pending === request) pending = undefined;
       }
+      // A newer event or a failed read may have overtaken a route change.
+      if (!request.signal.aborted) onSkipped?.();
     },
     cancel: () => pending?.abort(),
   };
@@ -301,6 +307,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const prefsRef = useRef<HostPrefs>({});
   const syncStatusRef = useRef<SyncStatus | null>(null);
   syncStatusRef.current = syncStatus;
+  const deferredHide = useRef(false);
+  /** A network failure of an automatic sync that still has to be made up for. */
+  const autoSyncRetryRef = useRef<{
+    pending: boolean; attempt: number; timer?: number; blockedByTransfer?: boolean;
+  }>({ pending: false, attempt: 0 });
+  const clearAutoSyncRetry = useCallback(() => {
+    const retry = autoSyncRetryRef.current;
+    if (retry.timer !== undefined) window.clearTimeout(retry.timer);
+    autoSyncRetryRef.current = { pending: false, attempt: 0 };
+  }, []);
+  const transfers = useRef(0);
+  const resumeReader = useRef<ReturnType<typeof resumeStatusReader> | null>(null);
+  const resumeSyncRef = useRef<(st: SyncStatus, deferredOnly?: boolean) => void>(() => undefined);
+  const recheckDeferred = useCallback(() => {
+    const reader = resumeReader.current;
+    const st = syncStatusRef.current;
+    if (deferredHide.current && reader && !reader.reading && st && !document.hidden) {
+      resumeSyncRef.current(st, true);
+    }
+  }, []);
+  useEffect(() => watchCollectionTransfer((operation, replaces) => {
+    if (!deferStudySync(prefsRef.current)) return;
+    transfers.current++;
+    const finish = () => {
+      if (--transfers.current !== 0) return;
+      const retry = autoSyncRetryRef.current;
+      const blocked = retry.blockedByTransfer;
+      retry.blockedByTransfer = false;
+      // Settlement must neither shorten backoff nor start an unrelated retry.
+      if (!deferStudySync(prefsRef.current) || retry.timer !== undefined) return;
+      if (blocked) retryAutoSyncRef.current();
+      else recheckDeferred();
+    };
+    void operation.then(() => {
+      if (replaces) {
+        // Discard the old collection's work even when another transfer finishes last.
+        deferredHide.current = false;
+        clearAutoSyncRetry();
+      }
+      finish();
+    }, finish);
+  }), [clearAutoSyncRetry, recheckDeferred]);
 
   /** Something was studied or edited since the last completed sync (cheap heuristic). */
   const localActivityRef = useRef(false);
@@ -334,6 +382,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (cur !== null && (prev === null || cur > prev)) {
+      deferredHide.current = false;
       lastSyncSeenRef.current = cur;
       localActivityRef.current = false;
       collectionChanged();
@@ -342,11 +391,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const applySyncStatus = useCallback(
     (st: SyncStatus) => {
+      const previous = syncStatusRef.current;
+      if (!st.loggedIn || st.needsFullSync || previous?.user !== st.user || previous?.endpoint !== st.endpoint) {
+        deferredHide.current = false;
+      }
       syncStatusRef.current = st;
       setSyncStatus(st);
       observeLastSync(st.lastSync);
+      if (previous?.running && !st.running) recheckDeferred();
     },
-    [observeLastSync]
+    [observeLastSync, recheckDeferred]
   );
 
   const navigate = useCallback((hash: string) => {
@@ -405,6 +459,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const [prefsQueue] = useState(() => createPrefsQueue((next, ready) => {
+    if (!deferStudySync(next) || next['sync.auto'] !== true) deferredHide.current = false;
     prefsRef.current = next;
     setPrefsState(prev => mergeSettings(prev, next));
     setPrefsReady(ready);
@@ -434,16 +489,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [applySyncStatus]);
 
   const syncInFlightRef = useRef(false);
-  /** A network failure of an automatic sync that still has to be made up for. */
-  const autoSyncRetryRef = useRef<{ pending: boolean; attempt: number; timer?: number }>({
-    pending: false,
-    attempt: 0,
-  });
-  const clearAutoSyncRetry = useCallback(() => {
-    const retry = autoSyncRetryRef.current;
-    if (retry.timer !== undefined) window.clearTimeout(retry.timer);
-    autoSyncRetryRef.current = { pending: false, attempt: 0 };
-  }, []);
   const startBackgroundSync = useCallback(
     (
       mode: 'normal' | 'upload' | 'download' = 'normal',
@@ -479,6 +524,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       void host
         .syncRun(mode, undefined, runOpts)
         .then(async (res) => {
+          if (res.ok || res.needsFullSync) deferredHide.current = false;
           await refreshSyncStatus().catch(() => undefined);
           if (res.needsFullSync) {
             setFullSyncOpen(true);
@@ -521,9 +567,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         })
         .finally(() => {
           syncInFlightRef.current = false;
+          recheckDeferred();
         });
     },
-    [clearAutoSyncRetry, refreshSyncStatus, observeLastSync, showToast]
+    [clearAutoSyncRetry, refreshSyncStatus, observeLastSync, showToast, recheckDeferred]
   );
 
   const mediaSyncInFlightRef = useRef(false);
@@ -609,31 +656,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
     wasMediaRunningRef.current = Boolean(syncStatus?.mediaRunning);
   }, [syncStatus?.running, syncStatus?.mediaRunning]);
 
-  // Set below, once runAutoSync exists.
-  const resumeSyncRef = useRef<(st: SyncStatus) => void>(() => undefined);
   const lastResumeAtRef = useRef(0);
   useEffect(() => {
+    let hadDeferredHide = false;
     const reader = resumeStatusReader(() => syncStatusRef.current, st => {
       applySyncStatus(st);
       reconcileSyncTransition(st);
-      if (!document.hidden) resumeSyncRef.current(st);
+      // A replacement or equivalent sync may have consumed the hide during the read.
+      if (!document.hidden && (!hadDeferredHide || deferredHide.current)) resumeSyncRef.current(st);
     });
+    resumeReader.current = reader;
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
       const now = Date.now();
       const age = now - lastResumeAtRef.current;
-      if (age >= 0 && age < 1000) return;
-      lastResumeAtRef.current = now;
-      void reader.refresh();
+      const debounced = age >= 0 && age < 1000;
+      if (debounced && (!deferredHide.current || reader.reading || !isResumeSyncScreen(window.location.hash))) return;
+      if (!debounced) lastResumeAtRef.current = now;
+      hadDeferredHide = deferredHide.current;
+      void reader.refresh(recheckDeferred);
     };
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);
+    window.addEventListener('hashchange', recheckDeferred);
     return () => {
+      resumeReader.current = null;
       reader.cancel();
+      window.removeEventListener('hashchange', recheckDeferred);
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };
-  }, [applySyncStatus, reconcileSyncTransition]);
+  }, [applySyncStatus, reconcileSyncTransition, recheckDeferred]);
 
   const openSyncSheet = useCallback(() => setSyncSheetOpen(true), []);
   const closeSyncSheet = useCallback(() => setSyncSheetOpen(false), []);
@@ -735,6 +788,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const retryAutoSyncRef = useRef<(restart?: boolean) => void>(() => undefined);
   const runAutoSync = useCallback(() => {
     if (syncInFlightRef.current) return;
+    // Once submitted, only the existing automatic retry policy owns the work.
+    deferredHide.current = false;
     syncInFlightRef.current = true;
     const previousAutoSyncAt = lastAutoSyncAtRef.current;
     lastAutoSyncAtRef.current = Date.now();
@@ -802,6 +857,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (document.visibilityState === 'hidden') return;
     if (!isResumeSyncScreen(window.location.hash || '')) return;
     if (st.running || syncInFlightRef.current) return;
+    if (deferStudySync(prefsRef.current) && transfers.current) {
+      retry.blockedByTransfer = retry.timer === undefined;
+      return;
+    }
+    // Only the successful read calls with restart. Timers and hash changes
+    // must wait for it or the skipped-read callback to recheck the hide.
+    if (!restart && deferredHide.current && resumeReader.current?.reading) return;
     if (restart) retry.attempt = 0;
     if (retry.timer !== undefined) window.clearTimeout(retry.timer);
     retry.timer = undefined;
@@ -830,16 +892,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   ), [runAutoSync]);
   useEffect(() => deckOptions.cancel, [deckOptions]);
 
-  resumeSyncRef.current = (st: SyncStatus) => {
+  resumeSyncRef.current = (st: SyncStatus, deferredOnly = false) => {
     if (prefsRef.current['sync.auto'] !== true) return;
     if (!st.loggedIn || st.running || st.needsFullSync || syncInFlightRef.current) return;
-    if (!isResumeSyncScreen(window.location.hash || '')) return;
+    const safe = isResumeSyncScreen(window.location.hash || '');
+    if (!safe) return;
     if (autoSyncRetryRef.current.pending) {
-      retryAutoSyncRef.current(true);
+      retryAutoSyncRef.current(!deferredOnly);
       return;
     }
+    if (deferStudySync(prefsRef.current) && transfers.current) return;
     const lastAt = Math.max(lastAutoSyncAtRef.current, st.lastSync ?? 0);
-    if (Date.now() - lastAt < RESUME_SYNC_MIN_INTERVAL_MS) return;
+    const elapsed = Date.now() - lastAt;
+    if (deferredOnly) {
+      if (!shouldFlush(deferredHide.current, !document.hidden, safe, elapsed >= RESUME_SYNC_MIN_INTERVAL_MS)) return;
+    } else if (elapsed < RESUME_SYNC_MIN_INTERVAL_MS) return;
     runAutoSync();
   };
 
@@ -935,8 +1002,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const due = localActivityRef.current
         ? since >= HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS
         : since >= HIDDEN_SYNC_MIN_INTERVAL_MS;
-      if (!due) return;
-      runAutoSync();
+      const defer = deferStudySync(prefsRef.current);
+      const hash = defer ? window.location.hash : '';
+      const decision = decideHidden(due, hash, defer);
+      if (decision === 'ignore') return;
+      if (decision === 'defer' || (defer && transfers.current)) {
+        deferredHide.current = true;
+      } else {
+        runAutoSync();
+      }
     };
     document.addEventListener('visibilitychange', onHidden);
     return () => document.removeEventListener('visibilitychange', onHidden);
@@ -992,6 +1066,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setUpdateProgress(ev);
         } else if (ev.op === 'import' || ev.op === 'restore') {
           if (ev.phase === 'done') {
+            deferredHide.current = false;
             collectionChanged();
           }
         }

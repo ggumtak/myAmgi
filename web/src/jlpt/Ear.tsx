@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { resolveVoice } from '../audio/voice';
 import { SheetOrDialog } from '../ui';
 import { localRing, mergeRing, prepareEar, requeue, syncRing, type EarItem } from './earData';
 import { InlineRetry } from './InlineRetry';
@@ -45,14 +46,16 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
   useEffect(() => { close(); }, [source]);
   useEffect(() => { if (sheet) { stop(); setContinuous(false); } }, [sheet]);
 
-  function play(items: EarItem[], beat: Beat, auto: boolean) {
+  function play(items: EarItem[], beat: Beat, auto: boolean): void {
     stop();
     block(undefined);
     setQueue(items);
     reveal(beat === 'word' || (items === queue && revealed && !auto));
     const first = items[0];
     if (!first) { close(); return; }
-    const audio = new Audio('/media/' + encodeURIComponent(beat === 'word' ? first.audio : first.example.file));
+    const voice = resolveVoice(beat === 'word' ? first.audio : first.example.file);
+    if (!voice) return play(items.slice(1), 'sentence', auto);
+    const audio = new Audio(voice.url);
     current.current.audio = audio;
     const active = () => current.current.audio === audio;
     function skip() {

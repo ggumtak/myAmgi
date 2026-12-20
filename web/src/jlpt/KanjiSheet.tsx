@@ -1,5 +1,6 @@
 import { Children, cloneElement, createContext, isValidElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SheetOrDialog } from '../ui';
+import { resolveVoice } from '../audio/voice';
 import { gloss, linkedWords } from './earData';
 import { InlineRetry } from './InlineRetry';
 import { optionalRead } from './optionalRead';
@@ -45,9 +46,10 @@ function KanjiSheet({ glyph, level, close }: { glyph: string; level: Level; clos
   const playing = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => { playing.current?.pause(); }, []);
   function play(file?: string) {
-    if (!file) return;
+    const voice = resolveVoice(file);
+    if (!voice) return;
     playing.current?.pause();
-    const audio = new Audio('/media/' + encodeURIComponent(file));
+    const audio = new Audio(voice.url);
     playing.current = audio;
     void audio.play().catch(() => {});
   }
