@@ -1,15 +1,18 @@
 # myAmgi 인수인계
 
-## 2026-12-20 · JLPT 복습 이어가기 v1 (로컬 검토용)
+## 2026-12-20 · JLPT 복습 이어가기 v1
 
 - Codex, `codex/red-loop`, 기준 `41c486b`. 앱 코드와 덱 설정, 저장한 목표, 게임 정산은 그대로다. 화면만 변경했고 배포하지 않았다.
 - 첫 새 카드나 빈 큐에서 핵심 복습을 다시 읽고, 복습이 없을 때만 한자·단어·문법 분량을 구한다. 같은 덱이면 학습 화면과 실행 취소 기록을 유지한다. 다른 덱의 복습은 다음 완료 화면에서 확인한다. 학습 도중 다른 덱으로 돌아가는 알림은 이번 범위에 없다.
 - 합성 자료에서 Anki가 새 카드를 채점한 뒤 시간이 된 학습 카드를 먼저 주는 것과 실행 취소·다시 실행을 확인했다. 반면 새 카드 앞에서 기다리기만 하면 시간이 지나도 엔진이 같은 새 카드를 줄 수 있다. 그때 복습 버튼을 누르면 해당 조회에서만 그 덱을 미루고 다른 선택지를 찾는다. 기록을 지우는 큐 초기화는 하지 않는다.
-- 단계마다 JDK 21로 web에서 `npm.cmd test -- --configLoader native`, `npx.cmd tsc -b`, `npm.cmd run build -- --configLoader native` 실행. 기기에서 마지막 새 카드의 다시·되돌리기, 대기 중 화면 복귀, 동기화와 학습일 변경, 작은 화면의 버튼 위치를 확인한다. 실제 자료 속도 검증은 별도로 남았다.
+- 단계마다 JDK 21로 web에서 `npm.cmd test -- --configLoader native`, `npx.cmd tsc -b`, `npm.cmd run build -- --configLoader native` 실행. 기기에서 마지막 새 카드의 다시·되돌리기, 대기 중 화면 복귀, 동기화와 학습일 변경, 작은 화면의 버튼 위치를 확인한다. 실제 자료 복사본 게이트 5쌍 전체 흐름 PASS(첫 화면 최대 452ms, 400ms 넘는 호출 0, 목표 그대로).
 
 ## Claude가 직접 쓴 코드 (Codex persistent 재검토 대상)
 
 Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 쌓는다. 한도가 풀리면 gpt-6.3-astra persistent로 검토·개선하고, 최적화·안정성 점검을 따로 한 번 더 한다.
+
+- `d8ae121` (Claude Opus 5.5): `web/src/jlpt/ReviewEnd.tsx`가 prefs 전체 대신 JLPT 하루 설정 값이 바뀔 때만 다음 학습을 다시 읽게 함(게임 저장마다 courses/kanjiQuota 재조회 방지). 확인: ReviewEnd 테스트, tsc. 상태: Codex persistent 재검토 대기.
+- `aea1c51` (Claude Opus 5.5): 복습 끝 문구 다듬기(네온): `loop.reviewDone`, `loop.orderHelp`(실제 설정 경로와 선택지 이름). 상태: Codex persistent 재검토 대기.
 
 - `e5c3a2f` (Claude Fable): `web/src/jlpt/counts.ts`, `dailyExtras.ts`의 templates 행별 조인 제거, `sqlShape.test.ts` 추가. 2.0.84 무한 로딩 원인(실제 자료에서 78초). 실제 자료 복사본으로 홈 81.7초 → 2.0초 확인.
 - `58e939d` (Claude Opus 5.5, M1-1 통합): `origin/main` `c9a1f0f`(2.0.84를 되돌린 `7fbdd53`뿐)을 `-s ours`로 합침. 트리 변화 0(`git diff HEAD~1 HEAD` 빈 결과). 롤백 기준 `m1-known-good-2.0.85` = `c9a1f0f`(로컬 ref). 위험: main에 새 커밋이 생기면 다시 합쳐야 함. 확인: `git diff 7fbdd53 origin/main`·`git diff b8caa77 origin/main` 빈 결과, web 53파일 732건 통과. 상태: Codex persistent 재검토 대기.
