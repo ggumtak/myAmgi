@@ -55,18 +55,24 @@ function orderDecks(root: DeckTreeNode) {
     for (const child of node.children) visit(child as DeckTreeNode);
   }
   visit(root);
-  return ids.length <= 900 ? ids : undefined;
+  return ids;
 }
 
 // Deck.KindContainer also includes the deck description. Avoid transmitting
 // unrelated blobs and never select a deck to read its preset (clears undo).
-export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query = rows) {
-  const ids = root && orderDecks(root);
+export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query = rows, needed?: Set<string>) {
+  const ids = root && orderDecks(root).filter(id => !needed || needed.has(id));
   if (ids?.length === 0) return () => undefined;
-  const filter = ids ? ' where id in (' + ids.map(() => '?').join(',') + ')' : '';
-  const data = await query<[string, string, string]>(
-    "select cast(id as text),'preset',hex(config) from deck_config union all select cast(id as text),'deck',hex(kind) from decks" + filter,
-    ids ?? [], signal);
+  const data: [string, string, string][] = [];
+  for (let i = 0; i < (ids?.length ?? 1); i += 900) {
+    const batch = ids?.slice(i, i + 900);
+    const filter = batch ? ' where id in (' + batch.map(() => '?').join(',') + ')' : '';
+    const presets = i || needed ? '' : "select cast(id as text),'preset',hex(config) from deck_config union all ";
+    // Normal.config_id precedes the potentially very large description.
+    data.push(...await query<[string, string, string]>(presets +
+      "select cast(id as text),case when length(kind)>32 then 'prefix' else 'deck' end,hex(substr(kind,1,32)) from decks" + filter,
+      batch ?? [], signal));
+  }
   const presets = new Map<string, number>();
   const decks = new Map<string, string>();
   for (const [id, kind, hex] of data) {
@@ -75,10 +81,27 @@ export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query
       else {
         const reader = Reader.create(bytes(hex));
         if (reader.uint32() !== 10) continue;
+        if (kind === 'prefix') {
+          reader.uint32(); // length of the embedded normal deck
+          if (reader.uint32() === 8) decks.set(id, reader.int64().toString());
+          continue;
+        }
         const normal = anki.decks.Deck.Normal.decode(reader.bytes());
         decks.set(id, normal.configId.toString());
       }
     } catch { /* A malformed preset must not hide unrelated decks. */ }
+  }
+  // Reconciliation already knows the relevant decks. Read just their
+  // distinct presets, even in collections with many unrelated presets.
+  if (needed) {
+    const configIds = [...new Set(decks.values())];
+    for (let i = 0; i < configIds.length; i += 900) {
+      const batch = configIds.slice(i, i + 900);
+      const configs = await query<[string, string]>(
+        'select cast(id as text),hex(config) from deck_config where id in (' + batch.map(() => '?').join(',') + ')',
+        batch, signal);
+      for (const [id, hex] of configs) presets.set(id, anki.deck_config.DeckConfig.Config.decode(bytes(hex)).newMix);
+    }
   }
   return (did: number | string) => typeof did === 'number' && !Number.isSafeInteger(did)
     ? undefined : presets.get(decks.get(String(did)) ?? '');
@@ -86,7 +109,7 @@ export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query
 
 export type Bucket = [deck: string | number, kind: ReviewKind | '', level: string, review: number,
   learning: number, later: number, buried: number, finished: number, readyAt?: number | null, rated?: number,
-  dayLearning?: number];
+  dayLearning?: number, intraday?: string | null];
 
 export function beforeNew(reviews: number, fresh: number, mix: number) {
   if (!fresh || mix === 1) return reviews;
@@ -127,7 +150,7 @@ function reviewDecks(root: DeckTreeNode, buckets: Bucket[]) {
       deck.tier = combine(deck.tier, tier(row[1], row[2]));
       deck.learning += row[4];
     }
-    if (deck.tier !== undefined) deck.intraday = node.intradayLearning;
+    deck.intraday = node.intradayLearning;
     for (const child of node.children) {
       const group = visit(child as DeckTreeNode);
       deck.intraday += group.intraday;
@@ -169,7 +192,8 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         const own = sum(3), learn = Math.min(node.learnCount, sum(4));
         const all = node.reviewCount + Math.max(0, node.learnCount - deck.intraday);
         const available = Math.min(own, all);
-        const limited = own - available + sum(4) - learn;
+        // Intraday steps are reachable independently of Anki's time window.
+        const limited = own - available + (local.some(b => b[11]) ? 0 : sum(4) - learn);
         const tomorrow = sum(6) + limited;
         const mix = order(did);
         // Day learning shares the review limit, but neither learning queue
@@ -182,6 +206,10 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         const prefix = day + beforeNew(all - day, node.newCount, mix ?? 0);
         const accessible = Math.min(available, prefix);
         const blocked = mix === 1 ? 0 : available - accessible;
+        const reds = local.flatMap(b => b[11]?.split(',').map(pair => {
+          const [id, due] = pair.split(':');
+          return [Number(id), Number(due)] as [number, number];
+        }) ?? []);
         const ownReady = did === stopped ? 0 : accessible + learn;
         dueTotal += ownReady;
         // A mixed session will also serve other due cards. Count those on the
@@ -189,7 +217,8 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         const mixed = deck.tier !== undefined && deck.tier !== tier(kind, level);
         const due = ownReady && mixed ? prefix + deck.learning : ownReady;
         const label = (level + ' ' + reviewLabels[kind]).trim();
-        if (own || learn || tomorrow || sum(5) || sum(7)) group.push({
+        if (own || learn || tomorrow || sum(5) || sum(7) || reds.length) group.push({
+          greens: accessible, reds,
           deckId: did, label, level, due, mixed, tomorrow, finished: sum(7), later: sum(5),
           limited, blocked,
         });

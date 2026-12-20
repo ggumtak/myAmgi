@@ -1,6 +1,33 @@
 // Draft Korean copy for the remaining plan, keyed by stable ids for Neon polish
 // (docs/REMAINING_PLAN.md). Add new user-facing text here with an id first.
 export const copy = {
+  // Neon section 5. Today's core session and the study-day boundary.
+  'jlpt.today.start': '오늘 공부',
+  'jlpt.today.resume': '오늘 공부 이어하기',
+  'jlpt.today.allDone': '오늘 카드 공부를 마쳤어요.',
+  'jlpt.today.cardsTitle': '오늘의 카드',
+  'jlpt.today.practiceTitle': '연습 · 교재',
+  'jlpt.today.extraKanji': (count: number) => `새 한자 더 공부하기 · ${count}자`,
+  'jlpt.session.stageReview': (deck: string) => `복습 · ${deck}`,
+  'jlpt.session.stageKanji': (deck: string) => `새 한자 · ${deck}`,
+  'jlpt.session.stageWords': (deck: string) => `새 단어 · ${deck}`,
+  'jlpt.session.stageGrammar': (deck: string) => `기본 문법 · ${deck}`,
+  'jlpt.session.endTitle': '오늘 끝',
+  'jlpt.session.endDone': '오늘 예정된 카드를 모두 마쳤어요.',
+  'jlpt.session.endLimit': (deck: string) => `${deck}의 오늘 새 카드 한도에 도달했어요. 더 보려면 한도를 늘려 주세요.`,
+  'jlpt.session.endLimitBtn': '오늘 새 카드 늘리기',
+  'jlpt.session.endLeave': '오늘의 JLPT로',
+  'jlpt.session.rolloverTitle': '하루가 바뀌었어요.',
+  'jlpt.session.rolloverBody': '지금까지 공부한 기록은 저장했어요. 새 하루 분량으로 이어서 공부할 수 있어요.',
+  'jlpt.session.rolloverStart': '새 오늘 공부 시작',
+  'jlpt.session.syncRefreshed': '동기화 내용을 반영해 남은 분량을 다시 맞췄어요.',
+  // Draft from the owner brief. Non-blocking notice on the first new card.
+  'jlpt.session.transition': '복습 끝 · 새 카드로 넘어가요',
+  // Draft. Compact counts below the start button and accessible whole-session progress.
+  'jlpt.today.breakdown': (reviews: number, kanji: number, words: number, grammar: number) =>
+    [reviews && `복습 ${reviews}장`, kanji && `새 한자 ${kanji}자`, words && `새 단어 ${words}개`,
+      grammar && `문법 ${grammar}개`].filter(Boolean).join(' · '),
+  'jlpt.session.progress': (left: number, total: number) => `오늘 공부 ${total}장 중 ${left}장 남음`,
   transfer_jlpt_version: 'JLPT 기록도 함께 옮기려면 두 기기 모두 앱을 최신 버전으로 업데이트해 주세요.',
   transfer_jlpt_invalid: '파일의 JLPT 기록을 읽을 수 없어요. 기존 기록은 그대로 유지돼요.',
   'read.retry': '다시 시도',

@@ -19,7 +19,7 @@ import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_RE
 import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
 import { planJournals } from './planJournals';
-import { checklist, timeline, reviewLabels, type ReviewKind, type Today } from './plan';
+import { checklist, timeline, optionalKinds, reviewLabels, type ReviewKind, type Today } from './plan';
 import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
 import { bookMinutes, readDaily, readGoal, goalClock } from './settings';
@@ -214,7 +214,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
     return [kind, row ?? { due: 0, pending: review?.pending, retry: review?.failed ? data?.reviews.retry : undefined }];
   })), [data, review]);
   const expire = useMemo(snapshotExpiry, [collectionVersion, day]);
-  const readyAt = Math.min(...Object.values(reviews).map(row => row?.readyAt ?? Infinity));
+  const readyAt = Math.min(...optionalKinds.map(kind => reviews[kind]?.readyAt ?? Infinity));
   useEffect(() => {
     if (tree || section !== '오늘' || !Number.isFinite(readyAt) || current?.key !== key) return;
     return expire(readyAt + 100, () => {
@@ -226,6 +226,9 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
   const detail = !tree && !today;
   const kanji = tree || section === '실전' ? undefined : today ? data?.dailyKanji : data?.kanji;
   const characters = useOptional(kanji, true);
+  const related = useOptional(today ? data?.dailyKanji.get().value?.enrichment : undefined, true);
+  const kanjiDay = useMemo(() => related?.value && characters?.value
+    ? { ...characters.value, ...related.value } : characters?.value, [characters, related]);
   const journals = useOptional(tree ? undefined : data?.journals);
   const logs = journals?.value;
   const preview = useOptional(today ? logs?.dailyQuestions : undefined, true);
@@ -259,9 +262,9 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
   const minutes = bookMinutes(prefs, day) + (practice?.sessions.reduce((n, s) => n + (s.day === day ? s.minutes : 0), 0) ?? 0);
   const readinessData = useMemo(() => data && mock && readiness(mock.mocks, data.goal, day,
     timeline(day, data.goal.examDate, daily.weeks).deadline), [data, mock?.mocks, day, daily.weeks]);
-  const computed = useMemo(() => data && checklist({ ...data.today, reviews, kanji: characters?.value },
+  const computed = useMemo(() => data && checklist({ ...data.today, reviews, kanji: kanjiDay },
     day, data.goal, daily, minutes, data.progress, slot, readinessData?.promote && !!practice, !!practice || minutes > 0, !!characters?.pending),
-    [data, reviews, characters, day, daily, minutes, slot, readinessData, !!practice]);
+    [data, reviews, characters, kanjiDay, day, daily, minutes, slot, readinessData, !!practice]);
   const reload = () => {
     if (cache?.key === key) cache = undefined;
     setResult(undefined);

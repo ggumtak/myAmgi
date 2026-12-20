@@ -112,7 +112,7 @@ type RootTab = 'decks' | 'browse' | 'stats' | 'extension' | 'settings';
 type ParsedRoute =
   | { kind: 'decks' }
   | { kind: 'deck'; deckId: number }
-  | { kind: 'study'; deckId: number; mode: ReviewerMode; planned: boolean }
+  | { kind: 'study'; deckId: number; mode: ReviewerMode; planned: boolean; today?: boolean }
   | { kind: 'jlpt'; progress?: boolean; questions?: boolean; practice?: 'daily' | 'retry' }
   | { kind: 'browse'; query?: string }
   | { kind: 'noteNew'; deckId?: number }
@@ -156,6 +156,7 @@ export function parseHashRoute(rawHash: string): ParsedRoute {
     const deckId = Number(studyMatch[1]);
     if (!Number.isSafeInteger(deckId)) return { kind: 'decks' };
     return { kind: 'study', deckId, mode: reviewerMode(params),
+      ...(params.get('jlpt') === '1' && params.has('today') && { today: true }),
       planned: params.get('jlpt') === '1' && params.has('loop') };
   }
 
@@ -913,8 +914,8 @@ function AppShell() {
         }
         return <DeckOverviewPane deckId={route.deckId} standalone />;
       case 'study':
-        return <StudyView key={`${route.deckId}/${route.mode}/${route.planned}`} deckId={route.deckId}
-          reviewerMode={route.mode} planned={route.planned} />;
+        return <StudyView key={`${route.deckId}/${route.mode}/${route.today ? 'today' : route.planned}`} deckId={route.deckId}
+          reviewerMode={route.mode} planned={route.planned} today={route.today} />;
       case 'jlpt':
         return <JlptView progress={route.progress} questions={route.questions} practice={route.practice} />;
       case 'browse':

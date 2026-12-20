@@ -1,3 +1,4 @@
+import { optionalRead } from './optionalRead';
 import { rows, questionSource } from '../anki/noteFields';
 import type { DeckTreeNode } from '../anki/decks';
 import { deckTarget } from './deckTarget';
@@ -23,6 +24,7 @@ export async function kanjiQuota(tree: DeckTreeNode, day: string, clock: Clock, 
      order by nt.name=? desc,c.due,c.id`, [kanjiTypes.basic,kanjiTypes.book,kanjiTypes.basic],signal);
   const cards: Character[] = [];
   let target: KanjiDay['target'];
+  const choices = new Map<number, NonNullable<KanjiDay['targets']>[number]>();
   let available = 0;
   for (const [name, text, id, type, queue, filtered, first] of data) {
     const chars = glyphs(text);
@@ -32,26 +34,36 @@ export async function kanjiQuota(tree: DeckTreeNode, day: string, clock: Clock, 
     cards.push({ glyph: chars[0], source: basic ? 'basic' : 'book', suspended: queue === -1, started: type!==0, firstDay, firstAt:first ?? undefined });
     if (!queue && !type && !filtered) {
       const did = Number(id);
-      if (!target || (!target.newCount && target.deckId !== did)) {
+      let choice = choices.get(did);
+      if (!choice) {
         const candidate = deckTarget(tree,did,basic ? '기초' : '상용');
         if (!candidate) continue;
-        if (!target || candidate.newCount) { target = candidate; available = 0; }
+        choice = { ...candidate, available: 0 };
+        choices.set(did, choice);
+        if (!target || (!target.newCount && choice.newCount)) target = candidate;
       }
-      if (target.deckId===did) available++;
+      choice.available++;
+      if (target?.deckId === did) available++;
     }
   }
   if (!cards.length) return null;
   const { stats, history, learnedToday } = summarizeKanji(cards, vocabularyIndex([], new Set()), day);
-  const base: KanjiDay = { stats, history, target, available, introduced: history.counts[0], query: '',
+  const base: KanjiDay = { stats, history, target, available, targets: [...choices.values()], introduced: history.counts[0], query: '',
     related: [], upcoming: 0 };
   return { base, learnedToday };
 }
 
 export async function dailyKanji(tree: DeckTreeNode, day: string, clock: Clock, level: Level, signal: AbortSignal) {
   const quota = await kanjiQuota(tree, day, clock, signal);
-  if (!quota) return null;
+  // optionalRead reserves null for failure. No recognized kanji is a
+  // successful quota read with no kanji task for Today.
+  if (!quota) return undefined;
   const { base, learnedToday } = quota;
-  if (!learnedToday.size) return base;
+  return { ...base, enrichment: learnedToday.size
+    ? optionalRead(s => dailyWords(learnedToday, level, s)) : undefined };
+}
+
+async function dailyWords(learnedToday: Set<string>, level: Level, signal: AbortSignal) {
   // Only return words containing a glyph actually learned today.
   const matches = await rows<[string,string,string,number,number]>(`select cast(n.id as text),field_at_index(n.flds,f.ord),
     coalesce(field_at_index(n.flds,r.ord),''), c.type!=0,
@@ -65,7 +77,7 @@ export async function dailyKanji(tree: DeckTreeNode, day: string, clock: Clock, 
   const index = vocabularyIndex(matches.map(([id,word,reading]) => [id,word,reading]), new Set());
   const studied = new Set(matches.filter(m => m[3]).map(m => m[0]));
   const upcoming = new Set(matches.filter(m => m[4]).map(m => m[0]));
-  return { ...base, ...relatedWords(index, learnedToday, studied, upcoming) };
+  return relatedWords(index, learnedToday, studied, upcoming);
 }
 
 export async function dailyQuestions(level: Level, signal: AbortSignal, journal = readLog) {
