@@ -1,8 +1,9 @@
 import { afterGrade, nextRed } from '../jlpt/TodayStudy';
 import { expect, it } from 'vitest';
+import anki from '../anki/generated';
 import { checklist } from '../jlpt/plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from '../jlpt/settings';
-import { remaining, studyPlan } from '../jlpt/studyPlan';
+import { refill, remaining, studyPlan, type Stage } from '../jlpt/studyPlan';
 
 it('counts local unfinished cards only, in fixed order, independent of the red clock', () => {
   const review = (deckId: number) => ({ due: 8, steps: [
@@ -20,6 +21,19 @@ it('counts local unfinished cards only, in fixed order, independent of the red c
   expect(remaining(stages)).toEqual({ reviews: 8, fresh: 3, learning: 0, total: 11 });
   stages[0].reds.set(1, 9999999999);
   expect(remaining(stages).reviews).toBe(plan.reviews.total);
+});
+
+it('passes spare slots through capped targets without borrowing from grammar or double-counting a deck', () => {
+  const target = (deckId: number, slots: number, spare: number): Stage =>
+    ({ course: 'words', label: 'x', greens: 0, reds: new Map(), deckId, slots, spare, standby: !slots });
+  const stages: Stage[] = [target(1, 4, 0), target(2, 0, 2), target(2, 0, 2), target(3, 0, 1),
+    { ...target(4, 1, 3), course: 'grammar' }];
+  const tree = anki.decks.DeckTreeNode.create({ children: [0, 2, 5, 4].map((newCount, i) =>
+    anki.decks.DeckTreeNode.create({ deckId: i + 1, newCount, newUncapped: i ? 5 : 0 })) });
+  expect(refill(stages, tree)).toBe(1);
+  expect(stages.map(s => s.slots)).toEqual([0, 2, 0, 1, 1]);
+  expect(refill(stages, tree)).toBe(0);
+  expect(remaining(stages).fresh).toBe(4);
 });
 
 it('the first grade spends one slot, repeated misses keep one card, earliest due wins', () => {

@@ -9,7 +9,7 @@ import { studyPath } from '../components/study/studyPath';
 import type { Level } from './settings';
 import { deckTarget, findDeck } from './deckTarget';
 import { reviewOrder } from './plan';
-import { remaining, reviewStages, type Stage, type studyPlan } from './studyPlan';
+import { refill, remaining, reviewStages, type Stage, type studyPlan } from './studyPlan';
 
 type Work = ReturnType<typeof studyPlan>;
 type Status = anki.UndoStatus | null;
@@ -178,13 +178,10 @@ export class TodayStudy {
       for (const stage of this.work.stages) {
         const deck = findDeck(root, stage.deckId);
         if (!deck || (stage !== this.stage && !hidden.some(([, did]) => findDeck(deck, did)))) continue;
-        // Never import blocked greens or make a hidden NEW spend a slot.
+        // Never import blocked greens.
         stage.greens = Math.min(stage.greens, deck.reviewCount + deck.interdayLearningUncapped);
-        if (stage.course !== 'review') {
-          stage.slots = Math.min(stage.slots, deck.newCount);
-          stage.stock = deckTarget(root, stage.deckId, stage.label)!.uncapped;
-        }
       }
+      this.goal -= refill(this.work.stages, root);
     }
     this.hidden = undefined;
   }
@@ -218,8 +215,10 @@ export class TodayStudy {
       const removed = this.hidden?.cards.filter(([, did, queue]) => queue === 0 && findDeck(deck, did)).length ?? 0;
       const spent = Math.max(0, (stage.stock ?? 0) - removed - target.uncapped);
       fresh.push({ ...stage, stock: target.uncapped, reds: new Map(), greens: 0,
-        slots: Math.max(0, Math.min(stage.slots - spent, target.uncapped, target.newCount)) });
+        slots: Math.max(0, this.hidden ? stage.slots - spent :
+          Math.min(stage.slots - spent, target.uncapped, target.newCount)) });
     }
+    if (this.hidden) this.goal -= refill(fresh, root);
     // Preserve local steps served by mixed decks even without a classified row.
     const stages = [...reviews, ...fresh];
     for (const old of this.work.stages) {
@@ -250,7 +249,7 @@ export class TodayStudy {
       stages.splice(stages.indexOf(current), 1);
       stages.unshift(current);
     }
-    this.work.stages = stages.filter(s => s === current || s.slots || s.reds.size || s.greens);
+    this.work.stages = stages.filter(s => s === current || s.standby || s.slots || s.reds.size || s.greens);
     this.work.blocked = blocked;
     this.version = pending.version;
     this.discardQueue = true;
@@ -488,6 +487,10 @@ export class TodayStudy {
       }
       if (!this.stage) break;
       const stage = this.stage;
+      if (stage.standby) {
+        this.work.stages.shift();
+        continue;
+      }
       if (this.discardQueue) {
         this.deck = undefined;
         prefetched = undefined;

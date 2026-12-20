@@ -1980,42 +1980,76 @@ describe('Today study reconciliation', () => {
     return { deckId, ids, review };
   }
 
-  it('grades 25 of 35 words after a quiet refresh and burial, then returns to a finished Today', async ctx => {
+  it.for([
+    { first: 35, refresh: true, limit: 50 },
+    { first: 10, refresh: false, limit: 50 },
+    { first: 10, refresh: true, limit: 50 },
+    { first: 25, refresh: true, limit: 1, suspend: true },
+    { first: 10, refresh: false, limit: 15 },
+    ...(import.meta.env.TODAY_CHROME ? [{ first: 10, refresh: false, limit: 50, chrome: true }] : []),
+  ])('fills the word quota after hiding NEW %j', { timeout: 30000 }, async (scenario, ctx) => {
     if (!proc) return ctx.skip();
+    const { first, refresh, limit } = scenario;
     const type = await notetypes.addNotetype({
       name: 'JLPT MAX덱 어휘', config: { kind: notetypes.NotetypeKind.KIND_NORMAL },
       fields: [{ name: 'Word', config: {} }],
       templates: [{ name: '어휘', config: { qFormat: '{{Word}}', aFormat: 'A' } }],
     });
-    const did = await decks.createSimpleDeck('QuietWords');
+    const review = await decks.createSimpleDeck('WordReviews');
+    const a = await decks.createSimpleDeck('FirstWords');
+    const b = await decks.createSimpleDeck('LaterWords');
     ctx.onTestFinished(async () => {
-      await decks.removeDecks([did]);
+      await decks.removeDecks([review, a, b]);
       await notetypes.removeNotetype(type.id);
     });
-    const deck = await decks.getDeck(did);
-    await decks.updateDeck({ ...deck, normal: { ...deck.normal, newLimit: 50 } });
-    for (let i = 0; i < 35; i++) {
-      await notes.addNote({ notetypeId: type.id, fields: ['W' + i], tags: ['jlpt::N3'] }, did);
+    for (const did of [a, b]) {
+      const deck = await decks.getDeck(did);
+      await decks.updateDeck({ ...deck, normal: { ...deck.normal, newLimit: did === a ? 50 : limit } });
+    }
+    const ids: number[] = [];
+    for (let i = 1; i <= 38; i++) {
+      const did = i <= 3 ? review : i <= first + 3 ? a : b;
+      const name = did === review ? 'R' + i : 'W' + String(i - 3).padStart(2, '0');
+      const note = await notes.addNote({ notetypeId: type.id, fields: [name],
+        tags: [did === review ? 'jlpt::N5' : did === a ? 'jlpt::N4' : 'jlpt::N3'] }, did);
+      const [id] = await notes.cardsOfNote(note.noteId);
+      if (did === review) await search.updateCards([{ ...await search.getCard(id), ctype: 2, queue: 2, reps: 1, interval: 2, due: 0 }]);
+      else ids.push(id);
     }
     async function today() {
       const { today, reviews, progress } = await loadSnapshot(undefined, undefined, DEFAULT_GOAL);
       return checklist({ ...today, reviews: reviews! }, '2027-01-01', DEFAULT_GOAL, { ...DEFAULT_DAILY, words: 25 }, 0, progress);
     }
+    if ('chrome' in scenario) {
+      await host.prefsSet({ 'jlpt.words': 25 });
+      const { studyWords } = await nodeImport('../../tests/today-study.mjs');
+      await studyWords(getAnkiRpcConfig());
+      expect((await today()).words).toMatchObject({ introduced: 25, done: true });
+      return;
+    }
     const flow = await make(...studyPlan(await today()).stages);
-    expect(flow.stage).toMatchObject({ slots: 25, stock: 35 });
+    expect(flow.goal).toBe(28);
+    for (let i = 0; i < 3; i++) await answer(flow, await head(flow));
     const shown = (await head(flow)).card!;
-    await flow.prepareRefresh(2);
-    await flow.hide(shown, false, scheduler.BuryOrSuspendMode.BURY_USER);
-    for (let left = 25; left; left--) {
+    expect(toNumber(shown.id)).toBe(ids[0]);
+    expect(flow.stage).toMatchObject({ slots: Math.min(first, 25), stock: first });
+    // The initially unused deck must survive a completed refresh as well.
+    if (first === 25) await flow.refresh(2);
+    if (refresh) await flow.prepareRefresh(3);
+    const mode = 'suspend' in scenario ? scheduler.BuryOrSuspendMode.SUSPEND : scheduler.BuryOrSuspendMode.BURY_USER;
+    await flow.hide(shown, false, mode);
+    const total = Math.min(25, first - 1 + limit);
+    for (let i = 1; i <= total; i++) {
       const next = await head(flow);
       expect(next.card!.queue).toBe(0);
-      expect(next.card!.id).not.toEqual(shown.id);
-      expect(flow.counts.fresh).toBe(left);
+      expect(toNumber(next.card!.id)).toBe(ids[i]);
+      expect(flow.counts.fresh).toBe(total - i + 1);
+      expect(flow.goal - flow.counts.total).toBe(3 + i - 1);
       await answer(flow, next);
     }
     expect(await head(flow)).toBeUndefined();
     const back = await today();
-    expect(back.words).toMatchObject({ introduced: 25, remaining: 0, done: true });
+    expect(back.words).toMatchObject({ introduced: total, remaining: 25 - total, done: total === 25 });
     expect(studyPlan(back).stages).toEqual([]);
   });
 
