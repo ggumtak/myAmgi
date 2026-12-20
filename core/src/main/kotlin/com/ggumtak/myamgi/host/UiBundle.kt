@@ -103,7 +103,10 @@ class UiBundle(
 
         // Check the files that will actually be served, including lazy imports and public assets.
         // A partially copied directory must never shadow the APK.
-        fun complete(dir: File): Boolean = runCatching {
+        fun complete(dir: File): Boolean = validatedDigest(dir) != null
+
+        /** One pass over the files. Frame sorted UTF-8 paths and their verified binary hashes. */
+        fun validatedDigest(dir: File): String? = runCatching {
             val manifest = File(dir, CHECKS)
             require(manifest.length() in 1..1_048_576L)
             val hashes = Json.parseToJsonElement(manifest.readText()).jsonObject
@@ -113,7 +116,12 @@ class UiBundle(
                 "card-frame.html" in files && files.getValue("index.html").length() > 0)
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(32768)
-            files.all { (name, file) ->
+            val identity = MessageDigest.getInstance("SHA-256")
+            fun frame(bytes: ByteArray) {
+                identity.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
+                identity.update(bytes)
+            }
+            files.toSortedMap().forEach { (name, file) ->
                 file.inputStream().use { stream ->
                     while (true) {
                         val n = stream.read(buffer)
@@ -121,10 +129,13 @@ class UiBundle(
                         digest.update(buffer, 0, n)
                     }
                 }
-                val hex = java.math.BigInteger(1, digest.digest()).toString(16).padStart(64, '0')
-                hashes[name] == JsonPrimitive(hex)
+                val hash = digest.digest()
+                require(hashes[name] == JsonPrimitive(java.math.BigInteger(1, hash).toString(16).padStart(64, '0')))
+                frame(name.toByteArray())
+                frame(hash)
             }
-        }.getOrDefault(false)
+            java.math.BigInteger(1, identity.digest()).toString(16).padStart(64, '0')
+        }.getOrNull()
 
         /** All paths are siblings. There is no copy into a live directory on rename failure. */
         fun install(staging: File, target: File, previous: File) {
