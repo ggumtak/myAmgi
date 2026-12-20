@@ -167,6 +167,21 @@ class SyncServiceTest {
     }
 
     @Test
+    fun failedMediaStateWriteDoesNotKeepRecoveryWaiting() {
+        service.login("me", "pw", null)
+        assertTrue(stateFile.delete())
+        val obstacle = File(stateFile.parentFile, ".sync.json.tmp")
+        assertTrue(obstacle.mkdir())
+        org.junit.Assert.assertThrows(IOException::class.java) { service.mediaRun() }
+        assertFalse(service.busy)
+        assertFalse("media" in calls)
+        assertTrue(obstacle.delete())
+        service.mediaRun()
+        waitForMediaIdle()
+        assertFalse(service.busy)
+    }
+
+    @Test
     fun normalSyncThenMedia() {
         service.login("me", "pw", null)
         calls.clear()
