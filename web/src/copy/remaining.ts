@@ -1,8 +1,8 @@
 // Draft Korean copy for the remaining plan, keyed by stable ids for Neon polish
 // (docs/REMAINING_PLAN.md). Add new user-facing text here with an id first.
 export const copy = {
-  transfer_jlpt_version: '두 기기 모두 앱을 업데이트한 뒤 기록을 옮겨 주세요.',
-  transfer_jlpt_invalid: 'JLPT 기록 형식을 확인할 수 없어요.',
+  transfer_jlpt_version: 'JLPT 기록도 함께 옮기려면 두 기기 모두 앱을 최신 버전으로 업데이트해 주세요.',
+  transfer_jlpt_invalid: '파일의 JLPT 기록을 읽을 수 없어요. 기존 기록은 그대로 유지돼요.',
   'read.retry': '다시 시도',
   'read.timeout': '응답이 늦어 불러오지 못했어요.',
   'loop.reviewComplete': '복습 완료',

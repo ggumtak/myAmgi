@@ -56,6 +56,7 @@
 
 Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 쌓는다. 한도가 풀리면 gpt-6.3-astra persistent로 검토·개선하고, 최적화·안정성 점검을 따로 한 번 더 한다.
 
+- M2 문구·합치기 (Claude Opus 5.5, "화면 복구와 JLPT 이전 문구 다듬기 (네온)"): 네온 문구 `ota_stalled`, `ota_quarantined`, `transfer_jlpt_version`, `transfer_jlpt_invalid`(strings.xml과 remaining.ts). 앞서 main(M5, 2.0.94)을 M2 브랜치에 합치며 CHANGELOG·HANDOFF 맨 위 항목 충돌을 양쪽 유지로 해결하고 이미 배포된 항목의 '미배포' 표시를 고침. 위험: 문구만. 확인: 아래 검사. 상태: Codex persistent 재검토 대기.
 - M5 CI 수정 (Claude Opus 5.5, "엔진 없는 CI에서 홈 엔진 테스트 건너뛰기"): `ankiRpc.test.ts`의 `home reuses the engine tree and one graph`가 데스크톱 엔진이 없을 때 실패하던 것을 다른 엔진 테스트처럼 `ctx.skip()`. 위험: 없음(테스트만). 확인: 엔진 있음 851건, 엔진 없음 ankiRpc 15 통과·15 건너뜀. 상태: Codex persistent 재검토 대기.
 - M5 문구 커밋 (Claude Opus 5.5, "홈 숫자 문구 다듬기 (네온)"): 네온 문구 `home.scheduled` "예정된 카드 {count}장", `home.answers` "오늘 {count}번 답했어요 · {duration}", `DeckCounts.tsx`의 `answerDuration`(18초 / 12분 5초 / 1시간 15분). 위험: 문구·표시만. 확인: web 72파일 851건, tsc, 빌드. 상태: Codex persistent 재검토 대기.
 - `d8ae121` (Claude Opus 5.5): `web/src/jlpt/ReviewEnd.tsx`가 prefs 전체 대신 JLPT 하루 설정 값이 바뀔 때만 다음 학습을 다시 읽게 함(게임 저장마다 courses/kanjiQuota 재조회 방지). 확인: ReviewEnd 테스트, tsc. 상태: Codex persistent 재검토 대기.
