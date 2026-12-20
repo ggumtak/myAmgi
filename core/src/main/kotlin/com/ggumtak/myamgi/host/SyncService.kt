@@ -143,6 +143,7 @@ class SyncService(
     private val abortRequested = AtomicBoolean(false)
 
     private val mediaRunning = AtomicBoolean(false)
+    internal val busy: Boolean get() = running.get() || mediaRunning.get()
     private val mediaAbortRequested = AtomicBoolean(false)
     private val mediaRunId = AtomicLong(0L)
     private val mediaCacheEpoch = AtomicLong(0L)
@@ -488,8 +489,8 @@ class SyncService(
         abortRequested.set(false)
         lastError = null
         phase = "collection"
-        publishState(forceNotify = true)
         try {
+            publishState(forceNotify = true)
             val outcome = progress.run("sync") {
                 var serverMessage = ""
                 var mediaUsn: Int? = null
@@ -680,10 +681,11 @@ class SyncService(
 
     private inline fun finishMediaRun(runId: Long, update: () -> Unit = {}): Boolean = synchronized(mediaLock) {
         if (mediaRunId.get() != runId) return false
-        update()
-        mediaRunning.set(false)
-        if (mediaMonitorThread === Thread.currentThread()) {
-            mediaMonitorThread = null
+        try {
+            update()
+        } finally {
+            mediaRunning.set(false)
+            if (mediaMonitorThread === Thread.currentThread()) mediaMonitorThread = null
         }
         true
     }
@@ -703,6 +705,13 @@ class SyncService(
             if (rejectIfAlreadyRunning && prevRunning) {
                 throw HostError(409, "이미 미디어 동기화가 진행 중입니다.", "media-busy")
             }
+            // A failed write must leave either the previous monitor or an idle service.
+            val updates = if (extraStateUpdates.isEmpty()) {
+                mapOf("mediaComplete" to false)
+            } else {
+                LinkedHashMap<String, Any?>(extraStateUpdates).apply { put("mediaComplete", false) }
+            }
+            saveState(updates)
             runId = mediaRunId.incrementAndGet()
             startCacheEpoch = mediaCacheEpoch.get()
             mediaMonitorThread?.interrupt()
@@ -714,12 +723,6 @@ class SyncService(
             mediaAdded = null
             mediaRemoved = null
             mediaRunning.set(true)
-            val updates = if (extraStateUpdates.isEmpty()) {
-                mapOf("mediaComplete" to false)
-            } else {
-                LinkedHashMap<String, Any?>(extraStateUpdates).apply { put("mediaComplete", false) }
-            }
-            saveState(updates)
         }
         publishMediaProgress("start")
         publishState(forceNotify = true)

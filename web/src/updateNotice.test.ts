@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { checkSucceeded, CHECK_MIN_INTERVAL_MS, isCheckDue, noticeFromCheck, noticeKey } from './updateNotice';
+import { checkSucceeded, CHECK_MIN_INTERVAL_MS, isCheckDue, noticeFromCheck, noticeKey, uiApplyResult } from './updateNotice';
 
 describe('update notice', () => {
+  it('does not reload or re-offer a busy or withdrawn UI', () => {
+    const busy = { inProgress: true, available: true, uiAvailable: true, applied: true, reloadRequired: true };
+    expect(checkSucceeded(busy)).toBe(false);
+    expect(noticeFromCheck(busy)).toBeNull();
+    expect(uiApplyResult(busy)).toBe('dismiss');
+    expect(uiApplyResult({ available: false, applied: false })).toBe('dismiss');
+    expect(uiApplyResult({ available: false, applied: true, reloadRequired: true })).toBe('reload');
+  });
+  it('does not reload over edits opened during download', () => {
+    const installed = { available: false, applied: true, reloadRequired: true };
+    expect(uiApplyResult(installed, false)).toBe('dismiss');
+    expect(uiApplyResult(installed, true)).toBe('reload');
+    expect(uiApplyResult({ inProgress: true })).toBe('dismiss');
+  });
   it('only advances the automatic check clock for a successful response', () => {
     expect(checkSucceeded(undefined)).toBe(false);
     expect(checkSucceeded({ error: 'offline' })).toBe(false);

@@ -3,7 +3,7 @@ import { useApp, useAppSync } from './context/AppContext';
 import { host, type UpdateStatusResponse } from './host';
 import { hasOpenModal, useToast } from './ui';
 import { consumeTransferPicker, transferReload } from './transferSession';
-import { checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, type UpdateNotice } from './updateNotice';
+import { checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, uiApplyResult, type UpdateNotice } from './updateNotice';
 
 /** Pref key holding the time (ms) of the last automatic update check. */
 export const UPDATE_LAST_AUTO_CHECK_PREF = 'update.lastAutoCheck';
@@ -70,7 +70,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
   const android = info?.platform === 'android';
 
   const applyUi = useCallback(
-    async (version: string, silent: boolean): Promise<boolean> => {
+    async (version: string, silent: boolean) => {
       let applied: UpdateStatusResponse;
       try {
         applied = await host.updateApply();
@@ -80,13 +80,19 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         }
         return false;
       }
-      if (!applied?.applied || !applied.reloadRequired) {
+      // A download can outlive the root tab. Never discard a newly opened editor or sheet.
+      const result = uiApplyResult(applied, canReloadRef.current() && !hasOpenModal());
+      if (result === 'dismiss') {
+        setNotice(null);
+        return 'dismiss';
+      }
+      if (result === 'failed') {
         if (!silent) {
           showToast(applied?.error || applied?.message || '업데이트를 적용하지 못했습니다.', 'error');
         }
         return false;
       }
-      sessionSet(SESSION_APPLIED_UI, version || '최신');
+      sessionSet(SESSION_APPLIED_UI, applied.version || version || '최신');
       window.location.reload();
       return true;
     },
@@ -95,7 +101,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
 
   const check = useCallback(
     async (trigger: 'launch' | 'resume') => {
-      if (checkingRef.current) return;
+      if (checkingRef.current || busy) return;
       const now = Date.now();
       if (!isCheckDue(trigger, prefsRef.current[UPDATE_LAST_AUTO_CHECK_PREF], now)) return;
       checkingRef.current = true;
@@ -106,6 +112,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         } catch {
           return; // offline / unsupported: the next launch or return tries again
         }
+        if (res?.inProgress) setNotice(null);
         if (!checkSucceeded(res)) return;
         void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
         const found = noticeFromCheck(res);
@@ -130,7 +137,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         checkingRef.current = false;
       }
     },
-    [applyUi, setPref]
+    [applyUi, busy, setPref]
   );
 
   // Launch: `info` and `prefs` arrive together from the initial load.
@@ -192,7 +199,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
     if (notice.kind === 'ui') {
       setStatus('화면 업데이트를 적용하는 중…');
       void applyUi(notice.version, false).then((reloading) => {
-        if (!reloading) {
+        if (reloading !== true) {
           setBusy(false);
           setStatus(null);
         }
@@ -209,8 +216,11 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         }
         setBusy(false);
         setStatus(null);
-        if (res?.applied && res.reloadRequired) {
-          window.location.reload();
+        if (res?.inProgress || (res?.applied && res.reloadRequired)) {
+          setNotice(null);
+          if (uiApplyResult(res, canReloadRef.current() && !hasOpenModal()) === 'reload') {
+            window.location.reload();
+          }
         } else if (res?.needsPermission) {
           showToast(
             res.message || "'출처를 알 수 없는 앱 설치' 권한을 허용한 뒤 다시 눌러 주세요.",

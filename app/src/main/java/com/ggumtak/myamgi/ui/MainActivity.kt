@@ -15,8 +15,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.TypedValue
@@ -53,12 +52,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.ggumtak.myamgi.BuildConfig
 import com.ggumtak.myamgi.MyAmgiApp
+import com.ggumtak.myamgi.engine.AnkiEngine
 import com.ggumtak.myamgi.reminder.StudyReminder
 import com.ggumtak.myamgi.R
 import com.ggumtak.myamgi.hanja.HanjaIntegration
 import com.ggumtak.myamgi.host.HostApi
 import com.ggumtak.myamgi.host.HostServer
-import com.ggumtak.myamgi.update.OtaUiUpdater
+import com.ggumtak.myamgi.update.UiIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -118,14 +118,24 @@ class MainActivity : AppCompatActivity() {
     private var appliedHideStatusBar: Boolean = false
     private var lastNightMode: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val watchdog = UiWatchdog()
+    private var initialLoad: Job? = null
+    private var awaitingLoad = false
+    private var foreground = false
+    private var uiPage = false
+    private var watchdogJob: Job? = null
+    private var recoveryJob: Job? = null
+    private var rendererJob: Job? = null
+    private var rendererLost = false
+    @Volatile private var generation = 0L
+    @Volatile private var document = 0L
+    private var pendingRestore: UiIdentity? = null
 
     /** Set by `AndroidShell.uiReady()` once the web UI has mounted; reset on every top-level page load. */
     @Volatile
     private var uiReadySignalled: Boolean = false
-    private var bootWatchdogCheckJob: Job? = null
+    private var displayedUi: UiIdentity? = null
     private var bootWatchdogDialog: AlertDialog? = null
-    private val bootWatchdog = Runnable { onBootWatchdogFired() }
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private val openSingleDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -278,6 +288,8 @@ class MainActivity : AppCompatActivity() {
         HanjaIntegration.reviewerResumed(this)
         app.hostPlatform.attachActivity(this)
         webView?.onResume()
+        foreground = true
+        if (rendererLost) resumeRenderer() else if (awaitingLoad) loadWhenReady() else armWatchdog()
         uiScope.launch(Dispatchers.IO) {
             runCatching { StudyReminder(app).onAppOpened() }
         }
@@ -295,6 +307,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        foreground = false
+        initialLoad?.cancel()
+        cancelWatchdog()
         applyKeepScreenOn(false)
         AppFocusCondition.foregroundChanged(false)
         webView?.onPause()
@@ -389,9 +404,8 @@ class MainActivity : AppCompatActivity() {
         pendingFileCallback?.onReceiveValue(null)
         pendingFileCallback = null
         app.hostPlatform.detachActivity(this)
-        cancelBootWatchdog()
-        bootWatchdogDialog?.let { runCatching { it.dismiss() } }
-        bootWatchdogDialog = null
+        foreground = false
+        cancelWatchdog(navigation = true)
         focusDialog?.let { runCatching { it.dismiss() } }
         focusDialog = null
         webView?.let { destroyWebView(it) }
@@ -411,24 +425,36 @@ class MainActivity : AppCompatActivity() {
      * The renderer crashed or was killed for memory. Without handling this the whole app (host server
      * and any running sync included) would be killed; instead drop the dead WebView and start a new one.
      */
-    private fun recreateWebView(server: HostServer, dead: WebView) {
-        cancelBootWatchdog()
+    private fun recreateWebView(dead: WebView) {
+        if (webView !== dead) return
+        cancelWatchdog(navigation = true)
+        rendererLost = true
+        initialLoad?.cancel()
+        awaitingLoad = false
+        pendingFileCallback = null
+        isInputFocused = false
         isInStudyScreen = false
         isKeepScreenOnRequested = false
         applyKeepScreenOn(false)
         if (webView === dead) webView = null
         destroyWebView(dead)
-        if (isFinishing || isDestroyed) return
-        val bgHex = String.format(Locale.ROOT, "#%06X", currentBarColor and 0xFFFFFF)
-        val light = currentBarsLight
-        rootContainer.post {
-            if (isFinishing || isDestroyed || webView != null) return@post
-            setupWebView(server, bgHex, light)
-            Toast.makeText(this, "화면을 다시 불러왔습니다.", Toast.LENGTH_SHORT).show()
+        resumeRenderer()
+    }
+
+    private fun resumeRenderer() {
+        val server = app.hostServer ?: return
+        if (!foreground || !rendererLost) return
+        rendererJob = uiScope.launch {
+            while (server.api.busyWrite) delay(SAMPLE_MS)
+            if (!foreground || isFinishing || isDestroyed || webView != null) return@launch
+            rendererLost = false
+            val bgHex = String.format(Locale.ROOT, "#%06X", currentBarColor and 0xFFFFFF)
+            setupWebView(server, bgHex, currentBarsLight)
+            Toast.makeText(this@MainActivity, "화면을 다시 불러왔습니다.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // --- OTA UI boot watchdog ---
+    // --- OTA boot and foreground responsiveness ---
 
     private fun isUiPage(server: HostServer, url: String?): Boolean {
         val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return false
@@ -437,57 +463,107 @@ class MainActivity : AppCompatActivity() {
         return path == "/ui" || path.startsWith("/ui/")
     }
 
-    /** Arms only while an OTA bundle is the active UI, and at most once per process. */
-    private fun armBootWatchdog(server: HostServer) {
-        cancelBootWatchdog()
-        if (bootWatchdogShown || uiReadySignalled) return
-        bootWatchdogCheckJob = uiScope.launch {
-            val active = withContext(Dispatchers.IO) {
-                runCatching { server.ui.otaActive() }.getOrDefault(false)
-            }
-            if (!active || isFinishing || isDestroyed || bootWatchdogShown || uiReadySignalled) return@launch
-            mainHandler.postDelayed(bootWatchdog, BOOT_WATCHDOG_MS)
+    private fun cancelWatchdog(navigation: Boolean = false) {
+        generation++
+        watchdogJob?.cancel()
+        recoveryJob?.cancel()
+        rendererJob?.cancel()
+        watchdog.cancel(keepProbe = !navigation)
+        bootWatchdogDialog?.dismiss()
+        bootWatchdogDialog = null
+        if (navigation) {
+            document++
+            pendingRestore = null
+            uiPage = false
+            displayedUi = null
+            uiReadySignalled = false
         }
     }
 
-    private fun cancelBootWatchdog() {
-        bootWatchdogCheckJob?.cancel()
-        bootWatchdogCheckJob = null
-        mainHandler.removeCallbacks(bootWatchdog)
-    }
+    private fun current(expected: UiIdentity) = foreground && uiPage && !isFinishing && !isDestroyed &&
+        displayedUi == expected && webView != null
 
-    private fun onBootWatchdogFired() {
+    private fun armWatchdog() {
         val server = app.hostServer ?: return
-        if (isFinishing || isDestroyed || uiReadySignalled || bootWatchdogShown) return
-        uiScope.launch {
-            val active = withContext(Dispatchers.IO) {
-                runCatching { server.ui.otaActive() }.getOrDefault(false)
+        val expected = displayedUi ?: return
+        val view = webView ?: return
+        if (!current(expected)) return
+        if (pendingRestore == expected) {
+            if (recoveryJob?.isActive == true) return
+            finishRestore(server, expected)
+            return
+        }
+        if (warningShown || expected != app.hostPlatform.updates.active) return
+        watchdogJob?.cancel()
+        watchdog.cancel(keepProbe = true)
+        watchdog.arm(SystemClock.elapsedRealtime())
+        watchdogJob = uiScope.launch {
+            if (!uiReadySignalled) delay(BOOT_WATCHDOG_MS)
+            while (!warningShown && current(expected) && expected == app.hostPlatform.updates.active) {
+                val now = SystemClock.elapsedRealtime()
+                val health = AnkiEngine.health()
+                val action = watchdog.sample(now, true, uiReadySignalled, health.elapsedMs ?: 0,
+                    health.busyWrite || server.api.busyWrite)
+                if (action != WatchdogAction.NONE) {
+                    warningShown = true
+                    showWatchdog(server, expected, action)
+                    return@launch
+                }
+                if (uiReadySignalled) watchdog.probe(now)?.let { token ->
+                    runCatching { view.evaluateJavascript("1") { watchdog.answered(token) } }
+                }
+                delay(SAMPLE_MS)
             }
-            if (!active || isFinishing || isDestroyed || uiReadySignalled || bootWatchdogShown) return@launch
-            bootWatchdogShown = true
-            bootWatchdogDialog = AlertDialog.Builder(this@MainActivity)
-                .setTitle("화면을 불러오지 못했습니다")
-                .setMessage("업데이트된 화면이 시작되지 않습니다. 앱에 들어 있는 기본 화면으로 되돌릴 수 있습니다.")
-                .setCancelable(false)
-                .setPositiveButton("기본 화면으로 복구") { _, _ ->
-                    bootWatchdogDialog = null
-                    restoreBuiltInUi(server)
-                }
-                .setNegativeButton("계속 기다리기") { _, _ ->
-                    bootWatchdogDialog = null
-                }
-                .show()
         }
     }
 
-    private fun restoreBuiltInUi(server: HostServer) {
-        uiScope.launch {
+    private suspend fun showWatchdog(server: HostServer, expected: UiIdentity, action: WatchdogAction) {
+        val builder = AlertDialog.Builder(this)
+            .setMessage(R.string.ota_stalled)
+            .setCancelable(false)
+            .setNegativeButton(R.string.ota_wait, null)
+        if (action == WatchdogAction.OFFER_RECOVERY && !server.api.busyWrite) {
+            builder.setPositiveButton(R.string.ota_restore) { _, _ -> restoreBuiltInUi(server, expected) }
+        }
+        val dialog = builder.show()
+        bootWatchdogDialog = dialog
+        while (dialog.isShowing && current(expected)) {
+            delay(SAMPLE_MS)
+            if (expected != app.hostPlatform.updates.active) dialog.dismiss()
+            else if (server.api.busyWrite) dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.visibility = View.GONE
+        }
+    }
+
+    private fun restoreBuiltInUi(server: HostServer, expected: UiIdentity) {
+        if (!current(expected) || expected != app.hostPlatform.updates.active || server.api.busyWrite) return
+        val page = generation
+        pendingRestore = expected
+        recoveryJob = uiScope.launch {
             val ok = withContext(Dispatchers.IO) {
-                runCatching { OtaUiUpdater.uiOtaDir(this@MainActivity).deleteRecursively() }.getOrDefault(false)
+                app.hostPlatform.updates.recover(expected) { page == generation && !server.api.busyWrite }
             }
-            if (!ok) {
-                Toast.makeText(this@MainActivity, "기본 화면으로 되돌리지 못했습니다.", Toast.LENGTH_LONG).show()
+            if (!current(expected) || page != generation) return@launch
+            if (ok) finishRestore(server, expected)
+            else {
+                pendingRestore = null
+                Toast.makeText(this@MainActivity, R.string.ota_recovery_failed, Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    private fun finishRestore(server: HostServer, expected: UiIdentity) {
+        watchdogJob?.cancel()
+        watchdogJob = uiScope.launch {
+            // A write may have started during the atomic quarantine, or the activity may have paused.
+            while (server.api.busyWrite || app.hostPlatform.updates.switching) delay(SAMPLE_MS)
+            if (!current(expected) || pendingRestore != expected) return@launch
+            pendingRestore = null
+            val selected = app.hostPlatform.updates.active
+            if (selected == expected) {
+                Toast.makeText(this@MainActivity, R.string.ota_recovery_failed, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (selected == null) Toast.makeText(this@MainActivity, R.string.ota_quarantined, Toast.LENGTH_LONG).show()
             webView?.loadUrl(server.startUrl)
         }
     }
@@ -522,7 +598,7 @@ class MainActivity : AppCompatActivity() {
 
         CookieManager.getInstance().setAcceptCookie(true)
 
-        wv.addJavascriptInterface(AndroidShellBridge(), "AndroidShell")
+        wv.addJavascriptInterface(AndroidShellBridge(wv), "AndroidShell")
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -539,22 +615,33 @@ class MainActivity : AppCompatActivity() {
                 super.onPageStarted(view, url, favicon)
                 if (view !== webView) return
                 // A new top-level document: it must signal uiReady() again.
-                cancelBootWatchdog()
-                uiReadySignalled = false
+                cancelWatchdog(navigation = true)
+                displayedUi = app.hostPlatform.updates.active
+                // A broken script can prevent onPageFinished altogether.
+                uiPage = url == server.startUrl || isUiPage(server, url)
+                if (uiPage) armWatchdog()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (view !== webView) return
                 isWebLoaded = true
                 flushPendingOpenFileEvent(server)
-                if (view === webView && isUiPage(server, url)) {
-                    armBootWatchdog(server)
-                }
+                uiPage = isUiPage(server, url)
+                if (uiPage && watchdogJob?.isActive != true) armWatchdog()
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                if (view !== webView || !uiPage || isReload) return
+                cancelWatchdog()
+                uiPage = isUiPage(server, url)
+                if (uiPage) armWatchdog()
             }
 
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                 val dead = view ?: return true
-                recreateWebView(server, dead)
+                recreateWebView(dead)
                 return true
             }
         }
@@ -611,7 +698,21 @@ class MainActivity : AppCompatActivity() {
         applySystemBars(initialBgHex, initialLightBars)
         // rootContainer + WebView now cover the viewport; drop windowBackground to avoid GPU overdraw.
         window.setBackgroundDrawable(null)
-        wv.loadUrl(server.startUrl)
+        awaitingLoad = true
+        if (foreground) loadWhenReady()
+    }
+
+    private fun loadWhenReady() {
+        val wv = webView ?: return
+        val server = app.hostServer ?: return
+        initialLoad?.cancel()
+        initialLoad = uiScope.launch {
+            app.uiReconciled.await()
+            while (app.hostPlatform.updates.switching) delay(100)
+            if (!foreground || isFinishing || isDestroyed || wv !== webView || !awaitingLoad) return@launch
+            awaitingLoad = false
+            wv.loadUrl(server.startUrl)
+        }
     }
 
     private fun handleWebUrl(server: HostServer, url: String): Boolean {
@@ -966,7 +1067,7 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
-    inner class AndroidShellBridge {
+    inner class AndroidShellBridge(private val owner: WebView) {
         @JavascriptInterface
         fun openFocusSettings() {
             runOnUiThread { showFocusDialog() }
@@ -1012,11 +1113,12 @@ class MainActivity : AppCompatActivity() {
         /** Called by the web UI after its first successful mount; disarms the OTA boot watchdog. */
         @JavascriptInterface
         fun uiReady() {
-            this@MainActivity.uiReadySignalled = true
+            val page = document
             runOnUiThread {
-                cancelBootWatchdog()
-                bootWatchdogDialog?.let { runCatching { it.dismiss() } }
-                bootWatchdogDialog = null
+                if (page != document || owner !== webView || isDestroyed || uiReadySignalled) return@runOnUiThread
+                uiReadySignalled = true
+                bootWatchdogDialog?.dismiss()
+                armWatchdog()
             }
         }
     }
@@ -1024,8 +1126,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val BOOT_WATCHDOG_MS = 15_000L
 
-        /** The boot watchdog dialog is shown at most once per launch (process). */
-        @Volatile
-        private var bootWatchdogShown: Boolean = false
+        private const val SAMPLE_MS = 2_000L
+        // Share only the launch budget. A retiring Activity must not cancel the new view's probes.
+        private var warningShown = false
     }
 }

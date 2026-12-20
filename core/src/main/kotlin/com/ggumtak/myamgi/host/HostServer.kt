@@ -54,12 +54,14 @@ class HostServer(
     collectionDir: File? = null,
     val log: HostLog = HostLog(),
     syncTransport: SyncTransport = EngineSyncTransport(),
-    nativeBuild: Int = Int.MAX_VALUE
+    nativeBuild: Int = Int.MAX_VALUE,
+    managedOta: (() -> UiBundle.Selection?)? = null
 ) {
     private class CachedAsset(val bytes: ByteArray, val etag: String, val mime: String)
 
     val events = EventBus()
     val ui = UiBundle(uiBuiltIn, uiOtaDir, nativeBuild, platform.info().takeIf { it.platform == "android" }?.flavor,
+        managedOta = managedOta,
         requireProtocol = platform.info().platform == "android" || File(dataDir, "prefs.json").let {
             it.exists() && readJsonObjectFile(it)?.containsKey("room.ledger") != false
         })
@@ -86,6 +88,7 @@ class HostServer(
             recoverOfflineTransfer(dataDir, collectionDir)
             AnkiEngine.setCollectionDir(collectionDir)
         }
+        AnkiEngine.slowOperation = log::warn
         api = HostApi(dataDir, platform, ui, events, log, syncTransport)
         // Close a pending replacement before accepting another rating.
         // An unreadable file stays intact. prefs.get reports the actionable error to the UI.
@@ -169,7 +172,7 @@ class HostServer(
             } catch (e: HostError) {
                 jsonError(e)
             } catch (t: Throwable) {
-                log.error("request failed: ${session.method} ${session.uri}", t)
+                log.error("Request failed: ${session.method}")
                 text(500, "Internal Server Error")
             }
             req.finish(response)
@@ -244,14 +247,14 @@ class HostServer(
             uri.startsWith("/ui/") && get -> serveUi(req, uri.removePrefix("/ui/"))
             uri == "/media/$FRAME_NAME" && get -> serveUi(req, CARD_FRAME)
             uri.startsWith("/media/") && get -> serveMedia(req, uri.removePrefix("/media/"))
-            uri.startsWith("/_anki/") && post -> ankiRpc(req, uri.removePrefix("/_anki/"))
+            uri.startsWith("/_anki/") && post -> timed { ankiRpc(req, uri.removePrefix("/_anki/")) }
             uri.startsWith("/_anki/") && get -> serveAsset(req, ankiAssets, uri.removePrefix("/_anki/"))
             uri.startsWith("/_app/") && get -> serveAsset(req, ankiAssets, "sveltekit/app/" + uri.removePrefix("/_app/"))
             uri == "/api/host/events" && get -> sse()
             uri == "/api/host/hanja-tap.js" && get -> serveHanjaTapScript(req)
             uri == "/api/host/upload" && post -> upload(req)
             uri == "/api/host/download" && get -> download(req)
-            uri.startsWith("/api/host/") && post -> hostFunction(req, uri.removePrefix("/api/host/"))
+            uri.startsWith("/api/host/") && post -> timed { hostFunction(req, uri.removePrefix("/api/host/")) }
             get && isSvelteRoute(uri) -> serveSvelteIndex(req)
             get -> serveAsset(req, ankiAssets, "sveltekit/" + uri.trimStart('/'))
             else -> text(405, "Method Not Allowed")
@@ -465,6 +468,10 @@ class HostServer(
 
     // --- Official pages RPC ---
 
+    private fun timed(block: () -> NanoHTTPD.Response) = AnkiEngine.monitor.request { timing ->
+        block().apply { addHeader("Server-Timing", timing.header()) }
+    }
+
     private fun ankiRpc(req: Req, method: String): NanoHTTPD.Response {
         val body = req.body()
         if (method in FRONTEND_METHODS) {
@@ -484,7 +491,7 @@ class HostServer(
         } catch (e: NoSuchMethodException) {
             text(404, "Unknown method: $method")
         } catch (t: Throwable) {
-            log.error("/_anki/$method failed: ${t.message}")
+            log.error("Anki RPC failed")
             text(500, t.message ?: t.toString())
         } finally {
             // The official import pages are done with the uploaded file once the import ran.
@@ -538,10 +545,11 @@ class HostServer(
         return try {
             json(200, api.call(name, args))
         } catch (e: HostError) {
-            if (e.status >= 500 && e.status != 501) log.error("host $name: ${e.message}", e.cause ?: e) else log.warn("host $name: ${e.message}")
+            if (e.status >= 500 && e.status != 501) log.error("host failure ${e.status}")
+            else log.warn("host failure ${e.status}")
             jsonError(e)
         } catch (t: Throwable) {
-            log.error("host $name failed", t)
+            log.error("Host RPC failed")
             json(500, jsonOf("error" to (t.message ?: "오류가 발생했습니다."), "detail" to HostLog.stackOf(t)))
         }
     }

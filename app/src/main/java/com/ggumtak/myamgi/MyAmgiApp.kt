@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class MyAmgiApp : Application() {
+    val uiReconciled get() = hostPlatform.updates.uiReconciled
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var hostPlatform: AndroidPlatform
@@ -45,8 +46,8 @@ class MyAmgiApp : Application() {
     fun ensureHostServer(): HostServer? {
         hostServer?.let { return it }
         return try {
-            val uiOtaDir = File(filesDir, "ui-ota")
-            val hostDataDir = File(filesDir, "host_data")
+            val uiOtaDir = File(hostPlatform.filesRoot, "ui-ota")
+            val hostDataDir = File(hostPlatform.filesRoot, "host_data")
             val collectionDir = AndroidEngine.collectionDir(this)
             fun startOnPort(port: Int): HostServer {
                 val candidate = HostServer(
@@ -57,7 +58,8 @@ class MyAmgiApp : Application() {
                     platform = hostPlatform,
                     port = port,
                     collectionDir = collectionDir,
-                    nativeBuild = BuildConfig.VERSION_CODE
+                    nativeBuild = BuildConfig.VERSION_CODE,
+                    managedOta = { hostPlatform.updates.selection() }
                 )
                 return try {
                     candidate.start()
@@ -74,6 +76,7 @@ class MyAmgiApp : Application() {
                 startOnPort(0)
             }
             hostPlatform.serverRef = server
+            hostPlatform.updates.start(appScope, BuildConfig.VERSION_CODE) { server.ui.builtInVersion }
             hostServer = server
             hostStartError = null
             server

@@ -42,7 +42,7 @@ class HostServerTest {
     private lateinit var dataDir: File
 
     private class TestPlatform : Platform {
-        override fun info() = PlatformInfo("desktop", "9.9.9", 42, "test", "junit")
+        override fun info() = PlatformInfo("desktop", "9.9.9", 42, "desktop", "junit")
         override fun hanjaTapScript() = "window.__hjTest = true;"
     }
 
@@ -95,6 +95,42 @@ class HostServerTest {
     }
 
     private fun JsonObject.s(key: String) = this[key]!!.jsonPrimitive.content
+
+    @Test
+    fun healthAvailableDuringExclusiveTransfer() {
+        val path = "/api/host/health"
+        assertEquals(403, http.postJson(path, "{}").status)
+        login()
+        assertTrue(http.get(path).status != 200)
+        AnkiEngine.ensureOpen()
+        val transfer = synchronized(server.api.prefs) {
+            // The real export holds collectionAccess + the backend lock and waits for prefs.
+            val pending = java.util.concurrent.CompletableFuture.supplyAsync {
+                http.postJson("/api/host/transfer.export", "{}")
+            }
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (AnkiEngine.health().activeOp != "transfer" && System.nanoTime() < until) Thread.yield()
+            assertTrue(server.api.busyWrite)
+            val response = java.util.concurrent.CompletableFuture.supplyAsync {
+                http.postJson(path, """{"ignored":"secret"}""")
+            }.get(3, TimeUnit.SECONDS)
+            assertEquals(200, response.status)
+            assertEquals("wait;dur=0, exec;dur=0", response.header("Server-Timing"))
+            val sample = Json.parseToJsonElement(response.text).jsonObject
+            assertEquals(setOf("activeOp", "activeSinceMs", "queued", "waitMs", "execMs", "elapsedMs"), sample.keys)
+            assertEquals("transfer", sample.s("activeOp"))
+            assertTrue(sample.s("elapsedMs").toLong() >= 0)
+            assertFalse(response.text.contains("secret"))
+            assertEquals(409, http.post("/_anki/getDeckNames", byteArrayOf()).status)
+            pending
+        }
+        val done = transfer.get(10, TimeUnit.SECONDS)
+        assertEquals(200, done.status)
+        assertTrue(done.header("Server-Timing")!!.substringAfter("exec;dur=").toLong() > 0)
+        assertEquals("wait;dur=0, exec;dur=0", http.postJson(path, "{}").header("Server-Timing"))
+        assertTrue(http.post("/_anki/getDeckNames", byteArrayOf()).header("Server-Timing")!!.startsWith("wait;dur="))
+        assertFalse(server.api.busyWrite)
+    }
 
     @Test
     fun rejectsRequestsWithoutTokenOrWithForeignHost() {

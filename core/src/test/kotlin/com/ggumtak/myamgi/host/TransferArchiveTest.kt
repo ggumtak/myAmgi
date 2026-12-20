@@ -50,6 +50,32 @@ class TransferArchiveTest {
         return pkg
     }
 
+    @Test fun legacyAndHeaderLimit() {
+        val pkg = fixture()
+        val legacy = jsonOf("theme" to "eink")
+        TransferArchive.write(transfer, pkg, "pro", legacy)
+        assertEquals(legacy, TransferArchive.read(transfer, staged).settings)
+        assertTrue(transfer.delete() && staged.delete())
+        TransferArchive.write(transfer, pkg, "pro", jlptFixture())
+        assertEquals(jlptFixture(), TransferArchive.read(transfer, staged).settings)
+        assertTrue(transfer.delete() && staged.delete())
+
+        // Legal individual records, over the combined UTF-8 budget.
+        val log = (1L..20000L).associate { java.time.LocalDate.ofEpochDay(it).toString() to 1 }
+        val awards = List(1024) { jsonOf("id" to "kanji.$it", "title" to "글".repeat(256)) }
+        val large = jsonOf("jlpt.bookMinutes.v1" to log, "jlpt.milestones.v1" to awards)
+        val overflow = assertThrows(HostError::class.java) { TransferArchive.write(transfer, pkg, "pro", large) }
+        assertTrue(overflow.message.contains("1MB"))
+        assertFalse(transfer.exists())
+        fun header(settings: Any) = jsonOf("version" to 1, "created" to 1, "flavor" to "pro", "settings" to settings)
+        rejected(wrap(pkg, header(large).toString()))
+        rejected(wrap(pkg, header(jsonOf("jlpt.attempts.v1" to null)).toString()))
+        val base = header(jsonOf()).toString()
+        val exact = base.replace("pro", "x".repeat(1024 * 1024 - base.length + 3))
+        transfer.writeBytes(wrap(pkg, exact))
+        assertEquals(jsonOf(), TransferArchive.read(transfer, staged).settings)
+    }
+
     @Test fun roundTripPreservesExactPackageAndPortableSettings() {
         val pkg = fixture("0", "1")
         val prefs = jsonOf(

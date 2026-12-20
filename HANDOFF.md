@@ -1,5 +1,15 @@
 # myAmgi 인수인계
 
+## 2026-12-20 · M2 네이티브 안정성과 JLPT 이전 재검토 (로컬, 미배포)
+
+- Codex, `codex/native-reliability`, 기준 `040e3df`, 검토 시작 `9abce30`. 연결된 Git 인덱스 잠금 권한이 없어 `.proof/m2-fix.git`에 커밋했다. 기존 6개 커밋과 후속 수정은 `.proof/m2-fix.bundle`, 영문 결과는 `.proof/m2-fix-report.md`에 있다. 원격 main `73ad6a8`은 통합하지 않았다. 푸시·병합·배포 없음.
+- 화면이 응답하면 긴 동기화·쓰기 중 경고하지 않는다. 전경에서 15초 동안 응답이 없을 때 쓰기 중에는 기다리기만 제공한다. 웹의 단일 SELECT 집계 등 긴 읽기는 복구를 제안한다. 진단 기록을 엔진과 분리했고 동기화 상태 저장 실패 시 대기 상태가 남지 않게 했다.
+- 첫 로드 전에 OTA 검사 기회를 보장한다. 8초 안에 끝나지 않거나 실패하면 내장판으로 열고 늦은 판정은 버린다. 격리·교체 중 화면 재생성과 복귀, 중복 업데이트, 다운로드 도중 열린 편집 화면을 보호한다. APK 75의 표기 없는 기존 Pro 설치본은 규약·버전·파일 검사를 거친다.
+- 이전 대상 13개 키의 빈 값, 구형 풀이 행, 교재 링크, 기기 시차를 확인했다. 관찰 시각은 보존하며 사용 여부는 웹에서 판단한다. UTF-8 헤더 1MiB 한도와 교체 전 검증, 구형 파일 가져오기·안전 사본 복구를 유지한다. 컬렉션 목표·게임·학습 흐름 변경 없음.
+- JDK 21로 `:core:test` 105건, `:desktop:installDist` 통과. web의 `npm test -- --configLoader native` 845건(엔진 29건), `npx tsc -b`, `npm run build -- --configLoader native` 통과. 기존 청크 크기 경고가 있다.
+- SDK 36과 Build Tools 35.0.0이 없어 표준 `:app:testProDebugUnitTest`와 `:app:assembleProDebug`를 실행하지 못했다. 설정 변경 없이 캐시된 JVM 테스트 의존성과 기존 생성 클래스, Git의 LF 한자 스크립트로 Android Kotlin을 따로 컴파일하고 JUnit 56건 통과, 외부 한자 저장소·APK 필요 2건 건너뜀. 합성 600파일 약 30MiB 첫 검사 1,906ms. 이전 실행의 디버그 APK에는 이번 수정이 없다.
+- 배포 전 표준 빌드와 서명·내장 UI·update-files 확인, README의 실제 수신 최소 빌드 번호 확인 필요. 실기기에서는 활성 OTA가 있는 APK 75 위에 서명된 Pro 업데이트, 빠른 두 번 적용, 손상 OTA → 기본 화면 복구 → 재시작 → 더 높은 OTA, 회전·백그라운드·렌더러 종료 중 복구, 긴 읽기와 동기화 시 응답 유무별 경고, 폐기 가능한 프로필에서 구형·신형 파일과 안전 사본 복원을 확인한다. 실제 자료 성능 검증은 보류했다.
+
 ## 2026-12-20 · M5 홈 예정 수와 읽기 순서 (로컬, 미배포)
 
 - Codex, `codex/home-counts`, 기준 `origin/main`의 `040e3df`(PR #54). 연결된 Git 인덱스에 쓰지 못해 `.proof/m5.git`의 같은 이름 브랜치에 다섯 단계로 커밋했다. 전달본은 `.proof/m5.bundle`, 영문 결과는 `.proof/m5-report.md`다. 원래 작업 트리는 기준 커밋 위에 같은 파일 변경을 유지한다. 푸시·병합·배포 없음.
@@ -46,6 +56,7 @@
 
 Codex 한도가 다 떨어졌을 때 Claude가 직접 쓴 변경을 여기에 쌓는다. 한도가 풀리면 gpt-6.3-astra persistent로 검토·개선하고, 최적화·안정성 점검을 따로 한 번 더 한다.
 
+- M2 문구·합치기 (Claude Opus 5.5, "화면 복구와 JLPT 이전 문구 다듬기 (네온)"): 네온 문구 `ota_stalled`, `ota_quarantined`, `transfer_jlpt_version`, `transfer_jlpt_invalid`(strings.xml과 remaining.ts). 앞서 main(M5, 2.0.94)을 M2 브랜치에 합치며 CHANGELOG·HANDOFF 맨 위 항목 충돌을 양쪽 유지로 해결하고 이미 배포된 항목의 '미배포' 표시를 고침. 위험: 문구만. 확인: 아래 검사. 상태: Codex persistent 재검토 대기.
 - M5 CI 수정 (Claude Opus 5.5, "엔진 없는 CI에서 홈 엔진 테스트 건너뛰기"): `ankiRpc.test.ts`의 `home reuses the engine tree and one graph`가 데스크톱 엔진이 없을 때 실패하던 것을 다른 엔진 테스트처럼 `ctx.skip()`. 위험: 없음(테스트만). 확인: 엔진 있음 851건, 엔진 없음 ankiRpc 15 통과·15 건너뜀. 상태: Codex persistent 재검토 대기.
 - M5 문구 커밋 (Claude Opus 5.5, "홈 숫자 문구 다듬기 (네온)"): 네온 문구 `home.scheduled` "예정된 카드 {count}장", `home.answers` "오늘 {count}번 답했어요 · {duration}", `DeckCounts.tsx`의 `answerDuration`(18초 / 12분 5초 / 1시간 15분). 위험: 문구·표시만. 확인: web 72파일 851건, tsc, 빌드. 상태: Codex persistent 재검토 대기.
 - `d8ae121` (Claude Opus 5.5): `web/src/jlpt/ReviewEnd.tsx`가 prefs 전체 대신 JLPT 하루 설정 값이 바뀔 때만 다음 학습을 다시 읽게 함(게임 저장마다 courses/kanjiQuota 재조회 방지). 확인: ReviewEnd 테스트, tsc. 상태: Codex persistent 재검토 대기.

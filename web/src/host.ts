@@ -132,6 +132,7 @@ export interface LogSnapshot {
 
 /** Shape of `update.status` / `update.check` / `update.apply` (see AndroidHost.buildUpdatePayload). */
 export interface UpdateStatusResponse {
+  inProgress?: boolean;
   supported?: boolean;
   checking?: boolean;
   available?: boolean;
