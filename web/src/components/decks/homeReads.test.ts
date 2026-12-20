@@ -4,7 +4,7 @@ import { graphs } from '../../anki/stats';
 import { OPTIONAL_DEADLINE_MS } from '../../jlpt/optionalRead';
 import { setHomeStreak } from '../../ui/homeStreak';
 import { computeHomeStreakMetrics } from './deckListLogic';
-import { readHomeStats, readHomeTree } from './homeReads';
+import { readHomeStats, readHomeTree, shouldRefreshHome } from './homeReads';
 
 vi.mock('../../anki/decks', () => ({ deckTree: vi.fn(), getCurrentDeck: vi.fn() }));
 vi.mock('../../anki/stats', () => ({ graphs: vi.fn() }));
@@ -13,6 +13,20 @@ afterEach(() => {
   setHomeStreak(null);
   vi.resetAllMocks();
   vi.useRealTimers();
+});
+
+it('coalesces a burst of home events even during a slow request and never misses a new study day', () => {
+  const at = new Date(2026, 11, 20, 3, 59, 59).getTime();
+  const loading = { started: at - 5000 };
+  const finished = { ...loading, finished: at };
+  expect(shouldRefreshHome(loading, 4, at)).toBe(false);
+  expect(shouldRefreshHome(finished, 4, at + 400)).toBe(false);
+  expect(shouldRefreshHome(finished, 5, at + 1000)).toBe(true);
+  expect(shouldRefreshHome(finished, 4, at - 100)).toBe(true);
+  const rollover = at + 1000;
+  expect(shouldRefreshHome(loading, 4, rollover)).toBe(true);
+  expect(shouldRefreshHome({ started: rollover }, 4, rollover)).toBe(false);
+  expect(shouldRefreshHome({ started: at, finished: rollover - 1 }, 4, rollover)).toBe(true);
 });
 
 it('preserves same-day reviewer counts across a failed remount and retries only graphs', async () => {

@@ -23,6 +23,16 @@ export function todayStreak(value: HomeStreak | null) {
   return value && value.dayKey === studyDayKey(new Date(), value.rolloverHour) ? value : null;
 }
 
+export type HomeLoad = { started: number; finished?: number };
+
+// Focus, visibility and Anki rollover can all fire on wake. Keep an in-flight
+// read unless it started on the wrong study day. Explicit reloads bypass this.
+export function shouldRefreshHome(last: HomeLoad | undefined, hour?: number, now = Date.now()) {
+  if (!last) return true;
+  if (hour !== undefined && studyDayKey(new Date(last.started), hour) !== studyDayKey(new Date(now), hour)) return true;
+  return last.finished !== undefined && (now < last.finished || now - last.finished >= 1000);
+}
+
 // Give the tree a chance to paint first. On remount the reviewer's snapshot
 // may already include answers that this instance of the list has never seen.
 export async function readHomeStats(signal: AbortSignal, previousAverage: number | null) {

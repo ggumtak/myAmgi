@@ -50,7 +50,7 @@ import {
 } from './deckListLogic';
 import { type FlatDeckRow, homeDeckRows } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
-import { readHomeStats, readHomeTree, todayStreak } from './homeReads';
+import { readHomeStats, readHomeTree, shouldRefreshHome, todayStreak, type HomeLoad } from './homeReads';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
 import './decks.css';
 
@@ -304,7 +304,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const avgMsPerCardRef = useRef<number | null>(avgMsPerCard);
   avgMsPerCardRef.current = avgMsPerCard;
   const toastedErrorRef = useRef<string | null>(null);
-  const lastQuietRefreshAtRef = useRef(0);
+  const lastHomeLoad = useRef<HomeLoad | undefined>(undefined);
 
   const loadStats = useCallback(async (signal: AbortSignal) => {
     if (signal.aborted || statsPendingRef.current === signal) return;
@@ -330,6 +330,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const loadDecks = useCallback(
     async (mode: DeckLoadMode = 'initial') => {
       const gen = ++loadGenRef.current;
+      const started = Date.now();
+      lastHomeLoad.current = { started };
       loadAbortRef.current?.abort();
       const controller = new AbortController();
       loadAbortRef.current = controller;
@@ -375,6 +377,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         }
       } finally {
         if (gen === loadGenRef.current) {
+          lastHomeLoad.current = { started, finished: Date.now() };
           setLoading(false);
           setRefreshing(false);
         }
@@ -391,39 +394,30 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     };
   }, [loadDecks]);
 
-  useStudyRollover(sharedStreak?.rolloverHour, () => void loadDecks('quiet'));
+  const refreshOnReturn = useCallback(() => {
+    if (!document.hidden && shouldRefreshHome(lastHomeLoad.current, getHomeStreak()?.rolloverHour)) {
+      void loadDecks('quiet');
+    }
+  }, [loadDecks]);
+  useStudyRollover(sharedStreak?.rolloverHour, refreshOnReturn);
 
   // Refresh counts when tab/window regains focus (also catches study-day rollover)
   useEffect(() => {
-    const triggerQuietRefresh = () => {
-      const now = Date.now();
-      if (now - lastQuietRefreshAtRef.current < 1000) return;
-      lastQuietRefreshAtRef.current = now;
-      void loadDecks('quiet');
-    };
-    const onFocus = () => {
-      triggerQuietRefresh();
-    };
-    const onVis = () => {
-      if (document.visibilityState === 'visible') {
-        triggerQuietRefresh();
-      }
-    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F5') {
         e.preventDefault();
         void loadDecks('user');
       }
     };
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', refreshOnReturn);
+    document.addEventListener('visibilitychange', refreshOnReturn);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [loadDecks]);
+  }, [loadDecks, refreshOnReturn]);
 
   // Register back handler for the sheets this screen owns (the deck menu registers its own).
   useEffect(() => {
