@@ -10,8 +10,12 @@ vi.mock('./notetypes', () => ({
 }));
 vi.mock('./rpc', () => ({
   encodeJsonBytes: (value: unknown) => value,
-  decodeJsonBytes: (query: { sql: string; args: unknown[] }) => query.sql.includes('from fields')
-    && query.args[0] !== 'Missing' ? [[0, 0, 'Word'], [0, 1, 'Reading'], [1, 0, 'Card']] : [],
+  decodeJsonBytes: (query: { sql: string; args: unknown[] }) => {
+    if (!query.sql.includes('from fields') || query.args[0] === 'Missing') return [];
+    if (query.args[0] === 'Gap') return [[0, 0, 'A'], [0, 2, 'B'], [1, 0, 'C']];
+    if (query.args[0] === 'Duplicate') return [[0, 0, 'A'], [1, 0, 'B'], [1, 0, 'C']];
+    return [[0, 0, 'Word'], [0, 1, 'Reading'], [1, 0, 'Card']];
+  },
   rpc: async (_method: string, _req: unknown, _res: unknown, body: { json: { sql: string; args: unknown[] } }) => {
     calls.sql.push(body.json);
     return { json: body.json };
@@ -19,6 +23,15 @@ vi.mock('./rpc', () => ({
 }));
 
 beforeEach(() => { calls.rpcs = []; calls.sql = []; });
+
+it('never shifts the next field or template into a missing or duplicated ordinal', async () => {
+  const { notetypeByName } = await import('./noteFields');
+  for (const name of ['Gap', 'Duplicate']) {
+    await expect(notetypeByName(name)).rejects.toThrow();
+  }
+  expect(calls.rpcs).toEqual([]);
+  expect(calls.sql).toHaveLength(2);
+});
 
 it('keeps notetype ids above 2^53 exact and resolves them by name in SQL', async () => {
   const { characterCards, notetypeByName, questionReader, vocabularyFields } = await import('./noteFields');

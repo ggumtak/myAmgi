@@ -12,8 +12,15 @@ export async function notetypeByName(name: string, signal?: AbortSignal): Promis
     `select 0, ord, name from fields where ntid = (select id from notetypes where name = ?)
      union all select 1, ord, name from templates where ntid = (select id from notetypes where name = ?)
      order by 1, 2`, [name, name], signal);
-  const fields = found.filter(r => r[0] === 0).map(r => ({ name: r[2] }));
-  return fields.length ? { fields, templates: found.filter(r => r[0] === 1).map(r => ({ name: r[2] })) } : undefined;
+  const shape: NotetypeShape = { fields: [], templates: [] };
+  for (const [kind, ord, label] of found) {
+    const list = kind === 0 ? shape.fields : shape.templates;
+    // Callers use the array index as the engine ordinal. Compacting a gap
+    // would silently read the wrong field or another card template.
+    if (ord !== list.length) throw new Error('Invalid notetype ordinal');
+    list.push({ name: label });
+  }
+  return shape.fields.length ? shape : undefined;
 }
 
 // The note RPC is single-note only. Keep batch queries read-only and bind all values.
