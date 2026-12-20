@@ -138,8 +138,9 @@ class UiBundle(
         }.getOrNull()
 
         /** All paths are siblings. There is no copy into a live directory on rename failure. */
-        fun install(staging: File, target: File, previous: File) {
-            check(complete(staging)) { "화면 업데이트 파일이 손상되었습니다." }
+        fun install(staging: File, target: File, previous: File, beforeSwap: (String) -> Unit = {}) {
+            val hash = checkNotNull(validatedDigest(staging)) { "화면 업데이트 파일이 손상되었습니다." }
+            beforeSwap(hash)
             check(!previous.exists() || previous.deleteRecursively())
             check(!target.exists() || target.renameTo(previous))
             if (!staging.renameTo(target)) {

@@ -24,6 +24,8 @@ import com.ggumtak.myamgi.update.AppUpdater
 import com.ggumtak.myamgi.update.OtaAssetUpdater
 import com.ggumtak.myamgi.update.OtaUiUpdater
 import com.ggumtak.myamgi.update.UpdateInfo
+import com.ggumtak.myamgi.update.UiUpdateCoordinator
+import com.ggumtak.myamgi.update.isBlocked
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -374,9 +376,30 @@ class AndroidPlatform(context: Context) : Platform {
         launchIntent(reminder.settingsIntent(), "기기 알림 설정을 열 수 없습니다.")
     }
 
-    override fun updateStatus(): JsonObject = buildUpdatePayload()
+    internal val updates by lazy { UiUpdateCoordinator(app.filesDir) }
 
-    override fun updateCheck(): JsonObject {
+    private fun admitted(work: () -> JsonObject): JsonObject = updates.tryExclusive(work)
+        ?: jsonOf("started" to false, "applied" to false, "inProgress" to true)
+
+    internal fun clearUiLocked() {
+        cachedUiAvailable = null
+        cachedUiNeedsApk = null
+    }
+
+    private fun refreshCandidatesLocked() {
+        val candidate = cachedUiAvailable ?: cachedUiNeedsApk ?: return
+        val allowed = runCatching {
+            !isBlocked(candidate.version, updates.floorLocked()) &&
+                UiBundle.compareVersions(candidate.version, serverRef?.ui?.version() ?: "0") > 0
+        }.getOrDefault(false)
+        if (!allowed) clearUiLocked()
+    }
+
+    override fun updateStatus(): JsonObject = admitted { buildUpdatePayload() }
+    override fun updateCheck(): JsonObject = admitted { checkLocked() }
+    override fun updateApply(): JsonObject = admitted { applyLocked() }
+
+    private fun checkLocked(): JsonObject {
         isCheckingUpdates = true
         lastUpdateError = null
         try {
@@ -387,7 +410,7 @@ class AndroidPlatform(context: Context) : Platform {
                         runCatching { AppUpdater.fetchLatestBlocking() }
                     }
                     val uiDeferred = async(Dispatchers.IO) {
-                        runCatching { OtaUiUpdater.check(currentUi) }
+                        runCatching { OtaUiUpdater.checkLocked(currentUi, updates.floorLocked()) }
                     }
                     // Keep legacy OTA assets (e.g. hanja/anki-tap.js) fresh in parallel.
                     val assetDeferred = async(Dispatchers.IO) {
@@ -415,16 +438,17 @@ class AndroidPlatform(context: Context) : Platform {
         return buildUpdatePayload()
     }
 
-    override fun updateApply(): JsonObject {
+    private fun applyLocked(): JsonObject {
+        refreshCandidatesLocked()
         if (cachedApkLatest == null && cachedUiAvailable == null) {
-            updateCheck()
+            checkLocked()
         }
 
         // An APK newer than the installed build always wins (it also carries the newest built-in UI);
         // otherwise fall through to the OTA UI bundle.
         val apkLatest = cachedApkLatest
         val apkAvailable = apkLatest != null && UpdateInfo.isNewer(apkLatest, AppUpdater.current)
-        if (apkAvailable && AppUpdater.inProgress) {
+        if (AppUpdater.inProgress) {
             return buildUpdatePayload(started = false, message = AppUpdater.ALREADY_IN_PROGRESS)
         }
         if (apkAvailable) {
@@ -476,11 +500,11 @@ class AndroidPlatform(context: Context) : Platform {
             val events = serverRef?.events
             events?.publish("progress", jsonOf("op" to "update", "phase" to "start"))
             return try {
-                val appliedVersion = OtaUiUpdater.apply(
+                val appliedVersion = OtaUiUpdater.applyLocked(
+                    coordinator = updates,
                     context = app,
                     currentUiVersion = { serverRef?.ui?.version() },
-                    expectedVersion = uiAvail.version,
-                    bundleUrl = uiAvail.bundleUrl,
+                    expected = uiAvail,
                     onProgress = { pct ->
                         events?.publish(
                             "progress",
@@ -527,6 +551,7 @@ class AndroidPlatform(context: Context) : Platform {
         overrideKind: String? = null,
         overrideVersion: String? = null
     ): JsonObject {
+        refreshCandidatesLocked()
         val currentUiVersion = serverRef?.ui?.version()
         val apkLatest = cachedApkLatest
         val apkAvailable = apkLatest != null && UpdateInfo.isNewer(apkLatest, AppUpdater.current)

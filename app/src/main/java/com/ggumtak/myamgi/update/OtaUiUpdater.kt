@@ -54,17 +54,17 @@ object OtaUiUpdater {
         UpdateInfo.downloadUrl(UpdateInfo.UPDATE_FILES_TAG, "ui-bundle.zip", repo)
 
     /** Used for both the remote announcement and the extracted ZIP, before replacing any files. */
-    internal fun parseNewerVersion(bytes: ByteArray, currentUiVersion: String?): ParsedVersionMeta? {
+    internal fun parseNewerVersion(bytes: ByteArray, currentUiVersion: String?, failed: FailedUi? = null): ParsedVersionMeta? {
         val obj = runCatching {
             Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
         }.getOrNull() ?: return null
-        if (!UiBundle.matchesFlavor(obj, BuildConfig.FLAVOR_NAME) ||
+        if (obj["flavor"] != JsonPrimitive(BuildConfig.FLAVOR_NAME) ||
             !runCatching { UiBundle.compatible(obj) }.getOrDefault(false)) return null
         val version = (obj["version"] as? JsonPrimitive)?.contentOrNull?.trim()
-            ?.takeIf { it.isNotEmpty() && it.any(Char::isDigit) }
+            ?.takeIf { it.length <= 128 && it.matches(Regex("[0-9]+([.][0-9]+)*")) }
             ?: return null
         val baseline = currentUiVersion?.takeIf { it.isNotBlank() } ?: "0"
-        if (UiBundle.compareVersions(version, baseline) <= 0) return null
+        if (isBlocked(version, failed) || UiBundle.compareVersions(version, baseline) <= 0) return null
         // Missing minBuild = 0; an unreadable value is treated as "needs a newer app" (fail safe).
         val minBuild = when (val raw = obj["minBuild"]) {
             null, is JsonNull -> 0
@@ -79,8 +79,9 @@ object OtaUiUpdater {
      * Returns null if no newer UI bundle is available (including 404). A newer bundle whose `minBuild`
      * exceeds [nativeBuild] is returned with [Available.needsNewerApp] = true (never to be applied).
      */
-    fun check(
+    internal fun checkLocked(
         currentUiVersion: String?,
+        failed: FailedUi?,
         repo: String = BuildConfig.GITHUB_REPO,
         nativeBuild: Int = BuildConfig.VERSION_CODE
     ): Available? {
@@ -94,7 +95,7 @@ object OtaUiUpdater {
             if (!resp.isSuccessful) return null
             resp.body?.bytes() ?: return null
         }
-        val meta = parseNewerVersion(versionBytes, currentUiVersion) ?: return null
+        val meta = parseNewerVersion(versionBytes, currentUiVersion, failed) ?: return null
         val remoteVersion = meta.version
         val minBuild = meta.minBuild
 
@@ -132,11 +133,11 @@ object OtaUiUpdater {
      * Downloads the matching ZIP, validates paths, flavor and version, extracts into
      * `filesDir/ui-ota-staging`, and atomically swaps into `filesDir/ui-ota`.
      */
-    fun apply(
+    internal fun applyLocked(
+        coordinator: UiUpdateCoordinator,
         context: Context,
         currentUiVersion: () -> String?,
-        expectedVersion: String? = null,
-        bundleUrl: String = bundleUrl(),
+        expected: Available,
         onProgress: (Int) -> Unit = {}
     ): String {
         val app = context.applicationContext
@@ -147,10 +148,10 @@ object OtaUiUpdater {
         val backupDir = File(filesDir, "ui-ota-old")
 
         partZip.delete()
-        stagingDir.deleteRecursively()
+        check(!stagingDir.exists() || stagingDir.deleteRecursively()) { "화면 업데이트를 적용할 수 없습니다." }
 
         try {
-            downloadZip(bundleUrl, partZip, onProgress)
+            downloadZip(expected.bundleUrl, partZip, onProgress)
             extractZipSafely(partZip, stagingDir)
 
             val indexFile = File(stagingDir, "index.html")
@@ -162,22 +163,30 @@ object OtaUiUpdater {
                 "UI 번들에 ui-version.json이 없습니다."
             }
 
-            val meta = parseNewerVersion(versionFile.readBytes(), currentUiVersion())
-                ?: throw IllegalStateException("이 기기에 적용할 수 있는 새 화면이 아닙니다.")
-            val extractedVersion = meta.version
-            if (!expectedVersion.isNullOrBlank() && extractedVersion != expectedVersion) {
-                throw IllegalStateException("UI 번들 버전 불일치 ($extractedVersion != $expectedVersion)")
+            UiBundle.install(stagingDir, targetDir, backupDir) { hash ->
+                val identity = validateInstall(versionFile.readBytes(), currentUiVersion(),
+                    coordinator.floorLocked(), expected, BuildConfig.VERSION_CODE, hash)
+                coordinator.recordLocked(identity)
             }
-            if (meta.minBuild > BuildConfig.VERSION_CODE) {
-                throw IllegalStateException("이 화면 업데이트를 쓰려면 먼저 앱을 업데이트해야 합니다.")
-            }
-
-            UiBundle.install(stagingDir, targetDir, backupDir)
-            return extractedVersion
+            return expected.version
         } finally {
             partZip.delete()
             stagingDir.deleteRecursively()
         }
+    }
+
+    internal fun validateInstall(
+        bytes: ByteArray, current: String?, failed: FailedUi?, expected: Available, build: Int, hash: String
+    ): UiIdentity {
+        val meta = parseNewerVersion(bytes, current, failed)
+            ?: throw IllegalStateException("이 기기에 적용할 수 있는 새 화면이 아닙니다.")
+        check(meta.version == expected.version && meta.minBuild == expected.minBuild) {
+            "UI 번들 버전 불일치 (${meta.version} != ${expected.version})"
+        }
+        check(meta.minBuild <= build && !expected.needsNewerApp) {
+            "이 화면 업데이트를 쓰려면 먼저 앱을 업데이트해야 합니다."
+        }
+        return UiIdentity(meta.version, hash, BuildConfig.FLAVOR_NAME, meta.minBuild)
     }
 
     private fun downloadZip(url: String, partFile: File, onProgress: (Int) -> Unit) {

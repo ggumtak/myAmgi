@@ -3,7 +3,7 @@ import { useApp, useAppSync } from './context/AppContext';
 import { host, type UpdateStatusResponse } from './host';
 import { hasOpenModal, useToast } from './ui';
 import { consumeTransferPicker, transferReload } from './transferSession';
-import { checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, type UpdateNotice } from './updateNotice';
+import { checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, uiApplyResult, type UpdateNotice } from './updateNotice';
 
 /** Pref key holding the time (ms) of the last automatic update check. */
 export const UPDATE_LAST_AUTO_CHECK_PREF = 'update.lastAutoCheck';
@@ -70,7 +70,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
   const android = info?.platform === 'android';
 
   const applyUi = useCallback(
-    async (version: string, silent: boolean): Promise<boolean> => {
+    async (version: string, silent: boolean) => {
       let applied: UpdateStatusResponse;
       try {
         applied = await host.updateApply();
@@ -80,7 +80,12 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         }
         return false;
       }
-      if (!applied?.applied || !applied.reloadRequired) {
+      const result = uiApplyResult(applied);
+      if (result === 'dismiss') {
+        setNotice(null);
+        return 'dismiss';
+      }
+      if (result === 'failed') {
         if (!silent) {
           showToast(applied?.error || applied?.message || '업데이트를 적용하지 못했습니다.', 'error');
         }
@@ -106,6 +111,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         } catch {
           return; // offline / unsupported: the next launch or return tries again
         }
+        if (res?.inProgress) setNotice(null);
         if (!checkSucceeded(res)) return;
         void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
         const found = noticeFromCheck(res);
@@ -192,7 +198,7 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
     if (notice.kind === 'ui') {
       setStatus('화면 업데이트를 적용하는 중…');
       void applyUi(notice.version, false).then((reloading) => {
-        if (!reloading) {
+        if (reloading !== true) {
           setBusy(false);
           setStatus(null);
         }
@@ -209,7 +215,9 @@ export function useUpdateNotice(canReloadNow: () => boolean): UpdateNoticeState 
         }
         setBusy(false);
         setStatus(null);
-        if (res?.applied && res.reloadRequired) {
+        if (res?.inProgress) {
+          setNotice(null);
+        } else if (res?.applied && res.reloadRequired) {
           window.location.reload();
         } else if (res?.needsPermission) {
           showToast(

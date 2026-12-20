@@ -60,6 +60,23 @@ class UiUpdateCoordinatorTest {
         assertTrue(coordinator.tryExclusive { coordinator.tryExclusive { true } == null } == true)
     }
 
+    @Test fun checksBothAnnouncementAndExtractedMetadataAgainstLiveState() {
+        val expected = OtaUiUpdater.Available(id.version, 0, "", 75)
+        val bytes = File(bundle("zip", id.version), UiBundle.VERSION_FILE).readBytes()
+        val failed = FailedUi(1, id.copy(version = "2.0.100.0"), 1)
+        assertNull(OtaUiUpdater.parseNewerVersion(bytes, "2.0.90", failed))
+        fun validate(current: String = "2.0.99", floor: FailedUi? = null, build: Int = 75,
+                     candidate: OtaUiUpdater.Available = expected, data: ByteArray = bytes) =
+            OtaUiUpdater.validateInstall(data, current, floor, candidate, build, id.sha256)
+        assertEquals(id, validate())
+        assertThrows(IllegalStateException::class.java) { validate(floor = failed) }
+        assertThrows(IllegalStateException::class.java) { validate(current = "2.0.101") }
+        assertThrows(IllegalStateException::class.java) { validate(build = 74) }
+        assertThrows(IllegalStateException::class.java) { validate(candidate = expected.copy(minBuild = 74)) }
+        assertThrows(IllegalStateException::class.java) { validate(candidate = expected.copy(version = "2.0.100.0")) }
+        assertThrows(IllegalStateException::class.java) { validate(data = String(bytes).replace("pro", "other").toByteArray()) }
+    }
+
     @Test fun failedVersionSurvivesRestart() {
         val store = FailedUiStore(temp.root)
         store.recordInstalled(id)

@@ -8,15 +8,21 @@ export interface UpdateNotice {
 }
 
 /** What an `update.check` answer means for the banner. APK first, as `update.apply` does. */
-export function checkSucceeded(res: Pick<UpdateStatusResponse, 'error'> | null | undefined) {
-  return !!res && !res.error;
+export function checkSucceeded(res: Pick<UpdateStatusResponse, 'error' | 'inProgress'> | null | undefined) {
+  return !!res && !res.inProgress && !res.error;
 }
 
 export function noticeFromCheck(res: UpdateStatusResponse | null | undefined): UpdateNotice | null {
-  if (!res || res.supported === false || !res.available) return null;
+  if (!res || res.inProgress || res.supported === false || !res.available) return null;
   if (res.apkAvailable) return { kind: 'apk', version: String(res.version || '') };
   if (res.uiAvailable) return { kind: 'ui', version: String(res.remoteUiVersion || res.version || '') };
   return null;
+}
+
+/** A stale check result must not recreate the banner after admission was refused. */
+export function uiApplyResult(res: UpdateStatusResponse) {
+  if (res?.inProgress || (res?.available === false && !res.applied && !res.error)) return 'dismiss';
+  return res?.applied && res.reloadRequired ? 'reload' : 'failed';
 }
 
 export function noticeKey(notice: UpdateNotice): string {
