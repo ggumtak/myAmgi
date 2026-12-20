@@ -219,6 +219,15 @@ describe('JLPT settings', () => {
     expect(setConfigJson).not.toHaveBeenCalled();
   });
 
+  it('saves only edited device fields when a higher weekly pace arrives while the sheet is open', () => {
+    const latest = { ...DEFAULT_DAILY, kanjiWeekly: 210, showHome: false };
+    expect(dailyPatch(latest, {})).toStrictEqual({});
+    expect(dailyPatch(latest, { minutes: 180, words: 0 })).toStrictEqual({
+      'jlpt.minutes': 180, 'jlpt.words': 0,
+    });
+    expect(dailyPatch(latest, { showHome: true })).toStrictEqual({ 'jlpt.showHome': true });
+  });
+
   it('can check and undo one study day independently of earlier book checks', () => {
     const first = bookPatch({}, '2026-12-18', 35);
     const second = bookPatch(first, '2026-12-19', 60);

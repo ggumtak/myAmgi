@@ -132,12 +132,12 @@ export function readDaily(prefs: HostPrefs): DailySettings {
   return daily;
 }
 
-export function dailyPatch(before: DailySettings, after: DailySettings): HostPrefs {
+export function dailyPatch(before: DailySettings, after: Partial<DailySettings>): HostPrefs {
   const patch: HostPrefs = {};
   for (const { key } of dailyFields) {
-    if (before[key] !== after[key]) patch['jlpt.' + key] = after[key];
+    if (after[key] !== undefined && before[key] !== after[key]) patch['jlpt.' + key] = after[key];
   }
-  if (before.showHome !== after.showHome) patch[HOME_PREF] = after.showHome;
+  if (after.showHome !== undefined && before.showHome !== after.showHome) patch[HOME_PREF] = after.showHome;
   return patch;
 }
 
