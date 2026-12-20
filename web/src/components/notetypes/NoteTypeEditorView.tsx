@@ -19,7 +19,7 @@ import {
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { ChunkedCodeEditor, type ChunkedCodeEditorHandle } from './ChunkedCodeEditor';
 import { copy } from '../../copy/remaining';
-import { saveAndReadBack } from './notetypeSave';
+import { editorBack, saveAndReadBack } from './notetypeSave';
 import { previewFields, previewNote } from './notetypePreview';
 import { optionalDeadline } from '../../jlpt/optionalRead';
 import {
@@ -206,14 +206,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
 
   // Open sheets take Android back first via SheetOrDialog; this only guards unsaved edits.
   useEffect(() => {
-    return registerBackHandler(() => {
-      if (saveRef.current) return false;
-      if (dirtyRef.current) {
-        setDiscardOpen(true);
-        return true;
-      }
-      return false;
-    });
+    return registerBackHandler(() =>
+      editorBack(dirtyRef.current, !!saveRef.current, () => setDiscardOpen(true)));
   }, [registerBackHandler]);
 
   const isCloze = notetype?.config?.kind === anki.NotetypeKind.KIND_CLOZE;
@@ -592,6 +586,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
             type="button"
             className="amgi-btn amgi-btn-ghost amgi-btn-icon"
             aria-label="뒤로 가기"
+            disabled={saving && dirty}
             onClick={() => goBack('#/notetypes')}
           >
             <IconArrowLeft size={20} />

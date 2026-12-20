@@ -1,11 +1,23 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { getNotetype, notetypeLong, updateNotetype } from '../../anki/notetypes';
-import { saveAndReadBack } from './notetypeSave';
+import { editorBack, saveAndReadBack } from './notetypeSave';
 
 vi.mock(import('../../anki/notetypes'), async original => ({
   ...await original(), getNotetype: vi.fn(), updateNotetype: vi.fn(),
 }));
 afterEach(() => { vi.resetAllMocks(); });
+
+it('keeps an unconfirmed write on screen and restores the discard prompt after rejection', () => {
+  const confirm = vi.fn();
+  expect(editorBack(true, true, confirm)).toBe(true);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(editorBack(true, false, confirm)).toBe(true);
+  expect(confirm).toHaveBeenCalledOnce();
+  // A successful write can still be waiting for the read of its new ordinals.
+  expect(editorBack(false, true, confirm)).toBe(false);
+  expect(editorBack(false, false, confirm)).toBe(false);
+  expect(confirm).toHaveBeenCalledOnce();
+});
 
 it('distinguishes an accepted edit from a failed readback and never resubmits a structural edit', async () => {
   const payload = { id: notetypeLong('9007199254740993'), fields: [{ name: 'Synthetic' }] };
