@@ -507,13 +507,15 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     }
   };
 
-  const cancelLongPress = () => {
+  const cancelLongPress = useCallback(() => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
     longPressOriginRef.current = null;
-  };
+  }, []);
+  // A route or collection change can remove the row before touchend.
+  useEffect(() => cancelLongPress, [cancelLongPress, collectionVersion]);
 
   const startLongPress = (row: FlatDeckRow, e: React.TouchEvent) => {
     cancelLongPress();
@@ -523,6 +525,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       longPressOriginRef.current = { x: touch.clientX, y: touch.clientY };
     }
     longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
       longPressFiredRef.current = true;
       longPressOriginRef.current = null;
       deckActions.openMenu(row);
