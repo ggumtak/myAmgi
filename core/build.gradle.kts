@@ -16,16 +16,20 @@ kotlin {
     }
 }
 
+// The Anki backend build is chosen in gradle.properties.
+val engineGroup: String by project
+val engineVersion: String by project
+
 dependencies {
     // Official Anki 26.09.4 Rust backend (Kotlin API + protobuf-lite classes; native library comes from the shell)
-    api("io.github.david-allison:anki-backend-core:0.1.77-anki26.09.4")
+    api("$engineGroup:anki-backend-core:$engineVersion")
     // JSON tree API only (no serialization plugin); already a transitive dependency of anki-backend-core
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
     // Embedded HTTP server that runs on Android and desktop JVMs
     implementation("org.nanohttpd:nanohttpd:2.3.1")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("io.github.david-allison:anki-android-backend-testing:0.1.77-anki26.09.4")
+    testImplementation("$engineGroup:anki-android-backend-testing:$engineVersion")
 }
 
 tasks.test {

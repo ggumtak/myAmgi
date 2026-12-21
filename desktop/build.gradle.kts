@@ -22,11 +22,15 @@ val ankiWebAar: Configuration by configurations.creating {
     isCanBeConsumed = false
 }
 
+// The Anki backend build is chosen in gradle.properties.
+val engineGroup: String by project
+val engineVersion: String by project
+
 dependencies {
     implementation(project(":core"))
     // Native backend for Linux/macOS/Windows (librsdroid.so / .dylib / rsdroid.dll) + RustBackendLoader
-    implementation("io.github.david-allison:anki-android-backend-testing:0.1.77-anki26.09.4")
-    ankiWebAar("io.github.david-allison:anki-backend-android:0.1.77-anki26.09.4@aar")
+    implementation("$engineGroup:anki-android-backend-testing:$engineVersion")
+    ankiWebAar("$engineGroup:anki-backend-android:$engineVersion@aar")
 
     testImplementation("junit:junit:4.13.2")
 }

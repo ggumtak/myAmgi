@@ -18,6 +18,9 @@ old/
 .vscode/
 .DS_Store
 
+# Locked engine build, written by tools/backend/fetch.py
+/tools/backend/repo/
+
 # Web
 web/node_modules/
 web/dist/
