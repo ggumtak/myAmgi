@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checklist } from '../plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from '../settings';
-import { grade, questionSlot, summarize } from './logic';
+import { backAction, grade, leaveMessage, questionSlot, summarize } from './logic';
 import { parseQuestion } from './parser';
 
 const day = '2026-12-19';
@@ -39,5 +39,24 @@ describe('vocabulary sets', () => {
     expect(questionSlot([wrong], '2026-12-22', held).available).toBe(true);
     expect(plan(0, exhausted)).toMatchObject({ next: '독해·청해', total: 2, slot: { count: 1, available: false } });
     expect(plan(0)).toMatchObject({ next: '독해·청해', total: 2, done: 1 });
+  });
+});
+
+describe('leaving a set', () => {
+  const base = { active: true, total: 5, saved: 0, exam: false };
+  it('asks before leaving an unfinished set only after a submission or in exam mode', () => {
+    expect(backAction(base)).toBe('pass');
+    expect(backAction({ ...base, saved: 1 })).toBe('ask');
+    expect(backAction({ ...base, saved: 4 })).toBe('ask');
+    expect(backAction({ ...base, saved: 5 })).toBe('pass');
+    expect(backAction({ ...base, exam: true })).toBe('ask');
+    expect(backAction({ ...base, exam: true, saved: 5 })).toBe('pass');
+    expect(backAction({ ...base, saved: 1, active: false })).toBe('pass');
+    expect(backAction({ ...base, exam: true, active: false })).toBe('pass');
+  });
+
+  it('states the saved and remaining counts, or that nothing was submitted', () => {
+    expect(leaveMessage(3, 7)).toBe('지금까지 제출한 3문제의 답은 이미 저장됐어요. 지금 나가면 남은 7문제는 이어서 풀 수 없어요.');
+    expect(leaveMessage(0, 10)).toBe('아직 제출한 답이 없어요. 지금 나가면 이 실전 세트가 끝나요.');
   });
 });
