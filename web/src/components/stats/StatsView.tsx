@@ -1043,21 +1043,27 @@ const StatsHourlyCard = memo(function StatsHourlyCard({
   );
 });
 
+export function statsDeckName(scope: DeckScope, decks: anki.DeckNameId[]) {
+  if (scope.kind === 'name') return scope.name;
+  if (scope.kind === 'id') return decks.find(d => toNumber(d.id) === scope.id)?.name || null;
+  return null;
+}
+
 export function readStats(scope: DeckScope, parent: AbortSignal, onDecks: (decks: anki.DeckNameId[]) => void) {
   return withReadTimeout(parent, async signal => {
     const decks = await anki.getDeckNames(false, true, signal);
     signal.throwIfAborted();
     onDecks(decks);
-    let name: string | null = null;
-    if (scope.kind === 'name') name = scope.name;
-    if (scope.kind === 'id') {
-      const match = decks.find(d => toNumber(d.id) === scope.id);
-      name = match?.name || (await anki.getDeck(scope.id, signal)).name || null;
+    let name = statsDeckName(scope, decks);
+    if (scope.kind === 'id' && !name) {
+      name = (await anki.getDeck(scope.id, signal)).name;
+      signal.throwIfAborted();
+      if (!name) throw new Error('덱 정보를 불러오지 못했습니다.');
+      onDecks([...decks.filter(d => toNumber(d.id) !== scope.id), { id: scope.id, name }]);
     }
     signal.throwIfAborted();
     const search = name ? anki.buildSearchTerm('deck', name) : '';
-    const graphs = await anki.graphs(search, STREAK_FETCH_DAYS, signal);
-    return { name, graphs };
+    return anki.graphs(search, STREAK_FETCH_DAYS, signal);
   });
 }
 
@@ -1068,7 +1074,8 @@ export const StatsView: React.FC = () => {
   const [deckScope, setDeckScope] = useState<DeckScope>(() =>
     typeof window !== 'undefined' ? scopeFromHash(window.location.hash) : { kind: 'all' }
   );
-  const [selectedDeck, setSelectedDeck] = useState<string | null>(null);
+  const selectedDeck = statsDeckName(deckScope, decks);
+  const scopeLabel = selectedDeck ?? (deckScope.kind === 'id' ? `#${deckScope.id}` : null);
   const [deckPickerOpen, setDeckPickerOpen] = useState(false);
 
   const [graphsData, setGraphsData] = useState<anki.GraphsResponse | null>(null);
@@ -1105,10 +1112,9 @@ export const StatsView: React.FC = () => {
     setLoadError(null);
     setLoadErrorLog(undefined);
     try {
-      const result = await readStats(deckScope, signal, setDecks);
+      const graphs = await readStats(deckScope, signal, setDecks);
       if (signal.aborted) return;
-      setSelectedDeck(result.name);
-      setGraphsData(result.graphs);
+      setGraphsData(graphs);
     } catch (err) {
       if (signal.aborted) return;
       setLoadError(
@@ -1255,7 +1261,7 @@ export const StatsView: React.FC = () => {
         <button
           type="button"
           className="amgi-chip amgi-stats-scope-chip"
-          aria-pressed={selectedDeck === null}
+          aria-pressed={deckScope.kind === 'all'}
           onClick={() => setDeckScope({ kind: 'all' })}
         >
           전체 덱
@@ -1263,11 +1269,11 @@ export const StatsView: React.FC = () => {
         <button
           type="button"
           className="amgi-chip amgi-stats-scope-chip"
-          aria-pressed={selectedDeck !== null}
+          aria-pressed={deckScope.kind !== 'all'}
           onClick={() => setDeckPickerOpen(true)}
         >
           <span className="amgi-stats-scope-chip-label">
-            {selectedDeck ? `덱별: ${selectedDeck}` : '덱 선택'}
+            {scopeLabel ? `덱별: ${scopeLabel}` : '덱 선택'}
           </span>
           <IconChevronDown size={16} />
         </button>
@@ -1638,13 +1644,13 @@ export const StatsView: React.FC = () => {
           {
             id: '__all__',
             label: '전체 덱',
-            selected: selectedDeck === null,
+            selected: deckScope.kind === 'all',
             onSelect: () => setDeckScope({ kind: 'all' }),
           },
           ...decks.map((d) => ({
             id: String(toNumber(d.id)),
             label: d.name || '덱',
-            selected: selectedDeck === d.name,
+            selected: deckScope.kind === 'id' ? deckScope.id === toNumber(d.id) : deckScope.kind === 'name' && deckScope.name === d.name,
             onSelect: () =>
               setDeckScope(d.name ? { kind: 'name', name: d.name } : { kind: 'all' }),
           })),

@@ -25,7 +25,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function mount(pref?: unknown, failStartup = false) {
+async function mount(pref?: unknown) {
   vi.useFakeTimers();
   vi.setSystemTime(start);
   const page = Object.assign(new EventTarget(), {
@@ -56,7 +56,6 @@ async function mount(pref?: unknown, failStartup = false) {
   const trace: string[] = [];
   const read = vi.spyOn(api.host, 'syncStatus').mockImplementation(async () => {
     trace.push((Date.now() - start) + ' status');
-    if (failStartup && trace.length === 1) throw new TypeError('offline');
     return { ...status };
   });
   const run = vi.spyOn(api.host, 'syncRun').mockImplementation(async mode => {
@@ -85,88 +84,6 @@ async function mount(pref?: unknown, failStartup = false) {
   }
   return { app, events, update, hide, route, run, read, save, trace, unsubscribe };
 }
-
-it('releases the sync guard after a status timeout and retries only the read', async () => {
-  const { app, read, run } = await mount();
-  read.mockImplementationOnce(() => new Promise(() => {}));
-  app.startBackgroundSync();
-  await settle();
-  await vi.advanceTimersByTimeAsync(30000);
-  expect(read.mock.calls[1][0]?.aborted).toBe(true);
-  expect((await app.refreshSyncStatus()).loggedIn).toBe(true);
-  expect(run).toHaveBeenCalledOnce();
-  app.startBackgroundSync();
-  await settle();
-  expect(run).toHaveBeenCalledTimes(2);
-});
-
-it('requires a successful startup retry even if a host event reports a login', async () => {
-  const { read, run, route, hide, update } = await mount(undefined, true);
-  update({ loggedIn: true });
-  hide(true);
-  expect(run).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(run).not.toHaveBeenCalled();
-  route('#/decks');
-  hide(false);
-  await settle();
-  expect(run).toHaveBeenCalledExactlyOnceWith('normal');
-});
-
-it('blocks due hides and failed returns after a media status timeout until a fresh read', async () => {
-  const { events, read, run, route, hide, update } = await mount();
-  route('#/decks');
-  read.mockReturnValueOnce(new Promise(() => {}));
-  events.progress?.({ op: 'media-sync', phase: 'done' });
-  await vi.advanceTimersByTimeAsync(30_000);
-  expect(read.mock.calls[1][0]?.aborted).toBe(true);
-  hide(true);
-  expect(run).not.toHaveBeenCalled();
-  read.mockRejectedValueOnce(new TypeError('offline'));
-  hide(false);
-  await settle();
-  update({ mediaRunning: false });
-  await vi.advanceTimersByTimeAsync(600_000);
-  hide(true);
-  hide(false);
-  expect(run).not.toHaveBeenCalled();
-  await settle();
-  expect(run).toHaveBeenCalledExactlyOnceWith('normal');
-});
-
-it('keeps a scheduled retry pending while status is unverified', async () => {
-  const { app, read, run, route } = await mount();
-  route('#/decks');
-  run.mockRejectedValueOnce(new TypeError('offline'));
-  window.dispatchEvent(new Event('focus'));
-  await settle();
-  expect(run).toHaveBeenCalledOnce();
-  read.mockRejectedValueOnce(new TypeError('offline'));
-  await expect(app.refreshSyncStatus()).rejects.toThrow('offline');
-  await vi.advanceTimersByTimeAsync(3000);
-  route('#/deck/1');
-  expect(run).toHaveBeenCalledOnce();
-  await app.refreshSyncStatus();
-  expect(run).toHaveBeenCalledOnce();
-  route('#/decks');
-  expect(run).toHaveBeenCalledTimes(2);
-});
-
-it('cancels a superseded status refresh and a pending read on unmount', async () => {
-  const { app, read, run } = await mount();
-  read.mockImplementation(() => new Promise(() => {}));
-  const sheet = new AbortController();
-  const retry = app.refreshSyncStatus(sheet.signal);
-  sheet.abort();
-  await expect(retry).rejects.toMatchObject({ name: 'AbortError' });
-  const first = app.refreshSyncStatus();
-  const next = app.refreshSyncStatus();
-  await expect(first).rejects.toMatchObject({ name: 'AbortError' });
-  unmount();
-  await expect(next).rejects.toMatchObject({ name: 'AbortError' });
-  expect(run).not.toHaveBeenCalled();
-});
 
 // Replayed against the 2.0.100 provider and host (8846e7107). Each row includes
 // startup, a due hide, a same-minute return and a later hide/resume.
@@ -363,7 +280,7 @@ it('shares the resume read with a route change and never starts a second in-flig
   expect(run).toHaveBeenCalledTimes(2);
 });
 
-it.each(['event', 'failure'])('requires verified status to flush after leaving study during a resume read (%s)', async outcome => {
+it.each(['event', 'failure'])('flushes once after leaving study during a resume read overtaken by %s', async outcome => {
   const { hide, route, run, read, update } = await mount(true);
   if (outcome === 'failure') read.mockRejectedValueOnce(new TypeError('offline'));
   hide(true);
@@ -372,12 +289,6 @@ it.each(['event', 'failure'])('requires verified status to flush after leaving s
   if (outcome === 'event') update({ mediaRunning: true });
   expect(run).not.toHaveBeenCalled();
   await settle();
-  if (outcome === 'failure') {
-    expect(run).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1000);
-    window.dispatchEvent(new Event('focus'));
-    await settle();
-  }
   expect(run).toHaveBeenCalledExactlyOnceWith('normal');
   vi.advanceTimersByTime(60000);
   route('#/jlpt');
@@ -581,10 +492,6 @@ it.each(['read last', 'cancel last', 'unmount'])('waits for both cleanup and sta
     failRead();
   }
   await settle();
-  expect(run).not.toHaveBeenCalled();
-  vi.advanceTimersByTime(1000);
-  window.dispatchEvent(new Event('focus'));
-  await settle();
   expect(run).toHaveBeenCalledTimes(order === 'unmount' ? 0 : 1);
 });
 
@@ -652,11 +559,6 @@ it.each(['logout', 'failure', 'event', 'success', 'debounce'])(
     expect(run).toHaveBeenCalledOnce();
     finish();
     await settle();
-    if (outcome === 'failure') {
-      expect(run).toHaveBeenCalledOnce();
-      window.dispatchEvent(new Event('focus'));
-      await settle();
-    }
     expect(run).toHaveBeenCalledTimes(outcome === 'logout' ? 1 : 2);
   }
 );

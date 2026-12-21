@@ -1,4 +1,3 @@
-import { withReadTimeout } from '../anki/readDeadline';
 import { invalidateHome } from '../home/snapshot';
 import { setHomeStreak } from '../ui/homeStreak';
 import {
@@ -37,7 +36,6 @@ export type { HostKeyEvent };
 
 export interface AppSyncContextValue {
   syncStatus: SyncStatus | null;
-  statusFailed: boolean;
   syncProgress: ProgressEvent | null;
   mediaSyncProgress: ProgressEvent | null;
   /** Last `progress` event with `op: "update"` (APK download / UI bundle apply), or null. */
@@ -61,7 +59,7 @@ export interface AppContextValue {
    */
   patchPrefsFromLatest: (make: (prefs: HostPrefs) => HostPrefs) => Promise<boolean>;
   /** Fetches `sync.status`, stores it and returns it. Rejects on failure. */
-  refreshSyncStatus: (signal?: AbortSignal) => Promise<SyncStatus>;
+  refreshSyncStatus: () => Promise<SyncStatus>;
   startBackgroundSync: (
     mode?: 'normal' | 'upload' | 'download',
     opts?: { silentStartToast?: boolean; forceMedia?: boolean }
@@ -143,16 +141,9 @@ export function startupSync(current: SyncStatus | null, loaded: SyncStatus | nul
   return { status, start };
 }
 
-async function readSyncStatus(signal: AbortSignal) {
-  const status = await withReadTimeout(signal, s => host.syncStatus(s));
-  if (typeof status?.loggedIn !== 'boolean') throw new Error('동기화 상태를 확인하지 못했어요.');
-  return status;
-}
-
-// An intervening sync event, logout or later return
+// Resume status is advisory. An intervening sync event, logout or later return
 // takes precedence even when a transport ignores our abort signal.
-export function resumeStatusReader(current: () => SyncStatus | null, apply: (status: SyncStatus) => void,
-  onFailure?: () => void) {
+export function resumeStatusReader(current: () => SyncStatus | null, apply: (status: SyncStatus) => void) {
   let pending: AbortController | undefined;
   return {
     get reading() { return !!pending; },
@@ -162,10 +153,10 @@ export function resumeStatusReader(current: () => SyncStatus | null, apply: (sta
       pending = request;
       const before = current();
       try {
-        const status = await readSyncStatus(request.signal);
+        const status = await host.syncStatus(request.signal);
         if (!request.signal.aborted && current() === before) return apply(status);
       } catch {
-        if (!request.signal.aborted && current() === before) onFailure?.();
+        // Keep the last known state until an event or the next resume.
       } finally {
         if (pending === request) pending = undefined;
       }
@@ -226,7 +217,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefsState] = useState<HostPrefs>({});
   const [prefsReady, setPrefsReady] = useState<boolean>();
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
-  const [statusFailed, setStatusFailed] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncProgress, setSyncProgress] = useState<ProgressEvent | null>(null);
   const [mediaSyncProgress, setMediaSyncProgress] = useState<ProgressEvent | null>(null);
@@ -317,13 +307,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const prefsRef = useRef<HostPrefs>({});
   const syncStatusRef = useRef<SyncStatus | null>(null);
   syncStatusRef.current = syncStatus;
-  // Host events update progress, but only a successful status read can
-  // re-enable automatic writes. Visibility and timer callbacks may precede render.
-  const statusVerified = useRef(false);
-  const failStatusRead = useCallback(() => {
-    statusVerified.current = false;
-    setStatusFailed(true);
-  }, []);
   const deferredHide = useRef(false);
   /** A network failure of an automatic sync that still has to be made up for. */
   const autoSyncRetryRef = useRef<{
@@ -407,14 +390,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const applySyncStatus = useCallback(
-    (st: SyncStatus, fromRead = false) => {
+    (st: SyncStatus) => {
       const previous = syncStatusRef.current;
       if (!st.loggedIn || st.needsFullSync || previous?.user !== st.user || previous?.endpoint !== st.endpoint) {
         deferredHide.current = false;
-      }
-      if (fromRead) {
-        statusVerified.current = true;
-        setStatusFailed(false);
       }
       syncStatusRef.current = st;
       setSyncStatus(st);
@@ -503,34 +482,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [setPrefs]
   );
 
-  const refreshRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => refreshRequest.current?.abort(), []);
-  const refreshSyncStatus = useCallback(async (signal?: AbortSignal) => {
-    signal?.throwIfAborted();
-    refreshRequest.current?.abort();
-    const request = new AbortController();
-    refreshRequest.current = request;
-    const cancel = () => request.abort();
-    signal?.addEventListener('abort', cancel);
-    const before = syncStatusRef.current;
-    try {
-      const status = await readSyncStatus(request.signal);
-      request.signal.throwIfAborted();
-      const current = syncStatusRef.current;
-      if (current && current !== before) return current;
-      applySyncStatus(status, true);
-      return status;
-    } catch (error) {
-      if (!request.signal.aborted && syncStatusRef.current === before) {
-        resumeReader.current?.cancel();
-        failStatusRead();
-      }
-      throw error;
-    } finally {
-      signal?.removeEventListener('abort', cancel);
-      if (refreshRequest.current === request) refreshRequest.current = null;
-    }
-  }, [applySyncStatus, failStatusRead]);
+  const refreshSyncStatus = useCallback(async () => {
+    const status = await host.syncStatus();
+    applySyncStatus(status);
+    return status;
+  }, [applySyncStatus]);
 
   const syncInFlightRef = useRef(false);
   const startBackgroundSync = useCallback(
@@ -704,11 +660,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let hadDeferredHide = false;
     const reader = resumeStatusReader(() => syncStatusRef.current, st => {
-      applySyncStatus(st, true);
+      applySyncStatus(st);
       reconcileSyncTransition(st);
       // A replacement or equivalent sync may have consumed the hide during the read.
       if (!document.hidden && (!hadDeferredHide || deferredHide.current)) resumeSyncRef.current(st);
-    }, failStatusRead);
+    });
     resumeReader.current = reader;
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
@@ -730,7 +686,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };
-  }, [applySyncStatus, failStatusRead, reconcileSyncTransition, recheckDeferred]);
+  }, [applySyncStatus, reconcileSyncTransition, recheckDeferred]);
 
   const openSyncSheet = useCallback(() => setSyncSheetOpen(true), []);
   const closeSyncSheet = useCallback(() => setSyncSheetOpen(false), []);
@@ -831,7 +787,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const autoSyncErrorShownRef = useRef(false);
   const retryAutoSyncRef = useRef<(restart?: boolean) => void>(() => undefined);
   const runAutoSync = useCallback(() => {
-    if (!statusVerified.current || syncInFlightRef.current) return;
+    if (syncInFlightRef.current) return;
     // Once submitted, only the existing automatic retry policy owns the work.
     deferredHide.current = false;
     syncInFlightRef.current = true;
@@ -892,7 +848,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
    */
   retryAutoSyncRef.current = (restart = false) => {
     const retry = autoSyncRetryRef.current;
-    if (!retry.pending || !statusVerified.current) return;
+    if (!retry.pending) return;
     const st = syncStatusRef.current;
     if (prefsRef.current['sync.auto'] !== true || !st || !st.loggedIn || st.needsFullSync) {
       clearAutoSyncRetry();
@@ -954,12 +910,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     runAutoSync();
   };
 
-  const finishStartupSync = useCallback((loaded: SyncStatus | null, before: SyncStatus | null = null) => {
+  const finishStartupSync = useCallback((loaded: SyncStatus | null) => {
     const current = syncStatusRef.current;
-    if (!statusVerified.current && current !== before) return false;
-    const decision = startupSync(statusVerified.current ? current : null, loaded, prefsRef.current, window.location.hash);
+    const decision = startupSync(current, loaded, prefsRef.current, window.location.hash);
     if (!decision) return false;
-    if (!statusVerified.current) applySyncStatus(decision.status, true);
+    if (!current) applySyncStatus(decision.status);
     if (!autoSyncAttemptedRef.current) {
       autoSyncAttemptedRef.current = true;
       // A resume may have finished a sync while the initial request was pending.
@@ -982,9 +937,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       retryTimer = window.setTimeout(() => {
         if (cancelled) return;
         if (finishStartupSync(null)) return;
-        const before = syncStatusRef.current;
-        void readSyncStatus(controller.signal).catch(() => null).then(st => {
-          if (!cancelled && !finishStartupSync(st, before)) retrySyncStatus(attempt + 1);
+        void host.syncStatus(controller.signal).catch(() => null).then(st => {
+          if (!cancelled && !finishStartupSync(st)) retrySyncStatus(attempt + 1);
         });
       }, delay);
     };
@@ -1005,13 +959,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
     Promise.all([
       hydrated,
-      readSyncStatus(controller.signal).catch(() => null),
+      host.syncStatus(controller.signal).catch(() => null),
     ]).then(([, loadedSync]) => {
       if (cancelled) return;
-      if (!finishStartupSync(loadedSync)) {
-        failStatusRead();
-        retrySyncStatus(0);
-      }
+      if (!finishStartupSync(loadedSync)) retrySyncStatus(0);
     });
 
     return () => {
@@ -1019,7 +970,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       controller.abort();
     };
-  }, [failStatusRead, finishStartupSync, prefsQueue, showToast]);
+  }, [finishStartupSync, prefsQueue, showToast]);
 
   // Studying counts as local activity for the hide-time auto-sync heuristic.
   useEffect(() => {
@@ -1043,7 +994,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return;
       }
       const st = syncStatusRef.current;
-      if (!statusVerified.current || prefsRef.current['sync.auto'] !== true) return;
+      if (prefsRef.current['sync.auto'] !== true) return;
       if (!st || !st.loggedIn || st.running || st.needsFullSync) return;
       if (syncInFlightRef.current) return;
       const lastAt = Math.max(lastAutoSyncAtRef.current, st.lastSync ?? 0);
@@ -1265,13 +1216,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const syncValue = useMemo<AppSyncContextValue>(
     () => ({
-      syncStatus: statusFailed ? null : syncStatus,
-      statusFailed,
+      syncStatus,
       syncProgress,
       mediaSyncProgress,
       updateProgress,
     }),
-    [syncStatus, statusFailed, syncProgress, mediaSyncProgress, updateProgress]
+    [syncStatus, syncProgress, mediaSyncProgress, updateProgress]
   );
 
   return (

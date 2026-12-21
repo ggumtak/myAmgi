@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import * as anki from '../../anki';
 import { READ_TIMEOUT_MS, ReadTimeoutError } from '../../anki/readDeadline';
-import { readStats } from './StatsView';
+import { readStats, statsDeckName } from './StatsView';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -19,7 +19,7 @@ it('bounds the whole statistics read including graph body and permits a fresh lo
   expect(graphs).toHaveBeenCalledOnce();
   expect(graphs.mock.calls[0][2]?.aborted).toBe(true);
   expect(decks.mock.calls[0][2]).toBe(graphs.mock.calls[0][2]);
-  expect(await load()).toEqual({ name: null, graphs: {} });
+  expect(await load()).toEqual({});
   expect(graphs).toHaveBeenCalledTimes(2);
 });
 
@@ -38,8 +38,46 @@ it('offers a smaller scope before the whole-collection graph times out', async (
   await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
   await timed;
   const name = onDecks.mock.calls[0][0][0].name;
-  expect(await readStats({ kind: 'name', name }, signal, onDecks)).toEqual({ name, graphs: {} });
+  expect(await readStats({ kind: 'name', name }, signal, onDecks)).toEqual({});
   expect(graphs.mock.calls[1][0]).toBe(anki.buildSearchTerm('deck', name));
+});
+
+it.each([
+  { kind: 'name', name: 'B' },
+  { kind: 'id', id: 2 },
+] as const)('selects the linked deck by $kind before graphs and retries the displayed scope after 503', async scope => {
+  let decks: anki.DeckNameId[] = [];
+  if (scope.kind === 'name') expect(statsDeckName(scope, decks)).toBe('B');
+  vi.spyOn(anki, 'getDeckNames').mockResolvedValue([{ id: 1, name: 'A' }, { id: 2, name: 'B' }]);
+  const graphs = vi.spyOn(anki, 'graphs').mockImplementation(async search => {
+    expect(statsDeckName(scope, decks)).toBe('B');
+    expect(search).toBe(anki.buildSearchTerm('deck', 'B'));
+    if (graphs.mock.calls.length === 1) throw new Error('503');
+    return {} as anki.GraphsResponse;
+  });
+  const load = () => readStats(scope, new AbortController().signal, list => { decks = list; });
+  await expect(load()).rejects.toThrow('503');
+  expect(statsDeckName(scope, decks)).toBe('B');
+  await expect(load()).resolves.toEqual({});
+  expect(graphs).toHaveBeenCalledTimes(2);
+});
+
+it('publishes a separately resolved deck before graphs and never widens an unresolved ID to all decks', async () => {
+  const scope = { kind: 'id', id: 2 } as const;
+  let decks: anki.DeckNameId[] = [];
+  vi.spyOn(anki, 'getDeckNames').mockResolvedValue([{ id: 1, name: 'A' }]);
+  vi.spyOn(anki, 'getDeck').mockResolvedValueOnce({ name: '' } as anki.Deck)
+    .mockResolvedValueOnce({ name: 'B' } as anki.Deck);
+  const graphs = vi.spyOn(anki, 'graphs').mockImplementation(async search => {
+    expect(statsDeckName(scope, decks)).toBe('B');
+    expect(search).toBe(anki.buildSearchTerm('deck', 'B'));
+    return {} as anki.GraphsResponse;
+  });
+  const load = () => readStats(scope, new AbortController().signal, list => { decks = list; });
+  await expect(load()).rejects.toThrow('덱 정보를 불러오지 못했습니다.');
+  expect(graphs).not.toHaveBeenCalled();
+  await expect(load()).resolves.toEqual({});
+  expect(decks.map(d => d.name)).toEqual(['A', 'B']);
 });
 
 it('does not publish decks or dispatch graphs after a cancelled scope resolves late', async () => {

@@ -230,31 +230,53 @@ export function parseHashRoute(rawHash: string): ParsedRoute {
 
 function useSyncPress() {
   const {
+    refreshSyncStatus,
     startBackgroundSync,
     openSyncSheet,
     openFullSyncDialog,
   } = useApp();
   const { syncStatus } = useAppSync();
-  return useCallback(() => {
-    if (!syncStatus?.loggedIn) {
+  const { showToast } = useToast();
+
+  return useCallback(async () => {
+    let status = syncStatus;
+    if (!status) {
+      // Status not loaded yet (first call failed or still pending): fetch it before
+      // deciding, instead of treating "unknown" as "logged out".
+      try {
+        status = await refreshSyncStatus();
+      } catch (err) {
+        showToast(
+          err instanceof Error && err.message
+            ? `동기화 상태를 확인하지 못했습니다: ${err.message}`
+            : '동기화 상태를 확인하지 못했습니다.',
+          'error'
+        );
+        return;
+      }
+    }
+    const syncStatusNow = status;
+    if (!syncStatusNow.loggedIn) {
       openSyncSheet();
       return;
     }
-    if (syncStatus.running || syncStatus.mediaRunning) {
+    if (syncStatusNow.running || syncStatusNow.mediaRunning) {
       openSyncSheet();
       return;
     }
-    if (syncStatus.needsFullSync) {
+    if (syncStatusNow.needsFullSync) {
       openFullSyncDialog();
       return;
     }
-    if (syncStatus.lastError || syncStatus.mediaError) {
+    if (syncStatusNow.lastError || syncStatusNow.mediaError) {
       openSyncSheet();
       return;
     }
     startBackgroundSync('normal');
   }, [
     syncStatus,
+    refreshSyncStatus,
+    showToast,
     openSyncSheet,
     openFullSyncDialog,
     startBackgroundSync,
