@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import { host } from '../host';
 import { SheetOrDialog } from '../ui';
 import { activeBooks, bookPace, elapsed, reasons, safeLink, skills, units, validPair, type Book, type Skill, type Timer } from './companion';
+import { displayTicks } from './displayTicks';
 import { activeTimer, timerPatch } from './companionStorage';
 import { InlineRetry, retryLabel } from './InlineRetry';
 import { writerId } from './questions/storage';
@@ -71,12 +72,7 @@ function Clock({ timer }: { timer: Timer }) {
   const { prefs } = useApp();
   const [now, setNow] = useState(Date.now);
   const mono = prefs.theme === 'eink';
-  useEffect(() => {
-    const tick = () => setNow(Date.now());
-    const id = window.setInterval(tick, mono ? 60000 : 1000);
-    document.addEventListener('visibilitychange', tick);
-    return () => { clearInterval(id); document.removeEventListener('visibilitychange', tick); };
-  }, [mono]);
+  useEffect(() => displayTicks(() => setNow(Date.now()), mono ? 60000 : 1000), [mono]);
   const { seconds } = elapsed(timer, now);
   const overtime = seconds >= target * 60;
   return (

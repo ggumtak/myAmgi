@@ -1,4 +1,5 @@
 import * as $protobuf from 'protobufjs';
+import { observeOperation } from '../pendingOperations';
 import { withReadTimeout } from './readDeadline';
 
 /**
@@ -68,7 +69,8 @@ export function callRaw(
 ): Promise<Uint8Array> {
   return (method === 'runDbCommand' && read) || AUDITED_READS.has(method)
     ? withReadTimeout(signal, s => fetchRaw(method, body, s))
-    : fetchRaw(method, body, signal);
+    : method === 'graphs' ? fetchRaw(method, body, signal)
+      : observeOperation(fetchRaw(method, body, signal));
 }
 
 async function fetchRaw(
