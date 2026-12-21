@@ -193,6 +193,8 @@ class ComparisonTests(unittest.TestCase):
             "const a=function(){};const {name}=a",
             "let a;a=()=>0;globalThis.result=a.name",
             "let a;a=class{};globalThis.result=a.name",
+            "let a;globalThis.result=(a=class{}).name",
+            "let a;globalThis.result=(a=()=>0)['name']",
             "const a=()=>0;globalThis.result=Reflect.get(a,'name')",
             "const a=()=>0,q=[];q.push(a);globalThis.result=q[0].name",
             "let q=[];function f(){const a=()=>0;q.push(a)}f();globalThis.result=q[0].name",

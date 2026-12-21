@@ -57,8 +57,13 @@ function canonical(text, reviewed = false) {
         if (ts.isFunctionDeclaration(decl) || ts.isFunctionExpression(decl)
                 || ts.isClassDeclaration(decl) || ts.isClassExpression(decl)) return true;
         if (!inferred.has(sym)) return false;
-        if (ts.isBinaryExpression(p) && p.left === node && ts.isAssignmentOperator(p.operatorToken.kind))
-            return false; // check the subsequent uses of the assigned binding
+        if (ts.isBinaryExpression(p) && p.left === node && ts.isAssignmentOperator(p.operatorToken.kind)) {
+            // The assignment itself can expose the inferred name without a later read.
+            const parent = p.parent;
+            const discarded = ts.isExpressionStatement(parent) || (ts.isBinaryExpression(parent)
+                && parent.operatorToken.kind === ts.SyntaxKind.CommaToken && parent.left === p);
+            return anonymous(p.right) && !discarded;
+        }
         // Constructors can leak this outside the declaring scope. Outside
         // reviewed chunks allow only the inline empty class in new(x=class{},x).
         const tempConstructor = ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.CommaToken

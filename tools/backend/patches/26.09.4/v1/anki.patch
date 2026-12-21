@@ -23,7 +23,7 @@ index b056d1dd99b0c727c8aa1a264fdc5b932534e621..7f55677dae909c6b5401218a295cf9e2
 
  message CustomStudyRequest {
 diff --git a/rslib/src/collection/mod.rs b/rslib/src/collection/mod.rs
-index 8acefd447fdbd9cc830c682a55ff50ca30295613..0e46a26feb5c49e0cf507b6fb061c50196c315dc 100644
+index 8acefd447fdbd9cc830c682a55ff50ca30295613..5fb21310664ed6d1c82ef6fa4d180be720e4367a 100644
 --- a/rslib/src/collection/mod.rs
 +++ b/rslib/src/collection/mod.rs
 @@ -130,6 +130,12 @@ pub struct CollectionState {
@@ -34,54 +34,11 @@ index 8acefd447fdbd9cc830c682a55ff50ca30295613..0e46a26feb5c49e0cf507b6fb061c501
 +    // Keep the high-water mark even after release or queue invalidation.
 +    pub(crate) last_today_session: u64,
 +    pub(crate) today_active: bool,
-+    // Detached Today queue without entries, for the next stock rollover check.
++    // Detached from answers, still available to stock rollover and replay.
 +    pub(crate) retired_queue: Option<Box<CardQueues>>,
      pub(crate) active_browser_columns: Option<Arc<Vec<browser_table::Column>>>,
      /// True if legacy Python code has executed SQL that has modified the
      /// database, requiring modification time to be bumped.
-diff --git a/rslib/src/config/undo.rs b/rslib/src/config/undo.rs
-index 8de01fc8ed31f68df4b63bb22f9d51caf263fce6..b2543268d4eb4b86e7e884076333f9b705c10152 100644
---- a/rslib/src/config/undo.rs
-+++ b/rslib/src/config/undo.rs
-@@ -12,6 +12,14 @@ pub(crate) enum UndoableConfigChange {
- }
-
- impl Collection {
-+    // Includes raw config writes and replay, which can bypass set_v2_rollover().
-+    // Leave the stock timing cache and ordinary queues alone.
-+    fn invalidate_today_for_config(&mut self, key: &str) {
-+        if self.has_today_queue() && key == <&str>::from(super::ConfigKey::Rollover) {
-+            self.clear_study_queues();
-+        }
-+    }
-+
-     pub(crate) fn undo_config_change(&mut self, change: UndoableConfigChange) -> Result<()> {
-         match change {
-             UndoableConfigChange::Added(entry) => self.remove_config_undoable(&entry.key),
-@@ -39,6 +47,7 @@ impl Collection {
-
-     pub(super) fn remove_config_undoable(&mut self, key: &str) -> Result<()> {
-         if let Some(current) = self.storage.get_config_entry(key)? {
-+            self.invalidate_today_for_config(key);
-             self.save_undo(UndoableConfigChange::Removed(current));
-             self.storage.remove_config(key)?;
-         }
-@@ -48,6 +57,7 @@ impl Collection {
-
-     fn add_config_entry_undoable(&mut self, entry: Box<ConfigEntry>) -> Result<()> {
-         self.storage.set_config_entry(&entry)?;
-+        self.invalidate_today_for_config(&entry.key);
-         self.save_undo(UndoableConfigChange::Added(entry));
-         Ok(())
-     }
-@@ -59,6 +69,7 @@ impl Collection {
-         original: Box<ConfigEntry>,
-     ) -> Result<bool> {
-         if entry.value != original.value {
-+            self.invalidate_today_for_config(&entry.key);
-             self.save_undo(UndoableConfigChange::Updated(original));
-             self.storage.set_config_entry(&entry)?;
-             Ok(true)
 diff --git a/rslib/src/scheduler/answering/mod.rs b/rslib/src/scheduler/answering/mod.rs
 index ff81d86fa67f8cf24efce1c27d199f7e80522856..4661f8314c3c79ac3913ce8dfb663230a6fecc1d 100644
 --- a/rslib/src/scheduler/answering/mod.rs
@@ -172,7 +129,7 @@ index 93aee3c9b8467f08a42ca7824117f09e60acca81..c8e3e635304da3a3505b4bb5c66b912b
      }
 
 diff --git a/rslib/src/scheduler/queue/builder/mod.rs b/rslib/src/scheduler/queue/builder/mod.rs
-index 1f12450b1970cdaac6f93aba781f67f7bda891e8..97e347557e90f69ad9c4a5486e5778eb40160ddf 100644
+index 1f12450b1970cdaac6f93aba781f67f7bda891e8..f97d81995960d45a82a80c7149ac7e278104b404 100644
 --- a/rslib/src/scheduler/queue/builder/mod.rs
 +++ b/rslib/src/scheduler/queue/builder/mod.rs
 @@ -186,7 +186,7 @@ impl QueueBuilder {
@@ -184,7 +141,7 @@ index 1f12450b1970cdaac6f93aba781f67f7bda891e8..97e347557e90f69ad9c4a5486e5778eb
          self.sort_new();
 
          // intraday learning and total learn count
-@@ -207,10 +207,17 @@ impl QueueBuilder {
+@@ -207,10 +207,18 @@ impl QueueBuilder {
          let main_iter = merge_new(
              with_interday_learn,
              self.new,
@@ -199,11 +156,12 @@ index 1f12450b1970cdaac6f93aba781f67f7bda891e8..97e347557e90f69ad9c4a5486e5778eb
          CardQueues {
 +            generation,
 +            today,
++            shared_order: self.context.sort_options.new_review_mix == ReviewMix::AfterReviews,
 +            deck_id: self.context.root_deck.id,
              counts: Counts {
                  new: new_count,
                  review: review_count,
-@@ -285,14 +292,19 @@ fn sort_learning(learning: Vec<DueCard>) -> VecDeque<LearningQueueEntry> {
+@@ -285,14 +293,19 @@ fn sort_learning(learning: Vec<DueCard>) -> VecDeque<LearningQueueEntry> {
  }
 
  impl Collection {
@@ -225,7 +183,7 @@ index 1f12450b1970cdaac6f93aba781f67f7bda891e8..97e347557e90f69ad9c4a5486e5778eb
 
          Ok(queues)
      }
-@@ -333,7 +345,7 @@ mod test {
+@@ -333,7 +346,7 @@ mod test {
          }
 
          fn queue_as_deck_and_template(&mut self, deck_id: DeckId) -> Vec<(DeckId, u16)> {
@@ -234,7 +192,7 @@ index 1f12450b1970cdaac6f93aba781f67f7bda891e8..97e347557e90f69ad9c4a5486e5778eb
                  .unwrap()
                  .iter()
                  .map(|entry| {
-@@ -352,7 +364,7 @@ mod test {
+@@ -352,7 +365,7 @@ mod test {
          }
 
          fn queue_as_due_and_ivl(&mut self, deck_id: DeckId) -> Vec<(i32, u32)> {
@@ -244,7 +202,7 @@ index 1f12450b1970cdaac6f93aba781f67f7bda891e8..97e347557e90f69ad9c4a5486e5778eb
                  .iter()
                  .map(|entry| {
 diff --git a/rslib/src/scheduler/queue/mod.rs b/rslib/src/scheduler/queue/mod.rs
-index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf5833936e36d 100644
+index 6a8357142df04cc80e2b9a0a0e422402958b76ec..4f1958a5ae42219c9132acc9dd2539d67075a2e9 100644
 --- a/rslib/src/scheduler/queue/mod.rs
 +++ b/rslib/src/scheduler/queue/mod.rs
 @@ -5,6 +5,8 @@ mod builder;
@@ -256,17 +214,18 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
  pub(crate) mod undo;
 
  use std::collections::VecDeque;
-@@ -34,6 +36,9 @@ pub(crate) struct CardQueues {
+@@ -34,6 +36,10 @@ pub(crate) struct CardQueues {
      current_day: u32,
      learn_ahead_secs: i64,
      build_time: TimestampMillis,
 +    generation: u64,
 +    deck_id: DeckId,
 +    today: bool,
++    shared_order: bool,
      /// Updated each time a card is answered, and by get_queued_cards() when the
      /// counts are zero. Ensures we don't show a newly-due learning card after a
      /// user returns from editing a review card.
-@@ -92,7 +97,16 @@ impl Collection {
+@@ -92,7 +98,16 @@ impl Collection {
          fetch_limit: usize,
          intraday_learning_only: bool,
      ) -> Result<QueuedCards> {
@@ -284,7 +243,7 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
          let counts = queues.counts();
          let entries: Vec<_> = if intraday_learning_only {
              queues
-@@ -194,7 +208,7 @@ impl CardQueues {
+@@ -194,7 +209,7 @@ impl CardQueues {
          self.counts
      }
 
@@ -293,7 +252,7 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
          self.current_day != current_day
      }
  }
-@@ -205,11 +219,14 @@ impl Collection {
+@@ -205,11 +220,17 @@ impl Collection {
      /// transaction, you probably don't need this.
      pub(crate) fn clear_study_queues(&mut self) {
          self.state.card_queues = None;
@@ -304,13 +263,16 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
 -        if op.op != Op::AnswerCard && op.requires_study_queue_rebuild() {
 -            self.state.card_queues = None;
 +        if op.op == Op::AnswerCard {
-+            self.state.retired_queue = None;
++            // A specific answer without a fetch has no queue update. Replay does.
++            if !self.undoing_or_redoing() {
++                self.state.retired_queue = None;
++            }
 +        } else if op.requires_study_queue_rebuild() {
 +            self.clear_study_queues();
          }
      }
 
-@@ -228,7 +245,11 @@ impl Collection {
+@@ -228,7 +249,11 @@ impl Collection {
              };
              let cutoff_snapshot = queues.update_learning_cutoff_and_count();
              let queue_build_time = queues.build_time;
@@ -322,7 +284,7 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
                  entry,
                  learning_requeue: requeued_learning,
                  queue_build_time,
-@@ -241,29 +262,105 @@ impl Collection {
+@@ -241,44 +266,126 @@ impl Collection {
          Ok(())
      }
 
@@ -338,24 +300,24 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
 +        require!(self.owns_today_queue(session), "stale Today answer");
 +        let day = self.timing_today()?.days_elapsed;
 +        let deck_id = self.get_current_deck()?.id;
-+        // Config undo can leave timing_today() and the stock builder on
-+        // different days. Rebuild without rollover side effects, then check
-+        // membership using the builder and accounting using timing_today().
-+        if self.state.card_queues.as_ref().is_none_or(|q| q.is_stale(day)) {
-+            let rebuilt = self.build_queues(deck_id, true)?;
-+            // If the builder itself advanced, the displayed card is from
-+            // yesterday. Leave rollover to the next fetch, even on rejection.
-+            require!(
-+                !self.state.retired_queue.as_ref().is_some_and(|q| q.is_stale(rebuilt.current_day)),
-+                "Today learning day changed"
-+            );
-+            self.state.retired_queue = None;
-+            self.state.card_queues = Some(rebuilt);
++        // A freshly built queue can disagree with the cached accounting day
++        // after preferences undo. Validate its day without replacing the queue.
++        if let Some(q) = self.state.card_queues.as_ref().or(self.state.retired_queue.as_deref()) {
++            if q.is_stale(day) {
++                let built = q.current_day;
++                require!(
++                    self.timing_for_timestamp(TimestampSecs::now())?.days_elapsed == built,
++                    "Today learning day changed"
++                );
++            }
++            self.resume_today_queue();
++        } else {
++            self.state.card_queues = Some(self.build_queues(deck_id, true)?);
 +        }
 +        // Mirror pop_entry: any intraday card or the main head.
 +        require!(
 +            self.state.card_queues.as_ref().is_some_and(|q| {
-+                q.today && q.deck_id == deck_id
++                (q.today || q.shared_order) && q.deck_id == deck_id
 +                    && (q.main.front().is_some_and(|e| e.id == id)
 +                        || q.intraday_learning.iter().any(|e| e.id == id))
 +            }),
@@ -371,15 +333,17 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
 +        Ok(())
 +    }
 +
-+    // Release and timing refresh are not stock queue reads. Drop the
-+    // payload now, but let stock check this build on the next fetch/undo
-+    // unless a queue-invalidating operation intervenes.
++    // Release is not a stock invalidation. Keep the actual queue (including
++    // its cutoff and build identity) out of reach of ordinary specific answers.
 +    pub(super) fn retire_today_queue(&mut self) {
-+        if let Some(mut q) = self.state.card_queues.take() {
-+            q.main = Default::default();
-+            q.intraday_learning = Default::default();
-+            q.load_balancer = None;
++        if let Some(q) = self.state.card_queues.take() {
 +            self.state.retired_queue = Some(Box::new(q));
++        }
++    }
++
++    fn resume_today_queue(&mut self) {
++        if let Some(q) = self.state.retired_queue.take() {
++            self.state.card_queues = Some(*q);
 +        }
 +    }
 +
@@ -391,22 +355,20 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
 +        }
          let deck = self.get_current_deck()?;
          self.clear_queues_if_day_changed()?;
-+        if starting || self.state.today_active != today {
-+            // A legacy fetch is also an implicit exit. A delayed answer still
-+            // carries its original session and cannot consume the preset head.
++        self.resume_today_queue();
++        // A new session changes ownership, not the stock build. Only a
++        // different merge order or deck requires a replacement.
++        if self.state.card_queues.as_ref().is_some_and(|q| {
++            (!q.shared_order && q.today != today) || (today && q.deck_id != deck.id)
++        }) {
 +            self.clear_study_queues();
-+            self.state.today_active = today;
-+            if today {
-+                self.state.last_today_session = session;
-+            }
-+        } else if today
-+            && self.state.card_queues.as_ref().is_some_and(|q| q.deck_id != deck.id)
-+        {
-+            self.clear_study_queues();
++        }
++        self.state.today_active = today;
++        if starting {
++            self.state.last_today_session = session;
 +        }
          if self.state.card_queues.is_none() {
 -            self.state.card_queues = Some(self.build_queues(deck.id)?);
-+            self.state.retired_queue = None;
 +            self.state.card_queues = Some(self.build_queues(deck.id, today)?);
          }
 
@@ -431,11 +393,15 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
              .card_queues
              .as_ref()
 -            .map(|q| q.build_time == build_time)
++            .or(self.state.retired_queue.as_deref())
 +            .map(|q| q.build_time == build_time && q.today.then_some(q.generation) == generation)
              .unwrap_or_default();
          if same_build {
-             Ok(self.state.card_queues.as_mut())
-@@ -273,12 +370,17 @@ impl Collection {
+-            Ok(self.state.card_queues.as_mut())
++            Ok(self.state.card_queues.as_mut().or(self.state.retired_queue.as_deref_mut()))
+         } else {
+             self.clear_study_queues();
+             Ok(None)
          }
      }
 
@@ -456,10 +422,10 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..9842140050bab85e83f3d01df80cf583
          if day_rolled_over {
 diff --git a/rslib/src/scheduler/queue/myamgi.rs b/rslib/src/scheduler/queue/myamgi.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3548506a97098e57f4875a1a9c3da5b2d4bb97c1
+index 0000000000000000000000000000000000000000..a9331acc67ae63b04458fb45c3e450b093d22a7a
 --- /dev/null
 +++ b/rslib/src/scheduler/queue/myamgi.rs
-@@ -0,0 +1,900 @@
+@@ -0,0 +1,967 @@
 +// License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 +
 +use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryMode;
@@ -1147,19 +1113,86 @@ index 0000000000000000000000000000000000000000..3548506a97098e57f4875a1a9c3da5b2
 +}
 +
 +#[test]
-+fn rollover_replay_invalidates_today_without_losing_history() -> Result<()> {
++fn rollover_replay_keeps_stock_queue_and_history() -> Result<()> {
 +    let mut col = two_reviews()?;
 +    assert_eq!(fetch(&mut col, 1, 7, 1)?.review_count, 2);
++    let generation = col.state.queue_generation;
 +    let _ = col.set_config_json("rollover", &4, true)?;
-+    assert!(col.state.card_queues.is_none());
 +    assert_eq!(read(&mut col, 1, 1).review_count, 2);
 +    col.undo()?;
-+    assert!(col.state.card_queues.is_none());
 +    assert_eq!(col.can_redo(), Some(&Op::UpdateConfig));
 +    assert_eq!(read(&mut col, 1, 1).review_count, 2);
 +    col.redo()?;
-+    assert!(col.state.card_queues.is_none());
-+    assert_eq!(col.can_undo(), Some(&Op::UpdateConfig));
++    for _ in 0..2 {
++        assert_eq!(read(&mut col, 1, 1).review_count, 2);
++        assert_eq!(col.can_undo(), Some(&Op::UpdateConfig));
++        assert_eq!(col.state.queue_generation, generation);
++    }
++    Ok(())
++}
++
++#[test]
++fn raw_rollover_keeps_manual_bury_on_second_fetch() -> Result<()> {
++    for exit in [false, true] {
++        let mut col = two_reviews()?;
++        let cid = CardId(ids(&read(&mut col, 1, 2))[0]);
++        let _ = col.bury_or_suspend_cards(&[cid], BuryMode::BuryUser)?;
++        assert_eq!(read(&mut col, 1, 2).review_count, 1);
++        let _ = col.set_config_json("rollover", &4, true)?;
++        if exit {
++            let _ = read(&mut col, 2, 0);
++        }
++        for _ in 0..2 {
++            assert_eq!(SchedulerService::sched_timing_today(&mut col)?.days_elapsed, 29);
++            assert_eq!(read(&mut col, if exit { 0 } else { 1 }, 2).review_count, 1);
++            assert_eq!(col.storage.get_card(cid)?.unwrap().queue, CardQueue::UserBuried);
++            assert_eq!(col.can_undo(), Some(&Op::UpdateConfig));
++        }
++    }
++    Ok(())
++}
++
++#[test]
++fn release_and_replay_preserve_first_next_day_fetch() -> Result<()> {
++    for exit in [0, 1, 2] { // ordinary fetch, release, release then reopen
++        for bounce in [false, true] {
++            let mut col = Collection::new();
++            col.update_default_deck_config(|c| { c.new_mix = 1; c.bury_new = true; });
++            let cards = CardAdder::new().siblings(2).due_dates(["0"]).add(&mut col);
++            let sibling = cards.iter().find(|c| c.queue == CardQueue::New).unwrap().id;
++            at_noon(&mut col, if bounce { 4 } else { 23 })?;
++            let _ = SchedulerService::sched_timing_today(&mut col)?;
++            if bounce {
++                change_rollover(&mut col, 23)?;
++            }
++            assert_eq!(SchedulerService::sched_timing_today(&mut col)?.days_elapsed, 29);
++            answer(&mut col, 1, Rating::Easy);
++            let _ = read(&mut col, if exit == 0 { 0 } else { 2 }, 1);
++            if exit == 2 {
++                let _ = read(&mut col, 1, 1);
++            }
++            col.undo()?;
++            col.redo()?;
++            assert_eq!(col.storage.get_card(sibling)?.unwrap().queue, CardQueue::SchedBuried);
++            advance_day(&mut col)?;
++            if bounce {
++                let _ = SchedulerService::sched_timing_today(&mut col)?;
++            }
++            let next = read(&mut col, 0, 10);
++            assert_eq!(next.new_count, 1);
++            assert!(ids(&next).contains(&sibling.0));
++            assert_eq!(col.storage.get_card(sibling)?.unwrap().queue, CardQueue::New);
++            assert!(col.can_undo().is_none() && col.can_redo().is_none());
++        }
++    }
++    let mut col = two_reviews()?;
++    answer(&mut col, 1, Rating::Easy);
++    let _ = read(&mut col, 2, 0);
++    col.undo()?;
++    advance_day(&mut col)?;
++    let _ = SchedulerService::sched_timing_today(&mut col)?;
++    let _ = read(&mut col, 0, 10);
++    assert!(matches!(col.redo(), Err(AnkiError::UndoEmpty)));
 +    Ok(())
 +}
 +
@@ -1361,7 +1394,7 @@ index 0000000000000000000000000000000000000000..3548506a97098e57f4875a1a9c3da5b2
 +    Ok(())
 +}
 diff --git a/rslib/src/scheduler/queue/undo.rs b/rslib/src/scheduler/queue/undo.rs
-index 02046eebcff233e096bc92e353ce0786b7da49db..f0985dc56860475f4fb24947fb7a91431cfe611a 100644
+index 02046eebcff233e096bc92e353ce0786b7da49db..6e3f523ca9c0a3fd64b1fee980e675360bbcb368 100644
 --- a/rslib/src/scheduler/queue/undo.rs
 +++ b/rslib/src/scheduler/queue/undo.rs
 @@ -16,6 +16,7 @@ pub(crate) struct QueueUpdate {
@@ -1383,7 +1416,18 @@ index 02046eebcff233e096bc92e353ce0786b7da49db..f0985dc56860475f4fb24947fb7a9143
                      queues.restore_cutoff(&update.cutoff_snapshot);
                      if let Some(learning) = &update.learning_requeue {
                          queues.remove_intraday_learning_card(learning.id);
-@@ -57,7 +60,9 @@ impl Collection {
+@@ -39,7 +42,9 @@ impl Collection {
+                     queues.push_undo_entry(update.entry);
+                 }
+
+-                if let Some(card_queues) = self.state.card_queues.as_mut() {
++                if let Some(card_queues) = self.state.card_queues.as_mut()
++                    .or(self.state.retired_queue.as_deref_mut())
++                {
+                     if let Some(load_balancer) = card_queues.load_balancer.as_mut() {
+                         match &update.entry {
+                             QueueEntry::IntradayLearning(entry) => {
+@@ -57,7 +62,9 @@ impl Collection {
                  Ok(())
              }
              UndoableQueueChange::CardAnswerUndone(update) => {
