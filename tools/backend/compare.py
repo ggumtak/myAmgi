@@ -138,14 +138,20 @@ def differences(file, sides=("central", "stock")):
 
 
 def expected_v1_api(lines):
-    # The new scalar has exactly the same accessor signatures as fetch_limit.
+    # Mirror the existing int/long lite and Kotlin DSL accessors.
     request = "anki/scheduler/GetQueuedCardsRequest"
     expected = list(lines)
     expected.extend(line.replace("FetchLimit", "MyamgiModeV1") for line in lines
                     if line.startswith("method " + request) and "FetchLimit" in line)
+    for owner, template in [(request, "FetchLimit"), ("anki/scheduler/CardAnswer", "CardId")]:
+        for line in lines:
+            if line.startswith("method " + owner) and template in line:
+                expected.append(line.replace(template, "MyamgiSessionV1")
+                                .replace("()I ", "()J ").replace("(I)", "(J)"))
+        expected.append(f"number {owner}.MYAMGI_SESSION_V1_FIELD_NUMBER=1002")
     expected.extend([
         f"number {request}.MYAMGI_MODE_V1_FIELD_NUMBER=1001",
-        "method anki/backend/GeneratedBackend.getQueuedCards(IZI)Lanki/scheduler/QueuedCards; 1",
+        "method anki/backend/GeneratedBackend.getQueuedCards(IZIJ)Lanki/scheduler/QueuedCards; 1",
         "method net/ankiweb/rsdroid/NativeMethods.todayReviewsFirstV1()I 273",
     ])
     # Lite message metadata is regenerated. descriptors.py independently
@@ -156,8 +162,9 @@ def expected_v1_api(lines):
 def v1_surfaces():
     for side in ("stock", "v1"):
         lines = (REPORT / f"{side}-api.txt").read_text().splitlines()
-        info, = [line for line in lines if line.startswith("proto anki/scheduler/GetQueuedCardsRequest.")]
-        lines.remove(info)
+        for owner in ("GetQueuedCardsRequest", "CardAnswer"):
+            info, = [line for line in lines if line.startswith(f"proto anki/scheduler/{owner}.")]
+            lines.remove(info)
         if side == "stock":
             lines = expected_v1_api(lines)
         (REPORT / f"{side}-checked.txt").write_text("\n".join(lines) + "\n")

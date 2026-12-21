@@ -221,10 +221,27 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(h.pop("renamed"), h["original"])
         self.assertEqual(len(h), len(set(h.values())))
 
+    def test_v1_session_accessors_and_legacy_method(self):
+        owner = "anki/scheduler/GetQueuedCardsRequest"
+        legacy = "method anki/backend/GeneratedBackend.getQueuedCards(IZ)Lanki/scheduler/QueuedCards; 1"
+        lines = compare.expected_v1_api([
+            legacy,
+            f"method {owner}$Builder.setFetchLimit(I)L{owner}$Builder; 1",
+            f"method {owner}OrBuilder.getFetchLimit()I 1025",
+            "method anki/scheduler/CardAnswerKt$Dsl.getCardId()J 17",
+        ])
+        self.assertIn(legacy, lines)
+        self.assertIn(legacy.replace("(IZ)", "(IZIJ)"), lines)
+        self.assertIn(f"method {owner}$Builder.setMyamgiSessionV1(J)L{owner}$Builder; 1", lines)
+        self.assertIn(f"method {owner}OrBuilder.getMyamgiSessionV1()J 1025", lines)
+        self.assertIn("method anki/scheduler/CardAnswerKt$Dsl.getMyamgiSessionV1()J 17", lines)
+        self.assertNotIn(f"method {owner}OrBuilder.getMyamgiSessionV1()I 1025", lines)
+
     def test_descriptor_collisions_and_delta(self):
         def pristine():
             ds = FileDescriptorSet()
             file = ds.file.add(package="anki.scheduler")
+            file.message_type.add(name="CardAnswer")
             msg = file.message_type.add(name="GetQueuedCardsRequest")
             msg.field.add(name="fetch_limit", number=1)
             return ds, msg
@@ -245,6 +262,16 @@ class ComparisonTests(unittest.TestCase):
         after, msg = pristine()
         msg.field.add(name=NAME, json_name=JSON_NAME, number=NUMBER,
                       label=Field.LABEL_OPTIONAL, type=Field.TYPE_UINT32)
+        with self.assertRaises(ValueError):
+            check(pristine()[0], after)  # missing session fields
+        for index in (0, 1):
+            ds, _ = pristine()
+            ds.file[0].message_type[index].reserved_range.add(start=1002, end=1003)
+            with self.assertRaises(ValueError):
+                check(ds)
+            after.file[0].message_type[index].field.add(
+                name="myamgi_session_v1", json_name="myamgiSessionV1", number=1002,
+                label=Field.LABEL_OPTIONAL, type=Field.TYPE_UINT64)
         check(pristine()[0], after)
         msg.field[0].number = 3
         with self.assertRaises(ValueError):

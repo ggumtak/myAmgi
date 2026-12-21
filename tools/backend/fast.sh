@@ -30,8 +30,8 @@ case "$1" in
             scheduler::queue -- --format pretty --color never \
             2>&1 | tee "$report/rust.log"
         passed=$(grep -cE '^test scheduler::queue::myamgi::[[:alnum:]_]+ \.\.\. ok$' "$report/rust.log" || true)
-        echo "Passed $passed of 8 myamgi queue tests"
-        test "$passed" -eq 8
+        echo "Passed $passed of 16 myamgi queue tests"
+        test "$passed" -eq 16
         python3 "$tools/descriptors.py" "$report/upstream.bin" out/rslib/proto/descriptors.bin
         ;;
     *) exit 2 ;;

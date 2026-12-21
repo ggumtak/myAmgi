@@ -1,25 +1,40 @@
 diff --git a/proto/anki/scheduler.proto b/proto/anki/scheduler.proto
-index b056d1dd99b0c727c8aa1a264fdc5b932534e621..3925de3c8dd245115096b0abfaf530773139aa5c 100644
+index b056d1dd99b0c727c8aa1a264fdc5b932534e621..2a1debc42e6ce00e3db2730176b81e382df7a145 100644
 --- a/proto/anki/scheduler.proto
 +++ b/proto/anki/scheduler.proto
-@@ -153,6 +153,8 @@ message QueuedCards {
+@@ -153,6 +153,10 @@ message QueuedCards {
  message GetQueuedCardsRequest {
    uint32 fetch_limit = 1;
    bool intraday_learning_only = 2;
 +  // 0: preset, 1: Today (reviews first), 2: end Today without rebuilding.
 +  uint32 myamgi_mode_v1 = 1001;
++  // Nonzero and increasing per Today session. Reuse for reads, answers and release.
++  uint64 myamgi_session_v1 = 1002;
  }
 
  message SchedTimingTodayResponse {
+@@ -283,6 +287,8 @@ message CardAnswer {
+   Rating rating = 4;
+   int64 answered_at_millis = 5;
+   uint32 milliseconds_taken = 6;
++  // Echo the Today request's session, zero for ordinary study.
++  uint64 myamgi_session_v1 = 1002;
+ }
+
+ message CustomStudyRequest {
 diff --git a/rslib/src/collection/mod.rs b/rslib/src/collection/mod.rs
-index 8acefd447fdbd9cc830c682a55ff50ca30295613..ea6c954f35e57674a2fa354aba283c62cc5c5247 100644
+index 8acefd447fdbd9cc830c682a55ff50ca30295613..e079de419cec28e8400a55cc3f4fd9aff299d715 100644
 --- a/rslib/src/collection/mod.rs
 +++ b/rslib/src/collection/mod.rs
-@@ -130,6 +130,7 @@ pub struct CollectionState {
+@@ -130,6 +130,11 @@ pub struct CollectionState {
      pub(crate) deck_cache: HashMap<DeckId, Arc<Deck>>,
      pub(crate) scheduler_info: Option<SchedulerInfo>,
      pub(crate) card_queues: Option<CardQueues>,
 +    pub(crate) queue_generation: u64,
++    // Keep the high-water mark even after release or queue invalidation.
++    pub(crate) last_today_session: u64,
++    pub(crate) today_active: bool,
++    pub(crate) today_day: Option<u32>,
      pub(crate) active_browser_columns: Option<Arc<Vec<browser_table::Column>>>,
      /// True if legacy Python code has executed SQL that has modified the
      /// database, requiring modification time to be bumped.
@@ -96,7 +111,7 @@ index 1f12450b1970cdaac6f93aba781f67f7bda891e8..97e347557e90f69ad9c4a5486e5778eb
                  .iter()
                  .map(|entry| {
 diff --git a/rslib/src/scheduler/queue/mod.rs b/rslib/src/scheduler/queue/mod.rs
-index 6a8357142df04cc80e2b9a0a0e422402958b76ec..b600d2553d0e5536c0487c70b6f70036e53b26df 100644
+index 6a8357142df04cc80e2b9a0a0e422402958b76ec..493404b63479c6d06930643e08991563873173e2 100644
 --- a/rslib/src/scheduler/queue/mod.rs
 +++ b/rslib/src/scheduler/queue/mod.rs
 @@ -5,6 +5,8 @@ mod builder;
@@ -123,57 +138,97 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..b600d2553d0e5536c0487c70b6f70036
          intraday_learning_only: bool,
      ) -> Result<QueuedCards> {
 -        let queues = self.get_queues()?;
-+        self.queued_cards_in_mode(fetch_limit, intraday_learning_only, false)
++        self.queued_cards_in_mode(fetch_limit, intraday_learning_only, 0)
 +    }
 +
 +    pub(crate) fn queued_cards_in_mode(
 +        &mut self,
 +        fetch_limit: usize,
 +        intraday_learning_only: bool,
-+        today: bool,
++        session: u64,
 +    ) -> Result<QueuedCards> {
-+        let queues = self.get_queues(today)?;
++        let queues = self.get_queues(session)?;
          let counts = queues.counts();
          let entries: Vec<_> = if intraday_learning_only {
              queues
-@@ -228,7 +242,9 @@ impl Collection {
+@@ -228,7 +242,11 @@ impl Collection {
              };
              let cutoff_snapshot = queues.update_learning_cutoff_and_count();
              let queue_build_time = queues.build_time;
-+            let generation = queues.generation;
++            // Stock compares only build_time. Fence both directions across
++            // Today boundaries, and every rebuild within Today.
++            let generation = queues.today.then_some(queues.generation);
              self.save_queue_update_undo(Box::new(QueueUpdate {
 +                generation,
                  entry,
                  learning_requeue: requeued_learning,
                  queue_build_time,
-@@ -241,29 +257,45 @@ impl Collection {
+@@ -241,29 +259,82 @@ impl Collection {
          Ok(())
      }
 
-+    pub(crate) fn end_today_queue(&mut self) -> Result<()> {
-+        self.clear_queues_if_day_changed()?;
-+        if self.state.card_queues.as_ref().is_some_and(|q| q.today) {
-+            self.clear_study_queues();
+-    /// Get the card queues, building if necessary.
+-    pub(crate) fn get_queues(&mut self) -> Result<&mut CardQueues> {
++    fn owns_today_queue(&self, session: u64) -> bool {
++        self.state.today_active && session == self.state.last_today_session
++    }
++
++    // Check before answer_card() opens a transaction. A rollback there also
++    // discards undo/redo. Mirror pop_entry: any intraday card or the main head.
++    pub(crate) fn check_today_answer(&mut self, session: u64, id: CardId) -> Result<()> {
++        if session == 0 {
++            require!(
++                !self.state.today_active && self.state.today_day.is_none(),
++                "expected a Today answer or a fresh preset queue"
++            );
++            return Ok(());
 +        }
++        require!(self.owns_today_queue(session), "stale Today answer");
++        self.clear_queues_if_day_changed()?;
++        require!(
++            self.state.card_queues.as_ref().is_some_and(|q| {
++                q.today && (q.main.front().is_some_and(|e| e.id == id)
++                    || q.intraday_learning.iter().any(|e| e.id == id))
++            }),
++            "stale Today card"
++        );
 +        Ok(())
 +    }
 +
-     /// Get the card queues, building if necessary.
--    pub(crate) fn get_queues(&mut self) -> Result<&mut CardQueues> {
-+    fn get_queues(&mut self, today: bool) -> Result<&mut CardQueues> {
++    pub(crate) fn end_today_queue(&mut self, session: u64) -> Result<()> {
++        require!(self.owns_today_queue(session), "stale Today release");
++        self.clear_queues_if_day_changed()?;
++        self.state.today_active = false;
++        self.clear_study_queues();
++        Ok(())
++    }
++
++    fn get_queues(&mut self, session: u64) -> Result<&mut CardQueues> {
++        let today = session != 0;
++        let starting = today && !self.owns_today_queue(session);
++        if starting {
++            require!(session > self.state.last_today_session, "stale Today fetch");
++        }
          let deck = self.get_current_deck()?;
          self.clear_queues_if_day_changed()?;
-+        if self
-+            .state
-+            .card_queues
-+            .as_ref()
-+            .is_some_and(|q| q.deck_id != deck.id || q.today != today)
++        if starting || self.state.today_active != today {
++            // A legacy fetch is also an implicit exit. A delayed answer still
++            // carries its original session and cannot consume the preset head.
++            self.clear_study_queues();
++            self.state.today_active = today;
++            if today {
++                self.state.last_today_session = session;
++            }
++        } else if today
++            && self.state.card_queues.as_ref().is_some_and(|q| q.deck_id != deck.id)
 +        {
 +            self.clear_study_queues();
 +        }
          if self.state.card_queues.is_none() {
 -            self.state.card_queues = Some(self.build_queues(deck.id)?);
-+            self.state.card_queues = Some(self.build_queues(deck.id, today)?);
++            let queues = self.build_queues(deck.id, today)?;
++            self.state.today_day = today.then_some(queues.current_day);
++            self.state.card_queues = Some(queues);
          }
 
          Ok(self.state.card_queues.as_mut().unwrap())
@@ -185,7 +240,7 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..b600d2553d0e5536c0487c70b6f70036
      pub(crate) fn get_or_invalidate_queues(
          &mut self,
          build_time: TimestampMillis,
-+        generation: u64,
++        generation: Option<u64>,
      ) -> Result<Option<&mut CardQueues>> {
          self.clear_queues_if_day_changed()?;
          let same_build = self
@@ -193,16 +248,33 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..b600d2553d0e5536c0487c70b6f70036
              .card_queues
              .as_ref()
 -            .map(|q| q.build_time == build_time)
-+            .map(|q| q.build_time == build_time && q.generation == generation)
++            .map(|q| q.build_time == build_time && q.today.then_some(q.generation) == generation)
              .unwrap_or_default();
          if same_build {
              Ok(self.state.card_queues.as_mut())
+@@ -280,10 +351,15 @@ impl Collection {
+             .card_queues
+             .as_ref()
+             .map(|q| q.is_stale(timing.days_elapsed))
+-            .unwrap_or(false);
++            // A released Today queue still owns the previous learning day
++            // until stock rollover runs or a new queue takes over.
++            .unwrap_or_else(|| {
++                self.state.today_day.is_some_and(|day| day != timing.days_elapsed)
++            });
+         if day_rolled_over {
+             self.discard_undo_and_study_queues();
+             self.unbury_on_day_rollover(timing.days_elapsed)?;
++            self.state.today_day = None;
+         }
+         Ok(())
+     }
 diff --git a/rslib/src/scheduler/queue/myamgi.rs b/rslib/src/scheduler/queue/myamgi.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..261dfff30c3c8bca46cdbe11fed3c21a54466cb9
+index 0000000000000000000000000000000000000000..871df9ba5b6045bd1e24ac3af4cacbef52632128
 --- /dev/null
 +++ b/rslib/src/scheduler/queue/myamgi.rs
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,431 @@
 +// License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 +
 +use anki_proto::scheduler::card_answer::Rating;
@@ -212,44 +284,54 @@ index 0000000000000000000000000000000000000000..261dfff30c3c8bca46cdbe11fed3c21a
 +use crate::prelude::*;
 +use crate::services::SchedulerService;
 +
-+fn read(col: &mut Collection, mode: u32, limit: u32) -> QueuedCards {
++fn fetch(col: &mut Collection, mode: u32, session: u64, limit: u32) -> Result<QueuedCards> {
 +    SchedulerService::get_queued_cards(
 +        col,
 +        GetQueuedCardsRequest {
 +            fetch_limit: limit,
 +            intraday_learning_only: false,
 +            myamgi_mode_v1: mode,
++            myamgi_session_v1: session,
 +        },
 +    )
-+    .unwrap()
++}
++
++fn read(col: &mut Collection, mode: u32, limit: u32) -> QueuedCards {
++    let session = match mode {
++        0 => 0,
++        1 if !col.state.today_active => col.state.last_today_session + 1,
++        _ => col.state.last_today_session,
++    };
++    fetch(col, mode, session, limit).unwrap()
 +}
 +
 +fn ids(q: &QueuedCards) -> Vec<i64> {
 +    q.cards.iter().map(|c| c.card.as_ref().unwrap().id).collect()
 +}
 +
-+fn answer(col: &mut Collection, mode: u32, rating: Rating) -> CardId {
++fn pending(col: &mut Collection, mode: u32, rating: Rating) -> CardAnswer {
 +    let item = read(col, mode, 1).cards.pop().unwrap();
-+    let card_id = item.card.unwrap().id;
 +    let states = item.states.unwrap();
-+    let new_state = match rating {
-+        Rating::Again => states.again,
-+        Rating::Easy => states.easy,
-+        _ => unreachable!(),
-+    };
-+    let _ = SchedulerService::answer_card(
-+        col,
-+        CardAnswer {
-+            card_id,
-+            current_state: states.current,
-+            new_state,
-+            rating: rating as i32,
-+            answered_at_millis: TimestampMillis::now().0,
-+            milliseconds_taken: 700,
++    CardAnswer {
++        card_id: item.card.unwrap().id,
++        current_state: states.current,
++        new_state: match rating {
++            Rating::Again => states.again,
++            Rating::Easy => states.easy,
++            _ => unreachable!(),
 +        },
-+    )
-+    .unwrap();
-+    CardId(card_id)
++        rating: rating as i32,
++        answered_at_millis: TimestampMillis::now().0,
++        milliseconds_taken: 700,
++        myamgi_session_v1: if mode == 1 { col.state.last_today_session } else { 0 },
++    }
++}
++
++fn answer(col: &mut Collection, mode: u32, rating: Rating) -> CardId {
++    let input = pending(col, mode, rating);
++    let id = CardId(input.card_id);
++    let _ = SchedulerService::answer_card(col, input).unwrap();
++    id
 +}
 +
 +fn mixed(mix: i32) -> Collection {
@@ -361,6 +443,15 @@ index 0000000000000000000000000000000000000000..261dfff30c3c8bca46cdbe11fed3c21a
 +
 +#[test]
 +fn bury_sibling_and_unbury_before_mode_change_on_rollover() -> Result<()> {
++    check_rollover(false)
++}
++
++#[test]
++fn release_then_rollover_unburies_and_clears_history() -> Result<()> {
++    check_rollover(true)
++}
++
++fn check_rollover(release: bool) -> Result<()> {
 +    let mut col = Collection::new();
 +    col.update_default_deck_config(|c| {
 +        c.bury_new = true;
@@ -374,6 +465,12 @@ index 0000000000000000000000000000000000000000..261dfff30c3c8bca46cdbe11fed3c21a
 +    answer(&mut col, 1, Rating::Easy);
 +    assert_eq!(col.storage.get_card(new)?.unwrap().queue, CardQueue::SchedBuried);
 +    assert!(col.can_undo().is_some());
++    if release {
++        read(&mut col, 2, 0);
++        assert!(col.state.card_queues.is_none());
++        assert!(col.can_undo().is_some());
++        assert_eq!(col.storage.get_card(new)?.unwrap().queue, CardQueue::SchedBuried);
++    }
 +    // Advance the actual scheduling day without waiting for a wall-clock tick.
 +    col.storage.db.execute_batch("update col set crt=crt-86400")?;
 +    col.state.scheduler_info = None;
@@ -423,10 +520,12 @@ index 0000000000000000000000000000000000000000..261dfff30c3c8bca46cdbe11fed3c21a
 +        let mut expected = old;
 +        expected.rotate_left(1);
 +        assert_eq!(ids(&read(&mut col, mode, 10)), expected);
++        let session = col.state.last_today_session;
 +        let only = SchedulerService::get_queued_cards(&mut col, GetQueuedCardsRequest {
 +            fetch_limit: 1,
 +            intraday_learning_only: true,
 +            myamgi_mode_v1: mode,
++            myamgi_session_v1: session,
 +        })?;
 +        assert_eq!(ids(&only), vec![failed.0]);
 +        assert_eq!(only.learning_count, 1);
@@ -479,15 +578,143 @@ index 0000000000000000000000000000000000000000..261dfff30c3c8bca46cdbe11fed3c21a
 +    assert_eq!(ids(&read(&mut col, 1, 10)), vec![other_id.0]);
 +    Ok(())
 +}
++
++#[test]
++fn release_blocks_late_answer_even_with_no_queue() -> Result<()> {
++    let mut col = mixed(2);
++    let first = answer(&mut col, 1, Rating::Easy);
++    let shown = pending(&mut col, 1, Rating::Easy);
++    let cid = CardId(shown.card_id);
++    let reps = col.storage.get_card(cid)?.unwrap().reps;
++    let logs = col.storage.get_all_revlog_entries(TimestampSecs(0))?.len();
++    read(&mut col, 2, 0);
++    assert!(col.state.card_queues.is_none());
++    assert!(SchedulerService::answer_card(&mut col, shown.clone()).is_err());
++    let mut untagged = shown;
++    untagged.myamgi_session_v1 = 0;
++    assert!(SchedulerService::answer_card(&mut col, untagged).is_err());
++    assert_eq!(col.storage.get_card(cid)?.unwrap().reps, reps);
++    assert_eq!(col.storage.get_all_revlog_entries(TimestampSecs(0))?.len(), logs);
++    col.undo()?;
++    assert_eq!(ids(&read(&mut col, 1, 1)), vec![first.0]);
++    Ok(())
++}
++
++#[test]
++fn old_release_and_answer_cannot_target_same_head_in_new_session() -> Result<()> {
++    let mut col = mixed(1);
++    assert!(fetch(&mut col, 1, 0, 1).is_err());
++    let old = pending(&mut col, 1, Rating::Easy);
++    let session = old.myamgi_session_v1;
++    fetch(&mut col, 2, session, 0)?;
++    assert!(fetch(&mut col, 1, session, 1).is_err());
++    let next = pending(&mut col, 1, Rating::Easy);
++    assert_eq!(old.card_id, next.card_id);
++    assert_ne!(session, next.myamgi_session_v1);
++    let generation = col.state.queue_generation;
++    assert!(fetch(&mut col, 2, 0, 0).is_err());
++    assert!(fetch(&mut col, 2, session, 0).is_err());
++    assert!(fetch(&mut col, 1, session, 0).is_err());
++    assert!(SchedulerService::answer_card(&mut col, old).is_err());
++    assert_eq!(col.state.queue_generation, generation);
++    let _ = SchedulerService::answer_card(&mut col, next)?;
++    Ok(())
++}
++
++#[test]
++fn legacy_prefetch_then_late_answer_preserves_undo_and_redo() -> Result<()> {
++    let mut col = mixed(2);
++    let first = answer(&mut col, 1, Rating::Easy);
++    let shown = pending(&mut col, 1, Rating::Easy);
++    let first_reps = col.storage.get_card(first)?.unwrap().reps;
++    // A two-argument, limit-zero read still selects stock, even without release.
++    assert!(read(&mut col, 0, 0).cards.is_empty());
++    let stock = pending(&mut col, 0, Rating::Easy);
++    assert_ne!(stock.card_id, shown.card_id);
++    assert!(SchedulerService::answer_card(&mut col, shown.clone()).is_err());
++    col.undo()?;
++    assert_eq!(col.storage.get_card(first)?.unwrap().reps, first_reps - 1);
++    assert!(SchedulerService::answer_card(&mut col, shown).is_err());
++    col.redo()?;
++    assert_eq!(col.storage.get_card(first)?.unwrap().reps, first_reps);
++    Ok(())
++}
++
++#[test]
++fn stale_today_fetch_cannot_replace_shown_preset_head() -> Result<()> {
++    let mut col = mixed(2);
++    let first = answer(&mut col, 1, Rating::Easy);
++    let session = col.state.last_today_session;
++    let shown = pending(&mut col, 0, Rating::Easy);
++    let generation = col.state.queue_generation;
++    assert!(fetch(&mut col, 1, session, 1).is_err());
++    assert_eq!(col.state.queue_generation, generation);
++    let _ = SchedulerService::answer_card(&mut col, shown)?;
++    col.undo()?;
++    col.undo()?;
++    assert_eq!(ids(&read(&mut col, 1, 1)), vec![first.0]);
++    Ok(())
++}
++
++#[test]
++fn today_checks_membership_before_transaction() -> Result<()> {
++    let mut col = mixed(2);
++    let first = answer(&mut col, 1, Rating::Easy);
++    let mut wrong = pending(&mut col, 1, Rating::Easy);
++    let mut untagged = wrong.clone();
++    untagged.myamgi_session_v1 = 0;
++    assert!(SchedulerService::answer_card(&mut col, untagged).is_err());
++    wrong.card_id = first.0;
++    assert!(SchedulerService::answer_card(&mut col, wrong).is_err());
++    col.undo()?;
++    assert_eq!(ids(&read(&mut col, 1, 1)), vec![first.0]);
++    Ok(())
++}
++
++#[test]
++fn off_cur_deck_config_change_keeps_stock_queue() -> Result<()> {
++    let mut col = mixed(2);
++    let other = DeckAdder::new("other").add(&mut col);
++    let other_id = CardAdder::new().deck(other.id).add(&mut col)[0].id;
++    let before = read(&mut col, 0, 10);
++    let _ = col.set_config_json("curDeck", &other.id.0, false)?;
++    assert_eq!(col.get_current_deck()?.id, other.id);
++    let after = read(&mut col, 0, 10);
++    assert_eq!(ids(&after), ids(&before));
++    assert_eq!(after.new_count, before.new_count);
++    assert_eq!(ids(&read(&mut col, 1, 10)), vec![other_id.0]);
++    Ok(())
++}
++
++#[test]
++fn off_same_ms_rebuild_restores_like_stock() -> Result<()> {
++    let mut col = mixed(2);
++    let before = ids(&read(&mut col, 0, 10));
++    let stamp = col.state.card_queues.as_ref().unwrap().build_time;
++    answer(&mut col, 0, Rating::Easy);
++    col.clear_study_queues();
++    assert_eq!(ids(&read(&mut col, 0, 10)), before[1..]);
++    col.state.card_queues.as_mut().unwrap().build_time = stamp;
++    col.undo()?;
++    assert!(col.state.card_queues.is_some());
++    assert_eq!(ids(&read(&mut col, 0, 10)), before);
++    col.clear_study_queues();
++    read(&mut col, 0, 10);
++    col.state.card_queues.as_mut().unwrap().build_time = stamp;
++    col.redo()?;
++    assert!(col.state.card_queues.is_some());
++    assert_eq!(ids(&read(&mut col, 0, 10)), before[1..]);
++    Ok(())
++}
 diff --git a/rslib/src/scheduler/queue/undo.rs b/rslib/src/scheduler/queue/undo.rs
-index 02046eebcff233e096bc92e353ce0786b7da49db..0eaf6886a29efae1b77483252fd04bca11b72aef 100644
+index 02046eebcff233e096bc92e353ce0786b7da49db..f0985dc56860475f4fb24947fb7a91431cfe611a 100644
 --- a/rslib/src/scheduler/queue/undo.rs
 +++ b/rslib/src/scheduler/queue/undo.rs
 @@ -16,6 +16,7 @@ pub(crate) struct QueueUpdate {
      pub entry: QueueEntry,
      pub learning_requeue: Option<LearningQueueEntry>,
      pub queue_build_time: TimestampMillis,
-+    pub generation: u64,
++    pub generation: Option<u64>,
      pub cutoff_snapshot: CutoffSnapshot,
  }
 
@@ -513,42 +740,78 @@ index 02046eebcff233e096bc92e353ce0786b7da49db..0eaf6886a29efae1b77483252fd04bca
                      queues.pop_entry(update.entry.card_id())?;
                      if let Some(learning) = update.learning_requeue {
                          queues.insert_intraday_learning_card(learning);
+diff --git a/rslib/src/scheduler/reviews.rs b/rslib/src/scheduler/reviews.rs
+index 1bf3e309ddeb006932a17dd8607b2df103d44197..5fac4fc291d9a703d1219b09ccd5a4f90c187391 100644
+--- a/rslib/src/scheduler/reviews.rs
++++ b/rslib/src/scheduler/reviews.rs
+@@ -194,6 +194,7 @@ impl Collection {
+                     new_state: Some(new_state.into()),
+                     rating,
+                     milliseconds_taken: 0,
++                    myamgi_session_v1: 0,
+                     answered_at_millis: TimestampMillis::now().into(),
+                 }
+                 .into();
 diff --git a/rslib/src/scheduler/service/mod.rs b/rslib/src/scheduler/service/mod.rs
-index 073706ce81982afb217547c5759b6d8706d92db3..c36999328129f2574d0b68d0a0b601e5ae678369 100644
+index 073706ce81982afb217547c5759b6d8706d92db3..abfff1404af81ca9df6120fbc1fd79bb212b0258 100644
 --- a/rslib/src/scheduler/service/mod.rs
 +++ b/rslib/src/scheduler/service/mod.rs
-@@ -243,8 +243,16 @@ impl crate::services::SchedulerService for Collection {
+@@ -232,6 +232,7 @@ impl crate::services::SchedulerService for Collection {
+         &mut self,
+         input: scheduler::CardAnswer,
+     ) -> Result<anki_proto::collection::OpChanges> {
++        self.check_today_answer(input.myamgi_session_v1, CardId(input.card_id))?;
+         self.answer_card(&mut input.into()).map(Into::into)
+     }
+
+@@ -243,8 +244,22 @@ impl crate::services::SchedulerService for Collection {
          &mut self,
          input: scheduler::GetQueuedCardsRequest,
      ) -> Result<scheduler::QueuedCards> {
 -        self.get_queued_cards(input.fetch_limit as usize, input.intraday_learning_only)
 -            .map(Into::into)
-+        if input.myamgi_mode_v1 == 2 {
-+            self.end_today_queue()?;
-+            return Ok(Default::default());
++        let session = input.myamgi_session_v1;
++        match input.myamgi_mode_v1 {
++            0 => require!(session == 0, "unexpected Today session"),
++            1 => require!(session != 0, "missing Today session"),
++            2 => {
++                self.end_today_queue(session)?;
++                return Ok(Default::default());
++            }
++            _ => invalid_input!("unknown study mode"),
 +        }
 +        self.queued_cards_in_mode(
 +            input.fetch_limit as usize,
 +            input.intraday_learning_only,
-+            input.myamgi_mode_v1 == 1,
++            session,
 +        )
 +        .map(Into::into)
      }
 
      fn custom_study(
-@@ -477,6 +485,7 @@ mod tests {
+@@ -477,6 +492,8 @@ mod tests {
              GetQueuedCardsRequest {
                  fetch_limit: 1,
                  intraday_learning_only: false,
 +                myamgi_mode_v1: 0,
++                myamgi_session_v1: 0,
              },
          )
          .unwrap();
-@@ -614,6 +623,7 @@ mod tests {
+@@ -498,6 +515,7 @@ mod tests {
+                 rating: rating as i32,
+                 answered_at_millis: TimestampMillis::now().0,
+                 milliseconds_taken: 0,
++                myamgi_session_v1: 0,
+             },
+         )
+         .unwrap();
+@@ -614,6 +632,8 @@ mod tests {
              GetQueuedCardsRequest {
                  fetch_limit: 10,
                  intraday_learning_only: false,
 +                myamgi_mode_v1: 0,
++                myamgi_session_v1: 0,
              },
          )
          .unwrap();

@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.CodedOutputStream;
 import net.ankiweb.rsdroid.Backend;
 import net.ankiweb.rsdroid.BackendFactory;
+import net.ankiweb.rsdroid.exceptions.BackendInvalidInputException;
 import net.ankiweb.rsdroid.testing.RustBackendLoader;
 
 import java.nio.file.Files;
@@ -20,14 +21,94 @@ import static anki.scheduler.CardAnswer.Rating.EASY;
 public final class Study {
     private static int mode = -1;
 
-    private static QueuedCards fetch(Backend b) throws Exception {
+    // Compile against Central. Encode v1 extensions without loading v1 classes.
+    private static QueuedCards fetch(Backend b, int mode, long session) throws Exception {
         if (mode < 0) return b.getQueuedCards(1, false); // P1 binary API, absent field
         var bytes = new java.io.ByteArrayOutputStream();
         var wire = CodedOutputStream.newInstance(bytes);
         wire.writeUInt32(1, 1);
         wire.writeUInt32(1001, mode); // write even zero, unlike a proto3 builder
+        if (session != 0) wire.writeUInt64(1002, session);
         wire.flush();
         return QueuedCards.parseFrom(b.getQueuedCardsRaw(bytes.toByteArray()));
+    }
+
+    private static void answer(Backend b, QueuedCards.QueuedCard item, long session,
+                               boolean again, long at, int taken) throws Exception {
+        var states = item.getStates();
+        var input = CardAnswer.newBuilder()
+            .setCardId(item.getCard().getId())
+            .setCurrentState(states.getCurrent())
+            .setNewState(again ? states.getAgain() : states.getEasy())
+            .setRating(again ? AGAIN : EASY)
+            .setAnsweredAtMillis(at).setMillisecondsTaken(taken).build();
+        if (session == 0) {
+            b.answerCard(input);
+            return;
+        }
+        var bytes = new java.io.ByteArrayOutputStream();
+        input.writeTo(bytes);
+        var wire = CodedOutputStream.newInstance(bytes);
+        wire.writeUInt64(1002, session);
+        wire.flush();
+        b.answerCardRaw(bytes.toByteArray());
+    }
+
+    private interface Request { void run() throws Exception; }
+
+    private static void expectStale(Request request) throws Exception {
+        try {
+            request.run();
+        } catch (BackendInvalidInputException expected) {
+            return;
+        }
+        throw new IllegalStateException("accepted stale request");
+    }
+
+    // Exercise transitions separately from the fixed-mode, timed parity traces.
+    private static void checkTransitions(Path seed, Path output) throws Exception {
+        var db = Files.copy(seed.resolve("collection.anki2"), output.resolve("transition.anki2"));
+        try (var b = BackendFactory.getBackend()) {
+            b.openCollection(db.toString());
+            if (mode != 1) {
+                var other = b.addDeck(b.newDeck().toBuilder().setName("other").build()).getId();
+                var before = fetch(b, mode, 0);
+                b.setConfigJson("curDeck", ByteString.copyFromUtf8(Long.toString(other)), false);
+                var after = fetch(b, mode, 0);
+                if (b.getCurrentDeck().getId() != other || before.getCardsCount() != 1
+                        || before.getCards(0).getCard().getId() != 101 || after.getCardsCount() != 1
+                        || after.getCards(0).getCard().getId() != 101 || after.getNewCount() != 4)
+                    throw new IllegalStateException("curDeck unexpectedly replaced stock queue");
+            } else {
+                long at = System.currentTimeMillis();
+                var first = fetch(b, 1, 7).getCards(0);
+                answer(b, first, 7, false, at, 700);
+                var shown = fetch(b, 1, 7).getCards(0);
+                var history = b.getUndoStatus();
+                if (first.getCard().getId() != 105 || shown.getCard().getId() != 106
+                        || history.getUndo().isEmpty()) throw new IllegalStateException("bad fixture");
+                fetch(b, 2, 7);
+                expectStale(() -> answer(b, shown, 7, false, at + 1, 701));
+                var same = fetch(b, 1, 8).getCards(0);
+                if (same.getCard().getId() != 106) throw new IllegalStateException("lost head");
+                expectStale(() -> fetch(b, 2, 7));
+                expectStale(() -> answer(b, shown, 7, false, at + 1, 701));
+                b.getQueuedCards(0, false);
+                expectStale(() -> answer(b, same, 8, false, at + 1, 701));
+                var preset = b.getQueuedCards(1, false).getCards(0);
+                expectStale(() -> fetch(b, 1, 8));
+                if (preset.getCard().getId() != 101 || !history.equals(b.getUndoStatus())
+                        || b.getCard(106).getReps() != shown.getCard().getReps())
+                    throw new IllegalStateException("stale RPC changed card or history");
+                answer(b, preset, 0, false, at + 2, 702);
+                b.undo();
+                b.undo();
+                if (b.getCard(105).getReps() != first.getCard().getReps())
+                    throw new IllegalStateException("original answer no longer undoable");
+            }
+            b.closeCollection(false);
+            System.err.println("transition OK mode=" + mode);
+        }
     }
 
     private static long seconds() {
@@ -35,7 +116,7 @@ public final class Study {
     }
 
     private static QueuedCards.QueuedCard read(Backend b, List<String> trace, String event) throws Exception {
-        var q = fetch(b);
+        var q = fetch(b, mode, mode == 1 ? 1 : 0);
         var item = q.getCardsCount() == 0 ? null : q.getCards(0);
         // Keep every alternative, including the full current state, in wire format.
         String card = item == null ? "" : String.format(Locale.ROOT,
@@ -90,14 +171,8 @@ public final class Study {
                     };
                     newAgain |= item.getQueue() == QueuedCards.Queue.NEW;
                     reviewAgain |= item.getQueue() == QueuedCards.Queue.REVIEW;
-                    var states = item.getStates();
-                    b.answerCard(CardAnswer.newBuilder()
-                        .setCardId(item.getCard().getId())
-                        .setCurrentState(states.getCurrent())
-                        .setNewState(again ? states.getAgain() : states.getEasy())
-                        .setRating(again ? AGAIN : EASY)
-                        .setAnsweredAtMillis((day.getNextDayAt() - 14 * 3600) * 1000 + i * 1500L)
-                        .setMillisecondsTaken(700 + i).build());
+                    answer(b, item, mode == 1 ? 1 : 0, again,
+                           (day.getNextDayAt() - 14 * 3600) * 1000 + i * 1500L, 700 + i);
                     item = read(b, trace, again ? "again" : "easy");
                     if (i == 0) {
                         b.undo();
@@ -139,7 +214,10 @@ public final class Study {
         for (int mix = 0; mix <= 2; mix++) {
             Path dir = Path.of(args[0], Integer.toString(mix));
             if (args.length == 1) seed(dir, mix);
-            else study(dir, Path.of(args[1]), mix);
+            else {
+                study(dir, Path.of(args[1]), mix);
+                if (mix == 2) checkTransitions(dir, Path.of(args[1]));
+            }
         }
     }
 }

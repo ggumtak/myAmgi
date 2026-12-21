@@ -1,4 +1,4 @@
-"""Check the pristine descriptor before git apply, then allow exactly one field."""
+"""Check the pristine descriptor before git apply, then allow only the mode and session fields."""
 import argparse
 from pathlib import Path
 
@@ -8,6 +8,12 @@ from google.protobuf.descriptor_pb2 import FieldDescriptorProto as Field, FileDe
 NAME = "myamgi_mode_v1"
 JSON_NAME = "myamgiModeV1"
 NUMBER = 1001
+SESSION = ("myamgi_session_v1", "myamgiSessionV1", 1002, Field.TYPE_UINT64)
+ADDITIONS = (
+    ("GetQueuedCardsRequest", NAME, JSON_NAME, NUMBER, Field.TYPE_UINT32),
+    ("GetQueuedCardsRequest", *SESSION),
+    ("CardAnswer", *SESSION),
+)
 
 
 def load(path):
@@ -17,26 +23,26 @@ def load(path):
     return descriptors
 
 
-def request(descriptors):
-    message, = (m for file in descriptors.file if file.package == "anki.scheduler"
-                for m in file.message_type if m.name == "GetQueuedCardsRequest")
-    return message
+def message(descriptors, name):
+    msg, = (m for file in descriptors.file if file.package == "anki.scheduler"
+            for m in file.message_type if m.name == name)
+    return msg
 
 
 def check(stock, patched=None):
-    msg = request(stock)
-    if (any(f.number == NUMBER or f.name == NAME or f.json_name == JSON_NAME
-            for f in [*msg.field, *msg.extension])
-            or NAME in msg.reserved_name
-            or any(r.start <= NUMBER < r.end for r in [*msg.reserved_range, *msg.extension_range])):
-        raise ValueError(f"{NAME} or {NUMBER} used/reserved in {msg}")
-    if patched is not None:
-        expected = FileDescriptorSet()
-        expected.CopyFrom(stock)
-        request(expected).field.add(name=NAME, json_name=JSON_NAME, number=NUMBER,
-                                    type=Field.TYPE_UINT32, label=Field.LABEL_OPTIONAL)
-        if expected != patched:
-            raise ValueError(f"unexpected descriptor delta, actual request: {request(patched)}")
+    expected = FileDescriptorSet()
+    expected.CopyFrom(stock)
+    for owner, name, json_name, number, kind in ADDITIONS:
+        msg = message(expected, owner)
+        if (any(f.number == number or f.name == name or f.json_name == json_name
+                for f in [*msg.field, *msg.extension])
+                or name in msg.reserved_name
+                or any(r.start <= number < r.end for r in [*msg.reserved_range, *msg.extension_range])):
+            raise ValueError(f"{name} or {number} used/reserved in {msg}")
+        msg.field.add(name=name, json_name=json_name, number=number,
+                      type=kind, label=Field.LABEL_OPTIONAL)
+    if patched is not None and expected != patched:
+        raise ValueError("unexpected descriptor delta beyond Today mode/session fields")
 
 
 if __name__ == "__main__":
@@ -45,4 +51,4 @@ if __name__ == "__main__":
     parser.add_argument("patched", type=Path, nargs="?")
     args = parser.parse_args()
     check(load(args.pristine), load(args.patched) if args.patched else None)
-    print("descriptor OK:", NAME, NUMBER, "v1" if args.patched else "available")
+    print("descriptor OK:", NAME, NUMBER, SESSION[0], SESSION[2], "v1" if args.patched else "available")

@@ -1,9 +1,17 @@
 # myAmgi 인수인계
 
+## 2026-12-21 · P2c 세션 경계와 P3 호출 계약 (검증용, 미배포)
+
+- 기존 RPC 번호와 2인자 조회는 유지한다. P3는 JNI 표시와 4인자 조회 `getQueuedCards(Int, Boolean, Int, Long)`, `CardAnswer`의 세션 필드를 함께 확인한다. 초기 v1 JAR도 JNI 표시가 1이다. 누락 시 일반 경로만 사용한다.
+- 일반 조회·채점은 세션 0 또는 생략이다. 오늘은 한 소유자가 컬렉션을 연 동안 재사용하지 않는 양의 증가 번호를 발급한다. 조회 1과 해제 2는 `GetQueuedCardsRequest.myamgi_mode_v1`(1001)과 `myamgi_session_v1`(uint64, 1002)을 보낸다. 첫 조회에 더 큰 번호를 쓰면 새 세션이 된다. 채점은 표시 당시 번호를 `CardAnswer.myamgi_session_v1`(1002)에 넣는다. 늦은 요청에 현재 번호를 덧씌우지 않는다.
+- 0장·구형 2인자 조회도 일반 큐로 돌아가며 오늘을 종료한다. 이때 늦은 오늘 채점은 트랜잭션 전에 거부된다. 새 번호로 다시 조회하고 이전 채점을 재전송하지 않는다. 종료한 번호로 조회·해제·채점할 수 없다.
+- P3는 탭과 백그라운드 작업을 포함해 모든 조회·선조회, 표시 카드 채점, 해제, Undo/Redo, 덱·컬렉션 변경과 동기화를 같은 소유자 아래 직렬화한다. 잠금 안에서 실행 직전과 응답 적용 전에 컬렉션·덱·학습일·세션·표시 카드의 세대를 확인하고, 이탈·재시작·상태 변경 때 대기 요청과 응답을 폐기한다. 엔진은 구형 일반 조회의 의도, 아직 도착하지 않은 새 번호, 같은 세션에서 다시 나타난 같은 카드의 이전 화면, 재개방 전 요청을 구별할 수 없다. 재개방 시 엔진의 번호 기록도 초기화된다.
+- 로컬에서 Python 비교기 16건과 Windows Central·stock 대조를 통과했다. 새 JVM 검사는 이전 v1의 해제 후 채점과 일반 큐 교체를 검출했다. P3 전에는 새 SHA의 `Backend P2` 세 작업이 성공해야 한다. Fast의 `patch.log`와 `rust.log`에서 descriptor 검사, 전체 큐 테스트와 `Passed 16 of 16 myamgi queue tests`를 확인한다. stock·v1의 `report/result.json` PASS, 빈 `comparison.diff`, JVM 로그의 `transition OK`도 확인한다.
+
 ## 2026-12-21 · P2 백엔드 v1 (미배포)
 
 - [P1 재실행](https://github.com/ggumtak/myAmgi/actions/runs/50773725983)에서 남은 웹 자산 차이를 빌드 ID와 모듈 내부 식별자 단위로 대조한다. Windows JDK 21에서 Central과 해당 stock의 합성 학습·API·JNI·자산 차이 0건을 확인했다.
-- `Backend P2`의 `stock` → `v1`은 수동 또는 `codex/engine-*` push에서만 실행한다. `tools/backend/patches/26.09.4/v1/`의 두 패치를 원본 descriptor 검사 뒤 적용한다. P3 연결 전 두 작업의 `report/result.json` PASS, 빈 `comparison.diff`, v1 `rust.log`의 `scheduler::queue::myamgi::` 8건 통과를 확인한다. 실패하면 같은 아티팩트의 `build.log`와 JVM별 로그를 본다.
+- `Backend P2`의 `stock` → `v1`은 수동 또는 `codex/engine-*` push에서만 실행한다. `tools/backend/patches/26.09.4/v1/`의 두 패치를 원본 descriptor 검사 뒤 적용한다. 실패하면 해당 아티팩트의 `build.log`와 JVM별 로그를 본다.
 - 비교기 검증은 Python protobuf, Node의 TypeScript 5.9.3을 준비하고 `python -B -m unittest discover -s tools/backend -v`로 실행한다. Rust와 Linux v1 검증은 CI 대기 중이다. 앱 의존성·배포 경로 변경 없음.
 
 ## 2026-12-21 · P1 무패치 백엔드 대조 (미배포)

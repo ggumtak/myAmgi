@@ -12,7 +12,7 @@ index 22617ac3bd8abec7321aba5247895ee95d137cef..822ea8fbd34eeb14b13b0f65712eadae
      external fun runMethodRaw(
          backendPointer: Long,
 diff --git a/rslib-bridge/proto.rs b/rslib-bridge/proto.rs
-index 1daa923717438980d2b941fc578f32a3e0959f26..d4459d4f888e95ea4c7177dc9716036d6a3a66bf 100644
+index 1daa923717438980d2b941fc578f32a3e0959f26..1ed566cb0952ad2bc78b131dfc6ca16a603a0239 100644
 --- a/rslib-bridge/proto.rs
 +++ b/rslib-bridge/proto.rs
 @@ -238,6 +238,10 @@ import net.ankiweb.rsdroid.BackendException;
@@ -21,7 +21,7 @@ index 1daa923717438980d2b941fc578f32a3e0959f26..d4459d4f888e95ea4c7177dc9716036d
 
 +    // Keep the pre-v1 JVM signature for existing callers.
 +    open fun getQueuedCards(fetchLimit: Int, intradayLearningOnly: Boolean): anki.scheduler.QueuedCards =
-+        getQueuedCards(fetchLimit, intradayLearningOnly, 0)
++        getQueuedCards(fetchLimit, intradayLearningOnly, 0, 0L)
 +
      @Throws(BackendException::class)
      protected abstract fun runMethodRaw(service: Int, method: Int, input: ByteArray): ByteArray;
