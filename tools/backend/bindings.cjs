@@ -4,7 +4,7 @@ const ts = require("typescript");
 const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 
-function canonical(text) {
+function canonical(text, reviewed = false) {
     const path = "chunk.mjs";
     const opts = { allowJs: true, noLib: true, noResolve: true, target: ts.ScriptTarget.Latest };
     const file = ts.createSourceFile(path, text, opts.target, true);
@@ -52,18 +52,19 @@ function canonical(text) {
         const decl = sym.declarations[0];
         const p = node.parent;
         if (decl.name === node || (ts.isCallExpression(p) && p.expression === node)) return false;
+        if (reviewed && ts.isExportSpecifier(p) && p.name.text === "y"
+                && ts.isFunctionDeclaration(decl) && !decl.body.statements.length) return false;
         if (ts.isFunctionDeclaration(decl) || ts.isFunctionExpression(decl)
                 || ts.isClassDeclaration(decl) || ts.isClassExpression(decl)) return true;
         if (!inferred.has(sym)) return false;
         if (ts.isBinaryExpression(p) && p.left === node && ts.isAssignmentOperator(p.operatorToken.kind))
             return false; // check the subsequent uses of the assigned binding
-        // Generated code uses temporary constructors and queues callbacks
-        // in arrays. Keep the spelling even there if the enclosing function
-        // reads a name, including indirectly through the array or instance.
+        // A callback can escape its enclosing function through the array.
+        // Only the pinned SvelteKit callback below gets an exception.
         const tempConstructor = ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.CommaToken
             && p.right === node && ts.isParenthesizedExpression(p.parent)
             && ts.isNewExpression(p.parent.parent) && p.parent.parent.expression === p.parent;
-        const queued = ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression)
+        const queued = reviewed && ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression)
             && p.expression.name.text === "push";
         if (!tempConstructor && !queued) return true;
         const scope = ts.findAncestor(decl, ts.isFunctionLike) ?? file;
@@ -116,8 +117,19 @@ function canonical(text) {
     return JSON.stringify(parts);
 }
 
+// Anki 26.09.4 builds SvelteKit BEFORE applying v1. Its per-build namespace
+// changes minifier letter frequencies even across pristine builds. Pin the
+// complete canonical chunks for the router cleanup callback and the empty
+// y(t) re-exported as load_css (unused by the entry script). Any other code
+// falls back to the normal name-sensitive comparison, even at these paths.
+const reviewedChunks = new Map([
+    ["sveltekit/app/immutable/chunks/module1.mjs", "18f04ee4b580e1b9e58f0fd2bd05a44bfc912ce0f49cf2b07905e445e2a9b659"],
+    ["sveltekit/app/immutable/chunks/module3.mjs", "524074230d1893a8f3f4e968c0165b16955e881c3953b059c1e9dce88adbea66"],
+]);
+const hash = data => createHash("sha256").update(data).digest("hex");
 const modules = JSON.parse(readFileSync(0, "utf8"));
 for (const [name, text] of Object.entries(modules)) {
-    modules[name] = createHash("sha256").update(canonical(text)).digest("hex");
+    const pin = reviewedChunks.get(name);
+    modules[name] = pin && hash(canonical(text, true)) === pin ? pin : hash(canonical(text));
 }
 process.stdout.write(JSON.stringify(modules));

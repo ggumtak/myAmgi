@@ -66,7 +66,7 @@ public final class Study {
     }
 
     // Exercise transitions separately from the fixed-mode, timed parity traces.
-    private static void checkTransitions(Path seed, Path output) throws Exception {
+    private static void checkTransitions(Path seed, Path output, Path result) throws Exception {
         var db = Files.copy(seed.resolve("collection.anki2"), output.resolve("transition.anki2"));
         try (var b = BackendFactory.getBackend()) {
             b.openCollection(db.toString());
@@ -107,7 +107,7 @@ public final class Study {
                     throw new IllegalStateException("original answer no longer undoable");
             }
             b.closeCollection(false);
-            System.err.println("transition OK mode=" + mode);
+            Files.writeString(result, "transition OK mode=" + mode + "\n", java.nio.file.StandardOpenOption.CREATE_NEW);
         }
     }
 
@@ -204,8 +204,8 @@ public final class Study {
         RustBackendLoader.INSTANCE.setPRINT_DEBUG(true);
         RustBackendLoader.ensureSetup();
         BackendFactory.setDefaultLegacySchema(false);
-        if (args.length == 3) {
-            mode = Integer.parseInt(args[2]);
+        if (args.length == 4) {
+            mode = Integer.parseInt(args[3]);
             var nativeMethods = Class.forName("net.ankiweb.rsdroid.NativeMethods");
             var instance = nativeMethods.getField("INSTANCE").get(null);
             if (!Integer.valueOf(1).equals(nativeMethods.getMethod("todayReviewsFirstV1").invoke(instance)))
@@ -216,7 +216,7 @@ public final class Study {
             if (args.length == 1) seed(dir, mix);
             else {
                 study(dir, Path.of(args[1]), mix);
-                if (mix == 2) checkTransitions(dir, Path.of(args[1]));
+                if (mix == 2) checkTransitions(dir, Path.of(args[1]), Path.of(args[2]));
             }
         }
     }

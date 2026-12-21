@@ -54,6 +54,20 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual((self.root / "central-study.stdout.log").read_text(), "native loader\n")
             self.assertEqual((self.root / "central-study.stderr.log").read_text(), "daysElapsed=31\n")
 
+    def test_jni_markers_require_exact_success(self):
+        marker = self.root / "result.txt"
+        for expected in ("transition OK mode=1", "session OK 4294967303"):
+            for wrong in (None, "", "transition OK mode=0\n", "session OK 7\n", expected + "\nfailed\n"):
+                marker.unlink(missing_ok=True)
+                if wrong is not None:
+                    marker.write_bytes(wrong.encode())
+                with self.assertRaisesRegex(ValueError, "result.txt"):
+                    compare.check_marker(marker, expected)
+            marker.write_bytes((expected + "\n").encode())
+            with patch("builtins.print") as log:
+                compare.check_marker(marker, expected)
+                log.assert_called_once_with(expected)
+
     def test_json_differences_are_not_ignored(self):
         document = {"trace": [{"id": 101, "kind": "NEW", "states": "0a", "counts": [1, 0, 0]}],
                     "config": [{"key": "rollover", "val": 4}], "cards": [{"due": 2}],
@@ -181,6 +195,7 @@ class ComparisonTests(unittest.TestCase):
             "let a;a=class{};globalThis.result=a.name",
             "const a=()=>0;globalThis.result=Reflect.get(a,'name')",
             "const a=()=>0,q=[];q.push(a);globalThis.result=q[0].name",
+            "let q=[];function f(){const a=()=>0;q.push(a)}f();globalThis.result=q[0].name",
             "class a{};globalThis.result=new a().constructor.name",
             "const f=function a(){return a.name};f()",
         ]
@@ -234,6 +249,18 @@ class ComparisonTests(unittest.TestCase):
             build("stock", "DlqeJ8pM.mjs", "function b(){};globalThis.result=b.name")
             with self.assertRaisesRegex(ValueError, "module1.mjs"):
                 run()
+
+            escaped = "let q=[];function f(){const a=()=>0;q.push(a)}f();globalThis.result=q[0].name"
+            build("central", "vcVFeGWw.mjs", escaped)
+            build("stock", "DlqeJ8pM.mjs", re.sub(r"\ba\b", "b", escaped))
+            with self.assertRaisesRegex(ValueError, "module1.mjs"):
+                run()
+
+    def test_other_empty_exports_remain_name_sensitive_at_reviewed_path(self):
+        key = "sveltekit/app/immutable/chunks/module3.mjs"
+        def hashed(name):
+            return module_hashes({key: f"function {name}(t){{}}export{{{name} as y}}"})
+        self.assertNotEqual(hashed("Ne"), hashed("xe"))
 
     def test_js_bindings_are_scope_aware(self):
         original = ('import{o as I}from"./m";var N=t=>I(t),x=2;'
@@ -325,11 +352,14 @@ class ComparisonTests(unittest.TestCase):
                     runs = dict(stock=stock, v1=variant, zero=zero, today=on)[label]
                     compare.save(f"{label}-study.json", runs)
                     return runs
-                with patch.object(compare, "study", side_effect=study):
+                with patch.object(compare, "study", side_effect=study), patch("builtins.print"):
                     try:
                         compare.compare("v1")
                     finally:
                         (self.root / "work/seed").rmdir()
+            with self.assertRaisesRegex(ValueError, "v1-session.txt"):
+                run(stock, stock, today)
+            (self.root / "v1-session.txt").write_bytes(b"session OK 4294967303\n")
             run(stock, stock, today)
             for case in [(today, stock, today), (stock, today, today), (stock, stock, stock),
                          (stock, stock, [stock[1]] * 3)]:

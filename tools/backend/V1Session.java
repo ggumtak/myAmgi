@@ -57,7 +57,7 @@ public final class V1Session {
             b.getQueuedCards(0, false, 2, Long.MAX_VALUE);
             reject(() -> b.getQueuedCards(1, false, 1, -1L));
             b.closeCollection(false);
-            System.err.println("session OK " + session);
+            Files.writeString(Path.of(args[2]), "session OK " + session + "\n", java.nio.file.StandardOpenOption.CREATE_NEW);
         }
     }
 }

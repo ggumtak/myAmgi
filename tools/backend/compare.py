@@ -174,9 +174,18 @@ def v1_surfaces():
     return differences("checked.txt", ("stock", "v1")) + differences("jni.json", ("expected", "v1"))
 
 
+def check_marker(path, expected):
+    # JNI can redirect both JVM streams. Require fresh, exact file evidence.
+    require(path.is_file() and path.read_bytes() == (expected + "\n").encode(),
+            f"missing or incorrect {path.name}: expected {expected}")
+    print(expected)
+
+
 def study(side, seed, label, *args):
     directory = ROOT / "work" / label
-    java(side, "Study", seed, directory, *args, label=label + "-study" if args else "study")
+    marker = REPORT / f"{label}-transition.txt"
+    java(side, "Study", seed, directory, marker, *args, label=label + "-study" if args else "study")
+    check_marker(marker, f"transition OK mode={args[0] if args else -1}")
     runs = [result(directory, mix) for mix in range(3)]
     save(f"{label}-study.json", runs)
     return runs
@@ -216,8 +225,10 @@ def compare(variant="stock"):
         diff += v1_surfaces()
         # Source-file mode compiles this probe against the generated v1 API.
         # Study.java stays binary-compatible with Central and stock.
+        marker = REPORT / "v1-session.txt"
         java("v1", HERE / "V1Session.java", seed / "2" / "collection.anki2",
-             ROOT / "work" / "v1" / "session.anki2", label="session")
+             ROOT / "work" / "v1" / "session.anki2", marker, label="session")
+        check_marker(marker, "session OK 4294967303")
         stock = traces["stock"]
         # Compare all persisted bytes of each preset against stock of the same
         # mix. Everything else in Today must equal the stock mix=1 run.
