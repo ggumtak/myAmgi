@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { host } from '../host';
-import { SheetOrDialog } from '../ui';
-import { activeBooks, bookPace, elapsed, reasons, safeLink, skills, units, validPair, type Book, type Skill, type Timer } from './companion';
+import { SheetOrDialog, useToast } from '../ui';
+import { activeBooks, archivedBooks, bookPace, elapsed, reasons, safeLink, skills, units, validPair, nextAt, restoredBook, type Book, type Skill, type Timer } from './companion';
 import { displayTicks } from './displayTicks';
 import { activeTimer, timerPatch } from './companionStorage';
 import { InlineRetry, retryLabel } from './InlineRetry';
@@ -17,6 +17,7 @@ const unitName = (b: Book) => b.current + units[b.unit];
 function BookSetup({ book, skill, deadline, practice, close }: {
   book?: Book; skill: Skill; deadline: string; practice: Practice; close: () => void;
 }) {
+  const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -31,7 +32,7 @@ function BookSetup({ book, skill, deadline, practice, close }: {
     setBusy(true);
     try {
       await practice.save({ book: {
-        id: book?.id ?? writerId(), at: Date.now(), skill, title, current, total,
+        id: book?.id ?? writerId(), at: book ? nextAt(book) : Date.now(), skill, title, current, total,
         unit: Number(data.get('unit')), deadline: String(data.get('deadline')), link,
       } });
       close();
@@ -43,8 +44,13 @@ function BookSetup({ book, skill, deadline, practice, close }: {
       footer={<button className="amgi-btn amgi-btn-primary" type="submit" form="jlpt-book" disabled={busy}>저장</button>}>
       {book && <button type="button" className="amgi-btn amgi-btn-secondary" disabled={busy}
         onClick={async () => {
+          if (busy) return;
           setBusy(true);
-          try { await practice.save({ book: { ...book, archived: true, at: Date.now() } }); close(); }
+          try {
+            await practice.save({ book: { ...book, archived: true, at: nextAt(book) } });
+            showToast('교재를 보관했어요. 보관한 교재에서 복원할 수 있어요.', 'success');
+            close();
+          }
           catch { setError('저장하지 못했어요. 다시 시도해 주세요.'); }
           finally { setBusy(false); }
         }}>교재 보관</button>}
@@ -65,6 +71,53 @@ function BookSetup({ book, skill, deadline, practice, close }: {
         {error && <div role="status">{error}</div>}
       </form>
     </SheetOrDialog>
+  );
+}
+
+export function ArchivedBooks({ skill, books, save, restored }: {
+  skill: Skill; books: Book[]; save: Practice['save']; restored: (id: string) => void;
+}) {
+  const [busy, setBusy] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const lock = useRef(false);
+  const archived = archivedBooks(books, skill);
+  const active = activeBooks(books, skill);
+  const full = active.length >= 2;
+  async function restore(book: Book) {
+    if (lock.current || full) return;
+    lock.current = true;
+    setBusy(book.id);
+    setFailed(false);
+    try {
+      await save({ book: restoredBook(book) });
+      restored(book.id);
+    } catch { setFailed(true); }
+    finally {
+      lock.current = false;
+      setBusy(undefined);
+    }
+  }
+  if (!archived.length) return null;
+  return (
+    <details className="jlpt-archived">
+      <summary>보관한 교재 {archived.length}권</summary>
+      <div className="jlpt-archived-body">
+        {full && <div className="jlpt-muted">{skills[skill]} 교재 2권({active[0].title} · {active[1].title})을 쓰고 있어요. 복원하려면 먼저 한 권을 보관해 주세요.</div>}
+        <ul>
+          {archived.map(b => (
+            <li key={b.id} className="jlpt-line">
+              <div>
+                <strong>{b.title}</strong>
+                <div className="jlpt-muted">{b.current} / {b.total}{units[b.unit]}{b.link ? ' · 링크 있음' : ''}</div>
+              </div>
+              <button type="button" className="amgi-btn amgi-btn-secondary" aria-label={b.title + ' 복원'}
+                disabled={full || busy !== undefined} onClick={() => restore(b)}>{busy === b.id ? '복원 중…' : '복원'}</button>
+            </li>
+          ))}
+        </ul>
+        {failed && <div role="status">복원하지 못했어요. 다시 시도해 주세요.</div>}
+      </div>
+    </details>
   );
 }
 
@@ -114,7 +167,7 @@ function SessionSheet({ plan, practice, timer, book, close }: {
   }
   async function open() {
     if (!safeLink(link)) return setError('링크를 확인해 주세요.');
-    if (book && link !== book.link) await practice.save({ book: { ...book, at: Date.now(), link } });
+    if (book && link !== book.link) await practice.save({ book: { ...book, at: nextAt(book), link } });
     if (!book && !await setPrefs({ [audioKey]: link })) throw new Error('Link write failed');
     setEdit(false);
     await host.platformOpenExternal(link);
@@ -132,7 +185,7 @@ function SessionSheet({ plan, practice, timer, book, close }: {
       await practice.save({
         session: { id: writerId(), at, day: plan.day, minutes: Number(data.get('minutes')),
           skill: timer.skill, book: book?.id, correct, total, reasons: selected },
-        book: advance && data.has('advance') ? { ...book, current: book.current + 1, at } : undefined,
+        book: advance && data.has('advance') ? { ...book, current: book.current + 1, at: nextAt(book, at) } : undefined,
       });
       close();
     });
@@ -235,6 +288,8 @@ export function Practice({ plan }: { plan: Plan }) {
                 {books.length < 2 && <button type="button" className="amgi-btn amgi-btn-secondary"
                   onClick={() => setEditing({ skill })}>{skills[skill]} 교재 추가</button>}
               </div>
+              <ArchivedBooks skill={skill} books={practice.books} save={practice.save}
+                restored={id => choose(old => ({ ...old, [skill]: id }))} />
             </div>
           );
         })}

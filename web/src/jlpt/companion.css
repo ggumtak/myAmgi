@@ -27,4 +27,9 @@
   border-left: 4px solid var(--blue-text);
   padding: 4px 12px;
 }
-.jlpt-card details summary { cursor: pointer; font-weight: 700; padding-block: 10px; }
+.jlpt-card details summary, .jlpt-archived summary { cursor: pointer; font-weight: 700; padding-block: 10px; }
+.jlpt-archived { min-width: 0; overflow-wrap: anywhere; }
+.jlpt-archived-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.jlpt-archived-body ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.jlpt-archived-body li > div { flex: 1 1 9rem; }
+.jlpt-archived-body li > .amgi-btn { flex: none; }

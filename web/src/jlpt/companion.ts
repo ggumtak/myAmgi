@@ -25,6 +25,20 @@ export function activeBooks(books: Book[], skill: Skill) {
   return books.filter(b => !b.archived && b.skill === skill && b.current <= b.total).reverse().slice(0, 2);
 }
 
+// Rows arrive sorted by `at` ascending, so reverse puts the newest edit first.
+export function archivedBooks(books: Book[], skill: Skill) {
+  return books.filter(b => b.archived && b.skill === skill && b.current <= b.total).reverse();
+}
+
+// Last edit wins by `at`. Never write a stamp at or below the one being replaced.
+export const nextAt = (book: Book, now = Date.now()) => Math.max(now, book.at + 1);
+
+export function restoredBook(book: Book, now = Date.now()): Book {
+  const rest = { ...book };
+  delete rest.archived;
+  return { ...rest, at: nextAt(book, now) };
+}
+
 export function bookPace(book: Book, day: string) {
   const days = Math.max(1, (Date.parse(book.deadline) - Date.parse(day)) / dayMs);
   return Math.max(0, Math.ceil((book.total + 1 - book.current) / days));
