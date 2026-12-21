@@ -295,6 +295,13 @@ class TestUiBundles(unittest.TestCase):
         self.assertIn('git show "$base:web/min-native-build.json"', workflow)
         self.assertIn('.profileProtocol == $next[0].profileProtocol', workflow)
 
+    def test_the_committed_ui_keeps_serving_the_installed_apk_96(self) -> None:
+        policy = json.loads((TOOLS_DIR.parent / "web/min-native-build.json").read_text(encoding="utf-8"))
+        self.assertEqual({"minBuild": 96, "profileProtocol": 2}, policy)
+        # A newer APK must not raise the floor and cut the older one off from UI updates.
+        for apks, native in [(True, "97"), (False, "97"), (False, "96")]:
+            self.assertEqual(96, ui_bundles.minimum_build(policy, "104", apks, native))
+
     def test_ui_only_release_checks_every_file_and_the_published_native_version(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"UI_NATIVE_BUILD": "179"}):
             web, dist = Path(tmp) / "web", Path(tmp) / "out"
