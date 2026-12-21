@@ -1,5 +1,11 @@
 # myAmgi 인수인계
 
+## 2026-12-21 · P2 백엔드 v1 (미배포)
+
+- [P1 재실행](https://github.com/ggumtak/myAmgi/actions/runs/50773725983)에서 남은 웹 자산 차이를 빌드 ID와 모듈 내부 식별자 단위로 대조한다. Windows JDK 21에서 Central과 해당 stock의 합성 학습·API·JNI·자산 차이 0건을 확인했다.
+- `Backend P2`의 `stock` → `v1`은 수동 또는 `codex/engine-*` push에서만 실행한다. `tools/backend/patches/26.09.4/v1/`의 두 패치를 원본 descriptor 검사 뒤 적용한다. P3 연결 전 두 작업의 `report/result.json` PASS, 빈 `comparison.diff`, v1 `rust.log`의 `scheduler::queue::myamgi::` 8건 통과를 확인한다. 실패하면 같은 아티팩트의 `build.log`와 JVM별 로그를 본다.
+- 비교기 검증은 Python protobuf, Node의 TypeScript 5.9.3을 준비하고 `python -B -m unittest discover -s tools/backend -v`로 실행한다. Rust와 Linux v1 검증은 CI 대기 중이다. 앱 의존성·배포 경로 변경 없음.
+
 ## 2026-12-21 · P1 무패치 백엔드 대조 (미배포)
 
 - `codex/engine-p1`은 Central 0.1.77의 백엔드 `68e9f82d`와 Anki `c06370ff`를 고정했다. `Backend P1`은 수동 실행 또는 `codex/engine-*` push에서만 빌드한다. 앱 의존성은 그대로다.

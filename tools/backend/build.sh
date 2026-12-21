@@ -3,13 +3,17 @@
 set -euo pipefail
 tools="$PWD/tools/backend"
 out="$PWD/build/backend"
+variant=${1:-stock}
+case "$variant" in stock|v1) ;; *) echo "Expected stock or v1" >&2; exit 2 ;; esac
+export variant tools
+dist="$out/$variant"
 pin() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$tools/pins.json" "$1"; }
 
 backend=$(pin backend)
 anki=$(pin anki)
 ndk=$(pin ndk)
 rust=$(pin rust)
-mkdir -p "$out/stock" "$out/bin"
+mkdir -p "$dist" "$out/bin" "$out/report"
 git init -q "$out/droid"
 cd "$out/droid"
 git remote add origin https://github.com/ankidroid/Anki-Android-Backend.git
@@ -40,7 +44,7 @@ cargo build --locked -p build_rust
 # Reuse the complete upstream web stage (including the tree-sitter imports
 # query), bindings, STRINGS_JSON, output paths and 16 KiB linker flags.
 # Only adapt build_rust's two native cargo calls. Its Linux default is x86_64
-# Android, and ALL_ARCHS requires macOS. Never edit either checkout.
+# Android, and ALL_ARCHS requires macOS. Apply v1 only after the web stage.
 cat > "$out/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -48,6 +52,9 @@ case "$*" in
     'install cargo-ndk@4.1.2') unset CARGO_PROFILE_RELEASE_LTO; exec "$P1_CARGO" "$@" --locked ;;
     'ndk -o rsdroid-android/build/generated/jniLibs -t x86_64 build -p rsdroid --release')
         test -s anki/out/rslib/proto/descriptors.bin
+        if [[ "$variant" == v1 ]]; then
+            env -u RUSTFLAGS -u CARGO_TARGET_DIR bash "$tools/apply-v1.sh"
+        fi
         exec "$P1_CARGO" ndk -o "$3" -t arm64-v8a build --locked -p rsdroid --release ;;
     ndk\ *) echo "Unexpected upstream Android command: $*" >&2; exit 1 ;;
     'build -p rsdroid --release')
@@ -72,11 +79,22 @@ cp anki/out/rust/x86_64-pc-windows-gnu/release/rsdroid.dll rsdroid-testing/build
 df -h .
 RUNNING_FROM_BUILD_SCRIPT=1 ./gradlew --no-daemon --max-workers=2 \
     :rsdroid:jar :rsdroid-android:assembleRelease :rsdroid-testing:jar
-check_source
+if [[ "$variant" == stock ]]; then
+    check_source
+else
+    # The two staged trees may differ from upstream only by the checked patches.
+    test "$(git rev-parse HEAD)" = "$backend"
+    test "$(git -C anki rev-parse HEAD)" = "$anki"
+    test "$(git write-tree)" = "$(cat "$out/report/droid.tree")"
+    test "$(git -C anki write-tree)" = "$(cat "$out/report/anki.tree")"
+    git diff --exit-code --ignore-submodules=dirty
+    git submodule foreach --recursive 'git diff --exit-code'
+    python3 "$tools/descriptors.py" "$out/report/upstream.bin" anki/out/rslib/proto/descriptors.bin
+fi
 
 # Require one output per task. cp to a file fails on ambiguous glob matches.
-cp rsdroid/build/libs/*.jar "$out/stock/anki-backend-core.jar"
-cp rsdroid-android/build/outputs/aar/*-release.aar "$out/stock/anki-backend-android.aar"
-cp rsdroid-testing/build/libs/*.jar "$out/stock/anki-android-backend-testing.jar"
-cp anki/out/rslib/proto/descriptors.bin "$out/stock/"
-(cd "$out/stock" && sha256sum ./*.jar ./*.aar descriptors.bin > SHA256SUMS)
+cp rsdroid/build/libs/*.jar "$dist/anki-backend-core.jar"
+cp rsdroid-android/build/outputs/aar/*-release.aar "$dist/anki-backend-android.aar"
+cp rsdroid-testing/build/libs/*.jar "$dist/anki-android-backend-testing.jar"
+cp anki/out/rslib/proto/descriptors.bin "$dist/"
+(cd "$dist" && sha256sum ./*.jar ./*.aar descriptors.bin > SHA256SUMS)

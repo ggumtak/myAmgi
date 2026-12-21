@@ -1,6 +1,7 @@
 import anki.scheduler.CardAnswer;
 import anki.scheduler.QueuedCards;
 import com.google.protobuf.ByteString;
+import com.google.protobuf.CodedOutputStream;
 import net.ankiweb.rsdroid.Backend;
 import net.ankiweb.rsdroid.BackendFactory;
 import net.ankiweb.rsdroid.testing.RustBackendLoader;
@@ -17,12 +18,24 @@ import static anki.scheduler.CardAnswer.Rating.EASY;
 
 // A separate process (and native loader directory) for each distribution.
 public final class Study {
+    private static int mode = -1;
+
+    private static QueuedCards fetch(Backend b) throws Exception {
+        if (mode < 0) return b.getQueuedCards(1, false); // P1 binary API, absent field
+        var bytes = new java.io.ByteArrayOutputStream();
+        var wire = CodedOutputStream.newInstance(bytes);
+        wire.writeUInt32(1, 1);
+        wire.writeUInt32(1001, mode); // write even zero, unlike a proto3 builder
+        wire.flush();
+        return QueuedCards.parseFrom(b.getQueuedCardsRaw(bytes.toByteArray()));
+    }
+
     private static long seconds() {
         return System.currentTimeMillis() / 1000;
     }
 
-    private static QueuedCards.QueuedCard read(Backend b, List<String> trace, String event) {
-        var q = b.getQueuedCards(1, false);
+    private static QueuedCards.QueuedCard read(Backend b, List<String> trace, String event) throws Exception {
+        var q = fetch(b);
         var item = q.getCardsCount() == 0 ? null : q.getCards(0);
         // Keep every alternative, including the full current state, in wire format.
         String card = item == null ? "" : String.format(Locale.ROOT,
@@ -116,6 +129,13 @@ public final class Study {
         RustBackendLoader.INSTANCE.setPRINT_DEBUG(true);
         RustBackendLoader.ensureSetup();
         BackendFactory.setDefaultLegacySchema(false);
+        if (args.length == 3) {
+            mode = Integer.parseInt(args[2]);
+            var nativeMethods = Class.forName("net.ankiweb.rsdroid.NativeMethods");
+            var instance = nativeMethods.getField("INSTANCE").get(null);
+            if (!Integer.valueOf(1).equals(nativeMethods.getMethod("todayReviewsFirstV1").invoke(instance)))
+                throw new IllegalStateException("missing v1 JNI capability");
+        }
         for (int mix = 0; mix <= 2; mix++) {
             Path dir = Path.of(args[0], Integer.toString(mix));
             if (args.length == 1) seed(dir, mix);

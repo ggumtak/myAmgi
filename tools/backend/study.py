@@ -1,10 +1,25 @@
 """Synthetic, content-free collections. Only copies in the private run directory are opened."""
 import json
+import shutil
 import sqlite3
 import time
 from contextlib import closing
 
 IDS = set(range(101, 109))
+
+
+def shared_seeds(root):
+    # Use Central to encode each preset, then vary just that one blob on the
+    # same populated database (including identical model IDs and timestamps).
+    base = root / "0" / "collection.anki2"
+    populate(base)
+    for mix in (1, 2):
+        path = root / str(mix) / "collection.anki2"
+        with closing(sqlite3.connect(path)) as db:
+            blob, = db.execute("SELECT config FROM deck_config WHERE id=1").fetchone()
+        shutil.copyfile(base, path)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE deck_config SET config=? WHERE id=1", (blob,))
 
 
 def set_study_day(db, epoch):

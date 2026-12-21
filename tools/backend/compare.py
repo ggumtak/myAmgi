@@ -9,7 +9,7 @@ import subprocess
 from zipfile import ZipFile
 
 from assets import assets, digest
-from study import populate, result, validate
+from study import shared_seeds, result, validate
 
 HERE = Path(__file__).resolve().parent
 PINS = json.loads((HERE / "pins.json").read_text())
@@ -122,8 +122,8 @@ def natives(side):
     for file, expected in ((AAR, [ANDROID]), (TESTING, [LINUX, WINDOWS])):
         with ZipFile(dist / file) as archive:
             libs = sorted(n for n in archive.namelist() if n.endswith((".so", ".dll", ".dylib")))
-            if side == "stock":
-                require(libs == expected, f"unexpected stock libraries: {libs}")
+            if side != "central":
+                require(libs == expected, f"unexpected {side} libraries: {libs}")
             for member in expected:
                 path = work / ("arm64.so" if member == ANDROID else member)
                 path.write_bytes(archive.read(member))
@@ -131,48 +131,98 @@ def natives(side):
     return found
 
 
-def differences(file):
-    left, right = [REPORT / f"{side}-{file}" for side in ("central", "stock")]
+def differences(file, sides=("central", "stock")):
+    left, right = [REPORT / f"{side}-{file}" for side in sides]
     a, b = left.read_text().splitlines(True), right.read_text().splitlines(True)
     return "".join(difflib.unified_diff(a, b, left.name, right.name))
 
 
-def compare():
+def expected_v1_api(lines):
+    # The new scalar has exactly the same accessor signatures as fetch_limit.
+    request = "anki/scheduler/GetQueuedCardsRequest"
+    expected = list(lines)
+    expected.extend(line.replace("FetchLimit", "MyamgiModeV1") for line in lines
+                    if line.startswith("method " + request) and "FetchLimit" in line)
+    expected.extend([
+        f"number {request}.MYAMGI_MODE_V1_FIELD_NUMBER=1001",
+        "method anki/backend/GeneratedBackend.getQueuedCards(IZI)Lanki/scheduler/QueuedCards; 1",
+        "method net/ankiweb/rsdroid/NativeMethods.todayReviewsFirstV1()I 273",
+    ])
+    # Lite message metadata is regenerated. descriptors.py independently
+    # verifies all fields, numbers, types and services against the stock set.
+    return sorted(expected)
+
+
+def v1_surfaces():
+    for side in ("stock", "v1"):
+        lines = (REPORT / f"{side}-api.txt").read_text().splitlines()
+        info, = [line for line in lines if line.startswith("proto anki/scheduler/GetQueuedCardsRequest.")]
+        lines.remove(info)
+        if side == "stock":
+            lines = expected_v1_api(lines)
+        (REPORT / f"{side}-checked.txt").write_text("\n".join(lines) + "\n")
+    stock = json.loads((REPORT / "stock-jni.json").read_text())
+    marker = "Java_net_ankiweb_rsdroid_NativeMethods_todayReviewsFirstV1"
+    save("expected-jni.json", {key: sorted([*names, marker]) for key, names in stock.items()})
+    return differences("checked.txt", ("stock", "v1")) + differences("jni.json", ("expected", "v1"))
+
+
+def study(side, seed, label, *args):
+    directory = ROOT / "work" / label
+    java(side, "Study", seed, directory, *args, label=label + "-study" if args else "study")
+    runs = [result(directory, mix) for mix in range(3)]
+    save(f"{label}-study.json", runs)
+    return runs
+
+
+def compare(variant="stock"):
     seed = ROOT / "work" / "seed"
-    seed.mkdir()  # never reuse a previous run's databases
+    seed.mkdir(parents=True)  # never reuse a previous run's databases
     java("central", "Study", seed, label="seed")
-    for mix in range(3):
-        populate(seed / str(mix) / "collection.anki2")
+    shared_seeds(seed)
+    sides = ("central", "stock") if variant == "stock" else ("stock", "v1")
     summary = {}
-    for side in ("central", "stock"):
+    traces = {}
+    for side in sides:
         counts = surface(side)
         manifest = assets(ROOT / side / AAR)
         save(f"{side}-assets.json", manifest)
         save(f"{side}-jni.json", natives(side))
-        directory = ROOT / "work" / side
-        java(side, "Study", seed, directory)
-        runs = [result(directory, mix) for mix in range(3)]
-        save(f"{side}-study.json", runs)
+        runs = traces[side] = study(side, seed, side)
         summary[side] = dict(counts, assets=len(manifest),
                              answers=[len(r["revlog"]) for r in runs])
-    diff = "".join(differences(name) for name in ("api.txt", "assets.json", "jni.json", "study.json"))
+    diff = differences("assets.json", sides) + differences("study.json", sides)
+    if variant == "stock":
+        diff += differences("api.txt") + differences("jni.json")
+    else:
+        diff += v1_surfaces()
+        stock = traces["stock"]
+        # Compare all persisted bytes of each preset against stock of the same
+        # mix. Everything else in Today must equal the stock mix=1 run.
+        save("expected-study.json", [dict(stock[1], presets=r["presets"]) for r in stock])
+        for mode, label, baseline in [("0", "zero", "stock"), ("1", "today", "expected")]:
+            runs = traces[label] = study("v1", seed, label, mode)
+            summary[label] = dict(answers=[len(r["revlog"]) for r in runs])
+            diff += differences("study.json", (baseline, label))
     (REPORT / "comparison.diff").write_text(diff)
     require(not diff, "differences found, see comparison.diff\n" + diff[:1500])
-    for mix, run in enumerate(runs):
-        validate(run, mix)  # identical but empty or incomplete traces must fail too
+    for label, runs in traces.items():
+        for mix, run in enumerate(runs):
+            validate(run, 1 if label == "today" else mix)
     return summary
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", action="store_true")
+    parser.add_argument("variant", nargs="?", choices=["stock", "v1"], default="stock")
     args = parser.parse_args()
     REPORT.mkdir(parents=True, exist_ok=True)
     try:
         if args.prepare:
             prepare()
         else:
-            summary = compare()
+            summary = compare(args.variant)
             save("result.json", {"status": "PASS", **summary})
             print("PASS", summary)
     except Exception as exc:

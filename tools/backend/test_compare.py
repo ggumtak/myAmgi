@@ -13,7 +13,8 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import compare
-from assets import assets, digest
+from assets import assets, digest, module_hashes
+from descriptors import check, FileDescriptorSet, Field, NAME, NUMBER, JSON_NAME
 from study import set_study_day, snapshot, validate
 
 
@@ -126,6 +127,85 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(a, self.bundle("1234567890001", "b\na\n", "hello"))
         self.assertNotEqual(a, self.bundle("1234567890001", "b\na\n", "changed"))
         self.assertNotEqual(a, self.bundle("1234567890001", "a\n", "hello"))
+
+    def test_sveltekit_references_must_point_to_index_build(self):
+        a = self.bundle("1200", "a", "globalThis.__sveltekit_1200.base")
+        self.assertEqual(a, self.bundle("1300", "a", "globalThis.__sveltekit_1300.base"))
+        self.assertNotEqual(a, self.bundle("1300", "a", "globalThis.__sveltekit_1400.base"))
+
+    def test_js_bindings_are_scope_aware(self):
+        original = ('import{o as I}from"./m";var N=t=>I(t),x=2;'
+                    'function f(N){return N.key}N("N");export{x as y}')
+        renamed = original.replace("I", "Q").replace("var N", "var A").replace('N("', 'A("')
+        h = module_hashes({
+            "original": original, "renamed": renamed,
+            "literal": original.replace('"N"', '"A"'),
+            "property": original.replace(".key", ".other"),
+            "import": original.replace("o as", "p as"),
+            "export": original.replace("as y", "as z"),
+            "reference": original.replace('N("', 'x("'),
+            "shadow": original.replace("f(N)", "f(t)"),
+            "shorthand": "const x=1,y=2;run({x})",
+            "swapped": "const y=1,x=2;run({x})",
+        })
+        self.assertEqual(h.pop("renamed"), h["original"])
+        self.assertEqual(len(h), len(set(h.values())))
+
+    def test_descriptor_collisions_and_delta(self):
+        def pristine():
+            ds = FileDescriptorSet()
+            file = ds.file.add(package="anki.scheduler")
+            msg = file.message_type.add(name="GetQueuedCardsRequest")
+            msg.field.add(name="fetch_limit", number=1)
+            return ds, msg
+
+        for mutate in (lambda m: m.field.add(name=NAME, number=5),
+                       lambda m: m.field.add(name="other", number=NUMBER),
+                       lambda m: m.reserved_name.append(NAME),
+                       lambda m: m.reserved_range.add(start=999, end=1002),
+                       lambda m: m.extension_range.add(start=1001, end=1002),
+                       lambda m: m.field.add(name="other", json_name=JSON_NAME)):
+            ds, msg = pristine()
+            mutate(msg)
+            with self.assertRaises(ValueError):
+                check(ds)
+        ds, msg = pristine()
+        msg.reserved_range.add(start=1000, end=1001)
+        check(ds)
+        after, msg = pristine()
+        msg.field.add(name=NAME, json_name=JSON_NAME, number=NUMBER,
+                      label=Field.LABEL_OPTIONAL, type=Field.TYPE_UINT32)
+        check(pristine()[0], after)
+        msg.field[0].number = 3
+        with self.assertRaises(ValueError):
+            check(pristine()[0], after)
+
+    def test_v1_matrix_rejects_wrong_mix_or_mutated_preset(self):
+        stock = [{"trace": [m], "presets": [m], "revlog": [1]} for m in range(3)]
+        today = [dict(stock[1], presets=[m]) for m in range(3)]
+        with (patch.object(compare, "REPORT", self.root),
+              patch.object(compare, "ROOT", self.root),
+              patch.object(compare, "java"), patch.object(compare, "shared_seeds"),
+              patch.object(compare, "surface", return_value={}),
+              patch.object(compare, "assets", return_value={}),
+              patch.object(compare, "natives", return_value={}),
+              patch.object(compare, "v1_surfaces", return_value=""),
+              patch.object(compare, "validate")):
+            def run(variant, zero, on):
+                def study(side, seed, label, *args):
+                    runs = dict(stock=stock, v1=variant, zero=zero, today=on)[label]
+                    compare.save(f"{label}-study.json", runs)
+                    return runs
+                with patch.object(compare, "study", side_effect=study):
+                    try:
+                        compare.compare("v1")
+                    finally:
+                        (self.root / "work/seed").rmdir()
+            run(stock, stock, today)
+            for case in [(today, stock, today), (stock, today, today), (stock, stock, stock),
+                         (stock, stock, [stock[1]] * 3)]:
+                with self.assertRaisesRegex(ValueError, "differences found"):
+                    run(*case)
 
     def test_published_inputs_and_assets(self):
         cache = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle"))

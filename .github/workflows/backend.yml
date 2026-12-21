@@ -1,4 +1,4 @@
-name: Backend P1
+name: Backend P2
 
 'on':
   workflow_dispatch:
@@ -8,33 +8,50 @@ name: Backend P1
 permissions:
   contents: read
 
+env:
+  TZ: UTC
+  LC_ALL: C.UTF-8
+  CARGO_BUILD_JOBS: '3'
+  PYTHONDONTWRITEBYTECODE: '1'
+  NODE_PATH: ${{ github.workspace }}/build/backend/node_modules
+
 jobs:
   stock:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
-    env:
-      TZ: UTC
-      LC_ALL: C.UTF-8
-      CARGO_BUILD_JOBS: '3'
-      PYTHONDONTWRITEBYTECODE: '1'
+    timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v6
+      - &checkout
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - &java
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - name: Test comparator and verify Maven Central inputs
+      - &cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/backend/pins.json') }}
+      - &setup
+        name: Prepare compiler and comparison tools
+        shell: bash
         run: |
+          mkdir -p build/backend/report
+          exec > >(tee build/backend/report/setup.log) 2>&1
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-protobuf gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32
+          npm install --prefix build/backend --ignore-scripts --no-fund --no-audit --no-save typescript@5.9.3
           python3 tools/backend/compare.py --prepare
           python3 -m unittest discover -v -s tools/backend
-      - name: Install Windows cross compiler
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32
       - name: Build stock backend
-        run: bash tools/backend/build.sh
+        timeout-minutes: 60
+        shell: bash
+        run: bash tools/backend/build.sh stock 2>&1 | tee build/backend/report/build.log
       - name: Compare Central and stock
         run: python3 tools/backend/compare.py
       - uses: actions/upload-artifact@v6
@@ -43,6 +60,43 @@ jobs:
           name: backend-p1-${{ github.sha }}
           path: |
             build/backend/stock/
+            build/backend/report/
+          if-no-files-found: error
+          retention-days: 7
+
+  v1:
+    needs: stock
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - *java
+      - *cargo
+      - *setup
+      - uses: actions/download-artifact@v6
+        with:
+          name: backend-p1-${{ github.sha }}
+          path: build/baseline
+      - name: Verify stock from this run
+        run: |
+          exec > >(tee build/backend/report/baseline.log) 2>&1
+          mv build/baseline/stock build/backend/stock
+          (cd build/backend/stock && sha256sum --check SHA256SUMS)
+      - name: Apply v1, test rslib and build backend
+        timeout-minutes: 75
+        shell: bash
+        run: bash tools/backend/build.sh v1 2>&1 | tee build/backend/report/build.log
+      - name: Compare stock and v1 (absent, zero, Today)
+        run: |
+          exec > >(tee build/backend/report/compare.log) 2>&1
+          python3 tools/backend/descriptors.py build/backend/stock/descriptors.bin build/backend/v1/descriptors.bin
+          python3 tools/backend/compare.py v1
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: backend-v1-${{ github.sha }}
+          path: |
+            build/backend/v1/
             build/backend/report/
           if-no-files-found: error
           retention-days: 7
