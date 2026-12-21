@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the myAmgi root on a clean GitHub Ubuntu runner.
+# Run from the myAmgi root after checkout.sh on a clean GitHub Ubuntu runner.
 set -euo pipefail
 tools="$PWD/tools/backend"
 out="$PWD/build/backend"
@@ -14,24 +14,9 @@ anki=$(pin anki)
 ndk=$(pin ndk)
 rust=$(pin rust)
 mkdir -p "$dist" "$out/bin" "$out/report"
-git init -q "$out/droid"
 cd "$out/droid"
-git remote add origin https://github.com/ankidroid/Anki-Android-Backend.git
-git fetch --depth=1 origin "$backend"
-git checkout --detach FETCH_HEAD
-git submodule update --init --recursive --depth=1
-check_source() {
-    test "$(git rev-parse HEAD)" = "$backend"
-    test "$(git -C anki rev-parse HEAD)" = "$anki"
-    git diff --exit-code --ignore-submodules=untracked HEAD
-    git submodule foreach --recursive 'git diff --exit-code HEAD'
-}
-check_source
-grep -Fx "VERSION_NAME=$(pin version)" gradle.properties
-grep -F "$(pin n2)" anki/tools/install-n2
-grep -Fx "ndk = \"$ndk\"" gradle/libs.versions.toml
-grep -Fx "channel = \"$rust\"" rust-toolchain.toml
-
+export CARGO_INSTALL_ROOT="$out/cargo-tools"
+export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ndk"
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "ndk;$ndk"
@@ -65,7 +50,12 @@ esac
 SH
 chmod +x "$out/bin/cargo"
 export RELEASE=1 CARGO_PROFILE_RELEASE_LTO=fat
-unset ALL_ARCHS
+unset ALL_ARCHS SKIP_RUNNER_BUILD
+# anki/ninja supports reusing its own release helper. It is built before
+# patching and cached separately from all JNI libraries.
+if [[ -x anki/out/rust/release/runner ]]; then
+    export SKIP_RUNNER_BUILD=1
+fi
 df -h .
 export P1_CARGO
 P1_CARGO=$(command -v cargo)
@@ -79,12 +69,13 @@ cp anki/out/rust/x86_64-pc-windows-gnu/release/rsdroid.dll rsdroid-testing/build
 df -h .
 RUNNING_FROM_BUILD_SCRIPT=1 ./gradlew --no-daemon --max-workers=2 \
     :rsdroid:jar :rsdroid-android:assembleRelease :rsdroid-testing:jar
+test "$(git rev-parse HEAD)" = "$backend"
+test "$(git -C anki rev-parse HEAD)" = "$anki"
 if [[ "$variant" == stock ]]; then
-    check_source
+    git diff --exit-code --ignore-submodules=untracked HEAD
+    git submodule foreach --recursive 'git diff --exit-code HEAD'
 else
     # The two staged trees may differ from upstream only by the checked patches.
-    test "$(git rev-parse HEAD)" = "$backend"
-    test "$(git -C anki rev-parse HEAD)" = "$anki"
     test "$(git write-tree)" = "$(cat "$out/report/droid.tree")"
     test "$(git -C anki write-tree)" = "$(cat "$out/report/anki.tree")"
     git diff --exit-code --ignore-submodules=dirty
