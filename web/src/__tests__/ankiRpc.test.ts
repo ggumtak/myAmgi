@@ -489,6 +489,12 @@ async function newLearningDeck(name: string, size: number) {
 
 const stage = (deckId: number, slots = 1): Stage =>
   ({ course: 'words', deckId, label: 'Z', slots, stock: { remaining: slots }, greens: 0, reds: new Map() });
+async function setOrder(newMix: number) {
+  const { allConfig, currentDeck } = await decks.getDeckConfigsForUpdate(1);
+  const config = allConfig[0].config!;
+  await decks.updateDeckConfigs({ targetDeckId: 1, removedConfigIds: [], limits: currentDeck!.limits,
+    configs: [{ ...config, config: { ...config.config, newMix, newPerDay: 20, reviewsPerDay: 50 } }] });
+}
 let reviewsFirst = false;
 const make = async (...stages: Stage[]) => new TodayStudy(
   { stages, limits: [], blocked: new Set(), started: false }, (await timing()).cutoff * 1000, 1, 'N2', reviewsFirst);
@@ -2004,11 +2010,15 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
       fields: [{ name: 'Word', config: {} }],
       templates: [{ name: '어휘', config: { qFormat: '{{Word}}', aFormat: 'A' } }],
     });
-    const review = await decks.createSimpleDeck('WordReviews');
     const a = await decks.createSimpleDeck('FirstWords');
+    // The screen must put reviews first even where the preset starts with NEW.
+    const together = 'chrome' in scenario && engineOrder;
+    const review = together ? a : await decks.createSimpleDeck('WordReviews');
+    if (together) await setOrder(2);
     const b = await decks.createSimpleDeck('LaterWords');
     ctx.onTestFinished(async () => {
       await decks.removeDecks([review, a, b]);
+      if (together) await setOrder(0);
       await notetypes.removeNotetype(type.id);
     });
     for (const did of [a, b]) {
@@ -2019,12 +2029,12 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
     for (let i = 1; i <= 38; i++) {
       const did = i <= 3 ? review : i <= first + 3 || layout?.startsWith('shared') ||
         (layout === 'return' && i > 33) ? a : b;
-      const name = did === review ? 'R' + i : 'W' + String(i - 3).padStart(2, '0');
+      const name = i <= 3 ? 'R' + i : 'W' + String(i - 3).padStart(2, '0');
       const level = layout === 'return' ? i <= 13 ? 'N5' : i <= 33 ? 'N4' : 'N3'
-        : did === review ? 'N5' : i <= first + 3 ? 'N4' : 'N3';
+        : i <= 3 ? 'N5' : i <= first + 3 ? 'N4' : 'N3';
       const note = await notes.addNote({ notetypeId: type.id, fields: [name], tags: ['jlpt::' + level] }, did);
       const [id] = await notes.cardsOfNote(note.noteId);
-      if (did === review) await search.updateCards([{ ...await search.getCard(id), ctype: 2, queue: 2, reps: 1, interval: 2, due: 0 }]);
+      if (i <= 3) await search.updateCards([{ ...await search.getCard(id), ctype: 2, queue: 2, reps: 1, interval: 2, due: 0 }]);
       else ids.push(id);
     }
     async function today() {
@@ -2757,10 +2767,7 @@ describe('Today with reviews first', () => {
         templates: [{ name: '어휘', config: { qFormat: '{{Word}}', aFormat: 'A' } }],
       })).id;
     const deck = await decks.createSimpleDeck(name);
-    const current = await decks.getDeckConfigsForUpdate(1);
-    const config = current.allConfig[0].config!;
-    await decks.updateDeckConfigs({ targetDeckId: 1, removedConfigIds: [], limits: current.currentDeck!.limits,
-      configs: [{ ...config, config: { ...config.config, newMix: mix, newPerDay: 20, reviewsPerDay: 50 } }] });
+    await setOrder(mix);
     const ids: number[] = [];
     for (let i = 0; i < reviews + fresh; i++) {
       const note = await notes.addNote({ notetypeId: type!, fields: [name + i], tags: ['jlpt::N5'] }, deck);
@@ -2788,6 +2795,8 @@ describe('Today with reviews first', () => {
     const first = await head(flow);
     await answer(flow, first, scheduler.Rating.AGAIN);
     expect((await head(flow)).card!.queue).toBe(2);
+    await flow.refresh(2);
+    expect(flow.counts).toEqual({ reviews: 23, fresh: 16, learning: 1, total: 40 });
     expect(flow.counts.total).toBe(40);
     expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
     const seen: number[] = [];
@@ -2844,7 +2853,11 @@ describe('Today with reviews first', () => {
     const again = await head(flow);
     expect(again.card!.id).toEqual(shown.card!.id);
     expect(flow.counts.total).toBe(2);
-    await answer(flow, again);
+    // A new session is not the one this card was shown in.
+    await scheduler.getQueuedCards();
+    await flow.fetch();
+    await expect(answer(flow, again)).rejects.toMatchObject({ status: 409, message: 'today-stale' });
+    await answer(flow, await head(flow));
     expect((await search.getCard(shown.card!.id!)).reps).toBe(2);
     expect(ids).toContain(toNumber((await head(flow)).card!.id));
   });
@@ -2876,6 +2889,30 @@ describe('Today with reviews first', () => {
     }
   });
 
+  it('offers nothing after a lost response until the collection was counted', async ctx => {
+    if (!proc) return ctx.skip();
+    const { deck } = await wordDeck('Uncounted', 0, 0, 5);
+    ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
+    const flow = await make({ ...stage(deck, 2), stock: { remaining: 5 } });
+    const shown = await head(flow);
+    const real = globalThis.fetch;
+    const down = vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
+      if (String(args[0]).endsWith('/myamgiTodayAnswer')) await real(...args);
+      throw new TypeError('Failed to fetch');
+    });
+    try {
+      await expect(answer(flow, shown)).rejects.toThrow();
+      await expect(flow.recount()).rejects.toThrow();
+      await expect(flow.next()).rejects.toThrow();
+      await expect(flow.next()).rejects.toThrow();
+    } finally { down.mockRestore(); }
+    const next = await head(flow);
+    expect(next?.card!.id).not.toEqual(shown.card!.id);
+    expect(flow.counts.fresh).toBe(1);
+    await answer(flow, next);
+    expect(await head(flow)).toBeUndefined();
+  });
+
   it('changes nothing once the study day is over', async ctx => {
     if (!proc) return ctx.skip();
     const { deck } = await wordDeck('Midnight', 0, 3, 0);
@@ -2884,13 +2921,22 @@ describe('Today with reviews first', () => {
     const first = await head(flow);
     await answer(flow, first);
     await head(flow);
-    const before = await scheduler.undoStatus();
+    let before = await scheduler.undoStatus();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(flow.cutoff);
     try {
       expect(await flow.undo(before)).toBeUndefined();
       expect(await head(flow)).toBeUndefined();
     } finally { clock.mockRestore(); }
     expect(flow.rollover).toBe(true);
+    expect(await scheduler.undoStatus()).toEqual(before);
+    const later = await make({ ...stage(deck, 0), course: 'review', greens: 2 });
+    await answer(later, await head(later));
+    await head(later);
+    expect(await later.undo(await scheduler.undoStatus())).toBeTruthy();
+    before = await scheduler.undoStatus();
+    expect(later.canRedo(before)).toBe(true);
+    const over = vi.spyOn(Date, 'now').mockReturnValue(later.cutoff);
+    try { expect(await later.redo()).toBeUndefined(); } finally { over.mockRestore(); }
     expect(await scheduler.undoStatus()).toEqual(before);
     // A plan from another day never starts either.
     const old = new TodayStudy(flow.work, flow.cutoff + 86400000, 1, 'N2', true);

@@ -22,7 +22,7 @@ import { expect, it } from 'vitest';
 import type { DeckTreeNode } from '../anki/decks';
 import { deckTarget } from './data';
 import { beforeNew, reviewRows, type Bucket } from './reviewQueue';
-import { reviewPlan } from './plan';
+import { optionalKinds, reviewOrder, reviewPlan, type ReviewKind } from './plan';
 import { optionalRead } from './optionalRead';
 
 function deck(deckId: number, reviewCount: number, children: DeckTreeNode[] = [], newCount = 0) {
@@ -121,6 +121,16 @@ it('never counts a stop or a learning step as an order obstruction', () => {
     expect(rows.words?.readyAt).toBe(123000);
     expect(reviewRows(root, cards, 'N3', () => mix).words?.due).toBe(6 - blocked);
   }
+});
+
+it('puts only the core kinds before NEW when the engine serves reviews first', () => {
+  const root = deck(1, 4, [], 2);
+  const due = (kind: ReviewKind, first: boolean) =>
+    reviewRows(root, [[1, kind, 'N5', 4, 0, 0, 0, 0]], 'N3', () => 2, undefined, first)[kind]?.due;
+  expect(reviewOrder.map(kind => due(kind, false))).toEqual([0, 0, 0, 0]);
+  expect(reviewOrder.map(kind => due(kind, true))).toEqual([4, 4, 4, 4]);
+  expect(optionalKinds.map(kind => due(kind, true))).toEqual(optionalKinds.map(kind => due(kind, false)));
+  expect(optionalKinds.map(kind => due(kind, true))).toEqual([0, 0, 0, 0]);
 });
 
 it('cancels pending work on release and never publishes an obsolete result', async () => {

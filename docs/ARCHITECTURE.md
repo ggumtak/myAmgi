@@ -2,7 +2,7 @@
 
 myAmgi는 Android 휴대폰·태블릿용 Pro 앱과 개발용 PC 실행기가 같은 Anki 엔진과 화면을 쓰는 개인용 앱이다.
 일정 계산, FSRS, 검색, 가져오기·내보내기, 동기화와 통계는 공식 Anki 엔진에 맡긴다.
-엔진 의존성은 `io.github.david-allison:anki-backend-*:0.1.77-anki26.09.4`이다.
+엔진은 Anki 26.09.4에 오늘 공부용 복습 우선 큐를 더한 빌드이다. 버전과 SHA-256은 `tools/backend/lock.json`에 고정하고, 소스와 패치는 `tools/backend`에 있다.
 
 ## Why this shape
 

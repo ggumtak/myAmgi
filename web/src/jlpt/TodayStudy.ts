@@ -121,6 +121,7 @@ export class TodayStudy {
   rollover = false;
   private session?: today.Session;
   private shown?: today.Session;
+  private uncounted = false;
   // With `first` the engine serves every due review before NEW, in a session of its own.
   constructor(public work: Work, public cutoff: number, public version: number, private level?: Level,
     readonly first = false) {
@@ -147,7 +148,8 @@ export class TodayStudy {
       try { return await studyRead('myamgiTodayQueue', () => today.queue(session, 3)); }
       catch (error) {
         // Something else studied, or the collection was reopened.
-        if (again || !(error instanceof anki.AnkiError)) throw error;
+        // A screen already left must not end the session of the current one.
+        if (again || !(error instanceof anki.AnkiError) || (active && active !== this)) throw error;
         if (this.session === session) this.session = undefined;
       }
     }
@@ -161,9 +163,10 @@ export class TodayStudy {
   }
 
   // A lost response leaves it unknown whether the grade was stored. Never
-  // send it again. Count from the collection before offering another card.
+  // send it again. No card is offered until the collection was counted.
   recount() {
     if (!this.level || this.expired()) return;
+    this.uncounted = true;
     this.pending?.controller.abort();
     this.pending = pendingSnapshot(this.level, this.cutoff, this.pending?.version ?? this.version, this.first);
     this.discardQueue = true;
@@ -298,6 +301,7 @@ export class TodayStudy {
     this.work.stages = stages.filter(s => s === current || s.standby || s.slots || s.reds.size || s.greens);
     this.work.blocked = blocked;
     this.version = pending.version;
+    this.uncounted = false;
     this.discardQueue = true;
   }
 
@@ -542,8 +546,9 @@ export class TodayStudy {
     while (!stale() && !this.expired()) {
       // Undo owns the next offer. A refreshed tree must not spend its refund
       // or remove the restored stage before the exact card is checked.
+      if (this.uncounted && !this.pending) void this.recount();
       const ready = this.pending?.ready && !this.pending.controller.signal.aborted;
-      if (this.pending && (!this.stage || (!this.restored && ready))) {
+      if (this.pending && (!this.stage || this.uncounted || (!this.restored && ready))) {
         await this.refresh(this.pending.version);
         continue;
       }

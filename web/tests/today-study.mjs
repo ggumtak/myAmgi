@@ -1,4 +1,4 @@
-// From web with the desktop engine and Chrome installed:
+// From web with Chrome installed, after `npm run build` and `gradlew :desktop:installDist` (the card frame is served from there):
 // TODAY_CHROME=1 npx vitest run --configLoader native src/__tests__/ankiRpc.test.ts -t 'fills the word quota'
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -94,19 +94,40 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.keyboard.press('-');
     await word('W02');
     await progress(4, 29);
-    let done = 4, total = 29;
+    let done = 4, total = 29, left = 25;
     if (reviewsFirst) {
+      // The grade is stored, its response is lost and nothing can be read either.
+      // No key may send it again. Once the engine answers, the counts are right.
+      let sent = 0;
+      let down = true;
+      await page.route(baseUrl + '/_anki/**', async r => {
+        const method = r.request().url().split('/').pop();
+        if (method === 'myamgiTodayAnswer') { sent++; await r.fetch(); return r.abort(); }
+        return down && method !== 'getConfigJson' ? r.abort() : r.fallback();
+      });
+      await page.locator('.amgi-show-answer-btn').click();
+      await page.locator('.amgi-rate-easy').click();
+      const retry = page.getByRole('button', { name: '다시 시도', exact: true });
+      await retry.waitFor();
+      for (const key of ['1', '3', ' ', '4']) await page.keyboard.press(key);
+      assert.equal(sent, 1);
+      down = false;
+      await page.unroute(baseUrl + '/_anki/**');
+      await retry.click();
+      await word('W03');
+      assert.deepEqual(await counts.allTextContents(), ['새24', '학습0', '복습0']);
+      await progress(4, 28);
       // A page the system threw away starts a new session where the collection stands.
       await page.reload();
-      await word('W02');
+      await word('W03');
       done = 0;
-      total = 25;
+      total = left = 24;
       await progress(done, total);
     }
-    assert.equal(await page.locator('.amgi-study-count').first().textContent(), '새25');
-    for (let i = 0; i < 24; i++) await grade();
+    assert.equal(await page.locator('.amgi-study-count').first().textContent(), '새' + left);
+    for (let i = 1; i < left; i++) await grade();
     await word('W26');
-    done += 24;
+    done += left - 1;
     await progress(done, total);
     assert.equal(await page.evaluate(() => window.settlements), 0);
     await grade('again');

@@ -20,6 +20,7 @@ export const copy = {
   'jlpt.session.rolloverTitle': '하루가 바뀌었어요.',
   'jlpt.session.rolloverBody': '지금까지 공부한 기록은 저장했어요. 새 하루 분량으로 이어서 공부할 수 있어요.',
   'jlpt.session.rolloverStart': '새 오늘 공부 시작',
+  'jlpt.session.lost': '연결이 잠시 끊겨 기록에 맞춰 화면을 다시 불러왔어요. 그대로 이어가면 돼요.',
   'jlpt.session.syncRefreshed': '동기화 내용을 반영해 남은 분량을 다시 맞췄어요.',
   // Draft from the owner brief. Non-blocking notice on the first new card.
   'jlpt.session.transition': '복습 끝 · 새 카드로 넘어가요',

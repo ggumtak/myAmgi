@@ -1615,7 +1615,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         });
       } catch (err) {
         if (!flow && loop && activeCard.queue === 0) session.stopNew();
-        if (flow?.first || err instanceof anki.AnkiError) {
+        if (flow?.first && !(err instanceof anki.AnkiError)) {
+          // The grade may be stored. Close this display so no key can send it again.
+          currentCardIdRef.current = null;
+          preparedCacheRef.current.delete(cidNum);
+          if (await flow.recount()?.catch(() => null)) showToast(copy['jlpt.session.lost'], 'info');
+          await loadQueueAndActiveCard(true, 'reset');
+        } else if (err instanceof anki.AnkiError) {
           // The backend refused the answer: the card changed under the reviewer (edited or
           // reviewed elsewhere, the day rolled over). Nothing was saved, so show what the
           // queue holds now instead of leaving a card that can never be answered.
@@ -1623,8 +1629,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
             '채점을 저장하지 못해 카드를 다시 불러왔습니다. 한 번 더 채점해 주세요.',
             'info'
           );
+          if (flow?.first) currentCardIdRef.current = null;
           preparedCacheRef.current.delete(cidNum);
-          if (flow?.first && !(err instanceof anki.AnkiError)) await flow.recount()?.catch(() => undefined);
           await loadQueueAndActiveCard(true, 'reset');
         } else {
           showToast(
