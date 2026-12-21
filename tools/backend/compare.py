@@ -45,9 +45,9 @@ def prepare():
         require(digest(dest.read_bytes()) == checksum, f"checksum mismatch: {url}")
     classes = ROOT / "classes"
     classes.mkdir(exist_ok=True)
-    subprocess.run(["javac", "-cp", classpath("central"), "-d", classes,
-                    HERE / "Study.java", HERE / "Surface.java"], check=True)
-    surface("central")
+    run_java("javac", ["javac", "-cp", classpath("central"), "-d", classes,
+                       HERE / "Study.java", HERE / "Surface.java"])
+    surface("central", label="prepare-surface")
     save("inputs.json", PINS)
 
 
@@ -55,20 +55,37 @@ def classpath(side):
     return os.pathsep.join(str(ROOT / sub) for sub in ("classes", "deps/*", side + "/*"))
 
 
-def java(side, main, *args):
+def run_java(label, command):
+    # Stream directly to the artifact so timeouts and failed JVMs keep both logs.
+    stdout = REPORT / f"{label}.stdout.log"
+    stderr = REPORT / f"{label}.stderr.log"
+    try:
+        with stdout.open("wb") as out, stderr.open("wb") as err:
+            subprocess.run(command, stdout=out, stderr=err, check=True, timeout=120)
+    except (subprocess.SubprocessError, OSError) as exc:
+        message = f"{label} failed: {exc}"
+        for path in (stdout, stderr):
+            if path.is_file():
+                message += f"\nreport/{path.name}:\n" + path.read_bytes()[-2000:].decode(errors="replace")
+        raise RuntimeError(message) from exc
+    return stdout
+
+
+def java(side, main, *args, label=None):
     tmp = ROOT / "work" / side
     tmp.mkdir(parents=True, exist_ok=True)
-    return subprocess.check_output(["java", f"-Djava.io.tmpdir={tmp}", "-cp", classpath(side),
-                                    main, *args], text=True, timeout=120)
+    return run_java(f"{side}-{label or main.lower()}",
+                    ["java", f"-Djava.io.tmpdir={tmp}", "-cp", classpath(side), main, *args])
 
 
-def surface(side):
+def surface(side, *, label="surface"):
     dist = ROOT / side
     android = ROOT / "work" / side / "classes.jar"
     android.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(dist / AAR) as aar:
         android.write_bytes(aar.read("classes.jar"))
-    lines = java(side, "Surface", dist / CORE, dist / TESTING, android).splitlines()
+    stdout = java(side, "Surface", dist / CORE, dist / TESTING, android, label=label)
+    lines = stdout.read_text(encoding="utf-8").splitlines()
     for field, pin in (("ANKI_COMMIT_HASH", "anki"), ("BACKEND_GIT_COMMIT_HASH", "backend")):
         require(f"pin {field} {PINS[pin]}" in lines, f"{side} wrong {field}")
     counts = {k: sum(line.startswith(k + " ") for line in lines)
@@ -123,7 +140,7 @@ def differences(file):
 def compare():
     seed = ROOT / "work" / "seed"
     seed.mkdir()  # never reuse a previous run's databases
-    java("central", "Study", seed)
+    java("central", "Study", seed, label="seed")
     for mix in range(3):
         populate(seed / str(mix) / "collection.anki2")
     summary = {}

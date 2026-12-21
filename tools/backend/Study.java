@@ -57,8 +57,12 @@ public final class Study {
             try (var b = BackendFactory.getBackend()) {
                 b.openCollection(db.toString());
                 var day = b.schedTimingToday();
-                if (day.getDaysElapsed() != 30 || day.getNextDayAt() - seconds() < 3600 ||
-                        b.getDeckConfig(1).getConfig().getNewMixValue() != mix)
+                int actualMix = b.getDeckConfig(1).getConfig().getNewMixValue();
+                long remaining = day.getNextDayAt() - seconds();
+                System.err.printf(Locale.ROOT,
+                    "mix=%d attempt=%d daysElapsed=%d secondsToRollover=%d newMix=%d%n",
+                    mix, attempt, day.getDaysElapsed(), remaining, actualMix);
+                if (day.getDaysElapsed() != 30 || remaining < 3600 || actualMix != mix)
                     throw new IllegalStateException("unsafe rollover or incorrect preset");
                 Thread.sleep(1010 - System.currentTimeMillis() % 1000);
                 start = seconds();
@@ -109,6 +113,7 @@ public final class Study {
     }
 
     public static void main(String[] args) throws Exception {
+        RustBackendLoader.INSTANCE.setPRINT_DEBUG(true);
         RustBackendLoader.ensureSetup();
         BackendFactory.setDefaultLegacySchema(false);
         for (int mix = 0; mix <= 2; mix++) {

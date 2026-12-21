@@ -7,15 +7,21 @@ from contextlib import closing
 IDS = set(range(101, 109))
 
 
-def populate(path):
+def set_study_day(db, epoch):
     # Set local rollover about 12 hours away, with 30 whole scheduling days.
-    epoch = int(time.time())
     now = time.localtime(epoch)
     hour = (now.tm_hour + 12) % 24
-    today = epoch - (now.tm_hour - hour) % 24 * 3600 - now.tm_min * 60 - now.tm_sec
+    today = epoch - 12 * 3600 - now.tm_min * 60 - now.tm_sec
+    db.execute("UPDATE col SET crt=?", (today - 30 * 86400,))
+    # Fresh collections can omit rollover until the first scheduling call.
+    # Otherwise Anki falls back to 04:00 even though crt uses our chosen hour.
+    db.execute("""INSERT INTO config(key, usn, mtime_secs, val) VALUES('rollover', -1, ?, ?)
+                  ON CONFLICT(key) DO UPDATE SET val=excluded.val""", (epoch, str(hour).encode()))
+
+
+def populate(path):
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("UPDATE col SET crt=?", (today - 30 * 86400,))
-        db.execute("UPDATE config SET val=? WHERE key='rollover'", (str(hour).encode(),))
+        set_study_day(db, int(time.time()))
         mid, = db.execute("SELECT min(id) FROM notetypes").fetchone()
         for cid in sorted(IDS):
             db.execute("INSERT INTO notes VALUES(?,?,?,0,-1,'',?,'',0,0,'')",

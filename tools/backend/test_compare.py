@@ -5,14 +5,16 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
 import compare
 from assets import assets, digest
-from study import snapshot, validate
+from study import set_study_day, snapshot, validate
 
 
 class ComparisonTests(unittest.TestCase):
@@ -20,6 +22,35 @@ class ComparisonTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    @patch("study.time.localtime", time.gmtime)
+    def test_rollover_matches_creation_day(self):
+        # The UTC morning CI run used yesterday at 21:00 as its day boundary.
+        # Falling back to 04:00 instead makes this collection 31 days old.
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE col(crt);
+            INSERT INTO col VALUES(0);
+            CREATE TABLE config(key TEXT PRIMARY KEY, usn, mtime_secs, val);
+        """)
+        for hour in (9, 18):  # missing key, then an existing key
+            epoch = 20000 * 86400 + hour * 3600 + 39 * 60
+            set_study_day(db, epoch)
+            crt, = db.execute("SELECT crt FROM col").fetchone()
+            val, = db.execute("SELECT val FROM config WHERE key='rollover'").fetchone()
+            self.assertEqual(val, str((hour + 12) % 24).encode())
+            self.assertEqual(epoch - crt, 30 * 86400 + 12 * 3600 + 39 * 60)
+
+    def test_java_logs_survive_failure_and_keep_seed_separate(self):
+        with patch.object(compare, "REPORT", self.root):
+            compare.run_java("central-seed", [sys.executable, "-c", "print('seed')"])
+            failure = "import sys; print('native loader'); sys.exit('daysElapsed=31')"
+            with self.assertRaisesRegex(RuntimeError, "central-study.stderr.log:\ndaysElapsed=31"):
+                compare.run_java("central-study", [sys.executable, "-c", failure])
+            self.assertEqual((self.root / "central-seed.stdout.log").read_text(), "seed\n")
+            self.assertEqual((self.root / "central-study.stdout.log").read_text(), "native loader\n")
+            self.assertEqual((self.root / "central-study.stderr.log").read_text(), "daysElapsed=31\n")
 
     def test_json_differences_are_not_ignored(self):
         document = {"trace": [{"id": 101, "kind": "NEW", "states": "0a", "counts": [1, 0, 0]}],
