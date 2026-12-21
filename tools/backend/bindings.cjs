@@ -14,6 +14,7 @@ function canonical(text) {
     if (program.getSyntacticDiagnostics().length) throw Error("malformed JS module");
     const checker = program.getTypeChecker();
     const bindings = new Map();
+    const inferred = new Set();
     let hasEval = false;
     function declare(name) {
         if (!name || !ts.isIdentifier(name)) return;
@@ -23,6 +24,12 @@ function canonical(text) {
     function collect(node) {
         // A direct eval can resolve names embedded in strings.
         if (ts.isIdentifier(node) && node.text === "eval") hasEval = true;
+        if ((ts.isVariableDeclaration(node) || ts.isParameter(node)) && anonymous(node.initializer)) {
+            inferred.add(checker.getSymbolAtLocation(node.name));
+        } else if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)
+                && ts.isIdentifier(node.left) && anonymous(node.right)) {
+            inferred.add(checker.getSymbolAtLocation(node.left));
+        }
         // Direct exports and destructuring keys can expose the spelling.
         if (ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node)
                 || ts.isClassDeclaration(node) || ts.isParameter(node)
@@ -37,6 +44,37 @@ function canonical(text) {
     if (hasEval) return JSON.stringify([text]);
     const parts = [];
     let end = 0;
+    // Reading an explicit function/class as a value can expose its name
+    // through aliases, exports, computed properties or reflection. Ordinary
+    // direct calls don't observe that spelling. Anonymous functions can also
+    // acquire a name from a variable, parameter default or assignment.
+    function nameSensitive(sym, node) {
+        const decl = sym.declarations[0];
+        const p = node.parent;
+        if (decl.name === node || (ts.isCallExpression(p) && p.expression === node)) return false;
+        if (ts.isFunctionDeclaration(decl) || ts.isFunctionExpression(decl)
+                || ts.isClassDeclaration(decl) || ts.isClassExpression(decl)) return true;
+        if (!inferred.has(sym)) return false;
+        if (ts.isBinaryExpression(p) && p.left === node && ts.isAssignmentOperator(p.operatorToken.kind))
+            return false; // check the subsequent uses of the assigned binding
+        // Generated code uses temporary constructors and queues callbacks
+        // in arrays. Keep the spelling even there if the enclosing function
+        // reads a name, including indirectly through the array or instance.
+        const tempConstructor = ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.CommaToken
+            && p.right === node && ts.isParenthesizedExpression(p.parent)
+            && ts.isNewExpression(p.parent.parent) && p.parent.parent.expression === p.parent;
+        const queued = ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression)
+            && p.expression.name.text === "push";
+        if (!tempConstructor && !queued) return true;
+        const scope = ts.findAncestor(decl, ts.isFunctionLike) ?? file;
+        return /\bname\b/.test(scope.getText(file));
+    }
+    function anonymous(expr) {
+        if (!expr) return false;
+        expr = ts.skipParentheses(expr);
+        return ts.isArrowFunction(expr) ||
+            ((ts.isFunctionExpression(expr) || ts.isClassExpression(expr)) && !expr.name);
+    }
     function visit(node) {
         if (ts.isImportSpecifier(node)) {
             // {H} and {H as z} both import H. Retain that key and record
@@ -66,6 +104,7 @@ function canonical(text) {
                 sym = checker.getSymbolAtLocation(node);
             }
             if (bindings.has(sym)) {
+                retainName ||= nameSensitive(sym, node);
                 parts.push(text.slice(end, retainName ? node.end : node.getStart(file)), bindings.get(sym));
                 end = node.end;
             }

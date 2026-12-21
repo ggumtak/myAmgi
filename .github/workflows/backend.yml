@@ -60,7 +60,7 @@ jobs:
         with:
           path: &queue_target build/backend/droid/anki/out/rust/debug
           key: queue-target-${{ steps.inputs.outputs.base }}-${{ steps.inputs.outputs.patch }}
-      - name: Run scheduler::queue (including 16 myamgi tests)
+      - name: Run scheduler::queue (including 26 myamgi tests)
         id: tests
         shell: bash
         run: bash tools/backend/fast.sh test

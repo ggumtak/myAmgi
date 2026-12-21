@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import sys
@@ -168,6 +169,33 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(h.pop("stock"), h["central"])
         self.assertEqual(len(h), len(set(h.values())))
 
+    def test_observable_function_and_class_names_are_not_normalized(self):
+        cases = [
+            "function a(){};globalThis.result=a.name",
+            "function a(){};globalThis.result=a['name']",
+            "function a(){};const f=a;globalThis.result=f.name",
+            "function a(){};export{a as publicFn}",
+            "const a=()=>0;globalThis.result=a?.name",
+            "const a=function(){};const {name}=a",
+            "let a;a=()=>0;globalThis.result=a.name",
+            "let a;a=class{};globalThis.result=a.name",
+            "const a=()=>0;globalThis.result=Reflect.get(a,'name')",
+            "const a=()=>0,q=[];q.push(a);globalThis.result=q[0].name",
+            "class a{};globalThis.result=new a().constructor.name",
+            "const f=function a(){return a.name};f()",
+        ]
+        modules = {}
+        for i, source in enumerate(cases):
+            modules[f"left{i}"] = source
+            modules[f"right{i}"] = re.sub(r"\ba\b", "b", source)
+        modules.update(left="function a(){return 1}a()", right="function b(){return 1}b()")
+        modules.update(temp="let x;new(x=class{},x)", renamed="let y;new(y=class{},y)")
+        hashes = module_hashes(modules)
+        self.assertEqual(hashes["temp"], hashes["renamed"])
+        for i, source in enumerate(cases):
+            self.assertNotEqual(hashes[f"left{i}"], hashes[f"right{i}"], source)
+        self.assertEqual(hashes["left"], hashes["right"])
+
     def test_only_verified_chunk_renames_warn(self):
         def build(side, filename, code, static=b"original"):
             path = self.root / side / compare.AAR
@@ -201,6 +229,10 @@ class ComparisonTests(unittest.TestCase):
                 run()
             build("stock", "DlqeJ8pM.mjs", "let b=1;use(b)", static=b"changed")
             with self.assertRaisesRegex(ValueError, "reviewer.js"):
+                run()
+            build("central", "vcVFeGWw.mjs", "function a(){};globalThis.result=a.name")
+            build("stock", "DlqeJ8pM.mjs", "function b(){};globalThis.result=b.name")
+            with self.assertRaisesRegex(ValueError, "module1.mjs"):
                 run()
 
     def test_js_bindings_are_scope_aware(self):

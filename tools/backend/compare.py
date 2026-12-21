@@ -214,6 +214,10 @@ def compare(variant="stock"):
         diff += differences("api.txt") + differences("jni.json")
     else:
         diff += v1_surfaces()
+        # Source-file mode compiles this probe against the generated v1 API.
+        # Study.java stays binary-compatible with Central and stock.
+        java("v1", HERE / "V1Session.java", seed / "2" / "collection.anki2",
+             ROOT / "work" / "v1" / "session.anki2", label="session")
         stock = traces["stock"]
         # Compare all persisted bytes of each preset against stock of the same
         # mix. Everything else in Today must equal the stock mix=1 run.
