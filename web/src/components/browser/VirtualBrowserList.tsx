@@ -464,7 +464,7 @@ export function VirtualBrowserList({
                   columns.retry();
                   setRetry(n => n + 1);
                 }}>
-                항목을 불러오지 못했어요. 다시 시도
+                항목을 불러오지 못했어요 · 다시 시도
               </button>
             );
             const entry = cacheRef.current.get(id);

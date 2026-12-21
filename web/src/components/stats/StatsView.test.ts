@@ -12,25 +12,46 @@ it('bounds the whole statistics read including graph body and permits a fresh lo
   const graphs = vi.spyOn(anki, 'graphs').mockResolvedValue({} as anki.GraphsResponse)
     .mockImplementationOnce(() => new Promise(() => {}));
   const parent = new AbortController();
-  const load = () => readStats({ kind: 'all' }, parent.signal);
+  const load = () => readStats({ kind: 'all' }, parent.signal, vi.fn());
   const timed = expect(load()).rejects.toBeInstanceOf(ReadTimeoutError);
   await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
   await timed;
   expect(graphs).toHaveBeenCalledOnce();
   expect(graphs.mock.calls[0][2]?.aborted).toBe(true);
   expect(decks.mock.calls[0][2]).toBe(graphs.mock.calls[0][2]);
-  expect(await load()).toEqual({ decks: [], name: null, graphs: {} });
+  expect(await load()).toEqual({ name: null, graphs: {} });
   expect(graphs).toHaveBeenCalledTimes(2);
 });
 
-it('does not dispatch graphs after a cancelled scope resolves late', async () => {
+it('offers a smaller scope before the whole-collection graph times out', async () => {
+  vi.useFakeTimers();
+  const onDecks = vi.fn();
+  const choices = [{ name: 'test' }];
+  vi.spyOn(anki, 'getDeckNames').mockResolvedValue(choices);
+  const graphs = vi.spyOn(anki, 'graphs').mockResolvedValue({} as anki.GraphsResponse)
+    .mockImplementationOnce(() => new Promise(() => {}));
+  const { signal } = new AbortController();
+  const timed = expect(readStats({ kind: 'all' }, signal, onDecks)).rejects.toBeInstanceOf(ReadTimeoutError);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onDecks).toHaveBeenCalledExactlyOnceWith(choices);
+  expect(onDecks).toHaveBeenCalledBefore(graphs);
+  await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+  await timed;
+  const name = onDecks.mock.calls[0][0][0].name;
+  expect(await readStats({ kind: 'name', name }, signal, onDecks)).toEqual({ name, graphs: {} });
+  expect(graphs.mock.calls[1][0]).toBe(anki.buildSearchTerm('deck', name));
+});
+
+it('does not publish decks or dispatch graphs after a cancelled scope resolves late', async () => {
   let finish!: () => void;
   vi.spyOn(anki, 'getDeckNames').mockImplementation(() => new Promise(resolve => { finish = () => resolve([]); }));
   const graphs = vi.spyOn(anki, 'graphs');
   const caller = new AbortController();
-  const result = readStats({ kind: 'all' }, caller.signal);
+  const onDecks = vi.fn();
+  const result = readStats({ kind: 'all' }, caller.signal, onDecks);
   caller.abort();
   finish();
   await expect(result).rejects.toBe(caller.signal.reason);
+  expect(onDecks).not.toHaveBeenCalled();
   expect(graphs).not.toHaveBeenCalled();
 });

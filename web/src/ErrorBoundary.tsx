@@ -11,7 +11,7 @@ export class RouteLoadError extends Error {}
 
 export function lazyRoute<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
   return lazy(() => load().catch(cause => {
-    throw new RouteLoadError('앱 화면을 불러오지 못했습니다', { cause });
+    throw new RouteLoadError('앱 화면을 불러오지 못했어요.', { cause });
   }));
 }
 
@@ -28,7 +28,7 @@ function RouteFailure({ hash }: { hash: string }) {
   const { syncStatus, syncProgress, mediaSyncProgress, updateProgress } = useAppSync();
   const blocked = busy || modal || syncStatus?.running || syncStatus?.mediaRunning ||
     syncProgress || mediaSyncProgress || updateProgress?.phase === 'running' || updateProgress?.phase === 'start';
-  return <ErrorState message="앱 화면을 불러오지 못했습니다" retryLabel="다시 불러오기"
+  return <ErrorState title="문제가 생겼어요" message="앱 화면을 불러오지 못했어요." retryLabel="다시 불러오기"
     onRetry={blocked ? undefined : () => {
       if (canReloadRoute(hash)) window.location.reload();
     }} />;

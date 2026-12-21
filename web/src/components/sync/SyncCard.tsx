@@ -335,7 +335,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
     if (!statusFailed || checking) return <div role="status">상태 확인 중</div>;
     return (
       <div role="alert" className="amgi-sync-banner amgi-sync-banner--error">
-        동기화 상태를 확인하지 못했습니다.
+        동기화 상태를 확인하지 못했어요.
         <button type="button" className="amgi-btn amgi-btn-secondary" onClick={async () => {
           if (retry.current) return;
           retry.current = new AbortController();

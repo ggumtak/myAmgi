@@ -588,7 +588,7 @@ export const NoteEditorView: React.FC<{
     await mic.toggle(setRecording, () => {
       showToast('마이크 권한을 사용할 수 없어 파일 선택기를 엽니다.');
       audioInputRef.current?.click();
-    }, () => {
+    }, () => showToast('녹음 저장에 실패했습니다.', 'error'), () => {
       const targetFieldIdx = focusedFieldIdxRef.current;
       return async (blob, current) => {
         const ext = blob.type.includes('ogg') ? 'ogg' : 'webm';

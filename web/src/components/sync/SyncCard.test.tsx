@@ -13,6 +13,7 @@ it('reserves login for a confirmed logged-out status and offers a local retry on
   expect(render()).toContain('상태 확인 중');
   expect(render()).not.toContain('type="password"');
   state.statusFailed = true;
+  expect(render()).toContain('동기화 상태를 확인하지 못했어요.');
   expect(render()).toContain('다시 시도');
   expect(render()).not.toContain('type="password"');
   state.statusFailed = false;

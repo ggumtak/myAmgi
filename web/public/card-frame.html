@@ -1374,7 +1374,7 @@
             }
             scheduleScrollState(true);
             setTimeout(function () { scheduleScrollState(true); }, 80);
-            postToParent({ type: 'rendered', side: state.side, id: msg.renderId });
+            postToParent({ type: 'rendered', side: state.side });
 
             // The reviewer replaces #qa asynchronously. Inspect only the requested
             // render after that update, without holding up the timer above.

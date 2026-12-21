@@ -34,9 +34,10 @@ function setup(failure?: 'construct' | 'start' | 'stop') {
   const mic = microphone();
   const save = vi.fn<(blob: Blob, current: () => boolean) => void>();
   const fallback = vi.fn();
-  const toggle = () => mic.toggle(vi.fn(), fallback, () => save);
+  const saveFailed = vi.fn();
+  const toggle = () => mic.toggle(vi.fn(), fallback, saveFailed, () => save);
   const released = () => tracks.forEach(t => expect(t.stop).toHaveBeenCalledOnce());
-  return { toggle, save, fallback, grant: () => grant(), getUserMedia, recorders, released, dispose: mic.dispose };
+  return { toggle, save, saveFailed, fallback, grant: () => grant(), getUserMedia, recorders, tracks, released, dispose: mic.dispose };
 }
 
 it('ignores double start and releases a late grant after leaving', async () => {
@@ -65,6 +66,31 @@ it.each(['construct', 'start', 'stop', 'error', 'unmount'] as const)('releases e
   m.released();
   expect(m.save).not.toHaveBeenCalled();
   expect(m.fallback).toHaveBeenCalledTimes(['start', 'construct'].includes(failure) ? 1 : 0);
+  expect(m.saveFailed).toHaveBeenCalledTimes(failure === 'stop' ? 1 : 0);
+});
+
+it.each([0, 3])('waits for final data after error and handles %i bytes once at stop', async size => {
+  const m = setup();
+  const pending = m.toggle();
+  m.grant();
+  await pending;
+  const recorder = m.recorders[0];
+  recorder.state = 'inactive';
+  recorder.onerror?.();
+  recorder.ondataavailable?.({ data: new Blob([new Uint8Array(size)]) });
+  expect(m.tracks[0].stop).not.toHaveBeenCalled();
+  expect(m.save).not.toHaveBeenCalled();
+  expect(m.saveFailed).not.toHaveBeenCalled();
+  recorder.onstop?.();
+  recorder.onstop?.();
+  m.released();
+  expect(m.fallback).not.toHaveBeenCalled();
+  expect(m.saveFailed).toHaveBeenCalledTimes(size ? 0 : 1);
+  expect(m.save).toHaveBeenCalledTimes(size ? 1 : 0);
+  if (size) {
+    expect(m.save.mock.calls[0][0].size).toBe(size);
+    expect(m.save).toHaveBeenCalledBefore(m.tracks[0].stop);
+  }
 });
 
 it('includes final chunks exactly once, isolated by recorder, and guards late insertion', async () => {

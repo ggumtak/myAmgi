@@ -19,12 +19,15 @@ export function microphone() {
       pending = false;
       if (active) release(active);
     },
-    async toggle(recording: (on: boolean) => void, fallback: () => void,
+    async toggle(recording: (on: boolean) => void, fallback: () => void, saveFailed: () => void,
       onStart: () => (blob: Blob, current: () => boolean) => void) {
       if (pending) return;
       if (active) {
         if (active.state === 'inactive') return;
-        try { active.stop(); } catch { if (active) release(active); }
+        try { active.stop(); } catch {
+          if (active) release(active);
+          saveFailed();
+        }
         recording(false);
         return;
       }
@@ -42,19 +45,23 @@ export function microphone() {
         active = recorder;
         const save = onStart();
         const chunks: Blob[] = [];
+        let failed = false;
         recorder.ondataavailable = ev => {
           if (ev.data.size) chunks.push(ev.data);
         };
         recorder.onerror = () => {
-          if (active !== recorder) return;
-          release(recorder);
-          recording(false);
+          // The final dataavailable and stop events follow the error.
+          failed = true;
         };
         recorder.onstop = () => {
           if (active !== recorder) return;
-          release(recorder);
-          recording(false);
-          save(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }), current);
+          try {
+            if (failed && !chunks.length) saveFailed();
+            else save(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }), current);
+          } finally {
+            release(recorder);
+            recording(false);
+          }
         };
         recorder.start();
         recording(true);

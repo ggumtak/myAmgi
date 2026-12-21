@@ -1043,10 +1043,11 @@ const StatsHourlyCard = memo(function StatsHourlyCard({
   );
 });
 
-export function readStats(scope: DeckScope, parent: AbortSignal) {
+export function readStats(scope: DeckScope, parent: AbortSignal, onDecks: (decks: anki.DeckNameId[]) => void) {
   return withReadTimeout(parent, async signal => {
     const decks = await anki.getDeckNames(false, true, signal);
     signal.throwIfAborted();
+    onDecks(decks);
     let name: string | null = null;
     if (scope.kind === 'name') name = scope.name;
     if (scope.kind === 'id') {
@@ -1056,7 +1057,7 @@ export function readStats(scope: DeckScope, parent: AbortSignal) {
     signal.throwIfAborted();
     const search = name ? anki.buildSearchTerm('deck', name) : '';
     const graphs = await anki.graphs(search, STREAK_FETCH_DAYS, signal);
-    return { decks, name, graphs };
+    return { name, graphs };
   });
 }
 
@@ -1104,9 +1105,8 @@ export const StatsView: React.FC = () => {
     setLoadError(null);
     setLoadErrorLog(undefined);
     try {
-      const result = await readStats(deckScope, signal);
+      const result = await readStats(deckScope, signal, setDecks);
       if (signal.aborted) return;
-      setDecks(result.decks);
       setSelectedDeck(result.name);
       setGraphsData(result.graphs);
     } catch (err) {

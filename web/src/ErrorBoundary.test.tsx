@@ -15,7 +15,10 @@ it('keeps normal retry for render errors and offers reload only for a route reje
   protectedRoute.state.error = new RouteLoadError();
   expect(renderToStaticMarkup(protectedRoute.render())).not.toContain('다시 불러오기');
   boundary.state.error = new RouteLoadError();
-  expect(renderToStaticMarkup(boundary.render())).toContain('다시 불러오기');
+  const routeFailure = renderToStaticMarkup(boundary.render());
+  expect(routeFailure).toContain('문제가 생겼어요');
+  expect(routeFailure).toContain('앱 화면을 불러오지 못했어요.');
+  expect(routeFailure).toContain('다시 불러오기');
 });
 
 it('rechecks navigation and concurrent host and engine writes before reload', async () => {
