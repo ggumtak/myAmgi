@@ -197,6 +197,7 @@ class ComparisonTests(unittest.TestCase):
             "const a=()=>0,q=[];q.push(a);globalThis.result=q[0].name",
             "let q=[];function f(){const a=()=>0;q.push(a)}f();globalThis.result=q[0].name",
             "class a{};globalThis.result=new a().constructor.name",
+            "let x;function f(){let a=class{constructor(){x=this}};new(0,a)()}f();globalThis.result=x.constructor.name",
             "const f=function a(){return a.name};f()",
         ]
         modules = {}

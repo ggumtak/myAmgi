@@ -60,7 +60,7 @@ jobs:
           # Cargo rechecks the target and runs the tests even on an exact hit.
           key: ${{ steps.inputs.outputs.prefix }}${{ steps.inputs.outputs.patch }}
           restore-keys: ${{ steps.inputs.outputs.prefix }}
-      - name: Run scheduler::queue (including 28 myamgi tests)
+      - name: Run scheduler::queue (including 33 myamgi tests)
         id: tests
         shell: bash
         run: bash tools/backend/fast.sh test

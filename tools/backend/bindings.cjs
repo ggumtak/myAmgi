@@ -59,11 +59,15 @@ function canonical(text, reviewed = false) {
         if (!inferred.has(sym)) return false;
         if (ts.isBinaryExpression(p) && p.left === node && ts.isAssignmentOperator(p.operatorToken.kind))
             return false; // check the subsequent uses of the assigned binding
-        // A callback can escape its enclosing function through the array.
-        // Only the pinned SvelteKit callback below gets an exception.
+        // Constructors can leak this outside the declaring scope. Outside
+        // reviewed chunks allow only the inline empty class in new(x=class{},x).
         const tempConstructor = ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.CommaToken
             && p.right === node && ts.isParenthesizedExpression(p.parent)
-            && ts.isNewExpression(p.parent.parent) && p.parent.parent.expression === p.parent;
+            && ts.isNewExpression(p.parent.parent) && p.parent.parent.expression === p.parent
+            && (reviewed || (ts.isExpressionStatement(p.parent.parent.parent)
+                && ts.isBinaryExpression(p.left) && p.left.operatorToken.kind === ts.SyntaxKind.EqualsToken
+                && ts.isIdentifier(p.left.left) && checker.getSymbolAtLocation(p.left.left) === sym
+                && ts.isClassExpression(p.left.right) && !p.left.right.heritageClauses && !p.left.right.members.length));
         const queued = reviewed && ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression)
             && p.expression.name.text === "push";
         if (!tempConstructor && !queued) return true;
