@@ -9,7 +9,7 @@ import root from '../src/anki/generated/anki-json.js';
 
 // Bundle the current sources in memory. Desktop has no Pro ledger, so count
 // calls at the reviewer boundary and leave the production settlement path intact.
-export async function studyWords({ baseUrl, headers }) {
+export async function studyWords({ baseUrl, headers, reviewsFirst }) {
   const output = await build({
     entryPoints: ['../src/main.tsx'], bundle: true, write: false, jsx: 'automatic', format: 'esm',
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{"BASE_URL":"./"}' },
@@ -42,6 +42,14 @@ export async function studyWords({ baseUrl, headers }) {
       const json = Buffer.from(JSON.stringify({ level: 'N3', examDate: '2099-07-04' }));
       return r.fulfill({ body: Buffer.from(root.lookupType('anki.generic.Json').encode({ json }).finish()) });
     });
+    // An engine without the patch reports no such flag. The app then keeps the preset's order.
+    if (!reviewsFirst) await page.route(baseUrl + '/api/host/info', async r => {
+      const response = await r.fetch();
+      const { todayReviewsFirstV1: _, ...info } = await response.json();
+      await r.fulfill({ response, json: info });
+    });
+    const used = new Set();
+    page.on('request', r => used.add(r.url().split('/').pop()));
     await page.route(baseUrl + '/index.html', r => r.fulfill({ contentType: 'text/html',
       body: '<div id="root"></div><script>window.settlements=0</script><script type="module" src="/main.js"></script>' }));
     await page.route(baseUrl + '/main.js', r => r.fulfill({ contentType: 'application/javascript', body: output.outputFiles[0].text }));
@@ -86,15 +94,25 @@ export async function studyWords({ baseUrl, headers }) {
     await page.keyboard.press('-');
     await word('W02');
     await progress(4, 29);
+    let done = 4, total = 29;
+    if (reviewsFirst) {
+      // A page the system threw away starts a new session where the collection stands.
+      await page.reload();
+      await word('W02');
+      done = 0;
+      total = 25;
+      await progress(done, total);
+    }
     assert.equal(await page.locator('.amgi-study-count').first().textContent(), '새25');
     for (let i = 0; i < 24; i++) await grade();
     await word('W26');
-    await progress(28, 29);
+    done += 24;
+    await progress(done, total);
     assert.equal(await page.evaluate(() => window.settlements), 0);
     await grade('again');
     await page.locator('.amgi-study-count--learn.is-current').waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새0', '학습1', '복습0']);
-    await checkAgain(28, 29);
+    await checkAgain(done, total);
     assert.equal(await page.evaluate(() => window.settlements), 0);
     await grade();
     await page.getByText('오늘 끝', { exact: true }).waitFor();
@@ -105,5 +123,7 @@ export async function studyWords({ baseUrl, headers }) {
     assert.equal(await page.locator('.jlpt-breakdown').count(), 0);
     assert.equal(await start.count(), 0);
     assert.equal(await page.evaluate(() => window.settlements), 1);
+    assert.equal(used.has('myamgiTodayAnswer'), reviewsFirst);
+    assert.equal(used.has('answerCard'), !reviewsFirst);
   } finally { await browser.close(); }
 }

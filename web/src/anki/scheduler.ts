@@ -58,18 +58,13 @@ export function recordedAnswerMs(msTaken: number, capSecs?: number | null) {
   return taken;
 }
 
-/**
- * Answers a card. The Rust backend stores `millisecondsTaken` in the revlog as given
- * (Anki's clients cap it themselves), so pass the deck's "maximum answer seconds"
- * (`DeckConfig.capAnswerTimeToSecs`) as `capSecs` to match Anki.
- */
-export async function answerCard(
+export function cardAnswer(
   cardId: number | Long,
   states: SchedulingStates,
   rating: Rating,
   msTaken: number,
   capSecs?: number | null
-): Promise<AnkiTypes.collection.OpChanges> {
+): AnkiTypes.scheduler.CardAnswer.$Properties {
   const taken = recordedAnswerMs(msTaken, capSecs);
   let newState: AnkiTypes.scheduler.SchedulingState.$Properties | null | undefined;
   switch (rating) {
@@ -90,14 +85,23 @@ export async function answerCard(
       break;
   }
 
-  return rpc('answerCard', anki.scheduler.CardAnswer, anki.collection.OpChanges, {
+  return {
     cardId,
     currentState: states.current,
     newState,
     rating,
     answeredAtMillis: Date.now(),
     millisecondsTaken: taken,
-  });
+  };
+}
+
+/**
+ * Answers a card. The Rust backend stores `millisecondsTaken` in the revlog as given
+ * (Anki's clients cap it themselves), so pass the deck's "maximum answer seconds"
+ * (`DeckConfig.capAnswerTimeToSecs`) as `capSecs` to match Anki.
+ */
+export async function answerCard(...answer: Parameters<typeof cardAnswer>): Promise<AnkiTypes.collection.OpChanges> {
+  return rpc('answerCard', anki.scheduler.CardAnswer, anki.collection.OpChanges, cardAnswer(...answer));
 }
 
 export async function renderExistingCard(

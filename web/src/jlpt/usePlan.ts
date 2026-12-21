@@ -57,12 +57,12 @@ export function prepareHomePlan(signal: AbortSignal, prefs: HostPrefs) {
 type ClockWriter = ReturnType<typeof goalClock>['writer'];
 
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
-  source: NonNullable<Awaited<ReturnType<typeof identity>>>, signal: AbortSignal) {
-  const base = await loadSnapshot(tree, signal, source.goal, source.timingToday, planKey(version, day) + '/' + source.id);
+  source: NonNullable<Awaited<ReturnType<typeof identity>>>, first: boolean, signal: AbortSignal) {
+  const base = await loadSnapshot(tree, signal, source.goal, source.timingToday, planKey(version, day) + '/' + source.id, first);
   const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, base.clock, s);
   // loadSnapshot already submitted both review reads. Publish even a failed
   // result immediately and only dispatch another pair on explicit retry.
-  const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s, undefined, planQueries()), base.reviews ?? null);
+  const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s, undefined, planQueries(), first), base.reviews ?? null);
   return { ...base, reviews, kanji: optionalRead(detailed),
     dailyKanji: optionalRead(s => dailyKanji(base.root, day, base.clock, base.goal.level, s)),
     journals: planJournals(source.stamp, base.goal.level) };
@@ -142,6 +142,8 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
   const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, retryPrefs, patchPrefsFromLatest } = useApp();
   const latestPrefs = useRef(prefs);
   latestPrefs.current = prefs;
+  // Known before prefsHydrated and fixed while the page lives, so not part of the key.
+  const first = info?.todayReviewsFirstV1 === true;
   const key = planKey(collectionVersion, day);
   const [request, retry] = useState(0);
   const [result, setResult] = useState<State>();
@@ -167,7 +169,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
       if (source && (tree || (previous.current?.id && previous.current.id.split('/')[0] !== source.stamp))) {
         setResult({ key, id, clock });
       }
-      const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, s), signal);
+      const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, first, s), signal);
       if (signal.aborted) return;
       cache = { key, data, id, clock, at: Date.now() };
       setResult(cache);
@@ -181,7 +183,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
       controller.abort();
       reading.current = false;
     };
-  }, [key, day, tree, collectionVersion, request, prefsHydrated, patchPrefsFromLatest, prepared]);
+  }, [key, day, tree, collectionVersion, request, prefsHydrated, patchPrefsFromLatest, prepared, first]);
   useEffect(() => {
     if (tree || section === '문제' || !day || !prefsHydrated) return;
     const { handler: refresh, cancel } = returnRefresh(() => {

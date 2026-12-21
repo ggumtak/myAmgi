@@ -95,7 +95,8 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
 }
 
 export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: ReactNode }) {
-  const { navigate, collectionVersion } = useApp();
+  const { navigate, collectionVersion, info } = useApp();
+  const first = info?.todayReviewsFirstV1 === true;
   const [customDeck, setCustomDeck] = useState<number>();
   const { reviews, kanji, words, grammar, time } = plan;
   const focus = useMemo(() => focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0], [plan.attempts, plan.goal.level]);
@@ -107,9 +108,9 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
   const optionalIncomplete = optionalKinds.some(kind => reviews.rows[kind]?.retry || reviews.rows[kind]?.pending);
   useEffect(() => {
     if (ready && location.hash === '#/jlpt?start=1' && work.stages.length && Date.now() < plan.cutoff) {
-      location.replace(startToday(work, plan.cutoff, collectionVersion, plan.goal.level));
+      location.replace(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
     }
-  }, [ready, work, plan.cutoff, collectionVersion, plan.goal.level]);
+  }, [ready, work, plan.cutoff, collectionVersion, plan.goal.level, first]);
 
   function newTask(title: string, quota: Plan['words']) {
     if (plan.failedCourses?.has(quota === words ? 'words' : 'grammar') && plan.retryCourses) {
@@ -142,7 +143,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
       <PaceSummary plan={plan}>
         {!!ready && (work.stages.length ? <>
           <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => {
-            if (Date.now() < plan.cutoff) navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level));
+            if (Date.now() < plan.cutoff) navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
           }}>
             <IconPlay size={18} />
             {work.started ? copy['jlpt.today.resume'] : copy['jlpt.today.start']}

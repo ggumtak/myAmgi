@@ -26,6 +26,8 @@ export interface HostInfo {
   studyReminders?: boolean;
   offlineTransfer?: boolean;
   profileProtocol?: number;
+  /** The engine can put reviews first in Today, whatever the deck preset says. */
+  todayReviewsFirstV1?: boolean;
 }
 
 export interface ReminderStatus {

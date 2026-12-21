@@ -1,5 +1,6 @@
 import { copy } from '../copy/remaining';
 import * as anki from '../anki';
+import * as today from '../anki/today';
 import proto from '../anki/generated';
 import { rows } from '../anki/noteFields';
 import { singleRead, studyRead } from '../anki/readScheduler';
@@ -33,7 +34,7 @@ const queue = () => studyRead('getQueuedCards', () => anki.getQueuedCards(3));
 const status = () => studyRead('getUndoStatus', anki.undoStatus);
 const empty = () => proto.scheduler.QueuedCards.create({});
 
-async function snapshot(level: Level, cutoff: number, signal: AbortSignal) {
+async function snapshot(level: Level, cutoff: number, first: boolean, signal: AbortSignal) {
   const [{ planQueries }, { timing, readOrder, reviewRows }, { readBuckets }] =
     await Promise.all([import('./data'), import('./reviewQueue'), import('./counts')]);
   const [root, clock] = await Promise.all([
@@ -45,16 +46,16 @@ async function snapshot(level: Level, cutoff: number, signal: AbortSignal) {
   const buckets = await readBuckets(clock, signal, query);
   const needed = new Set(buckets.filter(([, kind, , greens]) => kind && reviewOrder.includes(kind) && greens)
     .map(([id]) => String(id)));
-  const rows = reviewRows(root, buckets, level, await readOrder(signal, root, query, needed));
+  const rows = reviewRows(root, buckets, level, first ? () => 1 : await readOrder(signal, root, query, needed));
   if (reviewOrder.some(kind => rows[kind]?.failed)) throw Error(copy['loop.unknown']);
   return { root, ...reviewStages(rows) };
 }
 
-function pendingSnapshot(level: Level, cutoff: number, version: number, retry = false) {
+function pendingSnapshot(level: Level, cutoff: number, version: number, first: boolean, retry = false) {
   const controller = new AbortController();
   const pending = {
     controller, version, level, ready: false, retry,
-    read: snapshot(level, cutoff, controller.signal),
+    read: snapshot(level, cutoff, first, controller.signal),
   };
   const finish = () => { pending.ready = true; };
   pending.read.then(finish, finish);
@@ -118,7 +119,11 @@ export class TodayStudy {
   settled = false;
   notice = false;
   rollover = false;
-  constructor(public work: Work, public cutoff: number, public version: number, private level?: Level) {
+  private session?: today.Session;
+  private shown?: today.Session;
+  // With `first` the engine serves every due review before NEW, in a session of its own.
+  constructor(public work: Work, public cutoff: number, public version: number, private level?: Level,
+    readonly first = false) {
     this.goal = this.counts.total;
   }
 
@@ -127,12 +132,50 @@ export class TodayStudy {
     return this.rollover;
   }
 
+  private async begin() {
+    const session = await studyRead('myamgiTodayBegin', today.begin);
+    // The engine has just read its clock again, so its day wins over the plan's.
+    if (session.cutoff !== this.cutoff) this.rollover = true;
+    return this.session = session;
+  }
+
+  async fetch() {
+    if (!this.first) return queue();
+    for (let again = false;; again = true) {
+      const session = this.session ?? await this.begin();
+      if (this.rollover) return empty();
+      try { return await studyRead('myamgiTodayQueue', () => today.queue(session, 3)); }
+      catch (error) {
+        // Something else studied, or the collection was reopened.
+        if (again || !(error instanceof anki.AnkiError)) throw error;
+        if (this.session === session) this.session = undefined;
+      }
+    }
+  }
+
+  // One attempt with the session the card was shown in. Its answer must not
+  // reach a later session, where the same card may be a different display.
+  async answer(...card: Parameters<typeof anki.answerCard>): Promise<void> {
+    if (!this.first) await anki.answerCard(...card);
+    else await today.answer(this.shown!, ...card);
+  }
+
+  // A lost response leaves it unknown whether the grade was stored. Never
+  // send it again. Count from the collection before offering another card.
+  recount() {
+    if (!this.level || this.expired()) return;
+    this.pending?.controller.abort();
+    this.pending = pendingSnapshot(this.level, this.cutoff, this.pending?.version ?? this.version, this.first);
+    this.discardQueue = true;
+    return this.pending.read;
+  }
+
   // A quiet change may arrive even while the first question is rendering.
   // It must neither cancel that render nor mutate the displayed stage.
   prepareRefresh(version: number) {
     if (version <= (this.pending?.version ?? this.version) || !this.level || this.expired()) return;
     this.pending?.controller.abort();
-    this.pending = pendingSnapshot(this.level, this.cutoff, version);
+    this.pending = pendingSnapshot(this.level, this.cutoff, version, this.first);
     this.discardQueue = true;
     return this.pending.read;
   }
@@ -152,7 +195,7 @@ export class TodayStudy {
     const pending = this.pending;
     if (!pending) return;
     pending.controller.abort();
-    if (!pending.retry) this.pending = pendingSnapshot(pending.level, this.cutoff, pending.version, true);
+    if (!pending.retry) this.pending = pendingSnapshot(pending.level, this.cutoff, pending.version, this.first, true);
   }
 
   async hide(card: Card, note: boolean, mode: anki.BuryOrSuspendMode) {
@@ -196,7 +239,7 @@ export class TodayStudy {
   async refresh(version: number) {
     this.prepareRefresh(version);
     if (this.pending?.controller.signal.aborted) {
-      this.pending = pendingSnapshot(this.pending.level, this.cutoff, this.pending.version, true);
+      this.pending = pendingSnapshot(this.pending.level, this.cutoff, this.pending.version, this.first, true);
     }
     const pending = this.pending;
     if (!pending) return;
@@ -291,7 +334,7 @@ export class TodayStudy {
   }
 
   async undo(s: Status) {
-    if (!this.canUndo(s)) return;
+    if (!this.canUndo(s) || (this.first && this.expired())) return;
     s = await status();
     if (!this.canUndo(s)) return;
     const change = this.history.at(-1)!;
@@ -339,7 +382,7 @@ export class TodayStudy {
   }
 
   async redo() {
-    if (!this.canRedo(await status())) return;
+    if ((this.first && this.expired()) || !this.canRedo(await status())) return;
     const result = await anki.redo();
     const change = this.undone.pop()!;
     this.lastStep = result.newStatus?.lastStep ?? undefined;
@@ -457,6 +500,7 @@ export class TodayStudy {
 
   private offer(q: anki.QueuedCards, start: Stage['course']) {
     if (this.expired()) return empty();
+    this.shown = this.session;
     const card = q.cards[0].card!;
     const id = anki.toNumber(card.id);
     const did = anki.toNumber(card.deckId);
@@ -550,7 +594,7 @@ export class TodayStudy {
         this.redoOffer = undefined;
         if (exact) return this.offer(exact, start);
       }
-      let q = prefetched ?? await queue();
+      let q = prefetched ?? await this.fetch();
       prefetched = undefined;
       if (stale() || this.expired()) break;
       const head = q.cards[0]?.card;
@@ -558,7 +602,7 @@ export class TodayStudy {
         this.deck = undefined;
         if (!await this.select(stage.deckId)) q = empty();
         else {
-          q = await queue();
+          q = await this.fetch();
           if (q.cards[0]?.card && !await this.belongs(q.cards[0].card)) throw Error(copy['loop.unknown']);
         }
       }
@@ -614,8 +658,8 @@ export class TodayStudy {
 }
 
 let active: TodayStudy | undefined;
-export function startToday(work: Work, cutoff: number, version: number, level: Level) {
-  active = new TodayStudy(work, cutoff, version, level);
+export function startToday(work: Work, cutoff: number, version: number, level: Level, first = false) {
+  active = new TodayStudy(work, cutoff, version, level, first);
   return studyPath(active.stage.deckId, 'jlpt') + '&today=1';
 }
 export function currentToday() { return active; }
