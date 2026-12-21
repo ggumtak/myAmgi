@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeBooks, bookPace, elapsed, eligible, readiness, result, safeLink, threeInRow, validMock,
+import { activeBooks, archivedBooks, bookPace, nextAt, restoredBook, elapsed, eligible, readiness, result, safeLink, threeInRow, validMock,
   type Book, type Mock } from './companion';
 import { activeTimer, timerPatch, union, type Records } from './companionStorage';
 import { practiceAwards } from './milestoneLogic';
@@ -89,5 +89,38 @@ describe('companion', () => {
     expect(all.books[0]).toMatchObject({ current: 3, title: 'B' });
     expect(all.mocks).toHaveLength(3);
     expect(practiceAwards(all).map(m => m.id)).toEqual(['mock', 'mock.pass', 'mock.safety', 'mock.three']);
+  });
+});
+
+describe('archived books', () => {
+  it('lists archived unfinished books newest first for their own skill', () => {
+    const list: Book[] = [
+      { ...book, id: 'r2', at: 2, archived: true }, { ...book, id: 'r5', at: 5, archived: true },
+      { ...book, id: 'l6', at: 6, archived: true, skill: 'listening' },
+      { ...book, id: 'done', at: 7, archived: true, current: 23 }, { ...book, id: 'live', at: 8 },
+    ];
+    expect(archivedBooks(list, 'reading').map(b => b.at)).toEqual([5, 2]);
+    expect(archivedBooks(list, 'listening')).toHaveLength(1);
+  });
+
+  it('restores under the same id with a later stamp and no archived key', () => {
+    const old: Book = { ...book, archived: true, at: 5000 };
+    expect(restoredBook(old, 5000)).toEqual({ ...book, at: 5001 });
+    expect('archived' in restoredBook(old, 5000)).toBe(false);
+    expect(restoredBook(old, 9000).at).toBe(9000);
+    expect(nextAt({ ...book, at: 9e12 }, 1)).toBe(9e12 + 1);
+    expect(activeBooks([restoredBook(old, 1)], 'reading')).toHaveLength(1);
+    expect(old.archived).toBe(true);
+  });
+
+  it('lets the restore win the merge even after a same-millisecond archive or a fast remote clock', () => {
+    const archived = { ...book, archived: true, at: nextAt(book, 1) };
+    const restored = restoredBook(archived, 1);
+    const records = (books: Book[]): Records => ({ books, sessions: [], mocks: [] });
+    expect(union([records([book]), records([archived]), records([restored])]).books).toEqual([restored]);
+    const remote = { ...book, archived: true, at: 9e12 };
+    const back = restoredBook(remote, 1);
+    expect(union([records([remote]), records([back])]).books).toEqual([back]);
+    expect(activeBooks(union([records([remote]), records([back])]).books, 'reading')).toHaveLength(1);
   });
 });

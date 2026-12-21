@@ -1,4 +1,5 @@
-import { lazy, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { lazyRoute } from '../ErrorBoundary';
 import { invalidateHome } from '../home/snapshot';
 import { detectMaterial } from './scope';
 
@@ -8,7 +9,7 @@ export async function prepareToday() {
   ready = view.default;
   return view;
 }
-const lazyView = lazy(prepareToday);
+const lazyView = lazyRoute(prepareToday);
 export function useTodayView() {
   return useState(() => ready ?? lazyView)[0];
 }

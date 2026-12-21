@@ -1,5 +1,6 @@
 import type React from 'react';
 import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { withReadTimeout } from '../../anki/readDeadline';
 import * as anki from '../../anki';
 import { toNumber } from '../../anki';
 import { useApp } from '../../context/AppContext';
@@ -1042,6 +1043,30 @@ const StatsHourlyCard = memo(function StatsHourlyCard({
   );
 });
 
+export function statsDeckName(scope: DeckScope, decks: anki.DeckNameId[]) {
+  if (scope.kind === 'name') return scope.name;
+  if (scope.kind === 'id') return decks.find(d => toNumber(d.id) === scope.id)?.name || null;
+  return null;
+}
+
+export function readStats(scope: DeckScope, parent: AbortSignal, onDecks: (decks: anki.DeckNameId[]) => void) {
+  return withReadTimeout(parent, async signal => {
+    const decks = await anki.getDeckNames(false, true, signal);
+    signal.throwIfAborted();
+    onDecks(decks);
+    let name = statsDeckName(scope, decks);
+    if (scope.kind === 'id' && !name) {
+      name = (await anki.getDeck(scope.id, signal)).name;
+      signal.throwIfAborted();
+      if (!name) throw new Error('덱 정보를 불러오지 못했습니다.');
+      onDecks([...decks.filter(d => toNumber(d.id) !== scope.id), { id: scope.id, name }]);
+    }
+    signal.throwIfAborted();
+    const search = name ? anki.buildSearchTerm('deck', name) : '';
+    return anki.graphs(search, STREAK_FETCH_DAYS, signal);
+  });
+}
+
 export const StatsView: React.FC = () => {
   const { collectionVersion, navigate, registerBackHandler } = useApp();
 
@@ -1049,7 +1074,8 @@ export const StatsView: React.FC = () => {
   const [deckScope, setDeckScope] = useState<DeckScope>(() =>
     typeof window !== 'undefined' ? scopeFromHash(window.location.hash) : { kind: 'all' }
   );
-  const [selectedDeck, setSelectedDeck] = useState<string | null>(null);
+  const selectedDeck = statsDeckName(deckScope, decks);
+  const scopeLabel = selectedDeck ?? (deckScope.kind === 'id' ? `#${deckScope.id}` : null);
   const [deckPickerOpen, setDeckPickerOpen] = useState(false);
 
   const [graphsData, setGraphsData] = useState<anki.GraphsResponse | null>(null);
@@ -1060,7 +1086,7 @@ export const StatsView: React.FC = () => {
   const [includeInactive, setIncludeInactive] = useState(false);
   const [showOfficialIframe, setShowOfficialIframe] = useState(false);
 
-  const loadGenRef = useRef(0);
+  const request = useRef<AbortController | null>(null);
 
   // Sync deep link `#/stats?deck=<id>` on hashchange
   useEffect(() => {
@@ -1079,43 +1105,24 @@ export const StatsView: React.FC = () => {
   const searchQuery = selectedDeck ? anki.buildSearchTerm('deck', selectedDeck) : '';
 
   const loadStats = useCallback(async () => {
-    const gen = ++loadGenRef.current;
+    request.current?.abort();
+    request.current = new AbortController();
+    const { signal } = request.current;
     setLoading(true);
     setLoadError(null);
     setLoadErrorLog(undefined);
     try {
-      const deckList = await anki.getDeckNames(false, true).catch(() => [] as anki.DeckNameId[]);
-      if (gen !== loadGenRef.current) return;
-      setDecks(deckList);
-
-      let resolvedName: string | null = null;
-      if (deckScope.kind === 'name') {
-        resolvedName = deckScope.name;
-      } else if (deckScope.kind === 'id') {
-        const match = deckList.find((d) => toNumber(d.id) === deckScope.id);
-        if (match?.name) {
-          resolvedName = match.name;
-        } else {
-          const single = await anki.getDeck(deckScope.id).catch(() => null);
-          if (gen !== loadGenRef.current) return;
-          resolvedName = single?.name ?? null;
-        }
-      }
-
-      setSelectedDeck(resolvedName);
-      const effectiveSearch = resolvedName ? anki.buildSearchTerm('deck', resolvedName) : '';
-      const statsRes = await anki.graphs(effectiveSearch, STREAK_FETCH_DAYS);
-      if (gen !== loadGenRef.current) return;
-
-      setGraphsData(statsRes);
+      const graphs = await readStats(deckScope, signal, setDecks);
+      if (signal.aborted) return;
+      setGraphsData(graphs);
     } catch (err) {
-      if (gen !== loadGenRef.current) return;
+      if (signal.aborted) return;
       setLoadError(
         err instanceof Error ? err.message : '통계 데이터를 불러오는 중 오류가 발생했습니다.'
       );
       setLoadErrorLog(err instanceof Error ? err.stack || err.message : String(err));
     } finally {
-      if (gen === loadGenRef.current) {
+      if (!signal.aborted) {
         setLoading(false);
       }
     }
@@ -1123,6 +1130,7 @@ export const StatsView: React.FC = () => {
 
   useEffect(() => {
     void loadStats();
+    return () => request.current?.abort();
   }, [loadStats, collectionVersion]);
 
   useStudyRollover(graphsData?.rolloverHour, loadStats);
@@ -1253,7 +1261,7 @@ export const StatsView: React.FC = () => {
         <button
           type="button"
           className="amgi-chip amgi-stats-scope-chip"
-          aria-pressed={selectedDeck === null}
+          aria-pressed={deckScope.kind === 'all'}
           onClick={() => setDeckScope({ kind: 'all' })}
         >
           전체 덱
@@ -1261,11 +1269,11 @@ export const StatsView: React.FC = () => {
         <button
           type="button"
           className="amgi-chip amgi-stats-scope-chip"
-          aria-pressed={selectedDeck !== null}
+          aria-pressed={deckScope.kind !== 'all'}
           onClick={() => setDeckPickerOpen(true)}
         >
           <span className="amgi-stats-scope-chip-label">
-            {selectedDeck ? `덱별: ${selectedDeck}` : '덱 선택'}
+            {scopeLabel ? `덱별: ${scopeLabel}` : '덱 선택'}
           </span>
           <IconChevronDown size={16} />
         </button>
@@ -1636,13 +1644,13 @@ export const StatsView: React.FC = () => {
           {
             id: '__all__',
             label: '전체 덱',
-            selected: selectedDeck === null,
+            selected: deckScope.kind === 'all',
             onSelect: () => setDeckScope({ kind: 'all' }),
           },
           ...decks.map((d) => ({
             id: String(toNumber(d.id)),
             label: d.name || '덱',
-            selected: selectedDeck === d.name,
+            selected: deckScope.kind === 'id' ? deckScope.id === toNumber(d.id) : deckScope.kind === 'name' && deckScope.name === d.name,
             onSelect: () =>
               setDeckScope(d.name ? { kind: 'name', name: d.name } : { kind: 'all' }),
           })),

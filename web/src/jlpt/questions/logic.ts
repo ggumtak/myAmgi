@@ -52,3 +52,16 @@ export function questionSlot(attempts: readonly Attempt[], day: string, pool?: {
 export function clock(ms: number) {
   return Math.floor(ms / 60_000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
 }
+
+// Back inside a visible set: ask before dropping unanswered items, else leave as before.
+// A save in flight never traps Back: the write finishes on its own.
+export function backAction(s: { active: boolean; total: number; saved: number; exam: boolean }) {
+  if (!s.active) return 'pass' as const;
+  return s.saved < s.total && (s.saved > 0 || s.exam) ? 'ask' as const : 'pass' as const;
+}
+
+export function leaveMessage(saved: number, remaining: number) {
+  return saved > 0
+    ? `지금까지 제출한 ${saved}문제의 답은 이미 저장됐어요. 지금 나가면 남은 ${remaining}문제는 이어서 풀 수 없어요.`
+    : '아직 제출한 답이 없어요. 지금 나가면 이 실전 세트가 끝나요.';
+}

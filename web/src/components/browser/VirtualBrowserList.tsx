@@ -13,6 +13,29 @@ import { exceededLongPressSlop, formatShortDeckLabel } from './browserLogic';
 // A previous instance may still be finishing a read while a new browser mounts.
 let rowQueue = Promise.resolve();
 
+// Called only inside rowQueue. A failed setup is shared state, so scrolling
+// must not resubmit it. Reuse a successful setup even if its viewport left.
+export function columnSetup() {
+  let ready = '', failed = '';
+  return {
+    retry() { failed = ''; },
+    async ensure(signature: string, columns: string[]) {
+      if (ready === signature) return true;
+      if (failed === signature) return false;
+      ready = '';
+      try {
+        await anki.setActiveBrowserColumns(columns);
+        ready = signature;
+        failed = '';
+        return true;
+      } catch {
+        failed = signature;
+        return false;
+      }
+    },
+  };
+}
+
 export const OVERSCAN = 8;
 export const LRU_CACHE_LIMIT = 1500;
 
@@ -152,6 +175,9 @@ export function VirtualBrowserList({
   const [startRow, setStartRow] = useState(0);
   const startRowRef = useRef(0);
   const scrollRafRef = useRef(0);
+  const [failures, setFailures] = useState<ReadonlySet<number>>(() => new Set());
+  const [retry, setRetry] = useState(0);
+  const [columns] = useState(columnSetup);
   const [, setRenderTick] = useState(0);
 
   // Must match the row heights in browser.css (.amgi-brow / .amgi-table-row).
@@ -184,7 +210,6 @@ export function VirtualBrowserList({
   const cacheRef = useRef<Map<number, { row: anki.BrowserRow; gen: number }>>(new Map());
   const cacheGenRef = useRef<number>(cacheGeneration);
   const cacheSigRef = useRef<string>('');
-  const activeColsReadySigRef = useRef<string>('');
   const repaintFrame = useRef(0);
   const fetchTokenRef = useRef(0);
   const longPressTimerRef = useRef<number | null>(null);
@@ -276,16 +301,16 @@ export function VirtualBrowserList({
   // before switching columns. Overlapping viewports can reuse reads already in flight.
   useEffect(() => {
     const token = fetchTokenRef.current;
+    setFailures(old => old.size ? new Set() : old);
     const controller = new AbortController();
     let cancelled = false;
     const run = async () => {
       if (cancelled || controller.signal.aborted) return;
       const missing = visibleIds.filter((id) => !isFresh(id));
       if (!missing.length) return;
-      if (activeColsReadySigRef.current !== columnSignature) {
-        await anki.setActiveBrowserColumns(effectiveColumns);
-        if (cancelled || controller.signal.aborted) return;
-        activeColsReadySigRef.current = columnSignature;
+      if (!await columns.ensure(columnSignature, effectiveColumns)) {
+        if (!cancelled) setFailures(new Set(missing));
+        return;
       }
       let cursor = 0;
       const worker = async () => {
@@ -308,7 +333,9 @@ export function VirtualBrowserList({
               });
             }
           } catch {
-            // A row may have been deleted since the search or aborted on scroll.
+            if (!cancelled && token === fetchTokenRef.current) {
+              setFailures(old => new Set(old).add(id));
+            }
           }
         }
       };
@@ -319,7 +346,7 @@ export function VirtualBrowserList({
       cancelled = true;
       controller.abort();
     };
-  }, [visibleIds, effectiveColumns, isEink, columnSignature, cacheGeneration]);
+  }, [visibleIds, effectiveColumns, isEink, columnSignature, cacheGeneration, columns, retry]);
 
   const colIndexMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -430,6 +457,16 @@ export function VirtualBrowserList({
           style={{ transform: `translateY(${startIdx * rowHeight}px)` }}
         >
           {visibleIds.map((id, localIdx) => {
+            if (failures.has(id)) return (
+              <button key={id} type="button" className="amgi-btn amgi-btn-secondary"
+                style={{ height: rowHeight, width: '100%' }}
+                onClick={() => {
+                  columns.retry();
+                  setRetry(n => n + 1);
+                }}>
+                항목을 불러오지 못했어요 · 다시 시도
+              </button>
+            );
             const entry = cacheRef.current.get(id);
             const row = entry?.row;
             // Touch LRU order gently on read

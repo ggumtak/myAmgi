@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { displayTicks } from '../displayTicks';
 import { studyDayKey } from '../../components/decks/deckListLogic';
 import { host } from '../../host';
 import { useApp } from '../../context/AppContext';
 import { resolveFontScale } from '../../studyPrefs';
-import { EmptyState, LoadingState } from '../../ui';
+import { EmptyState, LoadingState, SheetOrDialog } from '../../ui';
 import { InlineRetry } from '../InlineRetry';
 import { useToast } from '../../ui/Toast';
 import type { Plan } from '../usePlan';
 import { Feedback, Results } from './Feedback';
 import { QuickSet, QuestionSetup, type QuestionSet } from './QuestionSetup';
 import { ordered } from './selection';
-import { clock, grade, shuffle, summarize } from './logic';
+import { backAction, clock, grade, leaveMessage, shuffle, summarize } from './logic';
 import { storeAttempt } from './storage';
 import { typeLabels, type Attempt, type QuestionType } from './types';
 import './parser.css';
@@ -34,15 +35,26 @@ interface Props {
 
 function Timer({ elapsed, seconds }: { elapsed: () => number; seconds: number }) {
   const [ms, setMs] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => setMs(elapsed()), 500);
-    return () => clearInterval(id);
-  }, [elapsed]);
+  useEffect(() => displayTicks(() => setMs(elapsed()), 500), [elapsed]);
   return <span role="timer" className="jlpt-muted">{clock(ms)} / 권장 {clock(seconds * 1000)}</span>;
 }
 
+export function LeaveConfirm({ saved, remaining, stay, leave }: {
+  saved: number; remaining: number; stay: () => void; leave: () => void;
+}) {
+  return (
+    <SheetOrDialog open title="중간에 나갈까요?" onClose={stay}
+      footer={<>
+        <button type="button" className="amgi-btn amgi-btn-secondary" onClick={leave}>나가기</button>
+        <button type="button" className="amgi-btn amgi-btn-primary" onClick={stay}>계속 풀기</button>
+      </>}>
+      <div>{leaveMessage(saved, remaining)}</div>
+    </SheetOrDialog>
+  );
+}
+
 export function QuestionRunner({ path, plan, hour, error, retry, leave, celebration }: Props) {
-  const { prefs, setPrefs, markLocalActivity } = useApp();
+  const { prefs, setPrefs, markLocalActivity, goBack, registerBackHandler } = useApp();
   const { showToast } = useToast();
   const [set, setSession] = useState<QuestionSet>();
   const [answers, setAnswers] = useState<Attempt[]>([]);
@@ -50,6 +62,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   const [picked, setChoice] = useState<string>();
   const [placed, setPlaced] = useState<(string | undefined)[]>([]);
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
   const lock = useRef(false);
   const origin = useRef('');
   const anchor = useRef<HTMLDivElement>(null);
@@ -75,6 +88,18 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   const sessionData = useRef(plan?.questions);
   const data = plan?.questions ?? (set ? sessionData.current : undefined);
   const visible = !!data && !!plan && (!set || origin.current === data.log.collection);
+  const asks = backAction({ active: !!set && visible, total: set?.items.length ?? 0, saved: answers.length, exam: set?.mode === 'exam' }) === 'ask';
+  const back = useRef<() => boolean>(() => false);
+  back.current = () => {
+    if (asks) setConfirm(true);
+    return asks;
+  };
+  // Open sheets take Back first through the modal stack; this only guards an unfinished set.
+  const hasSet = !!set;
+  useEffect(() => {
+    if (!hasSet) return;
+    return registerBackHandler(() => back.current());
+  }, [hasSet, registerBackHandler]);
 
   // Count only visible question time. Explanations, saving and setup are outside the timed block.
   useEffect(() => {
@@ -115,6 +140,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
     setAnswers([]);
     setChoice(undefined);
     setPlaced([]);
+    setConfirm(false);
   }, [data]);
 
   function advance() {
@@ -252,6 +278,9 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
           )}
         </>
       )}
+      {confirm && asks && <LeaveConfirm saved={answers.length} remaining={set.items.length - answers.length}
+        stay={() => setConfirm(false)}
+        leave={() => { setConfirm(false); goBack('#/jlpt', { force: true }); }} />}
     </div>
   );
 }

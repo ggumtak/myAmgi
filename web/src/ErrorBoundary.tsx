@@ -1,6 +1,38 @@
-import { Component, useEffect, useRef, type ErrorInfo, type ReactNode } from 'react';
+import { Component, lazy, useEffect, useRef, useSyncExternalStore, type ComponentType, type ErrorInfo, type ReactNode } from 'react';
 import { announceClientError, describeError as describe, recordClientError, subscribeClientErrors } from './clientErrors';
-import { ErrorState, useToast } from './ui';
+import { ErrorState, hasOpenModal, useToast } from './ui';
+import { subscribeToModalChanges } from './ui/SheetOrDialog';
+import { useAppSync } from './context/AppContext';
+import { hasPendingOperations, subscribeOperations } from './pendingOperations';
+
+// Only opt in top-level, non-study screens. Nested lazy widgets can fail
+// after a form is dirty and must never turn normal Retry into a reload.
+export class RouteLoadError extends Error {}
+
+export function lazyRoute<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  return lazy(() => load().catch(cause => {
+    throw new RouteLoadError('앱 화면을 불러오지 못했어요.', { cause });
+  }));
+}
+
+const cleanRoute = /^#\/?(?:(?:stats|browse|notetypes|settings|card-info)(?:[/?]|$)|jlpt(?:\?|$))/;
+
+export function canReloadRoute(hash: string) {
+  return cleanRoute.test(hash) &&
+    window.location.hash === hash && !hasPendingOperations() && !hasOpenModal();
+}
+
+function RouteFailure({ hash }: { hash: string }) {
+  const busy = useSyncExternalStore(subscribeOperations, hasPendingOperations, hasPendingOperations);
+  const modal = useSyncExternalStore(subscribeToModalChanges, hasOpenModal, hasOpenModal);
+  const { syncStatus, syncProgress, mediaSyncProgress, updateProgress } = useAppSync();
+  const blocked = busy || modal || syncStatus?.running || syncStatus?.mediaRunning ||
+    syncProgress || mediaSyncProgress || updateProgress?.phase === 'running' || updateProgress?.phase === 'start';
+  return <ErrorState title="문제가 생겼어요" message="앱 화면을 불러오지 못했어요." retryLabel="다시 불러오기"
+    onRetry={blocked ? undefined : () => {
+      if (canReloadRoute(hash)) window.location.reload();
+    }} />;
+}
 
 let globalHandlersInstalled = false;
 
@@ -80,6 +112,7 @@ export interface AppErrorBoundaryProps {
   title?: string;
   /** Clear the error when the hash route changes (per-route boundary). */
   resetOnHashChange?: boolean;
+  routeHash?: string;
   /** Root boundary: retry reloads the page (providers may be broken). */
   reloadOnRetry?: boolean;
 }
@@ -131,6 +164,9 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   render(): ReactNode {
     const { error, componentStack } = this.state;
     if (!error) return this.props.children;
+    if (this.props.routeHash && cleanRoute.test(this.props.routeHash) && error instanceof RouteLoadError) {
+      return <RouteFailure hash={this.props.routeHash} />;
+    }
     const { message, detail } = describe(error);
     const errorLog = [detail, componentStack.trim()].filter(Boolean).join('\n\n');
     return (
