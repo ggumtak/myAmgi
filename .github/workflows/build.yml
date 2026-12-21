@@ -246,6 +246,14 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      # Gradle finds the patched engine only in tools/backend/repo. Every file must match lock.json.
+      - name: Fetch the locked Anki engine
+        run: python3 tools/backend/fetch.py --lock tools/backend/lock.json
+
+      # The web tests talk to the real engine through the desktop host and skip those cases without it.
+      - name: Build the desktop host for the web tests
+        run: ./gradlew --stacktrace :desktop:installDist
+
       - name: Build Pro web UI
         working-directory: web
         env:

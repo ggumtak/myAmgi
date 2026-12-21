@@ -339,6 +339,20 @@ class TestUiBundles(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unexpected UI version"):
                     package()
 
+    def test_every_build_verifies_the_engine_before_gradle_and_tests_the_web_against_it(self) -> None:
+        workflow = (TOOLS_DIR.parent / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        steps = workflow.split("  keep-signing-key:", 1)[0].split("\n      - ")[1:]
+        def position(text: str) -> int:
+            return next(i for i, step in enumerate(steps) if text in step)
+        fetch = position("python3 tools/backend/fetch.py --lock tools/backend/lock.json")
+        desktop = position("run: ./gradlew --stacktrace :desktop:installDist")
+        self.assertEqual(desktop, position("run: ./gradlew"))
+        self.assertLess(fetch, desktop)
+        self.assertLess(desktop, position("npm test"))
+        for step in (steps[fetch], steps[desktop]):
+            self.assertNotIn("if:", step)
+            self.assertNotIn("continue-on-error", step)
+
     def test_both_release_paths_publish_the_zip_before_the_announcement(self) -> None:
         workflow = (TOOLS_DIR.parent / ".github/workflows/build.yml").read_text(encoding="utf-8")
         self.assertEqual(workflow.split("UI_FILES: ", 1)[1].splitlines()[0].split(), self.files)
