@@ -32,6 +32,9 @@ for engine in stock v1; do
     # Expose both history stacks for observation and control the clock.
     /usr/bin/sed -i -E 's/^    (undo_steps|redo_steps):/    pub(crate) \1:/' rslib/src/undo/mod.rs
     /usr/bin/sed -i 's/^fn elapsed() -> time::Duration {/thread_local! { pub static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }\nfn elapsed() -> time::Duration { time::Duration::from_millis(NOW.get()) }\n#[allow(dead_code)] fn real_elapsed() -> time::Duration {/' rslib/src/timestamp.rs
+    # Keep interval fuzz and the load balancer on in test builds (stock skips them under cfg!(test)).
+    /usr/bin/sed -i 's/^    if \*crate::PYTHON_UNIT_TESTS || cfg!(test) {$/    if *crate::PYTHON_UNIT_TESTS {/' rslib/src/scheduler/answering/mod.rs
+    grep -q '^    if \*crate::PYTHON_UNIT_TESTS {$' rslib/src/scheduler/answering/mod.rs
     queue=rslib/src/scheduler/queue
     cp "$work/differential.rs" "$queue/differential.rs"
     if [[ $engine == stock ]]; then

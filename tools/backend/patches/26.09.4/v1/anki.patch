@@ -57,7 +57,15 @@ index ff81d86fa67f8cf24efce1c27d199f7e80522856..4661f8314c3c79ac3913ce8dfb663230
  impl CardAnswer {
      fn cap_answer_secs(&mut self, max_secs: u32) {
          self.milliseconds_taken = self.milliseconds_taken.min(max_secs * 1000);
-@@ -318,7 +325,29 @@ impl Collection {
+@@ -244,6 +251,7 @@ impl Collection {
+             .state
+             .card_queues
+             .as_ref()
++            .or(self.state.retired_queue.as_deref())
+             .and_then(|card_queues| card_queues.load_balancer.as_ref())
+         {
+             // Only get_deck_config when load balancer is enabled
+@@ -318,7 +326,29 @@ impl Collection {
          self.transact(Op::AnswerCard, |col| col.answer_card_inner(answer))
      }
 
@@ -87,7 +95,7 @@ index ff81d86fa67f8cf24efce1c27d199f7e80522856..4661f8314c3c79ac3913ce8dfb663230
          let card = self
              .storage
              .get_card(answer.card_id)?
-@@ -326,7 +355,7 @@ impl Collection {
+@@ -326,7 +356,7 @@ impl Collection {
          let original = card.clone();
          let usn = self.usn()?;
 
@@ -96,7 +104,7 @@ index ff81d86fa67f8cf24efce1c27d199f7e80522856..4661f8314c3c79ac3913ce8dfb663230
          answer.cap_answer_secs(updater.config.inner.cap_answer_time_to_secs);
          let current_state = updater.current_card_state();
          // If the states aren't equal, it's probably because some time has passed.
-@@ -338,6 +367,15 @@ impl Collection {
+@@ -338,6 +368,15 @@ impl Collection {
              answer.current_state,
          );
 
