@@ -32,7 +32,7 @@ function BookSetup({ book, skill, deadline, practice, close }: {
     setBusy(true);
     try {
       await practice.save({ book: {
-        id: book?.id ?? writerId(), at: Date.now(), skill, title, current, total,
+        id: book?.id ?? writerId(), at: book ? nextAt(book) : Date.now(), skill, title, current, total,
         unit: Number(data.get('unit')), deadline: String(data.get('deadline')), link,
       } });
       close();
@@ -167,7 +167,7 @@ function SessionSheet({ plan, practice, timer, book, close }: {
   }
   async function open() {
     if (!safeLink(link)) return setError('링크를 확인해 주세요.');
-    if (book && link !== book.link) await practice.save({ book: { ...book, at: Date.now(), link } });
+    if (book && link !== book.link) await practice.save({ book: { ...book, at: nextAt(book), link } });
     if (!book && !await setPrefs({ [audioKey]: link })) throw new Error('Link write failed');
     setEdit(false);
     await host.platformOpenExternal(link);
@@ -185,7 +185,7 @@ function SessionSheet({ plan, practice, timer, book, close }: {
       await practice.save({
         session: { id: writerId(), at, day: plan.day, minutes: Number(data.get('minutes')),
           skill: timer.skill, book: book?.id, correct, total, reasons: selected },
-        book: advance && data.has('advance') ? { ...book, current: book.current + 1, at } : undefined,
+        book: advance && data.has('advance') ? { ...book, current: book.current + 1, at: nextAt(book, at) } : undefined,
       });
       close();
     });
