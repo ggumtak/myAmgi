@@ -2,6 +2,7 @@ package com.ggumtak.myamgi.host
 
 import com.ggumtak.myamgi.engine.AnkiEngine
 import com.ggumtak.myamgi.engine.EngineHealth
+import com.ggumtak.myamgi.engine.TodayStale
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.io.File
@@ -162,11 +163,35 @@ class HostApi(
         if (!lock.tryLock()) throw HostError(409, "파일 이전이 진행 중입니다.", "busy")
         if (importing) unsafeCalls.incrementAndGet()
         return try {
-            if (importing) profile.replace { AnkiEngine.rawCall(method, body) }
-            else AnkiEngine.rawCall(method, body)
+            when {
+                importing -> profile.replace { AnkiEngine.rawCall(method, body) }
+                method.startsWith("myamgiToday") -> todayCall(method, body)
+                else -> AnkiEngine.rawCall(method, body)
+            }
         } finally {
             lock.unlock()
             if (importing) unsafeCalls.decrementAndGet()
+        }
+    }
+
+    // The session token on its own line, then the unchanged protobuf request.
+    private fun todayCall(method: String, body: ByteArray): ByteArray {
+        if (!AnkiEngine.todayReviewsFirstV1) throw NoSuchMethodException(method)
+        if (method == "myamgiTodayBegin") return AnkiEngine.todayBegin().toByteArray()
+        val end = body.indexOf('\n'.code.toByte())
+        if (end < 0) throw HostError.badRequest("today-token", "today-token")
+        val token = String(body, 0, end, Charsets.US_ASCII)
+        val request = body.copyOfRange(end + 1, body.size)
+        return try {
+            when (method) {
+                "myamgiTodayQueue" -> AnkiEngine.todayQueue(token, request)
+                "myamgiTodayAnswer" -> AnkiEngine.todayAnswer(token, request)
+                else -> throw NoSuchMethodException(method)
+            }
+        } catch (e: TodayStale) {
+            throw HostError(409, "today-stale", "today-stale")
+        } catch (e: IllegalArgumentException) {
+            throw HostError.badRequest(e.message ?: "today-answer", "today-answer")
         }
     }
 
@@ -184,7 +209,8 @@ class HostApi(
             "offlineTransfer" to true,
             "profileProtocol" to UiBundle.PROFILE_PROTOCOL,
             "uiVersion" to ui.version(),
-            "backendVersion" to BACKEND_VERSION
+            "backendVersion" to BACKEND_VERSION,
+            "todayReviewsFirstV1" to AnkiEngine.todayReviewsFirstV1
         )
     }
 

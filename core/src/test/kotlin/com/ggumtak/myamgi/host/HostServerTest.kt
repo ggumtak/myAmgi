@@ -96,6 +96,35 @@ class HostServerTest {
 
     private fun JsonObject.s(key: String) = this[key]!!.jsonPrimitive.content
 
+    @Test fun todaySessionsReachTheEngineOnlyWithTheirToken() {
+        login()
+        fun call(name: String, text: String = "", body: ByteArray = ByteArray(0)) =
+            http.post("/_anki/$name", text.toByteArray() + body)
+        val supported = AnkiEngine.todayReviewsFirstV1
+        assertEquals(supported, api("info").second["todayReviewsFirstV1"]!!.jsonPrimitive.content.toBoolean())
+        val begun = call("myamgiTodayBegin")
+        if (!supported) {
+            assertEquals(404, begun.status)
+            assertEquals(404, call("myamgiTodayQueue", "x\n").status)
+            return
+        }
+        val (token, day) = begun.text.split(' ')
+        assertTrue(day.toLong() > System.currentTimeMillis() / 1000)
+        val request = anki.scheduler.GetQueuedCardsRequest.newBuilder().setFetchLimit(1).build().toByteArray()
+        assertEquals(200, call("myamgiTodayQueue", "$token\n", request).status)
+        assertEquals(400, call("myamgiTodayQueue", token).status)
+        assertEquals(404, call("myamgiTodayOther", "$token\n").status)
+        val bad = anki.scheduler.CardAnswer.newBuilder()
+            .setNewState(anki.scheduler.SchedulingState.newBuilder().setCustomData("[]")).build().toByteArray()
+        assertEquals(400, call("myamgiTodayAnswer", "$token\n", bad).status)
+        assertEquals(200, call("getQueuedCards", "", request).status)
+        val stale = call("myamgiTodayQueue", "$token\n", request)
+        assertEquals(409, stale.status)
+        assertEquals("today-stale", stale.text)
+        // Refused before the engine or the check sees the answer.
+        assertEquals("today-stale", call("myamgiTodayAnswer", "$token\n", bad).text)
+    }
+
     @Test fun homeSnapshotDoesNotHideEngineRead() {
         AnkiEngine.ensureOpen()
         val snapshot = AnkiEngine.monitor.measured("runDbCommand.read") {
