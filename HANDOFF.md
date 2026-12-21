@@ -1,5 +1,11 @@
 # myAmgi 인수인계
 
+## 2026-12-21 · Backend P2 캐시
+
+- `engine-stock`(pristine)과 `engine-inputs/web/gradle`은 러너 이미지·버전·아키텍처, 실제 Java 버전, `tools/backend/`의 `cache-version`, `pins.json`, `checkout.sh`, `build.sh`로 구분한다. `engine-v1`은 여기에 `apply-v1.sh`와 패치 해시를 더한다. 캐시를 써도 SHA256과 Central↔stock, stock↔v1 대조를 실행한다.
+- `queue-target`은 같은 러너 정보와 `cache-version`, `pins.json`, `checkout.sh`, `fast.sh`, `apply-v1.sh`, 패치로 구분한다. 패치만 달라지면 이전 Cargo 결과를 복원하고 큐 검사를 다시 실행한다. `queue-deps`와 `engine-deps`는 아키텍처와 `pins.json`만 쓴다.
+- 빌드 옵션 등 키에 없는 입력을 바꾸거나 강제로 다시 빌드하려면 `tools/backend/cache-version`의 숫자를 올린다. Cargo 다운로드 캐시는 유지된다. 로컬 YAML·Bash 구문과 Python 17건 통과. 실제 캐시 적중과 소요 시간은 같은 러너 이미지에서 후속 실행으로 확인한다.
+
 ## 2026-12-21 · P2d 오늘 큐 재검토 후속 (검증용, 미배포)
 
 - [P2c Fast 실패](https://github.com/ggumtak/myAmgi/actions/runs/50797883376/job/156764251227)에서 지적한 반환값 4개를 검증한다. 큐 변경이 포함된 Undo/Redo는 단계를 꺼내기 전에 날짜를 검사한다. 전날 이력이 정리되면 카드 변경 없이 `UndoEmpty`를 반환한다. `schedTimingToday`와 일반 동기화가 학습일을 넘기면 보관한 날짜를 지워 이후 첫 일반 조회가 당일 숨김과 이력을 지우지 않게 했다.

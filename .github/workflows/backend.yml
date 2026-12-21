@@ -35,14 +35,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-protobuf libssl-dev
           bash tools/backend/checkout.sh fast
           bash tools/backend/fast.sh patch
-      - &inputs
-        name: Identify pinned sources and toolchain
+      - name: Identify queue test inputs
         id: inputs
         shell: bash
         run: |
-          # pins.json includes both commits, Rust, NDK and n2. Include the
-          # hosted compiler image and build recipe. Stock never uses a patch.
-          echo "base=${ImageOS}-${ImageVersion}-${{ runner.arch }}-${{ hashFiles('tools/backend/pins.json', 'tools/backend/*.sh', '.github/workflows/backend.yml') }}" >> "$GITHUB_OUTPUT"
+          recipe="${{ hashFiles('tools/backend/cache-version', 'tools/backend/pins.json', 'tools/backend/checkout.sh', 'tools/backend/fast.sh', 'tools/backend/apply-v1.sh') }}"
+          echo "prefix=queue-target-${ImageOS}-${ImageVersion}-${{ runner.arch }}-$recipe-" >> "$GITHUB_OUTPUT"
           patch="${{ hashFiles('tools/backend/patches/**/*.patch') }}"
           test -n "$patch"
           echo "patch=$patch" >> "$GITHUB_OUTPUT"
@@ -59,7 +57,9 @@ jobs:
         uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: &queue_target build/backend/droid/anki/out/rust/debug
-          key: queue-target-${{ steps.inputs.outputs.base }}-${{ steps.inputs.outputs.patch }}
+          # Cargo rechecks the target and runs the tests even on an exact hit.
+          key: ${{ steps.inputs.outputs.prefix }}${{ steps.inputs.outputs.patch }}
+          restore-keys: ${{ steps.inputs.outputs.prefix }}
       - name: Run scheduler::queue (including 26 myamgi tests)
         id: tests
         shell: bash
@@ -92,7 +92,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - *inputs
+      - &inputs
+        name: Identify pristine and patched build inputs
+        id: inputs
+        shell: bash
+        run: |
+          # Bump cache-version for build changes made outside these scripts.
+          recipe="${{ hashFiles('tools/backend/cache-version', 'tools/backend/pins.json', 'tools/backend/checkout.sh', 'tools/backend/build.sh') }}"
+          echo "base=${ImageOS}-${ImageVersion}-${{ runner.arch }}-${{ steps.java.outputs.version }}-$recipe" >> "$GITHUB_OUTPUT"
+          variant=pristine
+          if [[ "$GITHUB_JOB" == v1 ]]; then
+            patch="${{ hashFiles('tools/backend/patches/**/*.patch') }}"
+            test -n "$patch"
+            variant="${{ hashFiles('tools/backend/apply-v1.sh') }}-$patch"
+          fi
+          echo "variant=$variant" >> "$GITHUB_OUTPUT"
       # Cache the packaged Cargo release outputs, including bindings and
       # descriptors, instead of several GiB of fat-LTO intermediate files.
       # Never restore reports, study databases, or a different variant.
@@ -102,7 +116,7 @@ jobs:
         uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: build/backend/${{ github.job }}
-          key: engine-${{ github.job }}-${{ steps.inputs.outputs.base }}-${{ steps.java.outputs.version }}-${{ github.job == 'stock' && 'pristine' || steps.inputs.outputs.patch }}
+          key: engine-${{ github.job }}-${{ steps.inputs.outputs.base }}-${{ steps.inputs.outputs.variant }}
       - &npm
         name: Cache npm downloads and checksum-pinned Maven inputs
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
@@ -145,6 +159,7 @@ jobs:
         with:
           # Only build_rust and Anki's pristine web stage use debug targets.
           # The JNI builds run after this stage, exclusively in release mode.
+          # No fallback: build.sh trusts the cached runner without rebuilding it.
           path: |
             build/backend/cargo-tools
             build/backend/droid/target/debug
@@ -162,7 +177,7 @@ jobs:
           path: |
             ~/.gradle/wrapper/dists
             ~/.gradle/caches/modules-2
-          key: engine-gradle-${{ steps.inputs.outputs.base }}-${{ steps.java.outputs.version }}
+          key: engine-gradle-${{ steps.inputs.outputs.base }}
       - &build
         name: Build or verify compiled backend
         id: build
