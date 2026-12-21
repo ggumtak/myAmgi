@@ -40,7 +40,7 @@ index 8acefd447fdbd9cc830c682a55ff50ca30295613..3eb11181a5960eda50109f08bb49b352
      /// True if legacy Python code has executed SQL that has modified the
      /// database, requiring modification time to be bumped.
 diff --git a/rslib/src/scheduler/answering/mod.rs b/rslib/src/scheduler/answering/mod.rs
-index ff81d86fa67f8cf24efce1c27d199f7e80522856..4661f8314c3c79ac3913ce8dfb663230a6fecc1d 100644
+index ff81d86fa67f8cf24efce1c27d199f7e80522856..890fffb16f56c44e99b62f9db55d9b7cf34bde3e 100644
 --- a/rslib/src/scheduler/answering/mod.rs
 +++ b/rslib/src/scheduler/answering/mod.rs
 @@ -56,6 +56,13 @@ pub struct CardAnswer {
@@ -120,6 +120,30 @@ index ff81d86fa67f8cf24efce1c27d199f7e80522856..4661f8314c3c79ac3913ce8dfb663230
          let revlog_partial = updater.apply_study_state(current_state, answer.new_state)?;
          self.add_partial_revlog(revlog_partial, usn, answer)?;
 
+@@ -367,6 +406,7 @@ impl Collection {
+                 .state
+                 .card_queues
+                 .as_mut()
++                .or(self.state.retired_queue.as_deref_mut())
+                 .and_then(|card_queues| card_queues.load_balancer.as_mut())
+             {
+                 if let Some(deckconfig_id) = deckconfig_id {
+@@ -450,6 +490,7 @@ impl Collection {
+             // date. See: https://github.com/ankitects/anki/blob/acdf486b290bd47d13e2e880fbb1c14773899091/rslib/src/ops.rs#L168-L181
+             .card_queues
+             .as_ref()
++            .or(self.state.retired_queue.as_deref())
+             .map(|q| q.fsrs_enabled)
+             .unwrap_or_else(|| self.get_config_bool(BoolKey::Fsrs))
+     }
+@@ -458,6 +499,7 @@ impl Collection {
+         self.state
+             .card_queues
+             .as_ref()
++            .or(self.state.retired_queue.as_deref())
+             .map(|q| q.fsrs_short_term_with_steps)
+             .unwrap_or_else(|| self.get_config_bool(BoolKey::FsrsShortTermWithStepsEnabled))
+     }
 diff --git a/rslib/src/scheduler/mod.rs b/rslib/src/scheduler/mod.rs
 index 93aee3c9b8467f08a42ca7824117f09e60acca81..c8e3e635304da3a3505b4bb5c66b912ba1377263 100644
 --- a/rslib/src/scheduler/mod.rs
@@ -424,10 +448,10 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..03588c6d1071d3cd5537506199bcaa2f
          if day_rolled_over {
 diff --git a/rslib/src/scheduler/queue/myamgi.rs b/rslib/src/scheduler/queue/myamgi.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..43f8657e1185cef4735da9c387629b9f30b169f6
+index 0000000000000000000000000000000000000000..f8d005c45b6ff1f491d0c3f795ea4770521d7563
 --- /dev/null
 +++ b/rslib/src/scheduler/queue/myamgi.rs
-@@ -0,0 +1,1026 @@
+@@ -0,0 +1,1045 @@
 +// License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 +
 +use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryMode;
@@ -1430,6 +1454,25 @@ index 0000000000000000000000000000000000000000..43f8657e1185cef4735da9c387629b9f
 +    col.undo()?;
 +    assert_eq!(col.storage.get_card(first)?.unwrap().reps, reps);
 +    assert_eq!(ids(&read(&mut col, 1, 10)), ids(&stock));
++    Ok(())
++}
++
++#[test]
++fn detached_queue_keeps_its_fsrs_setting() -> Result<()> {
++    for fsrs in [false, true] {
++        let mut col = mixed(1);
++        col.set_config_bool(BoolKey::Fsrs, fsrs, false)?;
++        let first = CardId(ids(&read(&mut col, 1, 10))[0]);
++        // A direct write leaves the queue alone, as in stock.
++        col.set_config_bool(BoolKey::Fsrs, !fsrs, true)?;
++        let _ = read(&mut col, 2, 0);
++        assert!(col.state.retired_queue.is_some());
++        assert_eq!(col.fsrs_enabled(), fsrs);
++        let answer = specific(&mut col, first, 0)?;
++        let _ = SchedulerService::answer_card(&mut col, answer)?;
++        assert_eq!(col.can_undo(), Some(&Op::AnswerCard));
++        assert_eq!(col.storage.get_card(first)?.unwrap().memory_state.is_some(), fsrs);
++    }
 +    Ok(())
 +}
 +
