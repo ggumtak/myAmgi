@@ -1,5 +1,10 @@
 # myAmgi 인수인계
 
+## 2026-12-21 · P1 무패치 백엔드 대조 (미배포)
+
+- `codex/engine-p1`은 Central 0.1.77의 백엔드 `68e9f82d`와 Anki `c06370ff`를 고정했다. `Backend P1`은 수동 실행 또는 `codex/engine-*` push에서만 빌드한다. 앱 의존성은 그대로다.
+- `python -B -m unittest discover -s tools/backend -v`와 Windows Central 합성 학습 반복을 확인했다. Ubuntu CI의 세 플랫폼 빌드, Linux 대조 및 `report/result.json`의 PASS를 확인한 뒤 P2로 진행한다. Android 실기기와 소스판 Windows 로딩은 후속 검증이다.
+
 ## 2026-12-20 · M6 컬렉션 교체 후 재시도 정리 (로컬, 미배포)
 
 - `codex/dormant-seams`의 `7d72330`에서 수정했다. 학습 중 동기화 보류를 켠 경우 교체 성공 시 `finish()` 전에 `clearAutoSyncRetry()`로 이전 컬렉션의 재시도와 타이머를 지운다. 중첩된 취소가 나중에 끝나도 재시도하지 않는다. 교체 실패·미리보기·내보내기·취소는 기존 간격과 횟수를 유지한다.

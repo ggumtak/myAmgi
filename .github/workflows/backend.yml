@@ -1,0 +1,48 @@
+name: Backend P1
+
+'on':
+  workflow_dispatch:
+  push:
+    branches: ['codex/engine-*']
+
+permissions:
+  contents: read
+
+jobs:
+  stock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      TZ: UTC
+      LC_ALL: C.UTF-8
+      CARGO_BUILD_JOBS: '3'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Test comparator and verify Maven Central inputs
+        run: |
+          python3 tools/backend/compare.py --prepare
+          python3 -m unittest discover -v -s tools/backend
+      - name: Install Windows cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32
+      - name: Build stock backend
+        run: bash tools/backend/build.sh
+      - name: Compare Central and stock
+        run: python3 tools/backend/compare.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: backend-p1-${{ github.sha }}
+          path: |
+            build/backend/stock/
+            build/backend/report/
+          if-no-files-found: error
+          retention-days: 7
