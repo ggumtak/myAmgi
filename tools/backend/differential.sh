@@ -29,7 +29,8 @@ for engine in stock v1; do
     (cd proto && ../out/extracted/protoc/bin/protoc.exe -I . --include_imports --include_source_info \
         --descriptor_set_out=../out/rslib/proto/descriptors.bin anki/*.proto)
 
-    # The only instrumentation shared by both engines is a controllable test clock.
+    # Expose both history stacks for observation and control the clock.
+    /usr/bin/sed -i -E 's/^    (undo_steps|redo_steps):/    pub(crate) \1:/' rslib/src/undo/mod.rs
     /usr/bin/sed -i 's/^fn elapsed() -> time::Duration {/thread_local! { pub static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }\nfn elapsed() -> time::Duration { time::Duration::from_millis(NOW.get()) }\n#[allow(dead_code)] fn real_elapsed() -> time::Duration {/' rslib/src/timestamp.rs
     queue=rslib/src/scheduler/queue
     cp "$work/differential.rs" "$queue/differential.rs"
@@ -37,13 +38,16 @@ for engine in stock v1; do
         /usr/bin/sed -i '/\/\/ v1$/d' "$queue/differential.rs"
     fi
     printf '\n#[cfg(test)]\nmod differential;\n' >> "$queue/mod.rs"
-    export ENGINE=$engine
+    patched=false; [[ $engine == v1 ]] && patched=true
+    verbose=false; [[ $SEEDS == 1 ]] && verbose=true
+    printf '\nconst ENGINE: &str = "%s";\nconst PATCHED: bool = %s;\nconst VERBOSE: bool = %s;\n' \
+        "$engine" "$patched" "$verbose" >> "$queue/differential.rs"
     cargo test --locked --offline -p anki --lib --config 'profile.test.package."*".opt-level=0' \
         scheduler::queue::differential::sequences -- --exact --nocapture
 done
 cd "$work"
 "$W/venv/Scripts/python" - "$SEEDS" <<'PY'
-from itertools import groupby, zip_longest
+from itertools import groupby, product, zip_longest
 import sys
 
 def traces(path):
@@ -52,9 +56,10 @@ def traces(path):
             yield seed, list(lines)
 
 failed = False
-for mode in ("on", "off"):
+for mix, fsrs, variant in product(range(3), range(2), ("mixed", "off")):
+    mode = f"mix{mix}-fsrs{fsrs}-{variant}"
     seeds = steps = errors = 0
-    for (seed, ref), (other, test) in zip_longest(traces("stock.trace"), traces(f"{mode}.trace")):
+    for (seed, ref), (other, test) in zip_longest(traces(f"stock-{mode}.trace"), traces(f"v1-{mode}.trace")):
         assert seed == other
         seeds += 1
         steps += len(ref)

@@ -23,7 +23,7 @@ index b056d1dd99b0c727c8aa1a264fdc5b932534e621..7f55677dae909c6b5401218a295cf9e2
 
  message CustomStudyRequest {
 diff --git a/rslib/src/collection/mod.rs b/rslib/src/collection/mod.rs
-index 8acefd447fdbd9cc830c682a55ff50ca30295613..5fb21310664ed6d1c82ef6fa4d180be720e4367a 100644
+index 8acefd447fdbd9cc830c682a55ff50ca30295613..3eb11181a5960eda50109f08bb49b352f1af8349 100644
 --- a/rslib/src/collection/mod.rs
 +++ b/rslib/src/collection/mod.rs
 @@ -130,6 +130,12 @@ pub struct CollectionState {
@@ -34,7 +34,7 @@ index 8acefd447fdbd9cc830c682a55ff50ca30295613..5fb21310664ed6d1c82ef6fa4d180be7
 +    // Keep the high-water mark even after release or queue invalidation.
 +    pub(crate) last_today_session: u64,
 +    pub(crate) today_active: bool,
-+    // Detached from answers, still available to stock rollover and replay.
++    // Detached between requests, available to stock answers, rollover and replay.
 +    pub(crate) retired_queue: Option<Box<CardQueues>>,
      pub(crate) active_browser_columns: Option<Arc<Vec<browser_table::Column>>>,
      /// True if legacy Python code has executed SQL that has modified the
@@ -202,7 +202,7 @@ index 1f12450b1970cdaac6f93aba781f67f7bda891e8..f97d81995960d45a82a80c7149ac7e27
                  .iter()
                  .map(|entry| {
 diff --git a/rslib/src/scheduler/queue/mod.rs b/rslib/src/scheduler/queue/mod.rs
-index 6a8357142df04cc80e2b9a0a0e422402958b76ec..4f1958a5ae42219c9132acc9dd2539d67075a2e9 100644
+index 6a8357142df04cc80e2b9a0a0e422402958b76ec..03588c6d1071d3cd5537506199bcaa2f1abd0789 100644
 --- a/rslib/src/scheduler/queue/mod.rs
 +++ b/rslib/src/scheduler/queue/mod.rs
 @@ -5,6 +5,8 @@ mod builder;
@@ -252,7 +252,7 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..4f1958a5ae42219c9132acc9dd2539d6
          self.current_day != current_day
      }
  }
-@@ -205,11 +220,17 @@ impl Collection {
+@@ -205,11 +220,12 @@ impl Collection {
      /// transaction, you probably don't need this.
      pub(crate) fn clear_study_queues(&mut self) {
          self.state.card_queues = None;
@@ -260,19 +260,13 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..4f1958a5ae42219c9132acc9dd2539d6
      }
 
      pub(crate) fn maybe_clear_study_queues_after_op(&mut self, op: &OpChanges) {
--        if op.op != Op::AnswerCard && op.requires_study_queue_rebuild() {
+         if op.op != Op::AnswerCard && op.requires_study_queue_rebuild() {
 -            self.state.card_queues = None;
-+        if op.op == Op::AnswerCard {
-+            // A specific answer without a fetch has no queue update. Replay does.
-+            if !self.undoing_or_redoing() {
-+                self.state.retired_queue = None;
-+            }
-+        } else if op.requires_study_queue_rebuild() {
 +            self.clear_study_queues();
          }
      }
 
-@@ -228,7 +249,11 @@ impl Collection {
+@@ -228,7 +244,11 @@ impl Collection {
              };
              let cutoff_snapshot = queues.update_learning_cutoff_and_count();
              let queue_build_time = queues.build_time;
@@ -284,7 +278,7 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..4f1958a5ae42219c9132acc9dd2539d6
                  entry,
                  learning_requeue: requeued_learning,
                  queue_build_time,
-@@ -241,44 +266,126 @@ impl Collection {
+@@ -241,44 +261,126 @@ impl Collection {
          Ok(())
      }
 
@@ -333,15 +327,14 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..4f1958a5ae42219c9132acc9dd2539d6
 +        Ok(())
 +    }
 +
-+    // Release is not a stock invalidation. Keep the actual queue (including
-+    // its cutoff and build identity) out of reach of ordinary specific answers.
++    // Release ends ownership, but does not change the stock queue or order.
 +    pub(super) fn retire_today_queue(&mut self) {
 +        if let Some(q) = self.state.card_queues.take() {
 +            self.state.retired_queue = Some(Box::new(q));
 +        }
 +    }
 +
-+    fn resume_today_queue(&mut self) {
++    pub(super) fn resume_today_queue(&mut self) {
 +        if let Some(q) = self.state.retired_queue.take() {
 +            self.state.card_queues = Some(*q);
 +        }
@@ -354,15 +347,16 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..4f1958a5ae42219c9132acc9dd2539d6
 +            require!(session > self.state.last_today_session, "stale Today fetch");
 +        }
          let deck = self.get_current_deck()?;
-         self.clear_queues_if_day_changed()?;
 +        self.resume_today_queue();
-+        // A new session changes ownership, not the stock build. Only a
-+        // different merge order or deck requires a replacement.
++        // Changing newMix in stock invalidates the old queue BEFORE the
++        // next fetch checks its day. Do not let a discarded build roll over
++        // the collection. An unchanged order still needs the stock day check.
 +        if self.state.card_queues.as_ref().is_some_and(|q| {
 +            (!q.shared_order && q.today != today) || (today && q.deck_id != deck.id)
 +        }) {
 +            self.clear_study_queues();
 +        }
+         self.clear_queues_if_day_changed()?;
 +        self.state.today_active = today;
 +        if starting {
 +            self.state.last_today_session = session;
@@ -422,10 +416,10 @@ index 6a8357142df04cc80e2b9a0a0e422402958b76ec..4f1958a5ae42219c9132acc9dd2539d6
          if day_rolled_over {
 diff --git a/rslib/src/scheduler/queue/myamgi.rs b/rslib/src/scheduler/queue/myamgi.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a9331acc67ae63b04458fb45c3e450b093d22a7a
+index 0000000000000000000000000000000000000000..43f8657e1185cef4735da9c387629b9f30b169f6
 --- /dev/null
 +++ b/rslib/src/scheduler/queue/myamgi.rs
-@@ -0,0 +1,967 @@
+@@ -0,0 +1,1026 @@
 +// License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 +
 +use anki_proto::scheduler::bury_or_suspend_cards_request::Mode as BuryMode;
@@ -609,11 +603,20 @@ index 0000000000000000000000000000000000000000..a9331acc67ae63b04458fb45c3e450b0
 +}
 +
 +fn check_rollover(release: bool) -> Result<()> {
++    for mix in [0, 1, 2] {
++        check_rollover_order(release, mix)?;
++    }
++    Ok(())
++}
++
++fn check_rollover_order(release: bool, mix: i32) -> Result<()> {
 +    let mut col = Collection::new();
 +    col.update_default_deck_config(|c| {
 +        c.bury_new = true;
-+        c.new_mix = 2;
++        c.new_mix = mix;
 +    });
++    at_noon(&mut col, 23)?;
++    let _ = SchedulerService::sched_timing_today(&mut col)?;
 +    let cards = CardAdder::new().siblings(2).due_dates(["0"]).add(&mut col);
 +    let new = cards.iter().find(|c| c.queue == CardQueue::New).unwrap().id;
 +    let off = read(&mut col, 0, 10);
@@ -629,9 +632,19 @@ index 0000000000000000000000000000000000000000..a9331acc67ae63b04458fb45c3e450b0
 +        assert_eq!(col.storage.get_card(new)?.unwrap().queue, CardQueue::SchedBuried);
 +    }
 +    advance_day(&mut col)?;
-+    assert!(ids(&read(&mut col, 0, 10)).contains(&new.0));
-+    assert_eq!(col.storage.get_card(new)?.unwrap().queue, CardQueue::New);
-+    assert!(col.can_undo().is_none() && col.can_redo().is_none());
++    let next = read(&mut col, 0, 10);
++    if mix == 1 {
++        assert!(ids(&next).contains(&new.0));
++        assert_eq!(col.storage.get_card(new)?.unwrap().queue, CardQueue::New);
++        assert!(col.can_undo().is_none() && col.can_redo().is_none());
++    } else {
++        // Changing newMix first discards the queue that detected rollover.
++        assert!(!ids(&next).contains(&new.0));
++        assert_eq!(col.storage.get_card(new)?.unwrap().queue, CardQueue::SchedBuried);
++        assert_eq!(col.can_undo(), Some(&Op::AnswerCard));
++        let _ = SchedulerService::sched_timing_today(&mut col)?;
++        assert_eq!(col.storage.get_card(new)?.unwrap().queue, CardQueue::New);
++    }
 +    Ok(())
 +}
 +
@@ -1273,14 +1286,54 @@ index 0000000000000000000000000000000000000000..a9331acc67ae63b04458fb45c3e450b0
 +    assert_eq!(after.review_count, 1);
 +    assert!(!ids(&after).contains(&first.0));
 +    col.undo()?;
-+    assert!(col.state.card_queues.is_none());
++    assert!(col.state.card_queues.is_some());
 +    assert_eq!(col.storage.get_card(first)?.unwrap().reps, reps);
 +    let restored = fetch(&mut col, 1, 8, 10)?;
 +    assert_eq!(restored.review_count, 2);
 +    assert_eq!(ids(&restored)[0], first.0);
 +    col.redo()?;
-+    assert!(col.state.card_queues.is_none());
++    assert!(col.state.card_queues.is_some());
 +    assert_eq!(ids(&fetch(&mut col, 1, 8, 10)?), ids(&after));
++    Ok(())
++}
++
++#[test]
++fn released_specific_undo_after_second_release() -> Result<()> {
++    for mix in [0, 1, 2] {
++        let mut col = two_reviews()?;
++        col.update_default_deck_config(|c| c.new_mix = mix);
++        let before = ids(&read(&mut col, 1, 10));
++        let first = CardId(before[0]);
++        let _ = read(&mut col, 2, 0);
++        let input = specific(&mut col, first, 0)?;
++        let _ = SchedulerService::answer_card(&mut col, input)?;
++        assert_eq!(ids(&read(&mut col, 1, 10)), before[1..]);
++        let _ = read(&mut col, 2, 0);
++        col.undo()?;
++        assert_eq!(ids(&read(&mut col, 1, 10)), before);
++        assert_eq!(answer(&mut col, 1, Rating::Easy), first);
++    }
++    Ok(())
++}
++
++#[test]
++fn changed_order_invalidates_before_rollover() -> Result<()> {
++    for mix in [0, 2] {
++        for (from, to) in [(0, 1), (1, 0)] {
++            let mut col = two_reviews()?;
++            col.update_default_deck_config(|c| c.new_mix = mix);
++            let _ = answer(&mut col, from, Rating::Easy);
++            let _ = read(&mut col, from, 10);
++            if from == 1 {
++                let _ = read(&mut col, 2, 0);
++            }
++            advance_day(&mut col)?;
++            let _ = read(&mut col, to, 10);
++            // Stock UpdateDeckConfig discards the build before the next read.
++            assert_eq!(col.can_undo(), Some(&Op::AnswerCard));
++            assert_eq!(col.storage.get_deck_config(DeckConfigId(1))?.unwrap().inner.new_mix, mix);
++        }
++    }
 +    Ok(())
 +}
 +
@@ -1451,10 +1504,10 @@ index 1bf3e309ddeb006932a17dd8607b2df103d44197..5fac4fc291d9a703d1219b09ccd5a4f9
                  }
                  .into();
 diff --git a/rslib/src/scheduler/service/mod.rs b/rslib/src/scheduler/service/mod.rs
-index 073706ce81982afb217547c5759b6d8706d92db3..bd6407aa59fed22adf5899f149eeb84eb027f5e5 100644
+index 073706ce81982afb217547c5759b6d8706d92db3..5b88c5949e4849bbef2bfc5a57024dbc5bb09d04 100644
 --- a/rslib/src/scheduler/service/mod.rs
 +++ b/rslib/src/scheduler/service/mod.rs
-@@ -232,7 +232,13 @@ impl crate::services::SchedulerService for Collection {
+@@ -232,7 +232,21 @@ impl crate::services::SchedulerService for Collection {
          &mut self,
          input: scheduler::CardAnswer,
      ) -> Result<anki_proto::collection::OpChanges> {
@@ -1462,14 +1515,22 @@ index 073706ce81982afb217547c5759b6d8706d92db3..bd6407aa59fed22adf5899f149eeb84e
 +        let session = input.myamgi_session_v1;
 +        if session == 0 {
 +            require!(!self.state.today_active, "expected a Today answer");
-+            return self.answer_card(&mut input.into()).map(Into::into);
++            // A specific answer after release still consumes the stock head.
++            // Let the normal transaction update the cutoff, balancer and Undo.
++            let detached = self.state.retired_queue.is_some();
++            self.resume_today_queue();
++            let result = self.answer_card(&mut input.into()).map(Into::into);
++            if detached {
++                self.retire_today_queue();
++            }
++            return result;
 +        }
 +        let day = self.check_today_answer(session, CardId(input.card_id))?;
 +        self.answer_today_card(&mut input.into(), day).map(Into::into)
      }
 
      fn upgrade_scheduler(&mut self) -> Result<()> {
-@@ -243,8 +249,23 @@ impl crate::services::SchedulerService for Collection {
+@@ -243,8 +257,23 @@ impl crate::services::SchedulerService for Collection {
          &mut self,
          input: scheduler::GetQueuedCardsRequest,
      ) -> Result<scheduler::QueuedCards> {
@@ -1495,7 +1556,7 @@ index 073706ce81982afb217547c5759b6d8706d92db3..bd6407aa59fed22adf5899f149eeb84e
      }
 
      fn custom_study(
-@@ -477,6 +498,8 @@ mod tests {
+@@ -477,6 +506,8 @@ mod tests {
              GetQueuedCardsRequest {
                  fetch_limit: 1,
                  intraday_learning_only: false,
@@ -1504,7 +1565,7 @@ index 073706ce81982afb217547c5759b6d8706d92db3..bd6407aa59fed22adf5899f149eeb84e
              },
          )
          .unwrap();
-@@ -498,6 +521,7 @@ mod tests {
+@@ -498,6 +529,7 @@ mod tests {
                  rating: rating as i32,
                  answered_at_millis: TimestampMillis::now().0,
                  milliseconds_taken: 0,
@@ -1512,7 +1573,7 @@ index 073706ce81982afb217547c5759b6d8706d92db3..bd6407aa59fed22adf5899f149eeb84e
              },
          )
          .unwrap();
-@@ -614,6 +638,8 @@ mod tests {
+@@ -614,6 +646,8 @@ mod tests {
              GetQueuedCardsRequest {
                  fetch_limit: 10,
                  intraday_learning_only: false,

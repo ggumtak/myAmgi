@@ -194,6 +194,9 @@ class ComparisonTests(unittest.TestCase):
             "let a;a=()=>0;globalThis.result=a.name",
             "let a;a=class{};globalThis.result=a.name",
             "let a;globalThis.result=(a=class{}).name",
+            "let a;a=class{static{globalThis.result=this.name}}",
+            "const a=class{static x=globalThis.result=this.name}",
+            "class a{static{globalThis.result=this.name}}",
             "let a;globalThis.result=(a=()=>0)['name']",
             "const a=()=>0;globalThis.result=Reflect.get(a,'name')",
             "const a=()=>0,q=[];q.push(a);globalThis.result=q[0].name",
@@ -264,6 +267,64 @@ class ComparisonTests(unittest.TestCase):
         def hashed(name):
             return module_hashes({key: f"function {name}(t){{}}export{{{name} as y}}"})
         self.assertNotEqual(hashed("Ne"), hashed("xe"))
+
+    def test_generated_runtime_uses_graph_and_scope_instead_of_chunk_hashes(self):
+        start = ('import{s as r}from"../chunks/module8.mjs";'
+                 'import{y as t}from"../chunks/module9.mjs";export{t as load_css,r as start};')
+
+        def hashed(name, version, extra="", **changes):
+            build = dict(start=start, namespace="__sveltekit_" + version, version=version,
+                         script="kit.start(app, element)")
+            build.update(changes)
+            source = (f'const v="{version}",x=globalThis.__sveltekit_{version}.base;'
+                      f'function {name}(p){{}}export{{{name} as y}};{extra}')
+            return module_hashes({"module9.mjs": source}, build)
+
+        baseline = hashed("Ne", "1200")
+        self.assertEqual(baseline, hashed("zz", "1300"))
+        self.assertNotEqual(baseline, hashed("zz", "1300", namespace="__sveltekit_1400"))
+        for reader in ['import{y as f}from"./module9.mjs";use(f.name)',
+                       'import*as a from"./module9.mjs";use(a.y.name)']:
+            self.assertNotEqual(hashed("Ne", "1200", consumers=[reader]),
+                                hashed("zz", "1200", consumers=[reader]))
+        def helper(label, use):
+            return hashed("zz", "1200", f"function {label}(){{return 3}}export{{{label} as f}}",
+                          consumers=['import{f as z}from"./module9.mjs";' + use])
+
+        self.assertEqual(helper("u", "z()"), helper("v", "z()"))
+        for use in ["z.name", "use(z)", "use({z})", "export{z}", "function g(z){z()}use(z.name)"]:
+            self.assertNotEqual(helper("u", use), helper("v", use), use)
+        self.assertNotEqual(hashed("Ne", "1200", "use(Ne.name)"),
+                            hashed("zz", "1200", "use(zz.name)"))
+        self.assertNotEqual(hashed("Ne", "1200", 'use("globalThis.__sveltekit_1200")'),
+                            hashed("zz", "1300", 'use("globalThis.__sveltekit_1300")'))
+
+    def test_binding_elements_and_shorthand_exports(self):
+        values = module_hashes({
+            "original": "const {x:a}=obj,[b]=xs;use(a,b);export{b}",
+            "alias": "const {x:c}=obj,[d]=xs;use(c,d);export{d as b}",
+            "short": "const {x}=obj,[d]=xs;use(x,d);export{d as b}",
+            "key": "const {z:c}=obj,[d]=xs;use(c,d);export{d as b}",
+            "capture": "const {x:c}=obj,[d]=xs;use(d,d);export{d as b}",
+            "public": "const {x:c}=obj,[d]=xs;use(c,d);export{d}",
+        })
+        self.assertEqual(values.pop("short"), values["original"])
+        self.assertEqual(values.pop("alias"), values["original"])
+        self.assertEqual(len(values), len(set(values.values())))
+
+    def test_object_keys_and_public_bindings(self):
+        values = module_hashes({
+            "short": "let x=1;use({x})", "long": "let a=1;use({x:a})",
+            "other": "let a=1;use({a})",
+            "proto": "let __proto__=a;use({__proto__})",
+            "prototype": "let x=a;use({__proto__:x})",
+            "function": "let x=()=>1;use({x})",
+            "other_function": "let a=()=>1;use({x:a})",
+            "public": "export const {x:a}=obj",
+            "other_public": "export const {x:b}=obj",
+        })
+        self.assertEqual(values.pop("short"), values["long"])
+        self.assertEqual(len(values), len(set(values.values())))
 
     def test_js_bindings_are_scope_aware(self):
         original = ('import{o as I}from"./m";var N=t=>I(t),x=2;'

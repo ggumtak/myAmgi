@@ -13,10 +13,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def module_hashes(modules):
+def module_hashes(modules, build=None):
     # Parse as data only. The JS helper returns digests, never executes assets.
     proc = subprocess.run(["node", Path(__file__).with_name("bindings.cjs")],
-                          input=json.dumps(modules).encode(), stdout=subprocess.PIPE, check=True)
+                          input=json.dumps(dict(modules=modules, build=build)).encode(),
+                          stdout=subprocess.PIPE, check=True)
     return json.loads(proc.stdout)
 
 
@@ -73,6 +74,7 @@ def assets(aar, *, chunks=None):
         return ids[token]
 
     # Static assets (including JS outside the generated graph) stay byte-exact.
+    build = dict(namespace=namespace.decode(), version=version.decode(), script=script.decode(), consumers=[])
     modules = {}
     filenames = {}
     manifest = {name: digest(data) for name, data in files.items()
@@ -80,8 +82,13 @@ def assets(aar, *, chunks=None):
     for name in pending:
         data = re.sub(rb"[\w-]+(?:\.[\w-]+)?\.mjs\b", reference, files[name])
         if name.endswith(".mjs"):
-            data = re.sub(rb"\bglobalThis\." + namespace + rb"\b", b"globalThis.__sveltekit_ID", data)
-            data = data.replace(quoted_version, b'"VERSION"')
+            if not name.startswith(IMMUTABLE + "chunks/"):
+                data = re.sub(rb"\bglobalThis\." + namespace + rb"\b", b"globalThis.__sveltekit_ID", data)
+                data = data.replace(quoted_version, b'"VERSION"')
+            if name.startswith(IMMUTABLE + "entry/start."):
+                build["start"] = data.decode()
+            elif not name.startswith(IMMUTABLE + "chunks/"):
+                build["consumers"].append(data.decode())
             directory, filename = name.rsplit("/", 1)
             name = directory + "/" + ids[filename.encode()].decode()
         if name.startswith(IMMUTABLE + "chunks/"):
@@ -90,10 +97,13 @@ def assets(aar, *, chunks=None):
         else:
             manifest[name] = digest(data)
     if modules:
-        manifest.update(module_hashes(modules))
+        manifest.update(module_hashes(modules, build))
         if chunks is not None:
             for name, source in modules.items():
-                chunks[name] = Chunk(filenames[name], digest(source.encode()), manifest[name])
+                # Keep build noise out of the identifier-only warning. The
+                # fatal comparison above uses the parsed tokens, not this text.
+                source = source.encode().replace(b"globalThis." + namespace, b"globalThis.__sveltekit_ID")
+                chunks[name] = Chunk(filenames[name], digest(source.replace(quoted_version, b'"VERSION"')), manifest[name])
     if len(manifest) != len(files):
         raise ValueError(f"unreachable Svelte modules: {names.keys() - ids.keys()}")
     return manifest
