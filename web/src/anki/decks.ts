@@ -25,19 +25,20 @@ export async function deckTree(nowSecs = Math.floor(Date.now() / 1000), signal?:
 
 export async function getDeckNames(
   skipEmptyDefault = false,
-  includeFiltered = true
+  includeFiltered = true,
+  signal?: AbortSignal
 ): Promise<DeckNameId[]> {
   const res = await rpc(
     'getDeckNames',
     anki.decks.GetDeckNamesRequest,
     anki.decks.DeckNames,
-    { skipEmptyDefault, includeFiltered }
+    { skipEmptyDefault, includeFiltered }, signal
   );
   return res.entries ?? [];
 }
 
-export async function getDeck(did: number): Promise<Deck> {
-  return rpc('getDeck', anki.decks.DeckId, anki.decks.Deck, { did });
+export async function getDeck(did: number, signal?: AbortSignal): Promise<Deck> {
+  return rpc('getDeck', anki.decks.DeckId, anki.decks.Deck, { did }, signal);
 }
 
 export async function newDeck(): Promise<Deck> {

@@ -1,5 +1,6 @@
 import type React from 'react';
 import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { withReadTimeout } from '../../anki/readDeadline';
 import * as anki from '../../anki';
 import { toNumber } from '../../anki';
 import { useApp } from '../../context/AppContext';
@@ -1042,6 +1043,23 @@ const StatsHourlyCard = memo(function StatsHourlyCard({
   );
 });
 
+export function readStats(scope: DeckScope, parent: AbortSignal) {
+  return withReadTimeout(parent, async signal => {
+    const decks = await anki.getDeckNames(false, true, signal);
+    signal.throwIfAborted();
+    let name: string | null = null;
+    if (scope.kind === 'name') name = scope.name;
+    if (scope.kind === 'id') {
+      const match = decks.find(d => toNumber(d.id) === scope.id);
+      name = match?.name || (await anki.getDeck(scope.id, signal)).name || null;
+    }
+    signal.throwIfAborted();
+    const search = name ? anki.buildSearchTerm('deck', name) : '';
+    const graphs = await anki.graphs(search, STREAK_FETCH_DAYS, signal);
+    return { decks, name, graphs };
+  });
+}
+
 export const StatsView: React.FC = () => {
   const { collectionVersion, navigate, registerBackHandler } = useApp();
 
@@ -1060,7 +1078,7 @@ export const StatsView: React.FC = () => {
   const [includeInactive, setIncludeInactive] = useState(false);
   const [showOfficialIframe, setShowOfficialIframe] = useState(false);
 
-  const loadGenRef = useRef(0);
+  const request = useRef<AbortController | null>(null);
 
   // Sync deep link `#/stats?deck=<id>` on hashchange
   useEffect(() => {
@@ -1079,43 +1097,26 @@ export const StatsView: React.FC = () => {
   const searchQuery = selectedDeck ? anki.buildSearchTerm('deck', selectedDeck) : '';
 
   const loadStats = useCallback(async () => {
-    const gen = ++loadGenRef.current;
+    request.current?.abort();
+    request.current = new AbortController();
+    const { signal } = request.current;
     setLoading(true);
     setLoadError(null);
     setLoadErrorLog(undefined);
     try {
-      const deckList = await anki.getDeckNames(false, true).catch(() => [] as anki.DeckNameId[]);
-      if (gen !== loadGenRef.current) return;
-      setDecks(deckList);
-
-      let resolvedName: string | null = null;
-      if (deckScope.kind === 'name') {
-        resolvedName = deckScope.name;
-      } else if (deckScope.kind === 'id') {
-        const match = deckList.find((d) => toNumber(d.id) === deckScope.id);
-        if (match?.name) {
-          resolvedName = match.name;
-        } else {
-          const single = await anki.getDeck(deckScope.id).catch(() => null);
-          if (gen !== loadGenRef.current) return;
-          resolvedName = single?.name ?? null;
-        }
-      }
-
-      setSelectedDeck(resolvedName);
-      const effectiveSearch = resolvedName ? anki.buildSearchTerm('deck', resolvedName) : '';
-      const statsRes = await anki.graphs(effectiveSearch, STREAK_FETCH_DAYS);
-      if (gen !== loadGenRef.current) return;
-
-      setGraphsData(statsRes);
+      const result = await readStats(deckScope, signal);
+      if (signal.aborted) return;
+      setDecks(result.decks);
+      setSelectedDeck(result.name);
+      setGraphsData(result.graphs);
     } catch (err) {
-      if (gen !== loadGenRef.current) return;
+      if (signal.aborted) return;
       setLoadError(
         err instanceof Error ? err.message : '통계 데이터를 불러오는 중 오류가 발생했습니다.'
       );
       setLoadErrorLog(err instanceof Error ? err.stack || err.message : String(err));
     } finally {
-      if (gen === loadGenRef.current) {
+      if (!signal.aborted) {
         setLoading(false);
       }
     }
@@ -1123,6 +1124,7 @@ export const StatsView: React.FC = () => {
 
   useEffect(() => {
     void loadStats();
+    return () => request.current?.abort();
   }, [loadStats, collectionVersion]);
 
   useStudyRollover(graphsData?.rolloverHour, loadStats);

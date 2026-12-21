@@ -43,7 +43,7 @@ import type { StudyViewProps } from './components/study/StudyView';
 import { reviewerMode, type ReviewerMode } from './components/study/studyPath';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
 import { useUpdateNotice } from './useUpdateNotice';
-import { AppErrorBoundary, GlobalErrorToaster } from './ErrorBoundary';
+import { AppErrorBoundary, GlobalErrorToaster, lazyRoute } from './ErrorBoundary';
 
 // React.lazy still suspends on a first render when only import() was prefetched.
 // Use the resolved component on warm entries. Keep one type for the entire study
@@ -74,13 +74,13 @@ function StudyView(props: StudyViewProps) {
   const Screen = useDeferredValue(entry, null);
   return Screen && (game === null || ready) ? <Screen {...props} /> : <LoadingState fill />;
 }
-const BrowserView = lazy(() =>
+const BrowserView = lazyRoute(() =>
   import('./components/browser/BrowserView').then((m) => ({ default: m.BrowserView }))
 );
 const NoteEditorView = lazy(() =>
   import('./components/editor/NoteEditorView').then((m) => ({ default: m.NoteEditorView }))
 );
-const NoteTypeListView = lazy(() =>
+const NoteTypeListView = lazyRoute(() =>
   import('./components/notetypes/NoteTypeListView').then((m) => ({ default: m.NoteTypeListView }))
 );
 const NoteTypeEditorView = lazy(() =>
@@ -91,13 +91,13 @@ const NoteTypeEditorView = lazy(() =>
 const DeckOptionsView = lazy(() =>
   import('./components/options/DeckOptionsView').then((m) => ({ default: m.DeckOptionsView }))
 );
-const StatsView = lazy(() =>
+const StatsView = lazyRoute(() =>
   import('./components/stats/StatsView').then((m) => ({ default: m.StatsView }))
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyRoute(() =>
   import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
-const AnkiIframeView = lazy(() =>
+const AnkiIframeView = lazyRoute(() =>
   import('./components/shared/AnkiIframeView').then((m) => ({ default: m.AnkiIframeView }))
 );
 const TagManagerSheet = lazy(() =>
@@ -230,53 +230,31 @@ export function parseHashRoute(rawHash: string): ParsedRoute {
 
 function useSyncPress() {
   const {
-    refreshSyncStatus,
     startBackgroundSync,
     openSyncSheet,
     openFullSyncDialog,
   } = useApp();
   const { syncStatus } = useAppSync();
-  const { showToast } = useToast();
-
-  return useCallback(async () => {
-    let status = syncStatus;
-    if (!status) {
-      // Status not loaded yet (first call failed or still pending): fetch it before
-      // deciding, instead of treating "unknown" as "logged out".
-      try {
-        status = await refreshSyncStatus();
-      } catch (err) {
-        showToast(
-          err instanceof Error && err.message
-            ? `동기화 상태를 확인하지 못했습니다: ${err.message}`
-            : '동기화 상태를 확인하지 못했습니다.',
-          'error'
-        );
-        return;
-      }
-    }
-    const syncStatusNow = status;
-    if (!syncStatusNow.loggedIn) {
+  return useCallback(() => {
+    if (!syncStatus?.loggedIn) {
       openSyncSheet();
       return;
     }
-    if (syncStatusNow.running || syncStatusNow.mediaRunning) {
+    if (syncStatus.running || syncStatus.mediaRunning) {
       openSyncSheet();
       return;
     }
-    if (syncStatusNow.needsFullSync) {
+    if (syncStatus.needsFullSync) {
       openFullSyncDialog();
       return;
     }
-    if (syncStatusNow.lastError || syncStatusNow.mediaError) {
+    if (syncStatus.lastError || syncStatus.mediaError) {
       openSyncSheet();
       return;
     }
     startBackgroundSync('normal');
   }, [
     syncStatus,
-    refreshSyncStatus,
-    showToast,
     openSyncSheet,
     openFullSyncDialog,
     startBackgroundSync,
@@ -576,6 +554,12 @@ function AppShell() {
       ? { kind: 'extension' } : parseHashRoute(hash), [hash, destination]);
   const extra = !!destination && route.kind === 'extension';
   const isStudy = route.kind === 'study';
+  // Session progress and Today history can survive trips to other routes.
+  // Until this document ends we cannot assume it is safe to discard them.
+  const visitedStudy = useRef(false);
+  useEffect(() => {
+    if (route.kind === 'study' || (route.kind === 'jlpt' && route.questions)) visitedStudy.current = true;
+  }, [route]);
 
   // Don't compete with the initial deck tree and graph requests for the home screen.
   const canPrefetchStudy = route.kind === 'deck' || (route.kind === 'decks' && homeStreak !== null);
@@ -898,7 +882,7 @@ function AppShell() {
   // Per-route boundary: a crashing screen shows an error card instead of a blank
   // page, and navigating elsewhere clears it.
   const renderRouteContent = () => (
-    <AppErrorBoundary resetOnHashChange>
+    <AppErrorBoundary resetOnHashChange routeHash={visitedStudy.current ? undefined : hash}>
       <Suspense fallback={<LoadingState fill />}>{renderRouteSwitch()}</Suspense>
     </AppErrorBoundary>
   );

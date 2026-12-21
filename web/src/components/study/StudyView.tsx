@@ -347,6 +347,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const swipeDxRef = useRef<number>(0);
   const timerBadgeRef = useRef<HTMLSpanElement | null>(null);
   const timerSpanRef = useRef<HTMLSpanElement | null>(null);
+  const [frameAttempt, setFrameAttempt] = useState(0);
   const frameReadyRef = useRef(false);
   const questionReadyRef = useRef(false);
   const lastAnswerPayloadRef = useRef<{
@@ -2395,6 +2396,16 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const canSwipeNowRef = useRef(canSwipeNow);
   canSwipeNowRef.current = canSwipeNow;
 
+  // Replace only the frame. Its normal ready handler sends the prepared
+  // question or the already resolved answer, without replaying reveal/audio.
+  const redisplay = useCallback(() => {
+    if (!prepared || currentCardIdRef.current !== prepared.cardId || answeringRef.current ||
+        revealingRef.current || showAnswerRef.current !== showAnswer || hasOpenModal()) return;
+    if (showAnswer && lastAnswerPayloadRef.current?.cardId !== prepared.cardId) return;
+    frameReadyRef.current = false;
+    setFrameAttempt(n => n + 1);
+  }, [prepared, showAnswer]);
+
   const handleFrameReady = useCallback(() => {
     frameReadyRef.current = true;
     if (!prepared) return;
@@ -3074,6 +3085,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               {controls}
               <div className="amgi-study-frame-wrap">
                 <CardFrame
+                  key={frameAttempt}
+                  onRedisplay={redisplay}
                   ref={cardFrameRef}
                   theme={resolvedTheme}
                   fontScale={fontScale}

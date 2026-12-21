@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { microphone } from './microphone';
 import * as anki from '../../anki';
 import type { AnkiTypes } from '../../anki/generated';
 import { useApp } from '../../context/AppContext';
@@ -160,8 +161,7 @@ export const NoteEditorView: React.FC<{
   );
   const [recording, setRecording] = useState(false);
   const [recordingSecs, setRecordingSecs] = useState(0);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
+  const [mic] = useState(microphone);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const fieldRefs = useRef<Array<RichFieldInputHandle | null>>([]);
@@ -319,24 +319,10 @@ export const NoteEditorView: React.FC<{
     });
   }, [registerBackHandler]);
 
-  // Stop the microphone if the editor goes away mid-recording.
   useEffect(() => {
-    return () => {
-      const rec = mediaRecorderRef.current;
-      mediaRecorderRef.current = null;
-      if (rec) {
-        rec.onstop = null;
-        if (rec.state !== 'inactive') {
-          try {
-            rec.stop();
-          } catch {
-            // already stopped
-          }
-        }
-        rec.stream.getTracks().forEach((t) => t.stop());
-      }
-    };
-  }, []);
+    setRecording(false);
+    return mic.dispose;
+  }, [mic, noteId, defaultDeckId]);
 
   const isClozeNotetype =
     notetype?.config?.kind === anki.NotetypeKind.KIND_CLOZE;
@@ -589,12 +575,6 @@ export const NoteEditorView: React.FC<{
   };
 
   const handleToggleRecord = async () => {
-    if (recording && mediaRecorderRef.current) {
-      mediaRecorderRef.current.stop();
-      setRecording(false);
-      return;
-    }
-
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
@@ -605,41 +585,29 @@ export const NoteEditorView: React.FC<{
       return;
     }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      // Insert into the field that was focused when recording started.
+    await mic.toggle(setRecording, () => {
+      showToast('마이크 권한을 사용할 수 없어 파일 선택기를 엽니다.');
+      audioInputRef.current?.click();
+    }, () => {
       const targetFieldIdx = focusedFieldIdxRef.current;
-      recordedChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        if (mediaRecorderRef.current === recorder) mediaRecorderRef.current = null;
-        const blob = new Blob(recordedChunksRef.current, {
-          type: recorder.mimeType || 'audio/webm',
-        });
-        const ext = (recorder.mimeType || '').includes('ogg') ? 'ogg' : 'webm';
+      return async (blob, current) => {
+        const ext = blob.type.includes('ogg') ? 'ogg' : 'webm';
         try {
           const data = new Uint8Array(await blob.arrayBuffer());
+          if (!current()) return;
           const savedName = await anki.addMediaFile(`rec_${Date.now()}.${ext}`, data);
+          if (!current()) return;
           fieldRefs.current[targetFieldIdx]?.insertMediaHtml(`[sound:${savedName}]`);
           showToast('녹음 파일을 추가했습니다.', 'success');
         } catch (err) {
+          if (!current()) return;
           showToast(
             err instanceof Error ? err.message : '녹음 저장에 실패했습니다.',
             'error'
           );
         }
       };
-      mediaRecorderRef.current = recorder;
-      recorder.start();
-      setRecording(true);
-    } catch {
-      showToast('마이크 권한을 사용할 수 없어 파일 선택기를 엽니다.');
-      audioInputRef.current?.click();
-    }
+    });
   };
 
   /** Saves edits of an existing note (fields, tags, deck). */

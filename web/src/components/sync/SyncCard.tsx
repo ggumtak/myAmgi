@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useApp, useAppSync } from '../../context/AppContext';
 import { host, HostApiError, type ProgressEvent, type SyncStatus } from '../../host';
 import {
@@ -203,7 +203,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
     abortMediaSync,
     openFullSyncDialog,
   } = useApp();
-  const { syncStatus, syncProgress, mediaSyncProgress } = useAppSync();
+  const { syncStatus, statusFailed, syncProgress, mediaSyncProgress } = useAppSync();
   const { showToast } = useToast();
 
   // Unique per instance: SyncCard is mounted in Settings and in the sync sheet at once.
@@ -227,7 +227,9 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const isEink = resolvedTheme === 'eink';
-  const isLoggedIn = Boolean(syncStatus?.loggedIn);
+  const [checking, setChecking] = useState(false);
+  const retry = useRef<AbortController | null>(null);
+  useEffect(() => () => retry.current?.abort(), []);
   const isRunning = Boolean(syncStatus?.running);
   const isMediaRunning = Boolean(syncStatus?.mediaRunning);
 
@@ -329,7 +331,22 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
     }
   };
 
-  if (!isLoggedIn) {
+  if (!syncStatus) {
+    if (!statusFailed || checking) return <div role="status">상태 확인 중</div>;
+    return (
+      <div role="alert" className="amgi-sync-banner amgi-sync-banner--error">
+        동기화 상태를 확인하지 못했습니다.
+        <button type="button" className="amgi-btn amgi-btn-secondary" onClick={async () => {
+          if (retry.current) return;
+          retry.current = new AbortController();
+          setChecking(true);
+          try { await refreshSyncStatus(retry.current.signal); } catch { /* keep retry available */ }
+          finally { retry.current = null; setChecking(false); }
+        }}>다시 시도</button>
+      </div>
+    );
+  }
+  if (!syncStatus.loggedIn) {
     if (!loginExpanded && !compact) {
       return (
         <div className="amgi-sync-card amgi-sync-card--teaser">

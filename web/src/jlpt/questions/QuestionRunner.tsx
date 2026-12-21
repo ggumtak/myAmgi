@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { displayTicks } from '../displayTicks';
 import { studyDayKey } from '../../components/decks/deckListLogic';
 import { host } from '../../host';
 import { useApp } from '../../context/AppContext';
@@ -34,10 +35,7 @@ interface Props {
 
 function Timer({ elapsed, seconds }: { elapsed: () => number; seconds: number }) {
   const [ms, setMs] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => setMs(elapsed()), 500);
-    return () => clearInterval(id);
-  }, [elapsed]);
+  useEffect(() => displayTicks(() => setMs(elapsed()), 500), [elapsed]);
   return <span role="timer" className="jlpt-muted">{clock(ms)} / 권장 {clock(seconds * 1000)}</span>;
 }
 

@@ -85,6 +85,35 @@ async function mount(pref?: unknown) {
   return { app, events, update, hide, route, run, read, save, trace, unsubscribe };
 }
 
+it('releases the sync guard after a status timeout and retries only the read', async () => {
+  const { app, read, run } = await mount();
+  read.mockImplementationOnce(() => new Promise(() => {}));
+  app.startBackgroundSync();
+  await settle();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(read.mock.calls[1][0]?.aborted).toBe(true);
+  expect((await app.refreshSyncStatus()).loggedIn).toBe(true);
+  expect(run).toHaveBeenCalledOnce();
+  app.startBackgroundSync();
+  await settle();
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+it('cancels a superseded status refresh and a pending read on unmount', async () => {
+  const { app, read, run } = await mount();
+  read.mockImplementation(() => new Promise(() => {}));
+  const sheet = new AbortController();
+  const retry = app.refreshSyncStatus(sheet.signal);
+  sheet.abort();
+  await expect(retry).rejects.toMatchObject({ name: 'AbortError' });
+  const first = app.refreshSyncStatus();
+  const next = app.refreshSyncStatus();
+  await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+  unmount();
+  await expect(next).rejects.toMatchObject({ name: 'AbortError' });
+  expect(run).not.toHaveBeenCalled();
+});
+
 // Replayed against the 2.0.100 provider and host (8846e7107). Each row includes
 // startup, a due hide, a same-minute return and a later hide/resume.
 for (const pref of [undefined, false, 'true', 1, {}, null]) {

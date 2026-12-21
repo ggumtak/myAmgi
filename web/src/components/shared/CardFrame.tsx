@@ -5,8 +5,10 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type CSSProperties,
 } from 'react';
+import { frameHandshake } from './frameHandshake';
 import type { ResolvedTheme } from '../../context/AppContext';
 
 /** Theme token values (without the `--` prefix) handed to the frame as `--amgi-<name>`. */
@@ -122,6 +124,7 @@ export interface CardFrameProps {
   bottomInset?: number;
   title?: string;
   onFrameReady?: () => void;
+  onRedisplay?: () => void;
   onRendered?: (side: 'question' | 'answer') => void;
   onCardTap?: () => void;
   onPlaySound?: (tag: string) => void;
@@ -161,7 +164,7 @@ export interface CardFrameHandle {
 }
 
 type FrameOutboundMessage =
-  | ({ type: 'render'; colors: FrameThemeColors; contentId?: number } & CardRenderPayload)
+  | ({ type: 'render'; colors: FrameThemeColors; renderId: number; contentId?: number } & CardRenderPayload)
   | { type: 'setFontFaces'; css: string }
   | { type: 'setTheme'; theme: ResolvedTheme; colors: FrameThemeColors }
   | { type: 'setFontScale'; fontScale: number }
@@ -188,6 +191,7 @@ export const CardFrame = memo(
       bottomInset,
       title = '카드 영역',
       onFrameReady,
+      onRedisplay,
       onRendered,
       onCardTap,
       onPlaySound,
@@ -202,6 +206,8 @@ export const CardFrame = memo(
     },
     ref
   ) {
+    const [missing, setMissing] = useState(false);
+    const [handshake] = useState(() => frameHandshake(setMissing));
     const renderId = useRef(0);
     const contentReady = useRef<((qa: HTMLElement) => void) | undefined>(undefined);
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -291,6 +297,13 @@ export const CardFrame = memo(
       [flushQueue]
     );
 
+    const watch = !!onRedisplay;
+    useEffect(() => {
+      if (!watch) return;
+      handshake.wait();
+      return handshake.clear;
+    }, [watch, handshake]);
+
     // Listen for messages coming from this iframe instance
     useEffect(() => {
       const onMessage = (event: MessageEvent) => {
@@ -321,6 +334,7 @@ export const CardFrame = memo(
             break;
           }
           case 'rendered':
+            if (watch && !handshake.rendered(data.id, data.side)) break;
             callbacksRef.current.onRendered?.(
               data.side === 'answer' ? 'answer' : 'question'
             );
@@ -418,7 +432,7 @@ export const CardFrame = memo(
           resolve('');
         }
       };
-    }, [flushQueue]);
+    }, [flushQueue, handshake, watch]);
 
     // Sync theme dynamically. The app sets `data-theme` on the root in an effect that runs
     // after this one, so refresh the cached token colours once on the next animation frame.
@@ -484,7 +498,8 @@ export const CardFrame = memo(
       () => ({
         render(payload: CardRenderPayload, onContent?: (qa: HTMLElement) => void) {
           contentReady.current = onContent;
-          const contentId = onContent ? ++renderId.current : undefined;
+          renderId.current = watch ? handshake.wait(payload.side) : renderId.current + 1;
+          const contentId = onContent ? renderId.current : undefined;
           const defs = defaultsRef.current;
           const nextTheme = payload.theme ?? defs.theme;
           const nextFontScale = payload.fontScale ?? defs.fontScale;
@@ -504,6 +519,7 @@ export const CardFrame = memo(
           };
           postToFrame({
             type: 'render',
+            renderId: renderId.current,
             contentId,
             colors: getFrameColors(nextTheme),
             ...payload,
@@ -554,7 +570,7 @@ export const CardFrame = memo(
           });
         },
       }),
-      [postToFrame]
+      [postToFrame, handshake, watch]
     );
 
     const handleIframeLoad = useCallback(() => {
@@ -563,21 +579,31 @@ export const CardFrame = memo(
     }, [flushQueue]);
 
     return (
-      <iframe
-        ref={iframeRef}
-        src="/media/__amgi_frame.html"
-        title={title}
-        className={className}
-        onLoad={handleIframeLoad}
-        style={{
-          width: '100%',
-          height: '100%',
-          border: 'none',
-          display: 'block',
-          background: 'var(--surface)',
-          ...style,
-        }}
-      />
+      <>
+        {missing && onRedisplay && (
+          <button type="button" className="amgi-btn amgi-btn-secondary"
+            style={{ position: 'absolute', top: 8, right: 8, zIndex: 2 }}
+            onKeyDown={event => event.stopPropagation()}
+            onClick={() => handshake.retry(iframeRef.current?.contentDocument ?? null, onRedisplay)}>
+            이 카드 다시 보기
+          </button>
+        )}
+        <iframe
+          ref={iframeRef}
+          src="/media/__amgi_frame.html"
+          title={title}
+          className={className}
+          onLoad={handleIframeLoad}
+          style={{
+            width: '100%',
+            height: '100%',
+            border: 'none',
+            display: 'block',
+            background: 'var(--surface)',
+            ...style,
+          }}
+        />
+      </>
     );
   })
 );

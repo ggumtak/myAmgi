@@ -10,7 +10,7 @@ export const SyncSheet: React.FC<{ open: boolean; onClose: () => void }> = ({
   const { navigate } = useApp();
   const { syncStatus } = useAppSync();
 
-  const subtitle = syncStatus?.loggedIn
+  const subtitle = !syncStatus ? undefined : syncStatus.loggedIn
     ? syncStatus.user || 'AnkiWeb 연결됨'
     : 'AnkiWeb 계정을 연결하면 모든 기기가 자동으로 맞춰집니다';
 

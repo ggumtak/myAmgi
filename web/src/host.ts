@@ -1,3 +1,4 @@
+import { observeOperation } from './pendingOperations';
 import { withReadTimeout } from './anki/readDeadline';
 
 export class HostApiError extends Error {
@@ -279,7 +280,7 @@ function postHost<TReq extends object | undefined, TRes>(
       const run = () => sendHost<TReq, TRes>(fn, args, signal);
       const operation = historyGuard ? historyGuard(kind, run) : run();
       if (kind !== 'sync') transferObserver?.(operation, kind !== 'snapshot');
-      return operation;
+      return observeOperation(operation);
     }
   }
   // Cancellation holds the collection lock but has no history checkpoint.
@@ -299,7 +300,8 @@ export function sendHost<TReq extends object | undefined, TRes>(
 ): Promise<TRes> {
   return AUDITED_HOST_READS.has(fn)
     ? withReadTimeout(signal, s => fetchHost<TReq, TRes>(fn, args, s))
-    : fetchHost<TReq, TRes>(fn, args, signal);
+    : fn === 'sync.status' ? fetchHost<TReq, TRes>(fn, args, signal)
+      : observeOperation(fetchHost<TReq, TRes>(fn, args, signal));
 }
 
 async function fetchHost<TReq extends object | undefined, TRes>(
@@ -344,7 +346,11 @@ async function fetchHost<TReq extends object | undefined, TRes>(
   return parsed as TRes;
 }
 
-export async function uploadHostFile(
+export function uploadHostFile(file: File | Blob, name: string, signal?: AbortSignal) {
+  return observeOperation(upload(file, name, signal));
+}
+
+async function upload(
   file: File | Blob,
   name: string,
   signal?: AbortSignal
