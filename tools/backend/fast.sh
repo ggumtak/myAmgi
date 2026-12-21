@@ -15,7 +15,9 @@ case "$1" in
         grep -F "$sha" "$config"
         curl -fsSL --retry 3 "$url" -o "$out/protoc.zip"
         echo "$sha  $out/protoc.zip" | sha256sum --check
+        mkdir -p anki/out/extracted/protoc
         unzip -q "$out/protoc.zip" -d anki/out/extracted/protoc
+        chmod +x anki/out/extracted/protoc/bin/protoc
         bash "$tools/apply-v1.sh" fast
         ;;
     test)

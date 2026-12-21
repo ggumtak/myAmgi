@@ -2,6 +2,7 @@
 
 ## 2026-12-21 · P2c 세션 경계와 P3 호출 계약 (검증용, 미배포)
 
+- [Fast 실행 50793621961](https://github.com/ggumtak/myAmgi/actions/runs/50793621961)의 압축 해제 오류를 로컬 ZIP으로 재현하고 수정했다. 실제 Linux `protoc` 실행과 Rust 큐 테스트는 다음 CI에서 확인한다.
 - 기존 RPC 번호와 2인자 조회는 유지한다. P3는 JNI 표시와 4인자 조회 `getQueuedCards(Int, Boolean, Int, Long)`, `CardAnswer`의 세션 필드를 함께 확인한다. 초기 v1 JAR도 JNI 표시가 1이다. 누락 시 일반 경로만 사용한다.
 - 일반 조회·채점은 세션 0 또는 생략이다. 오늘은 한 소유자가 컬렉션을 연 동안 재사용하지 않는 양의 증가 번호를 발급한다. 조회 1과 해제 2는 `GetQueuedCardsRequest.myamgi_mode_v1`(1001)과 `myamgi_session_v1`(uint64, 1002)을 보낸다. 첫 조회에 더 큰 번호를 쓰면 새 세션이 된다. 채점은 표시 당시 번호를 `CardAnswer.myamgi_session_v1`(1002)에 넣는다. 늦은 요청에 현재 번호를 덧씌우지 않는다.
 - 0장·구형 2인자 조회도 일반 큐로 돌아가며 오늘을 종료한다. 이때 늦은 오늘 채점은 트랜잭션 전에 거부된다. 새 번호로 다시 조회하고 이전 채점을 재전송하지 않는다. 종료한 번호로 조회·해제·채점할 수 없다.
