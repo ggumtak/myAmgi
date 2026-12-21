@@ -19,6 +19,8 @@ jobs:
   stock:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    outputs:
+      baseline_ready: ${{ steps.build.outcome == 'success' && steps.upload.outcome == 'success' }}
     steps:
       - &checkout
         uses: actions/checkout@v6
@@ -49,12 +51,14 @@ jobs:
           python3 tools/backend/compare.py --prepare
           python3 -m unittest discover -v -s tools/backend
       - name: Build stock backend
+        id: build
         timeout-minutes: 60
         shell: bash
         run: bash tools/backend/build.sh stock 2>&1 | tee build/backend/report/build.log
       - name: Compare Central and stock
         run: python3 tools/backend/compare.py
       - uses: actions/upload-artifact@v6
+        id: upload
         if: always()
         with:
           name: backend-p1-${{ github.sha }}
@@ -66,6 +70,9 @@ jobs:
 
   v1:
     needs: stock
+    # Stock comparison remains a required check. Only the build and upload
+    # supply v1's baseline, which is checksum-verified below.
+    if: ${{ !cancelled() && needs.stock.outputs.baseline_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

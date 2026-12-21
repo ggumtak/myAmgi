@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from typing import NamedTuple
 from zipfile import ZipFile
 
 
@@ -19,55 +20,80 @@ def module_hashes(modules):
     return json.loads(proc.stdout)
 
 
-def assets(aar):
+IMMUTABLE = "sveltekit/app/immutable/"
+GENERATED = re.compile(re.escape(IMMUTABLE) + r"(?:chunks/|entry/(?:start|app)\.|nodes/\d+\.)[\w-]{8}\.mjs", re.ASCII)
+
+
+class Chunk(NamedTuple):
+    filename: str
+    source: str
+    canonical: str
+
+
+def assets(aar, *, chunks=None):
     with ZipFile(aar) as archive:
-        files = {name.removeprefix("assets/backend/"): archive.read(name)
-                 for name in archive.namelist()
-                 if name.startswith("assets/backend/") and not name.endswith("/")}
+        files = {}
+        for item in archive.infolist():
+            if item.is_dir() or not item.filename.startswith("assets/backend/"):
+                continue
+            name = item.filename.removeprefix("assets/backend/")
+            if name in files:
+                raise ValueError(f"duplicate backend asset: {name}")
+            files[name] = archive.read(item)
     # Upstream emits this list from a Rust HashSet.
-    files["ts_funcs.txt"] = b"\n".join(sorted(files["ts_funcs.txt"].splitlines()))
+    files["ts_funcs.txt"] = b"".join(sorted(files["ts_funcs.txt"].splitlines(keepends=True)))
     kit = "sveltekit/"
     index = files[kit + "index.html"]
-    version = json.loads(files[kit + "app/version.json"])["version"].encode()
-    namespace = re.search(rb"\b__sveltekit_\w+\b", index)[0]
+    version_file = kit + "app/version.json"
+    version = json.loads(files[version_file])["version"].encode()
     script, = re.findall(rb"<script>(.*?)</script>", index, re.S)
+    namespace, = re.findall(rb"\b(__sveltekit_\w+)\s*=", script)
     csp = base64.b64encode(hashlib.sha256(script).digest())
     if not version.isdigit() or b"sha256-" + csp not in index:
         raise ValueError("invalid SvelteKit version or script integrity")
-    files[kit + "index.html"] = index.replace(csp, b"CSP")
+    files[kit + "index.html"] = index.replace(csp, b"CSP", 1).replace(
+        script, script.replace(namespace, b"__sveltekit_ID", 1), 1)
+    quoted_version = b'"' + version + b'"'
+    files[version_file] = files[version_file].replace(quoted_version, b'"VERSION"', 1)
 
     # Fingerprints include the build timestamp. Assign stable identifiers in
     # first-reference order, following imports from index.html (also cycles).
-    names = {name.split("/")[-1].encode(): name for name in files if name.endswith(".mjs")}
-    pending = [kit + "index.html", kit + "app/version.json"]
+    names = {name.split("/")[-1].encode(): name for name in files if GENERATED.fullmatch(name)}
+    pending = [kit + "index.html"]
     ids = {}
 
     def reference(match):
         token = match[0]
+        if token not in names:
+            raise ValueError(f"missing Svelte module: {token!r}")
         if token not in ids:
             pending.append(names[token])
             stem = token.rsplit(b".", 2)[0] + b"." if token.count(b".") == 2 else b""
             ids[token] = stem + f"module{len(ids)}.mjs".encode()
         return ids[token]
 
-    # Include every reference (even embedded JS and globalThis properties).
-    # Don't erase a broken link to a different build in just one asset.
-    for name, data in files.items():
-        if name.startswith(kit):
-            files[name] = re.sub(rb"\b" + namespace + rb"\b", b"__sveltekit_ID", data)
+    # Static assets (including JS outside the generated graph) stay byte-exact.
     modules = {}
+    filenames = {}
     manifest = {name: digest(data) for name, data in files.items()
-                if name not in pending and not name.endswith(".mjs")}
+                if name not in pending and not GENERATED.fullmatch(name)}
     for name in pending:
         data = re.sub(rb"[\w-]+(?:\.[\w-]+)?\.mjs\b", reference, files[name])
-        data = data.replace(version, b"VERSION")
         if name.endswith(".mjs"):
+            data = re.sub(rb"\bglobalThis\." + namespace + rb"\b", b"globalThis.__sveltekit_ID", data)
+            data = data.replace(quoted_version, b'"VERSION"')
             directory, filename = name.rsplit("/", 1)
             name = directory + "/" + ids[filename.encode()].decode()
+        if name.startswith(IMMUTABLE + "chunks/"):
+            filenames[name] = filename
             modules[name] = data.decode("utf-8")
         else:
             manifest[name] = digest(data)
-    manifest.update(module_hashes(modules))
+    if modules:
+        manifest.update(module_hashes(modules))
+        if chunks is not None:
+            for name, source in modules.items():
+                chunks[name] = Chunk(filenames[name], digest(source.encode()), manifest[name])
     if len(manifest) != len(files):
         raise ValueError(f"unreachable Svelte modules: {names.keys() - ids.keys()}")
     return manifest

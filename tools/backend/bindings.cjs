@@ -1,5 +1,5 @@
-// Alpha-normalize short module bindings only. Keep original bytes between
-// identifiers, including whitespace, comments, regexps and template text.
+// Compare local declarations and references by symbol, including nested scopes.
+// Preserve public names and all other bytes, including regexps and template text.
 const ts = require("typescript");
 const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
@@ -14,27 +14,42 @@ function canonical(text) {
     if (program.getSyntacticDiagnostics().length) throw Error("malformed JS module");
     const checker = program.getTypeChecker();
     const bindings = new Map();
+    let hasEval = false;
     function declare(name) {
-        if (!name || !ts.isIdentifier(name) || name.text.length > 2) return;
+        if (!name || !ts.isIdentifier(name)) return;
         const sym = checker.getSymbolAtLocation(name);
         if (sym && sym.declarations?.length === 1) bindings.set(sym, bindings.size);
     }
-    for (const stmt of file.statements) {
-        if (stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
-        if (ts.isVariableStatement(stmt)) {
-            for (const decl of stmt.declarationList.declarations) declare(decl.name);
-        } else if (ts.isFunctionDeclaration(stmt)) {
-            declare(stmt.name);
-        } else if (ts.isImportDeclaration(stmt)) {
-            const list = stmt.importClause?.namedBindings;
-            if (list && ts.isNamedImports(list)) {
-                for (const spec of list.elements) if (spec.propertyName) declare(spec.name);
-            }
+    function collect(node) {
+        // A direct eval can resolve names embedded in strings.
+        if (ts.isIdentifier(node) && node.text === "eval") hasEval = true;
+        // Direct exports and destructuring keys can expose the spelling.
+        if (ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node)
+                || ts.isClassDeclaration(node) || ts.isParameter(node)
+                || ts.isFunctionExpression(node) || ts.isClassExpression(node)
+                || ts.isImportSpecifier(node) || ts.isImportClause(node)
+                || ts.isNamespaceImport(node)) {
+            if (!(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)) declare(node.name);
         }
+        ts.forEachChild(node, collect);
     }
+    collect(file);
+    if (hasEval) return JSON.stringify([text]);
     const parts = [];
     let end = 0;
     function visit(node) {
+        if (ts.isImportSpecifier(node)) {
+            // {H} and {H as z} both import H. Retain that key and record
+            // the local binding, eliding only the minifier's alias syntax.
+            const sym = checker.getSymbolAtLocation(node.name);
+            if (bindings.has(sym)) {
+                const key = node.propertyName ?? node.name;
+                const gap = text.slice(key.end, node.name.getStart(file));
+                parts.push(text.slice(end, key.end) + (gap === " as " ? "" : gap), bindings.get(sym));
+                end = node.end;
+            }
+            return;
+        }
         if (ts.isIdentifier(node)) {
             const p = node.parent;
             let sym, retainName = false;
@@ -47,8 +62,7 @@ function canonical(text) {
             } else if (ts.isShorthandPropertyAssignment(p) && p.name === node) {
                 sym = checker.getShorthandAssignmentValueSymbol(p);
                 retainName = true;
-            } else if (!(ts.isImportSpecifier(p) && p.propertyName === node)
-                    && !(ts.isPropertyAccessExpression(p) && p.name === node)) {
+            } else if (!(ts.isPropertyAccessExpression(p) && p.name === node)) {
                 sym = checker.getSymbolAtLocation(node);
             }
             if (bindings.has(sym)) {

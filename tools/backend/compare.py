@@ -181,16 +181,27 @@ def compare(variant="stock"):
     java("central", "Study", seed, label="seed")
     shared_seeds(seed)
     sides = ("central", "stock") if variant == "stock" else ("stock", "v1")
-    summary = {}
+    summary = {"warnings": []}
+    chunks = {}
     traces = {}
     for side in sides:
         counts = surface(side)
-        manifest = assets(ROOT / side / AAR)
+        chunks[side] = {}
+        manifest = assets(ROOT / side / AAR, chunks=chunks[side])
         save(f"{side}-assets.json", manifest)
         save(f"{side}-jni.json", natives(side))
         runs = traces[side] = study(side, seed, side)
         summary[side] = dict(counts, assets=len(manifest),
                              answers=[len(r["revlog"]) for r in runs])
+    # Keep the full manifest diff fatal. List identifier-only changes separately.
+    left, right = sides
+    for name in sorted(chunks[left].keys() & chunks[right].keys()):
+        before, after = chunks[left][name], chunks[right][name]
+        if before.source != after.source and before.canonical == after.canonical:
+            warning = (f"WARNING: {name} local identifiers differ "
+                       f"({left} {before.filename} -> {right} {after.filename})")
+            summary["warnings"].append(warning)
+            print("::warning::" + warning)
     diff = differences("assets.json", sides) + differences("study.json", sides)
     if variant == "stock":
         diff += differences("api.txt") + differences("jni.json")

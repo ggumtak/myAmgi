@@ -108,9 +108,10 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare.exports(Path(compare.WINDOWS))
 
-    def bundle(self, version, funcs, code):
-        path = self.root / "android.aar"
-        name = f"start.h{version}.mjs"
+    def bundle(self, version, funcs, code, *, path=None, extra=None):
+        write_only = path is not None
+        path = path or self.root / "android.aar"
+        name = f"start.{digest(version.encode())[:8]}.mjs"
         script = f'__sveltekit_{version} = import("{name}")'
         csp = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
         with ZipFile(path, "w") as z:
@@ -120,7 +121,10 @@ class ComparisonTests(unittest.TestCase):
             put("sveltekit/index.html", f"sha256-{csp}<script>{script}</script>")
             put("sveltekit/app/version.json", json.dumps({"version": version}))
             put("sveltekit/app/immutable/entry/" + name, code)
-        return assets(path)
+            for key, data in (extra or {}).items():
+                put(key, data)
+        if not write_only:
+            return assets(path)
 
     def test_only_build_noise_is_normalized(self):
         a = self.bundle("1234567890000", "a\nb\n", "hello")
@@ -132,6 +136,72 @@ class ComparisonTests(unittest.TestCase):
         a = self.bundle("1200", "a", "globalThis.__sveltekit_1200.base")
         self.assertEqual(a, self.bundle("1300", "a", "globalThis.__sveltekit_1300.base"))
         self.assertNotEqual(a, self.bundle("1300", "a", "globalThis.__sveltekit_1400.base"))
+
+    def test_static_assets_keep_every_byte_and_path(self):
+        def manifest(version, path, data):
+            return self.bundle(version, "a", "hello", extra={path: data})
+        css = "sveltekit/app/immutable/assets/page.css"
+        a = manifest("1200", css, "__sveltekit_1200")
+        self.assertNotEqual(a, manifest("1300", css, "__sveltekit_1300"))
+        self.assertNotEqual(a, manifest("1200", css, "__sveltekit_1200\n"))
+        self.assertNotEqual(a, manifest("1200", css + ".bak", "__sveltekit_1200"))
+        for path in ("js/reviewer.js", "sveltekit/static.mjs"):
+            self.assertNotEqual(manifest("1200", path, "var N=1"), manifest("1200", path, "var x=1"))
+        with self.assertRaisesRegex(ValueError, "unreachable"):
+            manifest("1200", "sveltekit/app/immutable/chunks/unused01.mjs", "var x=1")
+        with self.assertRaisesRegex(ValueError, "missing Svelte module"):
+            self.bundle("1200", "a", 'import "./missing1.mjs"')
+
+    def test_minified_import_aliases_nested_locals_and_rest(self):
+        a = 'import{H}from"./m";function f(...z){const K=z.map(B=>H(B));return K}'
+        b = 'import{H as z}from"./m";function f(...W){const F=W.map(K=>z(K));return F}'
+        h = module_hashes({
+            "central": a, "stock": b,
+            "wrong_import": b.replace("H as", "X as"),
+            "capture": b.replace("K=>z(K)", "z=>z(z)"),
+            "wrong_arg": b.replace("z(K)", "z(W)"),
+            "literal": b.replace("z(K)", 'z("K")'),
+            "operator": b.replace("return F", "return !F"),
+            "direct": "export const x=1", "changed": "export const y=1",
+            "eval": 'let x=1;eval("x")', "unbound": 'let y=1;eval("x")',
+        })
+        self.assertEqual(h.pop("stock"), h["central"])
+        self.assertEqual(len(h), len(set(h.values())))
+
+    def test_only_verified_chunk_renames_warn(self):
+        def build(side, filename, code, static=b"original"):
+            path = self.root / side / compare.AAR
+            path.parent.mkdir(exist_ok=True)
+            self.bundle("1200", "a", f'import "../chunks/{filename}"', path=path,
+                        extra={"sveltekit/app/immutable/chunks/" + filename: code,
+                               "js/reviewer.js": static})
+
+        def run():
+            try:
+                return compare.compare()
+            finally:
+                (self.root / "work/seed").rmdir()
+
+        with (patch.object(compare, "REPORT", self.root), patch.object(compare, "ROOT", self.root),
+              patch.object(compare, "java"), patch.object(compare, "shared_seeds"),
+              patch.object(compare, "surface", return_value={}),
+              patch.object(compare, "natives", return_value={}),
+              patch.object(compare, "study", return_value=[]), patch("builtins.print") as log):
+            for side in ("central", "stock"):
+                (self.root / f"{side}-api.txt").touch()
+                compare.save(f"{side}-study.json", [])
+            build("central", "vcVFeGWw.mjs", "let a=1;use(a)")
+            build("stock", "DlqeJ8pM.mjs", "let b=1;use(b)")
+            warning, = run()["warnings"]
+            self.assertRegex(warning, "WARNING.*module1.mjs.*vcVFeGWw.*DlqeJ8pM")
+            log.assert_called_with("::warning::" + warning)
+            self.assertEqual((self.root / "comparison.diff").read_bytes(), b"")
+            build("stock", "DlqeJ8pM.mjs", "let b=2;use(b)")
+            with self.assertRaisesRegex(ValueError, "module1.mjs"):
+                run()
+            build("stock", "DlqeJ8pM.mjs", "let b=1;use(b)", static=b"changed")
+            with self.assertRaisesRegex(ValueError, "reviewer.js"):
+                run()
 
     def test_js_bindings_are_scope_aware(self):
         original = ('import{o as I}from"./m";var N=t=>I(t),x=2;'
