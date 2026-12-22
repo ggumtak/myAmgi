@@ -1,11 +1,11 @@
 {
   "repository": "ggumtak/myAmgi",
-  "tag": "engine-v1-44f55512eff8",
+  "tag": "engine-v1-428375b53e9f",
   "group": "com.ggumtak.myamgi.engine",
-  "version": "0.1.77-anki26.09.4-v1-44f55512eff8",
+  "version": "0.1.77-anki26.09.4-v1-428375b53e9f",
   "files": {
     "anki-backend-core.jar": {
-      "sha256": "5ae36307ed0b00004ab52b75ed85a25659686655ebd74cf896ca73ea5bada5ed",
+      "sha256": "0e897e5c947cb69f778213418a3f2265ee6f4725c43df657fe6767ac2bcfbd26",
       "compile": [
         "com.google.protobuf:protobuf-kotlin-lite:4.36.2",
         "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.12.0",
@@ -15,7 +15,7 @@
       "runtime": ["org.slf4j:slf4j-api:1.7.36"]
     },
     "anki-backend-android.aar": {
-      "sha256": "518f3cf9090d00375214cde8953fe1adf29612dd9c239d5f4301b07728a22fbb",
+      "sha256": "f0c21b83388204cd357c27a15adf447be9d4242846462dc4a5a5a69da9bc97af",
       "compile": ["anki-backend-core", "org.jetbrains.kotlin:kotlin-stdlib:2.4.21"],
       "runtime": [
         "androidx.annotation:annotation:1.11.0",
@@ -25,7 +25,7 @@
       ]
     },
     "anki-android-backend-testing.jar": {
-      "sha256": "942c109c8a3dd01f861d2f07bd29836685ff3ff640181bd687097741d6f11f0b",
+      "sha256": "d7db52caaf59217d2b53066da466d8d284a6181bdb3d650d6007884e91752614",
       "compile": [],
       "runtime": ["org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.4.21"]
     }
