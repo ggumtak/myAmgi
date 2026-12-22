@@ -33,6 +33,9 @@ class BackupService(
     internal fun beforeTransfer(work: File, write: (File) -> Unit): Entry =
         save(transfers, "myamgi-${java.util.UUID.randomUUID()}.myamgi", write, work)
 
+    /** Take this lock before the engine's, like [create] does. */
+    internal fun <T> exclusive(run: () -> T): T = synchronized(lock, run)
+
     /** Creates a backup now. [reason] is only logged ("manual", "before-restore", ...). */
     fun create(reason: String, prune: Boolean = true): Entry = synchronized(lock) {
         dir.mkdirs()

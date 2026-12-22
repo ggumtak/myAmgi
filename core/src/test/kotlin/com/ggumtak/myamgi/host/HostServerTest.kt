@@ -165,6 +165,60 @@ class HostServerTest {
         assertFalse(api.busyWrite)
     }
 
+    @Test fun nothingIsAcceptedBetweenTheBackupAndTheFullDownload() {
+        val refused = java.util.concurrent.atomic.AtomicInteger()
+        var progress = 0
+        lateinit var api: HostApi
+        lateinit var backup: java.util.concurrent.CompletableFuture<Unit>
+        lateinit var provider: java.util.concurrent.CompletableFuture<Long>
+        val transport = object : SyncTransport by EngineSyncTransport() {
+            override fun login(user: String, password: String, endpoint: String?) = SyncCredentials("test", null)
+            override fun startMediaSync(creds: SyncCredentials) {}
+            override fun mediaSyncStatus() = MediaSyncSnapshot(false)
+            override fun fullSync(creds: SyncCredentials, upload: Boolean, serverMediaUsn: Int?) {
+                assertEquals(1, api.backups.list().size)
+                fun other(run: () -> Unit) = java.util.concurrent.CompletableFuture.supplyAsync { run() }
+                // Another tab. Queueing it would apply its edit to the downloaded collection.
+                other {
+                    try { api.ankiCall("getDeckNames", ByteArray(0)) } catch (e: HostError) {
+                        if (e.status == 409) refused.incrementAndGet()
+                    }
+                }.get(5, TimeUnit.SECONDS)
+                other { api.ankiCall("latestProgress", ByteArray(0)); progress++ }.get(5, TimeUnit.SECONDS)
+                // Another app, through the Android provider, has to wait for the new collection.
+                provider = java.util.concurrent.CompletableFuture.supplyAsync { AnkiEngine.createDeck("provider") }
+                backup = other { api.call("backup.create", jsonOf()) }
+                Thread.sleep(200)
+                assertFalse(provider.isDone)
+                assertFalse(backup.isDone)
+            }
+        }
+        api = HostApi(dataDir, TestPlatform(), server.ui, server.events, server.log, transport)
+        api.sync.login("test", "pw", null)
+        AnkiEngine.ensureOpen()
+        java.util.concurrent.CompletableFuture.supplyAsync { api.call("sync.run", jsonOf("mode" to "download")) }
+            .get(20, TimeUnit.SECONDS)
+        assertEquals(1, refused.get())
+        assertEquals(1, progress)
+        provider.get(5, TimeUnit.SECONDS)
+        backup.get(5, TimeUnit.SECONDS)
+        api.ankiCall("getDeckNames", ByteArray(0))
+    }
+
+    @Test fun aReplacementIsNotReportedAsFailedAfterItHappened() {
+        login()
+        AnkiEngine.createDeck("kept")
+        val name = api("backup.create").second.s("name")
+        AnkiEngine.createDeck("later")
+        val state = File(dataDir, "host/.sync.json.tmp").apply { parentFile.mkdirs(); assertTrue(mkdir()) }
+        // Nothing may change if the media cache cannot be reset first.
+        assertEquals(500, api("backup.restore", """{"name":"$name"}""").first)
+        assertTrue(AnkiEngine.getDeckNames().any { it.name == "later" })
+        assertTrue(state.delete())
+        assertEquals(200, api("backup.restore", """{"name":"$name"}""").first)
+        assertFalse(AnkiEngine.getDeckNames().any { it.name == "later" })
+    }
+
     @Test fun cardFrameCannotCrossSelectionDuringOpen() {
         server.stop()
         val ota = tmp.newFolder("live")

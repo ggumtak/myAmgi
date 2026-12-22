@@ -28,6 +28,22 @@ class TransferRecoveryTest {
         return dir
     }
 
+    @Test fun blockedRecoveryKeepsTheCollectionClosedUntilItSucceeds() {
+        val live = collection("blocked")
+        val journal = File(tmp.root, ".transfer-pending").apply { mkdir() }
+        val unknown = File(journal, "unknown").apply { writeText("x") }
+        assertFalse(attachCollection(tmp.root, live))
+        assertThrows(IllegalStateException::class.java) { AnkiEngine.ensureOpen() }
+        assertTrue(unknown.isFile)
+        assertTrue(unknown.delete())
+        assertTrue(attachCollection(tmp.root, live))
+        try {
+            assertTrue(AnkiEngine.getDeckNames().any { it.name == "blocked" })
+        } finally {
+            AnkiEngine.closeAll()
+        }
+    }
+
     @Test fun interruptedJlptReplacementRestoresOriginal() {
         val live = collection("old")
         val next = collection("new")

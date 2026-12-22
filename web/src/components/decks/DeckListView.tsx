@@ -910,12 +910,13 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
                     bumpCollection();
                     showToast('전체 컬렉션을 불러왔습니다.', 'success');
                   })
-                  .catch((err) =>
+                  .catch((err) => {
+                    bumpCollection();
                     showToast(
                       err instanceof Error ? err.message : '컬렉션 가져오기에 실패했습니다.',
                       'error'
-                    )
-                  )
+                    );
+                  })
                   .finally(() => setBusyModal(false));
               }}
             >

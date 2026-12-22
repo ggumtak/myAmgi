@@ -713,7 +713,7 @@ object AnkiEngine {
     // --- Official SvelteKit /_anki/<method> Raw Protobuf Dispatch ---
 
     /** Backend methods that only read progress or request an abort; they bypass the engine lock. */
-    private val LOCK_FREE_METHODS = setOf("latestProgress", "setWantsAbort", "abortSync", "abortMediaSync", "mediaSyncStatus")
+    internal val LOCK_FREE_METHODS = setOf("latestProgress", "setWantsAbort", "abortSync", "abortMediaSync", "mediaSyncStatus")
 
     private val METHOD_NAME = Regex("^[a-z][A-Za-z0-9]{0,80}$")
 

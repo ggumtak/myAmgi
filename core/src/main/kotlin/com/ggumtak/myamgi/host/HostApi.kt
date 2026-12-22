@@ -12,6 +12,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.write
 
 /**
  * Host functions behind `POST /api/host/<name>`. Engine-only functions are implemented here;
@@ -39,17 +40,35 @@ class HostApi(
         log = log,
         prefs = prefs,
         backupBeforeDownload = { backups.create("before-full-download") },
-        replacing = { profile.replace(it) },
+        replacing = ::replaceExclusively,
         onRunningChanged = { running, text -> platform.onSyncRunningChanged(running, text) }
     )
 
     private val transfer by lazy { OfflineTransfer(this) }
     private val collectionAccess = ReentrantReadWriteLock()
     val collectionExclusive: Boolean get() = collectionAccess.isWriteLocked
+    // Downloads run under the shared lock of sync.run, so they need a gate of their own.
+    private val replaceGate = ReentrantReadWriteLock()
+    @Volatile private var replacing = false
     @Volatile var applyingTransfer = false
         private set
 
     private val unsafeCalls = java.util.concurrent.atomic.AtomicInteger()
+    /**
+     * Refuses new card calls, waits for accepted ones, then keeps every other engine user out until
+     * [run] is done. Lock order: profile, backups, engine.
+     */
+    private fun replaceExclusively(run: () -> Unit) {
+        replacing = true
+        try {
+            replaceGate.write {
+                profile.replace { backups.exclusive { AnkiEngine.transferExclusive(run) } }
+            }
+        } finally {
+            replacing = false
+        }
+    }
+
     val busyWrite: Boolean get() = busyWrite(AnkiEngine.health())
 
     fun busyWrite(health: EngineHealth): Boolean =
@@ -85,8 +104,9 @@ class HostApi(
         "backup.list" to { _ -> jsonOf("keep" to backups.keep(), "backups" to backups.list().map { entryJson(it) }) },
         "backup.restore" to { a ->
             sync.abortMedia()
-            val safety = profile.replace { progress.run("restore") { backups.restore(a.requireStr("name")) } }
+            // First, while a failure still means that nothing was replaced.
             sync.invalidateMediaCache()
+            val safety = profile.replace { progress.run("restore") { backups.restore(a.requireStr("name")) } }
             jsonOf("ok" to true, "safetyBackup" to safety.name)
         },
         "import.file" to { a -> importFile(a) },
@@ -160,7 +180,13 @@ class HostApi(
     internal fun ankiCall(method: String, body: ByteArray): ByteArray {
         val importing = method == "importAnkiPackage"
         val lock = if (importing) collectionAccess.writeLock() else collectionAccess.readLock()
-        if (!lock.tryLock()) throw HostError(409, "파일 이전이 진행 중입니다.", "busy")
+        // Progress and abort requests never touch the collection.
+        val gate = if (method in AnkiEngine.LOCK_FREE_METHODS) null else replaceGate.readLock()
+        if (gate != null && (replacing || !gate.tryLock())) throw HostError(409, "동기화가 끝난 뒤 다시 시도해 주세요.", "busy")
+        if (!lock.tryLock()) {
+            gate?.unlock()
+            throw HostError(409, "파일 이전이 진행 중입니다.", "busy")
+        }
         if (importing) unsafeCalls.incrementAndGet()
         return try {
             when {
@@ -170,6 +196,7 @@ class HostApi(
             }
         } finally {
             lock.unlock()
+            gate?.unlock()
             if (importing) unsafeCalls.decrementAndGet()
         }
     }
@@ -273,6 +300,7 @@ class HostApi(
                     sync.abortMedia()
                     val safety = try {
                         progress.run("import") {
+                            sync.invalidateMediaCache()
                             val b = backups.create("before-colpkg-import", prune = false)
                             profile.replace { AnkiEngine.importColpkg(file.absolutePath) }
                             backups.prune()
@@ -282,7 +310,6 @@ class HostApi(
                         // Finished (either way): the full-size upload copy is no longer needed.
                         discardUpload(file.absolutePath)
                     }
-                    sync.invalidateMediaCache()
                     log.info("collection replaced from $name")
                     jsonOf("kind" to "colpkg", "path" to file.absolutePath, "imported" to true, "safetyBackup" to safety.name, "route" to null)
                 }

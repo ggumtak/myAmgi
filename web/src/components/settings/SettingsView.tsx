@@ -470,6 +470,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       bumpCollection();
       showToast('Anki 컬렉션과 모든 덱 옵션·환경설정을 그대로 가져왔습니다.', 'success');
     } catch (err) {
+      bumpCollection();
       showToast(
         err instanceof Error ? err.message : '컬렉션을 가져오지 못했습니다.',
         'error'
@@ -552,6 +553,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       bumpCollection();
       showToast('선택한 백업으로 복원했습니다.', 'success');
     } catch (err) {
+      // It may have failed after the collection was replaced.
+      bumpCollection();
       showToast(
         err instanceof Error ? err.message : '백업을 복원하지 못했습니다.',
         'error'

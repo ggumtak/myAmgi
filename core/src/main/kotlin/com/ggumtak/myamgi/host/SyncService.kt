@@ -136,6 +136,7 @@ class SyncService(
     private val mediaStateProbe: MediaStateProbe = MediaStateProbe { AnkiEngine.mediaFingerprint() },
     private val retryBackoffMillis: Long = 2000L,
     private val maxMediaRetries: Int = 5,
+    private val mediaTimeoutMillis: Long = 6L * 60L * 60L * 1000L,
     private val notificationThrottleMillis: Long = 1500L,
     private val replacing: (() -> Unit) -> Unit = { it() }
 ) {
@@ -646,15 +647,18 @@ class SyncService(
     private fun fullDownload(creds: SyncCredentials, mediaUsn: Int?) {
         abortMedia()
         checkAbort()
+        invalidateMediaCache()
         phase = "backup"
         publishState(forceNotify = true)
         progress.note("sync", "내려받기 전에 백업하는 중")
-        backupBeforeDownload()
-        checkAbort()
-        phase = "download"
-        publishState(forceNotify = true)
-        invalidateMediaCache()
-        replacing { transport.fullSync(creds, upload = false, serverMediaUsn = mediaUsn) }
+        // Nothing may be written between the backup and the download that replaces the collection.
+        replacing {
+            backupBeforeDownload()
+            checkAbort()
+            phase = "download"
+            publishState(forceNotify = true)
+            transport.fullSync(creds, upload = false, serverMediaUsn = mediaUsn)
+        }
     }
 
     private fun tryFastSkipMediaLocked(serverMediaUsn: Int, current: MediaFingerprint): Boolean = synchronized(mediaLock) {
@@ -825,14 +829,14 @@ class SyncService(
         serverMediaUsn: Int?,
         initialNeedsStart: Boolean
     ) {
-        val deadline = System.currentTimeMillis() + MEDIA_SYNC_TIMEOUT_MS
+        val started = System.nanoTime()
         var retryAttempt = 0
         var needsRestart = initialNeedsStart
         var lastChecked: String? = null
         var lastAdded: String? = null
         var lastRemoved: String? = null
 
-        while (System.currentTimeMillis() < deadline) {
+        while ((System.nanoTime() - started) / 1_000_000L < mediaTimeoutMillis) {
             if (mediaRunId.get() != runId) return
             if (mediaAbortRequested.get()) {
                 if (finishMediaRun(runId) {
@@ -1004,6 +1008,8 @@ class SyncService(
         }
 
         if (mediaRunId.get() != runId) return
+        // The engine keeps transferring until it is told to stop.
+        runCatching { transport.abortMedia() }
         val timeoutMsg = "미디어 동기화 시간이 초과되었습니다."
         if (finishMediaRun(runId) { mediaError = timeoutMsg }) {
             log.error("media sync timed out")
@@ -1056,9 +1062,5 @@ class SyncService(
         val network = generateSequence<Throwable>(e) { it.cause }.take(32)
             .any { it is BackendNetworkException || it is IOException }
         return HostError(if (network) 502 else 500, msg, HostLog.stackOf(e), e)
-    }
-
-    companion object {
-        private const val MEDIA_SYNC_TIMEOUT_MS = 6L * 60L * 60L * 1000L
     }
 }
