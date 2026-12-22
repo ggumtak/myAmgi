@@ -61,6 +61,7 @@ import {
   POMODORO_FOCUS_PREF,
   pomodoroSettings,
 } from '../study/pomodoro';
+import { copy } from '../../copy/remaining';
 import { copyText } from '../../clipboard';
 import { formatSyncTime, SyncCard } from '../sync/SyncCard';
 import { countBoundKeys, resolveBindings, resolveVolumeKeysEnabled } from '../../keybindings';
@@ -470,6 +471,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       bumpCollection();
       showToast('Anki 컬렉션과 모든 덱 옵션·환경설정을 그대로 가져왔습니다.', 'success');
     } catch (err) {
+      bumpCollection();
       showToast(
         err instanceof Error ? err.message : '컬렉션을 가져오지 못했습니다.',
         'error'
@@ -552,6 +554,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       bumpCollection();
       showToast('선택한 백업으로 복원했습니다.', 'success');
     } catch (err) {
+      // It may have failed after the collection was replaced.
+      bumpCollection();
       showToast(
         err instanceof Error ? err.message : '백업을 복원하지 못했습니다.',
         'error'
@@ -1575,6 +1579,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               <span className="amgi-setting-label">학습 엔진</span>
               <span className="amgi-info-value">{engineVersionLabel}</span>
             </div>
+            {info?.engineSource && (
+              <SettingRow
+                label={copy['engine.source']}
+                description={copy['engine.notice']}
+                onClick={() => void host.platformOpenExternal(info.engineSource!)
+                  .catch(() => showToast(copy['engine.openFail'], 'error'))}
+                control={chevron}
+              />
+            )}
             <div className="amgi-setting-row amgi-info-row">
               <span className="amgi-setting-label">기기</span>
               <span className="amgi-info-value">{info?.device || '—'}</span>

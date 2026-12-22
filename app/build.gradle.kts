@@ -110,13 +110,17 @@ kotlin {
     }
 }
 
+// The Anki backend build is chosen in gradle.properties.
+val engineGroup: String by project
+val engineVersion: String by project
+
 dependencies {
     // Shared engine + host server (pure JVM)
     implementation(project(":core"))
 
     // Official Anki 26.09.4 Rust Backend
-    implementation("io.github.david-allison:anki-backend-android:0.1.77-anki26.09.4")
-    implementation("io.github.david-allison:anki-backend-core:0.1.77-anki26.09.4")
+    implementation("$engineGroup:anki-backend-android:$engineVersion")
+    implementation("$engineGroup:anki-backend-core:$engineVersion")
 
     // AndroidX & Material
     implementation("androidx.core:core-ktx:1.15.0")
@@ -132,7 +136,7 @@ dependencies {
 
     // Unit Tests with real Anki 26.09.4 Rust backend on JVM
     testImplementation("junit:junit:4.13.2")
-    testImplementation("io.github.david-allison:anki-android-backend-testing:0.1.77-anki26.09.4")
+    testImplementation("$engineGroup:anki-android-backend-testing:$engineVersion")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }

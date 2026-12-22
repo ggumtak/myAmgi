@@ -552,6 +552,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           await refreshSyncStatus().catch(() => undefined);
           if (err instanceof HostApiError && err.status === 409) {
             if (err.detail === 'aborted') {
+              // Card calls were refused while the download was being prepared.
+              if (mode !== 'upload') bumpCollection();
               showToast('동기화를 중단했습니다.', 'info');
             } else if (err.detail === 'busy') {
               showToast('이미 동기화가 진행 중입니다.', 'info');
@@ -559,6 +561,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
               showToast(err.message || '동기화를 중단했습니다.', 'info');
             }
           } else {
+            // A download may have replaced the collection before it failed.
+            if (mode !== 'upload') bumpCollection();
             showToast(
               err instanceof Error ? err.message : '동기화를 끝내지 못했습니다.',
               'error'
@@ -570,7 +574,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           recheckDeferred();
         });
     },
-    [clearAutoSyncRetry, refreshSyncStatus, observeLastSync, showToast, recheckDeferred]
+    [bumpCollection, clearAutoSyncRetry, refreshSyncStatus, observeLastSync, showToast, recheckDeferred]
   );
 
   const mediaSyncInFlightRef = useRef(false);
@@ -1134,6 +1138,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       showToast('컬렉션 패키지(.colpkg)를 가져왔습니다.', 'success');
       navigate('#/decks');
     } catch (err) {
+      bumpCollection();
       showToast(
         err instanceof Error ? err.message : '컬렉션 가져오기에 실패했습니다.',
         'error'

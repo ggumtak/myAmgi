@@ -75,6 +75,19 @@ class ProfileStoreTest {
         assertNotEquals(fresh["epoch"], restart["epoch"])
     }
 
+    @Test fun aFullDiskAfterTheReplacementLeavesOnlyTheBoundaryPending() {
+        val store = store()
+        prefs.set(sample)
+        count = 7
+        val obstacle = tmp.root.resolve(".prefs.json.tmp")
+        assertEquals("done", store.replace { count = 100; assertTrue(obstacle.mkdir()); "done" })
+        assertTrue(obstacle.delete())
+        // The next read closes it. Imported history earns nothing.
+        val history = store.snapshot(true).getValue("prefs").jsonObject.getValue(ProfileLedger.HISTORY).jsonObject
+        assertEquals("100", history.str("base"))
+        assertEquals("7", history.str("credit"))
+    }
+
     @Test fun invalidOrIncompleteLedgerCannotBePartiallyExported() {
         assertEquals(sample, TransferPreferences.validate(TransferPreferences.portable(sample)))
         val huge = "987654321".repeat(55)

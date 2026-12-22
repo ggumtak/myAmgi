@@ -100,8 +100,9 @@ internal class ProfileStore(
             return run()
         } finally {
             // Also close the boundary on ordinary failures, before another review can start.
-            // A killed process leaves the pending marker for startup recovery.
-            reconcile()
+            // A killed process or a full disk leaves the pending marker for the next snapshot or start.
+            // Never report a finished replacement as failed, or hide why one did fail.
+            runCatching { reconcile() }
         }
     }
 

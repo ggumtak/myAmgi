@@ -23,10 +23,10 @@ export function planQueries(identity?: string): typeof rows {
 }
 
 export async function readReviews(level: Level, root: DeckTreeNode, clock: Awaited<ReturnType<typeof timing>>,
-  signal?: AbortSignal, stopped?: number, query = rows) {
+  signal?: AbortSignal, stopped?: number, query = rows, first = false) {
   const [buckets, order] = await Promise.all([readBuckets(clock, signal, query), readOrder(signal, root, query).catch(() => () => undefined)]);
   signal?.throwIfAborted();
-  return reviewRows(root, buckets, level, order, stopped);
+  return reviewRows(root, buckets, level, order, stopped, first);
 }
 
 export function reviewBoundary(rows: Today['reviews'], deck: number) {
@@ -60,7 +60,7 @@ export async function nextReview(deck: number, signal: AbortSignal, deferDeck = 
 export type PlanClock = Awaited<ReturnType<typeof timing>>;
 
 export async function loadSnapshot(tree?: DeckTreeNode, signal?: AbortSignal, knownGoal?: Awaited<ReturnType<typeof readGoal>>,
-  knownClock?: PlanClock, identity?: string) {
+  knownClock?: PlanClock, identity?: string, first = false) {
   const query = planQueries(identity);
   const [goal, root, clock] = await Promise.all([
     knownGoal ?? singleRead('getConfigJson', 'background', signal, readGoal),
@@ -70,7 +70,7 @@ export async function loadSnapshot(tree?: DeckTreeNode, signal?: AbortSignal, kn
   signal?.throwIfAborted();
   const [base, reviews] = await Promise.all([
     courses(goal.level, clock, root, deckTarget, signal, goal.savedAt, query),
-    readReviews(goal.level, root, clock, signal, undefined, query).catch(() => undefined),
+    readReviews(goal.level, root, clock, signal, undefined, query, first).catch(() => undefined),
   ]);
   signal?.throwIfAborted();
   return { goal, ...base, reviews, root, clock };

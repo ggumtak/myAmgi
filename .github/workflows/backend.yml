@@ -1,0 +1,258 @@
+name: Backend P2
+
+'on':
+  workflow_dispatch:
+  push:
+    branches: ['codex/engine-*']
+
+permissions:
+  contents: read
+
+env:
+  TZ: UTC
+  LC_ALL: C.UTF-8
+  CARGO_BUILD_JOBS: '3'
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+  NODE_PATH: ${{ github.workspace }}/build/backend/node_modules
+
+jobs:
+  fast:
+    name: Fast / v1 patch and queue tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - &checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check pinned sources, both patches and descriptor delta
+        shell: bash
+        run: |
+          mkdir -p build/backend/report
+          exec > >(tee build/backend/report/patch.log) 2>&1
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-protobuf libssl-dev
+          bash tools/backend/checkout.sh fast
+          bash tools/backend/fast.sh patch
+      - name: Identify queue test inputs
+        id: inputs
+        shell: bash
+        run: |
+          recipe="${{ hashFiles('tools/backend/cache-version', 'tools/backend/pins.json', 'tools/backend/checkout.sh', 'tools/backend/fast.sh', 'tools/backend/apply-v1.sh') }}"
+          echo "prefix=queue-target-${ImageOS}-${ImageVersion}-${{ runner.arch }}-$recipe-" >> "$GITHUB_OUTPUT"
+          patch="${{ hashFiles('tools/backend/patches/**/*.patch') }}"
+          test -n "$patch"
+          echo "patch=$patch" >> "$GITHUB_OUTPUT"
+      - name: Cache queue test dependencies
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: &registry |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: queue-deps-${{ runner.arch }}-${{ hashFiles('tools/backend/pins.json') }}
+      - name: Restore Linux queue test target
+        id: target
+        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: &queue_target build/backend/droid/anki/out/rust/debug
+          # Cargo rechecks the target and runs the tests even on an exact hit.
+          key: ${{ steps.inputs.outputs.prefix }}${{ steps.inputs.outputs.patch }}
+          restore-keys: ${{ steps.inputs.outputs.prefix }}
+      - name: Run scheduler::queue (including 38 myamgi tests)
+        id: tests
+        shell: bash
+        run: bash tools/backend/fast.sh test
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: backend-fast-${{ github.sha }}
+          path: build/backend/report/
+          if-no-files-found: error
+          retention-days: 7
+      # Keep compiled dependencies even if a queue assertion failed.
+      - name: Save Linux queue test target
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' && steps.target.outputs.cache-hit != 'true' && steps.target.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: *queue_target
+          key: ${{ steps.target.outputs.cache-primary-key }}
+
+  stock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    outputs:
+      baseline_ready: ${{ steps.build.outcome == 'success' && steps.upload.outcome == 'success' }}
+    steps:
+      - *checkout
+      - &java
+        id: java
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - &inputs
+        name: Identify pristine and patched build inputs
+        id: inputs
+        shell: bash
+        run: |
+          # Bump cache-version for build changes made outside these scripts.
+          recipe="${{ hashFiles('tools/backend/cache-version', 'tools/backend/pins.json', 'tools/backend/checkout.sh', 'tools/backend/build.sh') }}"
+          echo "base=${ImageOS}-${ImageVersion}-${{ runner.arch }}-${{ steps.java.outputs.version }}-$recipe" >> "$GITHUB_OUTPUT"
+          variant=pristine
+          if [[ "$GITHUB_JOB" == v1 ]]; then
+            patch="${{ hashFiles('tools/backend/patches/**/*.patch') }}"
+            test -n "$patch"
+            variant="${{ hashFiles('tools/backend/apply-v1.sh') }}-$patch"
+          fi
+          echo "variant=$variant" >> "$GITHUB_OUTPUT"
+      # Cache the packaged Cargo release outputs, including bindings and
+      # descriptors, instead of several GiB of fat-LTO intermediate files.
+      # Never restore reports, study databases, or a different variant.
+      - &native
+        name: Restore compiled backend (exact inputs only)
+        id: native
+        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: build/backend/${{ github.job }}
+          key: engine-${{ github.job }}-${{ steps.inputs.outputs.base }}-${{ steps.inputs.outputs.variant }}
+      - &npm
+        name: Cache npm downloads and checksum-pinned Maven inputs
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: |
+            ~/.npm/_cacache
+            build/backend/central
+            build/backend/deps
+          key: engine-inputs-${{ steps.inputs.outputs.base }}
+      - &setup
+        name: Prepare compiler and comparison tools
+        shell: bash
+        run: |
+          mkdir -p build/backend/report
+          exec > >(tee build/backend/report/setup.log) 2>&1
+          sudo apt-get update -qq
+          if [[ "${{ steps.native.outputs.cache-hit }}" == true ]]; then
+            sudo apt-get install -y --no-install-recommends python3-protobuf binutils-mingw-w64-x86-64
+          else
+            sudo apt-get install -y --no-install-recommends python3-protobuf gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32
+          fi
+          npm install --prefix build/backend --ignore-scripts --no-fund --no-audit --no-save typescript@5.9.3
+          python3 tools/backend/compare.py --prepare
+          python3 -m unittest discover -v -s tools/backend
+      - &sources
+        name: Fetch and check pinned sources
+        if: steps.native.outputs.cache-hit != 'true'
+        run: bash tools/backend/checkout.sh
+      - &cargo
+        name: Cache Cargo downloads
+        if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: *registry
+          key: engine-deps-${{ runner.arch }}-${{ hashFiles('tools/backend/pins.json') }}
+      - &web
+        name: Cache pristine build tools, Cargo debug targets and web downloads
+        if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          # Only build_rust and Anki's pristine web stage use debug targets.
+          # The JNI builds run after this stage, exclusively in release mode.
+          # No fallback: build.sh trusts the cached runner without rebuilding it.
+          path: |
+            build/backend/cargo-tools
+            build/backend/droid/target/debug
+            build/backend/droid/anki/out/rust/debug
+            build/backend/droid/anki/out/rust/release/runner
+            build/backend/droid/anki/out/download
+            ~/.cache/node/corepack
+            ~/.yarn/berry/cache
+          key: engine-web-${{ steps.inputs.outputs.base }}
+      - &gradle
+        name: Cache Gradle distribution and dependencies
+        if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+          key: engine-gradle-${{ steps.inputs.outputs.base }}
+      - &build
+        name: Build or verify compiled backend
+        id: build
+        timeout-minutes: 60
+        shell: bash
+        run: |
+          exec > >(tee build/backend/report/build.log) 2>&1
+          if [[ "${{ steps.native.outputs.cache-hit }}" == true ]]; then
+            echo "Reusing ${{ steps.native.outputs.cache-primary-key }}"
+          else
+            bash tools/backend/build.sh "${{ github.job }}"
+          fi
+          cd "build/backend/${{ github.job }}"
+          sha256sum --check SHA256SUMS
+      # Save before the independent comparison so a red comparison is cheap to retry.
+      - &save
+        name: Cache compiled backend
+        if: steps.native.outputs.cache-hit != 'true' && steps.native.outputs.cache-primary-key != ''
+        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: build/backend/${{ github.job }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Compare Central and stock
+        run: python3 tools/backend/compare.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
+        if: always()
+        with:
+          name: backend-p1-${{ github.sha }}
+          path: |
+            build/backend/stock/
+            build/backend/report/
+          if-no-files-found: error
+          retention-days: 7
+
+  v1:
+    needs: stock
+    # Stock comparison remains a required check. Only the build and upload
+    # supply v1's baseline, which is checksum-verified below.
+    if: ${{ !cancelled() && needs.stock.outputs.baseline_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - *java
+      - *inputs
+      - *native
+      - *npm
+      - *setup
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: backend-p1-${{ github.sha }}
+          path: build/baseline
+      - name: Verify stock from this run
+        run: |
+          exec > >(tee build/backend/report/baseline.log) 2>&1
+          mv build/baseline/stock build/backend/stock
+          (cd build/backend/stock && sha256sum --check SHA256SUMS)
+      - *sources
+      - *cargo
+      - *web
+      - *gradle
+      - *build
+      - *save
+      - name: Compare stock and v1 (absent, zero, Today)
+        run: |
+          exec > >(tee build/backend/report/compare.log) 2>&1
+          python3 tools/backend/descriptors.py build/backend/stock/descriptors.bin build/backend/v1/descriptors.bin
+          python3 tools/backend/compare.py v1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: backend-v1-${{ github.sha }}
+          path: |
+            build/backend/v1/
+            build/backend/report/
+          if-no-files-found: error
+          retention-days: 7

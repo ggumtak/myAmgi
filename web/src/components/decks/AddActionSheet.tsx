@@ -236,6 +236,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
       showToast('전체 컬렉션을 불러왔습니다.', 'success');
       navigate('#/decks');
     } catch (err) {
+      bumpCollection();
       showToast(
         err instanceof Error ? err.message : '컬렉션 가져오기에 실패했습니다.',
         'error'

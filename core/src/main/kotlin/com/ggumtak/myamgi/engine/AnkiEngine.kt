@@ -38,6 +38,7 @@ import net.ankiweb.rsdroid.BackendFactory
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -65,6 +66,11 @@ object AnkiEngine {
 
     @Volatile
     private var collectionOpened: Boolean = false
+        set(value) {
+            if (field && !value) forgetToday()
+            field = value
+            if (value) rollover = readRollover()
+        }
 
     @Volatile
     private var collectionDir: File? = null
@@ -251,7 +257,92 @@ object AnkiEngine {
 
     // --- Study & Scheduling ---
 
+    // "Today" sessions. This object owns the only one, under the engine lock like every other call.
+    private val boot = java.lang.Long.toHexString(SecureRandom().nextLong())
+    private var openCount = 0L
+    private var nextSession = 1L
+    private var today: TodaySession? = null
+    /** Learning day in which the ordinary queue was last brought up to date by [todayBegin]. */
+    private var todayDay = 0L
+    /** Day start hour the open collection was read with. Null without Today support. */
+    private var rollover: Int? = null
+    @Volatile private var todaySupport: Boolean? = null
+
+    /** Whether the loaded engine can put reviews first for Today only. False if it cannot be loaded. */
+    val todayReviewsFirstV1: Boolean
+        get() = todaySupport ?: runCatching { ensureNativeLoaded() }.isSuccess
+            .let { loaded -> loaded && TodayWire.supported().also { todaySupport = it } }
+
+    private fun forgetToday() {
+        openCount++
+        today = null
+        todayDay = 0
+        rollover = null
+    }
+
+    private fun readRollover(): Int? =
+        if (!todayReviewsFirstV1) null
+        else runCatching { backend?.getPreferences()?.scheduling?.rollover }.getOrNull()
+
+    /**
+     * Starts a Today session and returns `"<token> <end of the learning day in seconds>"`. The token
+     * goes back with every [todayQueue] and [todayAnswer]. There is no call to leave: the next
+     * ordinary fetch or answer, the next begin, or closing the collection ends the session.
+     */
+    fun todayBegin(): String = withBackend("todayBegin") { opened ->
+        check(todayReviewsFirstV1) { "Today is not supported by this engine" }
+        var b = opened
+        // A sync, or undoing the preference, can change the day start behind the engine's cached
+        // clock. Only reopening is certain to refresh both the clock and the queue.
+        if (rollover != null && readRollover() != rollover) {
+            closeCollectionOnlyLocked()
+            b = ensureOpen()
+        }
+        if (today != null) endToday(b)
+        val day = b.schedTimingToday().nextDayAt
+        // The engine starts a new day (unbury, drop yesterday's undo) on a fetch in the mode the
+        // attached queue was built in. Switching modes first would throw that queue away unseen.
+        if (todayDay != day) b.getQueuedCards(1, false)
+        todayDay = day
+        check(nextSession < Long.MAX_VALUE) { "No Today sessions left" }
+        val session = TodaySession(openCount, nextSession++, day)
+        today = session
+        "${token(session)} $day"
+    }
+
+    private fun token(session: TodaySession) = "$boot.${session.open}.${session.id}"
+
+    private fun session(token: String): TodaySession =
+        today?.takeIf { token(it) == token } ?: throw TodayStale()
+
+    /** `GetQueuedCardsRequest` in, `QueuedCards` out, reviews first. */
+    fun todayQueue(token: String, request: ByteArray): ByteArray = withBackend("todayQueue") { b ->
+        invokeRaw(b, "getQueuedCards", TodayWire.queue(request, session(token).id))
+    }
+
+    /** `CardAnswer` in, `OpChanges` out. The token is the one the answered card was shown under. */
+    fun todayAnswer(token: String, answer: ByteArray): ByteArray = withBackend("todayAnswer") { b ->
+        val id = session(token).id
+        val state = CardAnswer.parseFrom(answer).newState
+        require(!state.hasCustomData() || validCustomData(state.customData)) { "Invalid custom data" }
+        invokeRaw(b, "answerCard", TodayWire.answer(answer, id))
+    }
+
+    /** The engine refuses ordinary answers during Today, so ordinary study ends it first. */
+    private fun endToday(b: Backend) {
+        val ending = today ?: return
+        today = null
+        // The engine does the same on its own at the next ordinary fetch. Never fail that call here.
+        runCatching {
+            if (b.schedTimingToday().nextDayAt != ending.day) {
+                invokeRaw(b, "getQueuedCards", TodayWire.queue(ByteArray(0), ending.id))
+            }
+            invokeRaw(b, "getQueuedCards", TodayWire.end(ending.id))
+        }.onFailure { slowOperation("todayEnd failed: ${it.javaClass.simpleName}") }
+    }
+
     fun getQueuedCards(fetchLimit: Int = 5): QueuedCards = withBackend("getQueuedCards") { b ->
+        endToday(b)
         b.getQueuedCards(fetchLimit, false)
     }
 
@@ -265,6 +356,7 @@ object AnkiEngine {
         rating: CardAnswer.Rating,
         millisecondsTaken: Int
     ): OpChanges = withBackend("answerCard") { b ->
+        endToday(b)
         val newState = when (rating) {
             CardAnswer.Rating.AGAIN -> states.again
             CardAnswer.Rating.HARD -> states.hard
@@ -621,7 +713,7 @@ object AnkiEngine {
     // --- Official SvelteKit /_anki/<method> Raw Protobuf Dispatch ---
 
     /** Backend methods that only read progress or request an abort; they bypass the engine lock. */
-    private val LOCK_FREE_METHODS = setOf("latestProgress", "setWantsAbort", "abortSync", "abortMediaSync", "mediaSyncStatus")
+    internal val LOCK_FREE_METHODS = setOf("latestProgress", "setWantsAbort", "abortSync", "abortMediaSync", "mediaSyncStatus")
 
     private val METHOD_NAME = Regex("^[a-z][A-Za-z0-9]{0,80}$")
 
@@ -636,7 +728,13 @@ object AnkiEngine {
             val live = liveBackend()
             if (live != null) return invokeRaw(live, methodName, body)
         }
-        return withBackend(measuredMethod(methodName, body)) { b -> invokeRaw(b, methodName, body) }
+        return withBackend(measuredMethod(methodName, body)) { b ->
+            if (methodName == "getQueuedCards" || methodName == "answerCard") endToday(b)
+            invokeRaw(b, methodName, body).also {
+                // This path refreshes the engine's clock itself.
+                if (methodName == "setPreferences") rollover = readRollover()
+            }
+        }
     }
 
     private fun invokeRaw(b: Backend, methodName: String, body: ByteArray): ByteArray {

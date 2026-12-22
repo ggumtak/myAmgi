@@ -1,0 +1,22 @@
+{
+  "version": "0.1.77-anki26.09.4",
+  "backend": "68e9f82d8b8d2597d4582ab3f11b23d5bfa58d6b",
+  "anki": "c06370ff4d87cb48d825f90cc83e02b9a4e84ecd",
+  "rust": "1.97.1",
+  "ndk": "29.0.14206865",
+  "n2": "53ec691df749277104d1d4201a344fe4243d6d0a",
+  "artifacts": {
+    "anki-backend-core.jar": "10bd52f02b19be2431e19e25c6a6549c42582e05a03aef5894db702757565291",
+    "anki-backend-android.aar": "82e8d2f46d51ea4ff649c7873d133e2f44fc635156cb34f5ebf72b28c020d1e0",
+    "anki-android-backend-testing.jar": "0cf1633f5481fb9f2be5aaa267169665567244cfee0b7103c54694085b075f1b"
+  },
+  "classpath": {
+    "org.ow2.asm:asm:9.8": "876eab6a83daecad5ca67eb9fcabb063c97b5aeb8cf1fca7a989ecde17522051",
+    "org.jetbrains.kotlin:kotlin-stdlib:2.4.21": "bd8250210584cb659847dce9cda660f8e9906e5def7fbebcea93dc6dcb6a88a3",
+    "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.12.0": "bcfddcac76159058ba0953af05938c17111d238cd41be7191874656454d62f1a",
+    "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.12.0": "879eb73e46cb63253ab0fa7cca4448f5c96bca1a16ff377abcb71ebab60e0631",
+    "com.google.protobuf:protobuf-javalite:4.36.2": "8f4f93d08cb37130ecb0bc69d376d7d27c36ff04ddb1bb27430b06caa9fa062e",
+    "com.google.protobuf:protobuf-kotlin-lite:4.36.2": "4265195265ac47e76f0e5eef3085975a5db17b4c9ae575fd9ab5705a8091fed9",
+    "org.slf4j:slf4j-api:1.7.36": "d3ef575e3e4979678dc01bf1dcce51021493b4d11fb7f1be8ad982877c16a1c0"
+  }
+}

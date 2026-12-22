@@ -195,6 +195,18 @@ class SyncServiceTest {
         assertEquals(1, calls.count { it == "media" })
     }
 
+    @Test fun timedOutMediaSyncIsStopped() {
+        service = SyncService(stateFile, transport, events, ProgressPump(events, source = { null }), HostLog(), prefs,
+            backupBeforeDownload = {}, mediaPollMillis = 1, mediaTimeoutMillis = 30)
+        service.login("me", "pw", null)
+        transport.mediaPolls.set(Int.MAX_VALUE)
+        service.mediaRun()
+        waitForMediaIdle()
+        assertTrue("abortMedia" in calls)
+        assertTrue(service.status().strOrNull("mediaError") != null)
+        assertFalse(stateFile.readText().contains("\"mediaComplete\":true"))
+    }
+
     @Test fun failedLogoutKeepsMediaMonitored() = failedAccountSave { service.logout() }
 
     @Test fun failedLoginKeepsMediaMonitored() = failedAccountSave { service.login("other", "pw", null) }

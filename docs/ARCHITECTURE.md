@@ -2,7 +2,7 @@
 
 myAmgi는 Android 휴대폰·태블릿용 Pro 앱과 개발용 PC 실행기가 같은 Anki 엔진과 화면을 쓰는 개인용 앱이다.
 일정 계산, FSRS, 검색, 가져오기·내보내기, 동기화와 통계는 공식 Anki 엔진에 맡긴다.
-엔진 의존성은 `io.github.david-allison:anki-backend-*:0.1.77-anki26.09.4`이다.
+엔진은 Anki 26.09.4에 오늘 공부용 복습 우선 큐를 더한 빌드이다. 버전과 SHA-256은 `tools/backend/lock.json`에 고정하고, 소스와 패치는 `tools/backend`에 있다.
 
 ## Why this shape
 
@@ -224,5 +224,5 @@ Engine-backed, own UI: deck list with counts, deck create/rename/delete/move/col
 - `.github/workflows/build.yml`은 배포에 성공한 `latest` 이후 화면·문서 등 허용된 경로만 바뀌고 현재 APK가 최소 빌드를 충족하면 화면만 배포한다. 이때 APK·태그·패치·배포 이력은 유지한다. 확인 실패나 `force_apk` 지정 시에는 APK도 빌드한다.
 - `npm run build`가 `web/dist`를 만들고 Gradle이 `assets/ui`에 넣는다. Vite는 게임의 지연 로딩을 확인한다. `tools/ui_bundles.py`는 검증 전용 코드가 빠졌는지, 파일별 해시와 ZIP 크기(압축 25,000,000바이트, 해제 32,000,000바이트)를 검사한다. APK 배포 시 내장 파일도 바이트 단위로 대조한다.
 - `update-files`에 `ui-bundle.zip`을 먼저 올리고 `ui-version.json`을 마지막에 올린다. 공지·압축 내부·기동 시 캐시의 `flavor`를 확인한다. 값이 있으면 `pro`만 허용하며 저장 규약과 최소 빌드도 확인한다.
-- `web/min-native-build.json`에서 `minBuild`가 `apk`이면 워크플로가 `UI_NATIVE_BUILD`를 정한다. 전체 빌드는 `github.run_number`와 같은 APK 버전 코드를 쓴다. 화면만 배포할 때는 `latest` 태그에서 성공한 빌드 번호와 Pro APK의 번호가 일치하고 태그의 저장 규약도 같아야 한다. 확인할 수 없으면 전체 빌드를 실행한다. Vite와 배포 도구에서 같은 값을 검사한다.
-- Signing: secrets `SIGNING_KEYSTORE_BASE64` etc., else the key in the Actions cache `myamgi-signing-v1`. If neither exists the job fails; a new key is generated only with `workflow_dispatch` input `allow_new_signing_key`. Every APK build prints the certificate SHA-256 fingerprint in the log and job summary.
+- `web/min-native-build.json`에서 `minBuild`가 `apk`이면 워크플로가 `UI_NATIVE_BUILD`를 정한다. 화면 버전은 `2.0.<실행 번호>`다. APK 번호는 `gradle.properties`의 `apkBuild`이며 네이티브 배포마다 1씩 올린다. 올리지 않으면 이미 게시된 번호를 덮어쓰지 않고 배포를 멈춘다. 같은 커밋을 다시 실행할 때만 같은 번호로 이어서 게시한다. 화면만 배포할 때는 `latest` 태그의 `apkBuild`(APK 96까지는 성공한 실행 번호)와 Pro APK의 번호가 일치하고 태그의 저장 규약도 같아야 한다. 확인할 수 없으면 전체 빌드를 실행한다. Vite와 배포 도구에서 같은 값을 검사한다.
+- Signing: secrets `SIGNING_KEYSTORE_BASE64` etc., else the key in the Actions cache `myamgi-signing-v1`. If neither exists the job fails; a new key is generated only with `workflow_dispatch` input `allow_new_signing_key`. Every APK build prints the certificate SHA-256 fingerprint in the log and job summary. A build whose certificate differs from the published APK stops before publishing.

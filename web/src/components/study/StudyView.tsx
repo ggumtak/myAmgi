@@ -1580,12 +1580,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           }
           states = verified;
         }
-        await anki.answerCard(
-          cid,
-          states,
-          rating,
-          msTaken
-        );
+        await (flow?.first ? flow.answer(cid, states, rating, msTaken)
+          : anki.answerCard(cid, states, rating, msTaken));
         invalidatePlan();
         addDailyReview();
         // A review to upload: the automatic sync on hide uses its short interval again.
@@ -1603,7 +1599,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         const [status, prefetchedQueued, graded] = await Promise.all([
           studyRead('getUndoStatus', anki.undoStatus).catch(() => null),
           flow && Date.now() >= flow.cutoff ? null :
-            studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false)).catch(() => null),
+            (flow?.first ? flow.fetch()
+              : studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false))).catch(() => null),
           flow && learning ? studyRead('getCard', () => anki.getCard(cid)).catch(() => undefined) : undefined,
         ]);
         const step = flow ? flow.record(activeCard.card, graded, status, learning?.scheduledSecs) : status?.lastStep;
@@ -1618,7 +1615,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         });
       } catch (err) {
         if (!flow && loop && activeCard.queue === 0) session.stopNew();
-        if (err instanceof anki.AnkiError) {
+        if (flow?.first && !(err instanceof anki.AnkiError)) {
+          // The grade may be stored. Close this display so no key can send it again.
+          currentCardIdRef.current = null;
+          preparedCacheRef.current.delete(cidNum);
+          if (await flow.recount()?.catch(() => null)) showToast(copy['jlpt.session.lost'], 'info');
+          await loadQueueAndActiveCard(true, 'reset');
+        } else if (err instanceof anki.AnkiError) {
           // The backend refused the answer: the card changed under the reviewer (edited or
           // reviewed elsewhere, the day rolled over). Nothing was saved, so show what the
           // queue holds now instead of leaving a card that can never be answered.
@@ -1626,6 +1629,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
             '채점을 저장하지 못해 카드를 다시 불러왔습니다. 한 번 더 채점해 주세요.',
             'info'
           );
+          if (flow?.first) currentCardIdRef.current = null;
           preparedCacheRef.current.delete(cidNum);
           await loadQueueAndActiveCard(true, 'reset');
         } else {
@@ -1788,6 +1792,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const handleHide = useCallback(async (action: 'buryCard' | 'buryNote' | 'suspendCard' | 'suspendNote') => {
     const note = action === 'buryNote' || action === 'suspendNote';
     const id = note ? activeCard?.card?.noteId : activeCard?.card?.id;
+    // After a lost response the card is no longer on screen.
+    if (flow?.first && currentCardIdRef.current === null) return;
     if (id == null || !actions.begin()) return;
     loadGenRef.current++;
     stopAudio();

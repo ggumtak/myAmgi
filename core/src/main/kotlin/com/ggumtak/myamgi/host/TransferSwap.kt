@@ -98,7 +98,16 @@ internal class TransferSwap(private val data: File, private val live: File) {
     }
 }
 
-/** Also called by the Android provider, which can run before Application.onCreate. */
+/**
+ * Android calls this from the provider and the application, where an exception would stop every launch.
+ * While recovery is blocked the engine has no collection folder, so nothing can open or create one.
+ * [HostServer] tries again and shows the reason.
+ */
+fun attachCollection(dataDir: File, collectionDir: File): Boolean = runCatching {
+    recoverOfflineTransfer(dataDir, collectionDir)
+    AnkiEngine.setCollectionDir(collectionDir)
+}.onFailure { AnkiEngine.suspendForRecovery() }.isSuccess
+
 fun recoverOfflineTransfer(dataDir: File, collectionDir: File) = AnkiEngine.transferExclusive {
     TransferSwap(dataDir, collectionDir).recover()
 }

@@ -48,6 +48,7 @@ import { checklist } from '../jlpt/plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from '../jlpt/settings';
 import { startCustomStudy, studyChoices } from '../components/decks/customStudy';
 import * as scheduler from '../anki/scheduler';
+import * as today from '../anki/today';
 import * as notes from '../anki/notes';
 import * as notetypes from '../anki/notetypes';
 import * as search from '../anki/search';
@@ -488,12 +489,19 @@ async function newLearningDeck(name: string, size: number) {
 
 const stage = (deckId: number, slots = 1): Stage =>
   ({ course: 'words', deckId, label: 'Z', slots, stock: { remaining: slots }, greens: 0, reds: new Map() });
+async function setOrder(newMix: number) {
+  const { allConfig, currentDeck } = await decks.getDeckConfigsForUpdate(1);
+  const config = allConfig[0].config!;
+  await decks.updateDeckConfigs({ targetDeckId: 1, removedConfigIds: [], limits: currentDeck!.limits,
+    configs: [{ ...config, config: { ...config.config, newMix, newPerDay: 20, reviewsPerDay: 50 } }] });
+}
+let reviewsFirst = false;
 const make = async (...stages: Stage[]) => new TodayStudy(
-  { stages, limits: [], blocked: new Set(), started: false }, (await timing()).cutoff * 1000, 1, 'N2');
+  { stages, limits: [], blocked: new Set(), started: false }, (await timing()).cutoff * 1000, 1, 'N2', reviewsFirst);
 const head = async (flow: TodayStudy) => (await flow.next()).cards[0];
 async function answer(flow: TodayStudy, entry: scheduler.QueuedCards['cards'][number], rate = scheduler.Rating.EASY) {
   const card = entry.card!;
-  await scheduler.answerCard(card.id!, entry.states!, rate, 300);
+  await flow.answer(card.id!, entry.states!, rate, 300);
   return flow.record(card, await search.getCard(card.id!), await scheduler.undoStatus());
 }
 
@@ -1960,8 +1968,10 @@ describe('Live desktop host RPC integration', () => {
   });
 });
 
-describe('Today study reconciliation', () => {
+describe.each([false, true])('Today study reconciliation, engine order=%s', engineOrder => {
   useDesktopHost();
+  beforeAll(() => { reviewsFirst = engineOrder; });
+  afterAll(() => { reviewsFirst = false; });
 
   async function coreDeck(name: string, size: number, greens = 0) {
     const type = 'JLPT 기초한자';
@@ -2000,11 +2010,15 @@ describe('Today study reconciliation', () => {
       fields: [{ name: 'Word', config: {} }],
       templates: [{ name: '어휘', config: { qFormat: '{{Word}}', aFormat: 'A' } }],
     });
-    const review = await decks.createSimpleDeck('WordReviews');
     const a = await decks.createSimpleDeck('FirstWords');
+    // The screen must put reviews first even where the preset starts with NEW.
+    const together = 'chrome' in scenario && engineOrder;
+    const review = together ? a : await decks.createSimpleDeck('WordReviews');
+    if (together) await setOrder(2);
     const b = await decks.createSimpleDeck('LaterWords');
     ctx.onTestFinished(async () => {
       await decks.removeDecks([review, a, b]);
+      if (together) await setOrder(0);
       await notetypes.removeNotetype(type.id);
     });
     for (const did of [a, b]) {
@@ -2015,12 +2029,12 @@ describe('Today study reconciliation', () => {
     for (let i = 1; i <= 38; i++) {
       const did = i <= 3 ? review : i <= first + 3 || layout?.startsWith('shared') ||
         (layout === 'return' && i > 33) ? a : b;
-      const name = did === review ? 'R' + i : 'W' + String(i - 3).padStart(2, '0');
+      const name = i <= 3 ? 'R' + i : 'W' + String(i - 3).padStart(2, '0');
       const level = layout === 'return' ? i <= 13 ? 'N5' : i <= 33 ? 'N4' : 'N3'
-        : did === review ? 'N5' : i <= first + 3 ? 'N4' : 'N3';
+        : i <= 3 ? 'N5' : i <= first + 3 ? 'N4' : 'N3';
       const note = await notes.addNote({ notetypeId: type.id, fields: [name], tags: ['jlpt::' + level] }, did);
       const [id] = await notes.cardsOfNote(note.noteId);
-      if (did === review) await search.updateCards([{ ...await search.getCard(id), ctype: 2, queue: 2, reps: 1, interval: 2, due: 0 }]);
+      if (i <= 3) await search.updateCards([{ ...await search.getCard(id), ctype: 2, queue: 2, reps: 1, interval: 2, due: 0 }]);
       else ids.push(id);
     }
     async function today() {
@@ -2030,7 +2044,7 @@ describe('Today study reconciliation', () => {
     if ('chrome' in scenario) {
       await host.prefsSet({ 'jlpt.words': 25 });
       const { studyWords } = await nodeImport('../../tests/today-study.mjs');
-      await studyWords(getAnkiRpcConfig());
+      await studyWords({ ...getAnkiRpcConfig(), reviewsFirst });
       expect((await today()).words).toMatchObject({ introduced: 25, done: true });
       return;
     }
@@ -2130,7 +2144,7 @@ describe('Today study reconciliation', () => {
       const red = Number(rate === scheduler.Rating.AGAIN);
       const verify = async () => {
         expect(flow.stage.greens).toBe(1);
-        expect(flow.stage.greens).toBe((await scheduler.getQueuedCards()).reviewCount);
+        expect(flow.stage.greens).toBe((await flow.fetch()).reviewCount);
         expect(flow.stage.reds.size).toBe(red);
         expect(flow.counts.total).toBe(1 + red);
         expect(flow.goal).toBe(2);
@@ -2222,7 +2236,7 @@ describe('Today study reconciliation', () => {
     await answer(flow, first, scheduler.Rating.GOOD);
     const second = await head(flow);
     await answer(flow, second, scheduler.Rating.AGAIN);
-    const queue = await scheduler.getQueuedCards(3);
+    const queue = await flow.fetch();
     expect(queue.cards[0].card!.id).toEqual(second.card!.id);
     const other = (await flow.next(queue)).cards[0];
     expect(other.card!.id).toEqual(first.card!.id);
@@ -2260,7 +2274,7 @@ describe('Today study reconciliation', () => {
   });
 
   it('keeps both origins in one mixed deck separate across refresh, Undo and Redo', async ctx => {
-    if (!proc) return ctx.skip();
+    if (!proc || engineOrder) return ctx.skip();
     const { deckId } = await coreDeck('TwoOrigins', 3, 1);
     ctx.onTestFinished(async () => { await decks.removeDecks([deckId]); });
     const flow = await make(stage(deckId, 2));
@@ -2604,7 +2618,8 @@ describe('Today study reconciliation', () => {
 
   for (const [slots, greens, untilGreen] of [[2, 1, 1], [25, 2, 8]]) {
     it(`reverses the mixed offer after introduction ${untilGreen} of ${slots} exactly once`, async ctx => {
-      if (!proc) return ctx.skip();
+      // The engine order leaves no review behind NEW.
+      if (!proc || engineOrder) return ctx.skip();
       const { deckId } = await coreDeck('MixedOffer' + slots, slots + greens, greens);
       ctx.onTestFinished(async () => { await decks.removeDecks([deckId]); });
       const deck = await decks.getDeck(deckId);
@@ -2636,7 +2651,7 @@ describe('Today study reconciliation', () => {
   }
 
   it('keeps a newly discovered review when undoing a mixed offer', async ctx => {
-    if (!proc) return ctx.skip();
+    if (!proc || engineOrder) return ctx.skip();
     const a = await coreDeck('MixedLocal', 3, 1);
     const b = await coreDeck('MixedRemote', 1, 1);
     ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId, b.deckId]); });
@@ -2667,7 +2682,7 @@ describe('Today study reconciliation', () => {
     const before = flow.counts;
     expect(await flow.quietRefresh(2)).toEqual({ undo: true, redo: false });
     await scheduler.resetStudyQueue();
-    const queue = vi.spyOn(scheduler, 'getQueuedCards');
+    const queue = engineOrder ? vi.spyOn(today, 'queue') : vi.spyOn(scheduler, 'getQueuedCards');
     try {
       expect(await flow.quietRefresh(3)).toEqual({ undo: false, redo: false });
       expect(queue).not.toHaveBeenCalled();
@@ -2677,7 +2692,7 @@ describe('Today study reconciliation', () => {
     await answer(flow, { ...shown, states: await checkedStates(shown.card!, () => 3) });
     expect(toNumber((await head(flow)).card!.deckId)).toBe(next);
     expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
-    const rebuild = vi.spyOn(scheduler, 'getQueuedCards');
+    const rebuild = engineOrder ? vi.spyOn(today, 'queue') : vi.spyOn(scheduler, 'getQueuedCards');
     try {
       expect((await head(flow)).card!.id).toEqual(shown.card!.id);
       expect(rebuild).not.toHaveBeenCalled();
@@ -2735,5 +2750,197 @@ describe('Today study reconciliation', () => {
       expect(flow.version).toBe(3);
       expect(flow.stage.deckId).toBe(b);
     } finally { release(); read.mockRestore(); }
+  });
+});
+
+describe('Today with reviews first', () => {
+  useDesktopHost();
+  beforeAll(() => { reviewsFirst = true; });
+  afterAll(() => { reviewsFirst = false; });
+
+  // One deck holds more due reviews and more NEW than a day needs.
+  async function wordDeck(name: string, mix: number, reviews: number, fresh: number) {
+    const type = (await notetypes.getNotetypeNames()).find(t => t.name === 'JLPT MAX덱 어휘')?.id ??
+      (await notetypes.addNotetype({
+        name: 'JLPT MAX덱 어휘', config: { kind: notetypes.NotetypeKind.KIND_NORMAL },
+        fields: [{ name: 'Word', config: {} }],
+        templates: [{ name: '어휘', config: { qFormat: '{{Word}}', aFormat: 'A' } }],
+      })).id;
+    const deck = await decks.createSimpleDeck(name);
+    await setOrder(mix);
+    const ids: number[] = [];
+    for (let i = 0; i < reviews + fresh; i++) {
+      const note = await notes.addNote({ notetypeId: type!, fields: [name + i], tags: ['jlpt::N5'] }, deck);
+      const [id] = await notes.cardsOfNote(note.noteId);
+      if (i < reviews) await search.updateCards([{ ...await search.getCard(id), ctype: 2, queue: 2, reps: 1, interval: 2, due: 0 }]);
+      ids.push(id);
+    }
+    return { deck, ids };
+  }
+  const presets = () => rows<[string, string]>('select cast(id as text),hex(config) from deck_config', []);
+  async function plan(words: number) {
+    const { today, reviews, progress } = await loadSnapshot(undefined, undefined, DEFAULT_GOAL, undefined, undefined, reviewsFirst);
+    return studyPlan(checklist({ ...today, reviews: reviews! }, '2027-01-01', DEFAULT_GOAL, { ...DEFAULT_DAILY, words }, 0, progress));
+  }
+
+  it.for([0, 1, 2])('serves 24 reviews, then 16 NEW, and ends once with newMix=%i', { timeout: 30000 }, async (mix, ctx) => {
+    if (!proc) return ctx.skip();
+    const { deck, ids } = await wordDeck('First' + mix, mix, 24, 35);
+    ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
+    const before = await presets();
+    const work = await plan(16);
+    expect(work.blocked.size).toBe(0);
+    const flow = await make(...work.stages);
+    expect(flow.counts).toEqual({ reviews: 24, fresh: 16, learning: 0, total: 40 });
+    const first = await head(flow);
+    await answer(flow, first, scheduler.Rating.AGAIN);
+    expect((await head(flow)).card!.queue).toBe(2);
+    await flow.refresh(2);
+    expect(flow.counts).toEqual({ reviews: 23, fresh: 16, learning: 1, total: 40 });
+    expect(flow.counts.total).toBe(40);
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    const seen: number[] = [];
+    const queues: number[] = [];
+    for (let entry = await head(flow); entry; entry = await head(flow)) {
+      seen.push(toNumber(entry.card!.id));
+      queues.push(entry.card!.queue!);
+      expect(flow.counts.total).toBe(41 - seen.length);
+      await answer(flow, entry);
+    }
+    expect(seen).toHaveLength(40);
+    expect(new Set(seen.slice(0, 24))).toEqual(new Set(ids.slice(0, 24)));
+    expect(new Set(seen).size).toBe(40);
+    expect(queues).toEqual([...Array(24).fill(2), ...Array(16).fill(0)]);
+    expect(flow.work.blocked.size).toBe(0);
+    expect((await plan(16)).stages).toEqual([]);
+    expect(await presets()).toEqual(before);
+  });
+
+  it('asks the engine as often as ordinary study does', { timeout: 30000 }, async ctx => {
+    if (!proc) return ctx.skip();
+    const calls: Record<string, number>[] = [];
+    for (const first of [false, true]) {
+      reviewsFirst = first;
+      try {
+        const { deck } = await wordDeck('Calls' + first, 1, 6, 6);
+        const flow = await make({ ...stage(deck, 0), course: 'review', greens: 6 }, stage(deck, 6));
+        const probe = vi.spyOn(globalThis, 'fetch');
+        const methods: Record<string, number> = {};
+        try {
+          for (let entry = await head(flow); entry; entry = await head(flow)) await answer(flow, entry);
+          for (const [url] of probe.mock.calls) {
+            const name = String(url).split('/').pop()!.replace('myamgiTodayQueue', 'getQueuedCards').replace('myamgiTodayAnswer', 'answerCard');
+            methods[name] = (methods[name] ?? 0) + 1;
+          }
+        } finally { probe.mockRestore(); }
+        calls.push(methods);
+        await decks.removeDecks([deck]);
+      } finally { reviewsFirst = true; }
+    }
+    expect(calls[1]).toEqual({ ...calls[0], myamgiTodayBegin: 1 });
+  });
+
+  it('refuses the shown card once something else studied, then offers it again', async ctx => {
+    if (!proc) return ctx.skip();
+    const { deck, ids } = await wordDeck('Stale', 2, 2, 2);
+    ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
+    const flow = await make({ ...stage(deck, 0), course: 'review', greens: 2 });
+    const shown = await head(flow);
+    // The preset puts NEW first, so this also moves the queue.
+    expect((await scheduler.getQueuedCards()).cards[0].card!.queue).toBe(0);
+    await expect(answer(flow, shown)).rejects.toMatchObject({ status: 409, message: 'today-stale' });
+    expect((await search.getCard(shown.card!.id!)).reps).toBe(1);
+    const again = await head(flow);
+    expect(again.card!.id).toEqual(shown.card!.id);
+    expect(flow.counts.total).toBe(2);
+    // A new session is not the one this card was shown in.
+    await scheduler.getQueuedCards();
+    await flow.fetch();
+    await expect(answer(flow, again)).rejects.toMatchObject({ status: 409, message: 'today-stale' });
+    await answer(flow, await head(flow));
+    expect((await search.getCard(shown.card!.id!)).reps).toBe(2);
+    expect(ids).toContain(toNumber((await head(flow)).card!.id));
+  });
+
+  it('counts again instead of resending when the response to a grade is lost', async ctx => {
+    if (!proc) return ctx.skip();
+    const { deck } = await wordDeck('Lost', 0, 2, 2);
+    ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
+    const flow = await make({ ...stage(deck, 0), course: 'review', greens: 2 }, stage(deck, 2));
+    for (const total of [3, 2, 1, 0]) {
+      const shown = await head(flow);
+      const { reps } = await search.getCard(shown.card!.id!);
+      const real = globalThis.fetch;
+      let sent = 0;
+      const lost = vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
+        const response = await real(...args);
+        if (!String(args[0]).endsWith('/myamgiTodayAnswer')) return response;
+        sent++;
+        throw new TypeError('Failed to fetch');
+      });
+      try { await expect(answer(flow, shown)).rejects.toThrow('Failed to fetch'); } finally { lost.mockRestore(); }
+      await flow.recount();
+      const next = await head(flow);
+      expect(sent).toBe(1);
+      expect((await search.getCard(shown.card!.id!)).reps).toBe(reps + 1);
+      expect(flow.counts.total).toBe(total);
+      expect(next?.card!.id).not.toEqual(shown.card!.id);
+      expect(flow.canUndo(await scheduler.undoStatus())).toBe(false);
+    }
+  });
+
+  it('offers nothing after a lost response until the collection was counted', async ctx => {
+    if (!proc) return ctx.skip();
+    const { deck } = await wordDeck('Uncounted', 0, 0, 5);
+    ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
+    const flow = await make({ ...stage(deck, 2), stock: { remaining: 5 } });
+    const shown = await head(flow);
+    const real = globalThis.fetch;
+    const down = vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
+      if (String(args[0]).endsWith('/myamgiTodayAnswer')) await real(...args);
+      throw new TypeError('Failed to fetch');
+    });
+    try {
+      await expect(answer(flow, shown)).rejects.toThrow();
+      await expect(flow.recount()).rejects.toThrow();
+      await expect(flow.next()).rejects.toThrow();
+      await expect(flow.next()).rejects.toThrow();
+    } finally { down.mockRestore(); }
+    const next = await head(flow);
+    expect(next?.card!.id).not.toEqual(shown.card!.id);
+    expect(flow.counts.fresh).toBe(1);
+    await answer(flow, next);
+    expect(await head(flow)).toBeUndefined();
+  });
+
+  it('changes nothing once the study day is over', async ctx => {
+    if (!proc) return ctx.skip();
+    const { deck } = await wordDeck('Midnight', 0, 3, 0);
+    ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
+    const flow = await make({ ...stage(deck, 0), course: 'review', greens: 3 });
+    const first = await head(flow);
+    await answer(flow, first);
+    await head(flow);
+    let before = await scheduler.undoStatus();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(flow.cutoff);
+    try {
+      expect(await flow.undo(before)).toBeUndefined();
+      expect(await head(flow)).toBeUndefined();
+    } finally { clock.mockRestore(); }
+    expect(flow.rollover).toBe(true);
+    expect(await scheduler.undoStatus()).toEqual(before);
+    const later = await make({ ...stage(deck, 0), course: 'review', greens: 2 });
+    await answer(later, await head(later));
+    await head(later);
+    expect(await later.undo(await scheduler.undoStatus())).toBeTruthy();
+    before = await scheduler.undoStatus();
+    expect(later.canRedo(before)).toBe(true);
+    const over = vi.spyOn(Date, 'now').mockReturnValue(later.cutoff);
+    try { expect(await later.redo()).toBeUndefined(); } finally { over.mockRestore(); }
+    expect(await scheduler.undoStatus()).toEqual(before);
+    // A plan from another day never starts either.
+    const old = new TodayStudy(flow.work, flow.cutoff + 86400000, 1, 'N2', true);
+    expect(await head(old)).toBeUndefined();
+    expect(old.rollover).toBe(true);
   });
 });

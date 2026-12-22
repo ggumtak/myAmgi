@@ -1,0 +1,47 @@
+diff --git a/rsdroid/src/main/java/net/ankiweb/rsdroid/NativeMethods.kt b/rsdroid/src/main/java/net/ankiweb/rsdroid/NativeMethods.kt
+index 22617ac3bd8abec7321aba5247895ee95d137cef..822ea8fbd34eeb14b13b0f65712eadaefd5206c4 100644
+--- a/rsdroid/src/main/java/net/ankiweb/rsdroid/NativeMethods.kt
++++ b/rsdroid/src/main/java/net/ankiweb/rsdroid/NativeMethods.kt
+@@ -3,6 +3,8 @@ package net.ankiweb.rsdroid
+ import androidx.annotation.CheckResult
+
+ object NativeMethods {
++    external fun todayReviewsFirstV1(): Int
++
+     @CheckResult
+     external fun runMethodRaw(
+         backendPointer: Long,
+diff --git a/rslib-bridge/proto.rs b/rslib-bridge/proto.rs
+index 1daa923717438980d2b941fc578f32a3e0959f26..1ed566cb0952ad2bc78b131dfc6ca16a603a0239 100644
+--- a/rslib-bridge/proto.rs
++++ b/rslib-bridge/proto.rs
+@@ -238,6 +238,10 @@ import net.ankiweb.rsdroid.BackendException;
+
+ public abstract class GeneratedBackend {
+
++    // Keep the pre-v1 JVM signature for existing callers.
++    open fun getQueuedCards(fetchLimit: Int, intradayLearningOnly: Boolean): anki.scheduler.QueuedCards =
++        getQueuedCards(fetchLimit, intradayLearningOnly, 0, 0L)
++
+     @Throws(BackendException::class)
+     protected abstract fun runMethodRaw(service: Int, method: Int, input: ByteArray): ByteArray;
+
+diff --git a/rslib-bridge/src/lib.rs b/rslib-bridge/src/lib.rs
+index df187c8c2793bec28e1439184336a88af8fac710..891b9a060531ac3624796f643eaa6758f05d83bf 100644
+--- a/rslib-bridge/src/lib.rs
++++ b/rslib-bridge/src/lib.rs
+@@ -23,6 +23,14 @@ use prost::Message;
+
+ mod logging;
+
++#[no_mangle]
++pub extern "system" fn Java_net_ankiweb_rsdroid_NativeMethods_todayReviewsFirstV1(
++    _env: EnvUnowned,
++    _: JObject,
++) -> jint {
++    1
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn Java_net_ankiweb_rsdroid_NativeMethods_openBackend<'l>(
+     mut env: EnvUnowned<'l>,

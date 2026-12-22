@@ -3,7 +3,7 @@ import anki from '../anki/generated';
 import { callRaw } from '../anki/rpc';
 import type { DeckTreeNode } from '../anki/decks';
 import { rows } from '../anki/noteFields';
-import { reviewLabels, type ReviewKind, type ReviewRow, type ReviewStep } from './plan';
+import { reviewLabels, reviewOrder, type ReviewKind, type ReviewRow, type ReviewStep } from './plan';
 import { levelsThrough } from './scope';
 import type { Level } from './settings';
 
@@ -163,8 +163,10 @@ function reviewDecks(root: DeckTreeNode, buckets: Bucket[]) {
   return decks;
 }
 
+// Today asks the engine for its core reviews before NEW, whatever the preset says.
+// Optional kinds start as ordinary study and keep the preset's order.
 export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
-  order: (id: number) => number | undefined, stopped?: number) {
+  order: (id: number) => number | undefined, stopped?: number, reviewsFirst = false) {
   const levels = levelsThrough(goal);
   const decks = reviewDecks(root, buckets);
   const result: Partial<Record<ReviewKind, ReviewRow>> = {};
@@ -195,7 +197,7 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         // Intraday steps are reachable independently of Anki's time window.
         const limited = own - available + (local.some(b => b[11]) ? 0 : sum(4) - learn);
         const tomorrow = sum(6) + limited;
-        const mix = order(did);
+        const mix = reviewsFirst && reviewOrder.includes(kind) ? 1 : order(did);
         // Day learning shares the review limit, but neither learning queue
         // can be blocked by the new/review order.
         const day = Math.min(available, local.reduce((n, b) => n + (b[10] ?? 0), 0));

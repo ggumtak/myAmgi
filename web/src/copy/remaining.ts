@@ -20,6 +20,7 @@ export const copy = {
   'jlpt.session.rolloverTitle': '하루가 바뀌었어요.',
   'jlpt.session.rolloverBody': '지금까지 공부한 기록은 저장했어요. 새 하루 분량으로 이어서 공부할 수 있어요.',
   'jlpt.session.rolloverStart': '새 오늘 공부 시작',
+  'jlpt.session.lost': '연결이 잠시 끊겨 기록에 맞춰 화면을 다시 불러왔어요. 그대로 이어가면 돼요.',
   'jlpt.session.syncRefreshed': '동기화 내용을 반영해 남은 분량을 다시 맞췄어요.',
   // Draft from the owner brief. Non-blocking notice on the first new card.
   'jlpt.session.transition': '복습 끝 · 새 카드로 넘어가요',
@@ -42,6 +43,9 @@ export const copy = {
   'loop.leave': '오늘의 JLPT로',
   'loop.checking': '다음 학습을 확인하고 있어요.',
   'loop.unknown': '다음 학습을 확인하지 못했어요.',
+  'engine.notice': 'Anki 오픈소스 엔진(AGPL-3.0, GPL-3.0)을 myAmgi에 맞게 수정해 쓰고 있어요. Anki나 AnkiDroid 공식 버전은 아니에요.',
+  'engine.source': '소스코드·라이선스 보기',
+  'engine.openFail': '웹 페이지를 열지 못했어요.',
   'loop.order': '새 카드 뒤에 복습이 남았어요.',
   'loop.orderHelp': '남은 복습을 먼저 보려면 덱 설정 › 고급 설정 › 카드 표시 순서 › 새 카드와 복습 순서에서 \'복습 완료 후 새 카드 표시\'로 바꿔 주세요.',
   'loop.options': '덱 설정',
