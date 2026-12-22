@@ -98,19 +98,20 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     if (reviewsFirst) {
       // The grade is stored, its response is lost and nothing can be read either.
       // No key may send it again. Once the engine answers, the counts are right.
-      let sent = 0;
+      let sent = 0, hidden = 0;
       let down = true;
       await page.route(baseUrl + '/_anki/**', async r => {
         const method = r.request().url().split('/').pop();
         if (method === 'myamgiTodayAnswer') { sent++; await r.fetch(); return r.abort(); }
+        if (method === 'buryOrSuspendCards') hidden++;
         return down && method !== 'getConfigJson' ? r.abort() : r.fallback();
       });
       await page.locator('.amgi-show-answer-btn').click();
       await page.locator('.amgi-rate-easy').click();
       const retry = page.getByRole('button', { name: '다시 시도', exact: true });
       await retry.waitFor();
-      for (const key of ['1', '3', ' ', '4']) await page.keyboard.press(key);
-      assert.equal(sent, 1);
+      for (const key of ['1', '3', ' ', '4', '-']) await page.keyboard.press(key);
+      assert.deepEqual([sent, hidden], [1, 0]);
       down = false;
       await page.unroute(baseUrl + '/_anki/**');
       await retry.click();

@@ -1792,6 +1792,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const handleHide = useCallback(async (action: 'buryCard' | 'buryNote' | 'suspendCard' | 'suspendNote') => {
     const note = action === 'buryNote' || action === 'suspendNote';
     const id = note ? activeCard?.card?.noteId : activeCard?.card?.id;
+    // After a lost response the card is no longer on screen.
+    if (flow?.first && currentCardIdRef.current === null) return;
     if (id == null || !actions.begin()) return;
     loadGenRef.current++;
     stopAudio();
