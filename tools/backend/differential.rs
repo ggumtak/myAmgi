@@ -14,7 +14,7 @@ use crate::timestamp::NOW;
 enum Step {
     Open, Fetch, Off, Zero, Intraday, Release, Specific, Answer(Rating),
     Bury(usize), Suspend(usize), Restore(usize), Undo, Redo, Raw(u32), Pref(u32),
-    Seconds(u64), Tree, Timing, Switch, Reopen,
+    Seconds(u64), Tree, Timing, Switch, Reopen, GradeNow, Fsrs,
 }
 use Step::*;
 use Rating::{Again, Easy, Good, Hard};
@@ -47,7 +47,7 @@ fn program(seed: u64) -> Vec<Step> {
     }
     let mut rng = StdRng::seed_from_u64(seed);
     for _ in 0..32 {
-        let step = match rng.random_range(0..32) {
+        let step = match rng.random_range(0..35) {
             0 | 1 => Fetch,
             2 | 3 => Open,
             4 | 5 => Off,
@@ -66,6 +66,9 @@ fn program(seed: u64) -> Vec<Step> {
             28 => Zero,
             29 => Intraday,
             30 => { steps.extend([Open, Release]); Specific },
+            // Several cards at once read the load balancer they have just changed.
+            32 | 33 => { steps.extend([Open, Release]); GradeNow },
+            34 => { steps.extend([Fsrs, Release]); Specific },
             _ => Switch,
         };
         steps.push(step);
@@ -136,6 +139,13 @@ impl Run {
             if prefix >= 12 {
                 cards.push(CardAdder::new().deck(deck).add(&mut col)[0].id);
             }
+        }
+        // An uneven later workload for the load balancer to work with.
+        for i in 0..60 {
+            let mut c = CardAdder::new().deck(child).due_dates(["0"]).add(&mut col).pop().unwrap();
+            c.interval = 30;
+            c.due = 60 + i * i % 9;
+            col.storage.update_card(&c)?;
         }
         col.server = true;
         col.set_configured_utc_offset(0)?;
@@ -246,6 +256,8 @@ impl Run {
                     return Ok(self.col.bury_or_suspend_cards(cards, mode)?.output.to_string());
                 }
             }
+            GradeNow => { let cards = self.cards.clone(); self.col.grade_now(&cards, 2)?; }
+            Fsrs => { let on = self.col.get_config_bool(BoolKey::Fsrs); self.col.set_config_bool(BoolKey::Fsrs, !on, true)?; }
             Undo => { self.col.undo()?; }
             Redo => { self.col.redo()?; }
             Raw(hour) => { self.col.set_config_json("rollover", &hour, true)?; }
