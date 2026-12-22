@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -282,25 +283,116 @@ class TestUiBundles(unittest.TestCase):
 
     def test_compatibility_follows_the_real_apk_even_if_run_numbers_skip(self) -> None:
         policy = {"minBuild": "apk", "profileProtocol": 2}
-        self.assertEqual(179, ui_bundles.minimum_build(policy, "179", True, "179"))
-        self.assertEqual(179, ui_bundles.minimum_build(policy, "185", False, "179"))
-        for apks, native in [(True, "178"), (False, None), (False, "999")]:
+        for build in ("179", "185"):
+            self.assertEqual(179, ui_bundles.minimum_build(policy, build, "179"))
+        for native in (None, "999"):
             with self.assertRaises(ValueError):
-                ui_bundles.minimum_build(policy, "179", apks, native)
+                ui_bundles.minimum_build(policy, "179", native)
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "workflow uses Bash and jq")
+    def test_build_mode_and_apk_number(self) -> None:
         workflow = (TOOLS_DIR.parent / ".github/workflows/build.yml").read_text(encoding="utf-8")
-        self.assertIn("UI_NATIVE_BUILD=$apk_build", workflow)
-        self.assertIn("UI_NATIVE_BUILD=$BUILD_NUMBER", workflow)
-        self.assertIn(r"^myAmgi-Pro-\([0-9][0-9]*\)\.apk$", workflow)
-        self.assertIn('grep -Fxq "$apk_build" <<< "$ok_runs"', workflow)
-        self.assertIn('git show "$base:web/min-native-build.json"', workflow)
-        self.assertIn('.profileProtocol == $next[0].profileProtocol', workflow)
+        step = workflow.split("- name: Decide build mode", 1)[1].split("\n      - ", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        fake = '''#!/usr/bin/env bash
+            case "$1 $2" in
+              "api "*) cat ok_runs ;;
+              "release view") [ -f assets ] || exit 1; cat assets ;;
+              *) exit 2 ;;
+            esac'''
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            (root / "bin/gh").write_text(textwrap.dedent(fake), encoding="utf-8", newline="\n")
+            (root / "bin/gh").chmod(0o755)
+            repo = root / "repo"
+            (repo / "web").mkdir(parents=True)
+
+            def git(*args: str) -> str:
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo,
+                                      capture_output=True, text=True, check=True).stdout.strip()
+
+            def commit(**files: str) -> str:
+                for name, text in files.items():
+                    path = {"props": "gradle.properties", "kt": "App.kt", "ui": "web/a.ts",
+                            "policy": "web/min-native-build.json"}[name]
+                    (repo / path).write_text(text, encoding="utf-8", newline="\n")
+                    git("add", path)
+                git("commit", "-qm", "c")
+                return git("rev-parse", "HEAD")
+
+            def decide(published: int | None, ok_runs: str = "", force: bool = False) -> str:
+                if published is None:
+                    (repo / "assets").unlink(missing_ok=True)
+                else:
+                    (repo / "assets").write_text(f"myAmgi-Pro-{published}.apk\n", newline="\n")
+                (repo / "ok_runs").write_text(ok_runs, newline="\n")
+                for name in ("out", "env", "summary"):
+                    (root / name).write_text("")
+                result = subprocess.run(
+                    ["bash", "-c", 'export PATH="$PWD/../bin:$PATH"\n' + script], cwd=repo, text=True,
+                    encoding="utf-8", capture_output=True, env={
+                        **os.environ, "GITHUB_OUTPUT": "../out", "GITHUB_ENV": "../env",
+                        "GITHUB_STEP_SUMMARY": "../summary", "GITHUB_REPOSITORY": "o/r",
+                        "GITHUB_SHA": git("rev-parse", "HEAD"), "FORCE_APK": "true" if force else "false"})
+                if result.returncode:
+                    self.assertIn("::error::", result.stdout, result.stderr)
+                    self.assertEqual("", (root / "out").read_text())
+                    return "refused"
+                env = dict(line.split("=") for line in (root / "env").read_text().split())
+                self.assertEqual(env["BUILD_NUMBER"], env["UI_NATIVE_BUILD"])
+                full = (root / "out").read_text().strip() == "apk_needed=true"
+                return ("apk " if full else "ui ") + env["BUILD_NUMBER"]
+
+            git("init", "-q")
+            git("config", "core.autocrlf", "false")
+            commit(props="a=1\n", kt="1", ui="1", policy='{"minBuild":96,"profileProtocol":2}')
+            # APK 96 was built by run 96 of this file, before apkBuild existed.
+            git("tag", "latest")
+            commit(ui="2")
+            self.assertEqual("refused", decide(96, "95\n"))
+            self.assertEqual("ui 96", decide(96, "96\n"))
+            commit(props="a=1\napkBuild=97\n", kt="2")
+            self.assertEqual("apk 97", decide(96, "96\n"))
+            # The tag moved but APK 97 never arrived: the next commit still ships 97.
+            git("tag", "-f", "latest")
+            self.assertEqual("apk 97", decide(96))
+            commit(ui="3")
+            self.assertEqual("apk 97", decide(96))
+            # 97 arrived but its run failed later. Only that commit may publish 97 again.
+            self.assertEqual("refused", decide(97))
+            git("tag", "-f", "latest")
+            self.assertEqual("apk 97", decide(97))
+            # Released. UI-only commits go out over the air whatever the run numbers are.
+            commit(ui="4")
+            self.assertEqual("ui 97", decide(97, "104\n"))
+            self.assertEqual("refused", decide(97, "104\n", force=True))
+            commit(kt="3")
+            self.assertEqual("refused", decide(97, "104\n"))
+            commit(props="a=1\napkBuild=98\n")
+            self.assertEqual("apk 98", decide(97, "104\n"))
+            self.assertEqual("refused", decide(None, "104\n"))
+            commit(props="a=1\n")
+            self.assertEqual("refused", decide(97, "104\n"))
+            git("tag", "-d", "latest")
+            commit(props="a=1\napkBuild=1\n")
+            self.assertEqual("apk 1", decide(None))
+
+    def test_the_apk_number_and_the_ui_version_stay_apart(self) -> None:
+        workflow = (TOOLS_DIR.parent / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        # The run number only names UI versions: Vite, and the check of its output.
+        self.assertEqual(2, len(re.findall(r"github\.run_number|GITHUB_RUN_NUMBER", workflow)))
+        self.assertIn("BUILD_NUMBER: ${{ github.run_number }}\n        run: |\n          npm ci", workflow)
+        self.assertIn('ui_bundles.py "$GITHUB_RUN_NUMBER"', workflow)
+        self.assertRegex((TOOLS_DIR.parent / "gradle.properties").read_text(encoding="utf-8"), r"(?m)^apkBuild=\d+$")
 
     def test_the_committed_ui_keeps_serving_the_installed_apk_96(self) -> None:
         policy = json.loads((TOOLS_DIR.parent / "web/min-native-build.json").read_text(encoding="utf-8"))
         self.assertEqual({"minBuild": 96, "profileProtocol": 2}, policy)
         # A newer APK must not raise the floor and cut the older one off from UI updates.
-        for apks, native in [(True, "97"), (False, "97"), (False, "96")]:
-            self.assertEqual(96, ui_bundles.minimum_build(policy, "104", apks, native))
+        for native in ("97", "96"):
+            self.assertEqual(96, ui_bundles.minimum_build(policy, "104", native))
 
     def test_ui_only_release_checks_every_file_and_the_published_native_version(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"UI_NATIVE_BUILD": "179"}):
@@ -396,7 +488,7 @@ class TestUiBundles(unittest.TestCase):
             ])
 
     def test_packages_and_checks_the_pro_apk_and_standalone_ota(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"UI_NATIVE_BUILD": "97"}):
             web, dist = Path(tmp) / "web", Path(tmp) / "dist"
             root = web / "dist"
             root.mkdir(parents=True)
@@ -407,7 +499,7 @@ class TestUiBundles(unittest.TestCase):
                 {"version": "2.0.65", "minBuild": 65, "flavor": "pro"}
             ).encode()
             files["friends/egg.webp"] = b"art"
-            apk_path = dist / "myAmgi-Pro-65.apk"
+            apk_path = dist / "myAmgi-Pro-97.apk"
             with zipfile.ZipFile(apk_path, "w") as apk:
                 for name, content in files.items():
                     (root / name).parent.mkdir(exist_ok=True)
@@ -419,6 +511,8 @@ class TestUiBundles(unittest.TestCase):
                 with zipfile.ZipFile(dist / "ui-bundle.zip") as bundle:
                     self.assertEqual(bundle.read("ui-version.json"), (dist / "ui-version.json").read_bytes())
                     self.assertEqual(bundle.read("friends/egg.webp"), b"art")
+            with patch.dict(os.environ, {"UI_NATIVE_BUILD": "64"}), self.assertRaisesRegex(ValueError, "cannot run"):
+                ui_bundles.package_ui(web, dist, "65", True)
             with patch.object(ui_bundles, "MAX_ZIP", 32), self.assertRaisesRegex(ValueError, "exceeds OTA limits"):
                 ui_bundles.package_ui(web, dist, "65", False)
             with self.assertRaisesRegex(ValueError, "unexpected UI version or flavor"):

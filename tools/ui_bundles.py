@@ -42,13 +42,13 @@ def check_apk(apk: Path, files: dict[str, bytes]) -> None:
                 raise ValueError(f"{apk}: wrong UI asset {name}")
 
 
-def minimum_build(policy: dict, build: str, apks: bool, published: str | None) -> int:
+def minimum_build(policy: dict, build: str, native: str | None) -> int:
     minimum = policy["minBuild"]
     if minimum == "apk":
         if policy.get("profileProtocol") != 2:
             raise ValueError("Invalid profile protocol")
-        minimum = int(build if apks else (published or 0))
-        if minimum > int(build) or (apks and published and int(published) != minimum):
+        minimum = int(native or 0)
+        if minimum > int(build):
             raise ValueError("Native build does not match the release")
     if not isinstance(minimum, int) or not 65 <= minimum <= 2147483647:
         raise ValueError("Builds through 64 share an OTA channel and need an APK first")
@@ -58,7 +58,11 @@ def minimum_build(policy: dict, build: str, apks: bool, published: str | None) -
 def package_ui(web: Path, dist: Path, build: str, apks: bool) -> None:
     dist.mkdir(parents=True, exist_ok=True)
     policy = json.loads((web / "min-native-build.json").read_bytes())
-    minimum = minimum_build(policy, build, apks, os.environ.get("UI_NATIVE_BUILD"))
+    # The APK has its own number (apkBuild). `build` only names the UI version.
+    native = os.environ.get("UI_NATIVE_BUILD")
+    minimum = minimum_build(policy, build, native)
+    if apks and int(native or 0) < minimum:
+        raise ValueError(f"APK {native} cannot run a UI that needs build {minimum}")
     root = web / "dist"
     files = {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
     if not all(files.get(n) for n in REQUIRED):
@@ -76,7 +80,7 @@ def package_ui(web: Path, dist: Path, build: str, apks: bool) -> None:
     if not any(n.startswith("friends/") for n in files):
         raise ValueError("Pro is missing game assets")
     if apks:
-        check_apk(dist / f"myAmgi-Pro-{build}.apk", files)
+        check_apk(dist / f"myAmgi-Pro-{native}.apk", files)
     else:
         check_no_proof(files)
 

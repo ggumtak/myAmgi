@@ -35,7 +35,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      BUILD_NUMBER: ${{ github.run_number }}
       # Both modes publish the ZIP before its version file.
       UI_FILES: ui-bundle.zip ui-version.json
     steps:
@@ -53,14 +52,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FORCE_APK: ${{ inputs.force_apk && 'true' || 'false' }}
         run: |
+          # APKs are numbered by gradle.properties, UI versions by the CI run.
+          number_at() { git show "$1:gradle.properties" | tr -d '\r' | sed -n 's/^apkBuild=\([1-9][0-9]*\)$/\1/p'; }
+          published_apk() { # the Pro APK on the download page, or nothing before the first release
+            local names
+            gh release view latest >/dev/null 2>&1 || { git rev-parse -q --verify refs/tags/latest >/dev/null && return 1; return 0; }
+            names="$(gh release view latest --json assets --jq '.assets[].name')" || return 1
+            sed -n 's/^myAmgi-Pro-\([0-9][0-9]*\)\.apk$/\1/p' <<< "$names" | sort -n | tail -n 1
+          }
           decide() { # apk_needed reason
-            echo "apk_needed=$1" >> "$GITHUB_OUTPUT"
-            # Both packaging checks and Vite consume the actual APK versionCode.
+            local number published
             if [ "$1" = "true" ]; then
-              echo "UI_NATIVE_BUILD=$BUILD_NUMBER" >> "$GITHUB_ENV"
+              number="$(number_at HEAD)"
+              [ -n "$number" ] || { echo "::error::gradle.properties has no valid apkBuild"; exit 1; }
+              published="$(published_apk)" || { echo "::error::Could not read the published APK number"; exit 1; }
+              # The same commit may finish a release that stopped half way. Any other commit needs a new number.
+              if [ "${published:-0}" -gt "$number" ] || { [ "${published:-0}" -eq "$number" ] &&
+                [ "$(git rev-parse -q --verify 'refs/tags/latest^{commit}')" != "$GITHUB_SHA" ]; }; then
+                echo "::error::This build needs a new APK ($2) but APK ${published} is already published. Raise apkBuild in gradle.properties."
+                exit 1
+              fi
             else
-              echo "UI_NATIVE_BUILD=$apk_build" >> "$GITHUB_ENV"
+              number="$apk_build"
             fi
+            echo "apk_needed=$1" >> "$GITHUB_OUTPUT"
+            # Gradle, both packaging checks and Vite consume the actual APK versionCode.
+            echo "BUILD_NUMBER=$number" >> "$GITHUB_ENV"
+            echo "UI_NATIVE_BUILD=$number" >> "$GITHUB_ENV"
             if [ "$1" = "true" ]; then mode="full APK build"; else mode="OTA-only (UI bundle only, no APK)"; fi
             echo "Build mode: ${mode} - $2"
             {
@@ -118,21 +136,22 @@ jobs:
 
           # A UI that needs a newer native build than the published APK (web/min-native-build.json)
           # would be ignored by every device: ship an APK with it instead.
-          if ! assets="$(gh release view latest --json assets --jq '.assets[].name')"; then
+          if ! apk_build="$(published_apk)"; then
             decide true "could not read the published APK from release latest"
             exit 0
           fi
-          apk_build="$(sed -n 's/^myAmgi-Pro-\([0-9][0-9]*\)\.apk$/\1/p' <<< "$assets" | sort -n | tail -n 1)"
           if [ -z "$apk_build" ]; then
             decide true "no Pro APK found on latest"
             exit 0
           fi
           # Multiple runs can share a SHA. An APK left over from the preceding
           # release is not proof that the tagged native build was uploaded successfully.
-          if ! grep -Fxq "$apk_build" <<< "$ok_runs"; then
+          # Before apkBuild existed (APK 96), the APK carried the number of its run.
+          tagged="$(number_at "$base")"
+          if [ -n "$tagged" ]; then [ "$tagged" = "$apk_build" ]; else grep -Fxq "$apk_build" <<< "$ok_runs"; fi || {
             decide true "the published Pro APK does not match a successful run for the tagged commit"
             exit 0
-          fi
+          }
           if ! git show "$base:web/min-native-build.json" | jq -e --slurpfile next web/min-native-build.json \
             '.profileProtocol == $next[0].profileProtocol and .profileProtocol == 2' >/dev/null; then
             decide true "the published build does not declare the required profile protocol"
@@ -284,13 +303,35 @@ jobs:
             echo "::error::Pro release APK not found"
             exit 1
           fi
-          cp "$pro_apk" "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk"
+          cp "$pro_apk" "dist/myAmgi-Pro-${BUILD_NUMBER}.apk"
           ls -lh dist
+
+      # Android refuses an update signed with another key, and reinstalling deletes the collection.
+      - name: Check that the APK can replace the published one
+        if: steps.mode.outputs.apk_needed != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git rev-parse -q --verify refs/tags/latest >/dev/null; then
+            echo "No published APK to compare with"
+            exit 0
+          fi
+          mkdir -p published
+          gh release download latest -p 'myAmgi-Pro-*.apk' -D published
+          tools_dir="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          signer() { "$tools_dir/apksigner" verify --print-certs "$1" | sed -n 's/^.*certificate SHA-256 digest: //p'; }
+          new="$(signer "dist/myAmgi-Pro-${BUILD_NUMBER}.apk")"
+          [ -n "$new" ] || { echo "::error::The new APK has no readable signature"; exit 1; }
+          for f in published/*.apk; do
+            old="$(signer "$f")"
+            [ "$old" = "$new" ] || { echo "::error::${f} is signed with ${old:-an unreadable key}, the new APK with ${new}"; exit 1; }
+          done
+          echo "Same signing certificate: ${new}"
 
       - name: Verify arm64-v8a only native libraries
         if: steps.mode.outputs.apk_needed != 'false'
         run: |
-          python3 - "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk" <<'PY'
+          python3 - "dist/myAmgi-Pro-${BUILD_NUMBER}.apk" <<'PY'
           import sys
           import zipfile
 
@@ -323,7 +364,7 @@ jobs:
           python3 tools/make_ota_manifest.py \
             --assets-dir app/src/main/assets \
             --out-dir dist \
-            --version "${GITHUB_RUN_NUMBER}" \
+            --version "${BUILD_NUMBER}" \
             --repo "${GITHUB_REPOSITORY}" \
             --tag update-files
 
@@ -342,15 +383,15 @@ jobs:
           gh release download latest -p 'myAmgi-Pro-*.apk' -D old --clobber || true
           gh release download apk-history -p 'myAmgi-Pro-*.apk' -D old --clobber || true
 
-          new_apk="dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk"
+          new_apk="dist/myAmgi-Pro-${BUILD_NUMBER}.apk"
           for f in old/myAmgi-Pro-*.apk; do
             [ -f "$f" ] || continue
             n="$(basename "$f" .apk)"
             n="${n#myAmgi-Pro-}"
             case "$n" in ''|*[!0-9]*) continue ;; esac
-            [ "$n" -lt "$GITHUB_RUN_NUMBER" ] || continue
+            [ "$n" -lt "$BUILD_NUMBER" ] || continue
             python3 tools/apk_patch.py make "$f" "$new_apk" \
-              "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.from-${n}.patch" \
+              "dist/myAmgi-Pro-${BUILD_NUMBER}.from-${n}.patch" \
               || echo "::warning::Failed or skipped Pro patch from build ${n}"
           done
           ls -lh dist
@@ -378,7 +419,7 @@ jobs:
             done
           }
 
-          n="${GITHUB_RUN_NUMBER}"
+          n="${BUILD_NUMBER}"
           pro_apk="myAmgi-Pro-${n}.apk"
 
           # Only rotate our versioned Pro files. Leave all other release assets untouched.
@@ -550,7 +591,7 @@ jobs:
             --title "이전 빌드 보관 (앱 내 델타 패치 생성용)" \
             --notes "설치용이 아닙니다. 최신 빌드는 latest 릴리스에서 다운로드하세요."
 
-          retry 5 gh release upload apk-history "dist/myAmgi-Pro-${GITHUB_RUN_NUMBER}.apk" --clobber
+          retry 5 gh release upload apk-history "dist/myAmgi-Pro-${BUILD_NUMBER}.apk" --clobber
 
           gh release view apk-history --json assets --jq '.assets[].name' \
             | sed -n 's/^myAmgi-Pro-\([0-9][0-9]*\)\.apk$/\1/p' \
