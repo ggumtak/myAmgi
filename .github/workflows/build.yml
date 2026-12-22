@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
       allow_new_signing_key:
-        description: 'DANGER: generate a NEW signing key if none is cached (existing installs cannot upgrade)'
+        description: 'DANGER: generate a NEW signing key if none is cached (existing installs cannot upgrade; publishing is refused while an APK with the old key is published)'
         type: boolean
         default: false
   # Keep the cached signing key alive: GitHub evicts cache entries unused for 7 days,
@@ -69,7 +69,7 @@ jobs:
               # The same commit may finish a release that stopped half way. Any other commit needs a new number.
               if [ "${published:-0}" -gt "$number" ] || { [ "${published:-0}" -eq "$number" ] &&
                 [ "$(git rev-parse -q --verify 'refs/tags/latest^{commit}')" != "$GITHUB_SHA" ]; }; then
-                echo "::error::This build needs a new APK ($2) but APK ${published} is already published. Raise apkBuild in gradle.properties."
+                echo "::error::This build needs a new APK ($2) but APK ${published} is already published. Re-run the failed release run if that is what stopped, otherwise raise apkBuild in gradle.properties."
                 exit 1
               fi
             else
@@ -317,7 +317,9 @@ jobs:
             exit 0
           fi
           mkdir -p published
-          gh release download latest -p 'myAmgi-Pro-*.apk' -D published
+          # A failed upload can leave the download page without its APK.
+          gh release download latest -p 'myAmgi-Pro-*.apk' -D published ||
+            gh release download apk-history -p 'myAmgi-Pro-*.apk' -D published
           tools_dir="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           signer() { "$tools_dir/apksigner" verify --print-certs "$1" | sed -n 's/^.*certificate SHA-256 digest: //p'; }
           new="$(signer "dist/myAmgi-Pro-${BUILD_NUMBER}.apk")"
