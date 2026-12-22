@@ -61,6 +61,7 @@ import {
   POMODORO_FOCUS_PREF,
   pomodoroSettings,
 } from '../study/pomodoro';
+import { copy } from '../../copy/remaining';
 import { copyText } from '../../clipboard';
 import { formatSyncTime, SyncCard } from '../sync/SyncCard';
 import { countBoundKeys, resolveBindings, resolveVolumeKeysEnabled } from '../../keybindings';
@@ -1578,6 +1579,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               <span className="amgi-setting-label">학습 엔진</span>
               <span className="amgi-info-value">{engineVersionLabel}</span>
             </div>
+            {info?.engineSource && (
+              <SettingRow
+                label={copy['engine.source']}
+                description={copy['engine.notice']}
+                onClick={() => void host.platformOpenExternal(info.engineSource!)
+                  .catch(() => showToast(copy['engine.openFail'], 'error'))}
+                control={chevron}
+              />
+            )}
             <div className="amgi-setting-row amgi-info-row">
               <span className="amgi-setting-label">기기</span>
               <span className="amgi-info-value">{info?.device || '—'}</span>

@@ -237,7 +237,9 @@ class HostApi(
             "profileProtocol" to UiBundle.PROFILE_PROTOCOL,
             "uiVersion" to ui.version(),
             "backendVersion" to BACKEND_VERSION,
-            "todayReviewsFirstV1" to AnkiEngine.todayReviewsFirstV1
+            "todayReviewsFirstV1" to AnkiEngine.todayReviewsFirstV1,
+            // Only our modified build reports the feature. The public build needs no notice of its own.
+            "engineSource" to ENGINE_SOURCE.takeIf { AnkiEngine.todayReviewsFirstV1 }
         )
     }
 
@@ -404,6 +406,9 @@ class HostApi(
     companion object {
         /** Temp uploads/exports live at most this long (an export must stay until saved or shared). */
         const val TEMP_MAX_AGE_MILLIS: Long = 60 * 60 * 1000L
+
+        /** Source and licences of the engine in tools/backend/lock.json. */
+        const val ENGINE_SOURCE = "https://github.com/ggumtak/myAmgi/releases/tag/engine-v1-428375b53e9f"
 
         val BACKEND_VERSION: String =
             "Anki ${net.ankiweb.rsdroid.BuildConfig.ANKI_DESKTOP_VERSION} (anki-backend 0.1.77)"

@@ -81,6 +81,12 @@ class FetchTest(unittest.TestCase):
         self.assertTrue(lock["version"].endswith(lock["tag"].removeprefix("engine-")))
         if selected["engineGroup"] == lock["group"]:
             self.assertEqual(lock["version"], selected["engineVersion"])
+        # The app and the repository must point to the source of the engine they ship.
+        root = HERE.parent.parent
+        page = f"https://github.com/{lock['repository']}/releases/tag/{lock['tag']}"
+        host = root / "core/src/main/kotlin/com/ggumtak/myamgi/host/HostApi.kt"
+        self.assertIn(f'"{page}"', host.read_text(encoding="utf-8"))
+        self.assertIn(page, (root / "NOTICE.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
