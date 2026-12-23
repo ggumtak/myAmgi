@@ -13,7 +13,7 @@ import { usePlan, type Plan } from '../jlpt/usePlan';
 import { OPTIONAL_DEADLINE_MS } from '../jlpt/optionalRead';
 import { timing } from '../jlpt/reviewQueue';
 import { loadSnapshot } from '../jlpt/data';
-import { afterPaint, homePlan } from './useHomeData';
+import { afterPaint, homePlan, keptHome } from './useHomeData';
 
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ prefs: {}, prefsHydrated: true }) }));
 vi.mock('../jlpt/usePlan', async original => ({ ...await original<object>(), usePlan: vi.fn() }));
@@ -87,4 +87,13 @@ it('paints before requests and renders tree and JLPT without graphs', async () =
   expect(await late).toBeUndefined();
   expect(pendingReads()).toBe(0);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps the earlier home on screen after a sync until its new tree or an error arrives', () => {
+  const old = { version: 1 };
+  expect(keptHome(old, 1, null)).toBe(old);
+  expect(keptHome(old, 2, null)).toBe(old);
+  expect(keptHome(old, 2, 'failed')).toBeUndefined();
+  expect(keptHome(old, 1, 'failed')).toBe(old);
+  expect(keptHome(undefined, 1, null)).toBeUndefined();
 });

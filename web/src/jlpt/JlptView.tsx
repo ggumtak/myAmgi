@@ -58,7 +58,11 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   const { plan, error, stale, refreshing, retry, retryClock } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
   // The second half of a double tap on Home must not press a button that just appeared here.
   const page = useRef<HTMLDivElement | null>(null);
-  useSteadyTaps(page, !!plan);
+  // Only the first plan of a visit counts, never a refresh, a question set or the way back from one.
+  const [guard, setGuard] = useState<'wait' | 'on' | 'off'>(questions ? 'off' : 'wait');
+  if (questions && guard !== 'off') setGuard('off');
+  else if (plan && guard === 'wait') setGuard('on');
+  useSteadyTaps(page, guard === 'on');
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
     !refreshing && !questions && section === '진도' && !!plan && completeHistory(plan));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');

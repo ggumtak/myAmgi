@@ -11,10 +11,11 @@ it('drops a tap aimed before the screen moved and keeps the rest', () => {
   expect(steadyTap(press, row, 1050)).toBe(false);
 });
 
-it('counts only blocks that changed place', () => {
-  const card = {}, list = {}, footer = {};
-  const before = new Map([[card, 400], [list, 700], [footer, 1200]]);
-  expect(shifted(before, new Map([[card, 400], [list, 700]]))).toBe(false);
-  expect(shifted(new Map([[card, 400]]), before)).toBe(false);
-  expect(shifted(before, new Map([[list, 380], [footer, 880]]))).toBe(true);
+it('names only blocks that changed place or appeared', () => {
+  const search = {}, card = {}, list = {}, footer = {};
+  const before = new Map([[search, 100], [list, 380], [footer, 880]]);
+  // Shorter search results move the footer, not the search field above them.
+  expect(shifted(before, new Map([[search, 100], [list, 380], [footer, 500]]))).toEqual([footer]);
+  expect(shifted(before, new Map([[search, 100], [list, 380]]))).toEqual([]);
+  expect(shifted(before, new Map([[search, 100], [card, 380], [list, 700], [footer, 1200]]))).toEqual([card, list, footer]);
 });

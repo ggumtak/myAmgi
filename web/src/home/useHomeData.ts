@@ -54,6 +54,14 @@ function summaries(tree: DeckTreeNode) {
   return rows;
 }
 
+/**
+ * A sync replaces the whole version. Until its tree arrives the earlier one stays on screen,
+ * inert (displayOnly), so nothing moves under a finger. A failed read never keeps it.
+ */
+export function keptHome<T extends { version: number }>(display: T | undefined, version: number, error: unknown): T | undefined {
+  return display?.version === version || !error ? display : undefined;
+}
+
 export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   const { prefsHydrated, patchPrefsFromLatest, retryPrefs } = useApp();
   const { showToast } = useToast();
@@ -218,9 +226,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   useEffect(() => active && !active.aborted
     ? expire(deadline + 100, () => reload('quiet'), 250) : undefined, [deadline, expire, active, reload]);
 
-  // A sync replaces the whole version. Until its tree arrives the earlier one stays on screen,
-  // inert (displayOnly), so nothing moves under a finger. A failed read never keeps it.
-  const kept = current ?? (error ? undefined : display);
+  const kept = keptHome(display, collectionVersion, error);
   const tree = kept?.tree ?? null;
   const enabled = prefs[HOME_PREF] !== false && prefsHydrated;
   const fresh = active && !active.aborted && current?.epoch === homeGeneration();
@@ -285,7 +291,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   const statsLost = statsFailed && !statsPending;
   const shownStreak = streak ?? (statsLost ? null : todayStreak(lastStreak.current));
   return { tree, displayOnly, currentDeckId: kept?.currentDeckId, day, today,
-    streak: shownStreak, streakPending: !shownStreak && !statsLost,
+    streak: shownStreak, streakHeld: !streak && !!shownStreak, streakPending: !shownStreak && !statsLost,
     // The JLPT card keeps its place while its plan is read again.
     planPending: !!enabled && !livePlan && !planFailed && !planAbsent && (!error || planned.current),
     scheduled: displayOnly && cached ? cached.data.scheduled : scheduled,

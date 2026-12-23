@@ -11,6 +11,8 @@ interface DailyGoalProps {
   streak: HomeStreak | null;
   /** The week is still being read. Its space is kept so the buttons below do not move. */
   pending?: boolean;
+  /** The week shown is from before a refresh. Its details have nothing to show yet. */
+  held?: boolean;
   due: number;
   pace: number | null;
   startAction?: ReactNode;
@@ -20,7 +22,7 @@ interface DailyGoalProps {
 
 const blankWeek = [...'월화수목금토일'].map(label => ({ label, count: 0, isToday: false }));
 
-export function DailyGoal({ goal, streak, pending = false, due, pace, startAction, onEdit, onStreak }: DailyGoalProps) {
+export function DailyGoal({ goal, streak, pending = false, held = false, due, pace, startAction, onEdit, onStreak }: DailyGoalProps) {
   const game = useStudyGame();
   const count = streak?.todayCount ?? 0;
   const progress = computeDailyGoalProgress(count, due, goal);
@@ -57,7 +59,7 @@ export function DailyGoal({ goal, streak, pending = false, due, pace, startActio
       </button>
       {startAction && <div className="amgi-goal-action">{startAction}</div>}
       {streak && (
-        <button className="amgi-week-link" type="button" onClick={onStreak}>
+        <button className="amgi-week-link" type="button" inert={held} onClick={onStreak}>
           <span className="amgi-week-heading">
             {game ? <game.WeekHeading streak={streak} due={due} /> : <strong>최근 7일 학습 기록</strong>}
             <span>기록 보기<IconChevronRight size={15} /></span>
