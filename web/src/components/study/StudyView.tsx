@@ -499,7 +499,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   useLayoutEffect(() => {
     if (!showAnswer) return;
     answerShownAtRef.current = performance.now();
-    pressedAtRef.current = null;
   }, [showAnswer]);
 
   // Keep clock updates local to the badge so they don't re-render the reviewer.
@@ -2541,7 +2540,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const openEditor = useCallback(() => {
     const nid = activeCard?.card?.noteId;
     if (nid === undefined) return false;
-    editedAnswer = showAnswerRef.current && prepared
+    // Not while its grade is being saved: the card may come back as a new question.
+    editedAnswer = showAnswerRef.current && prepared && !answeringRef.current && !needsTypedAnswer(prepared)
       ? { cardId: prepared.cardId, elapsed: timer.elapsed() } : null;
     stopAudio();
     navigate(`#/note/${anki.toNumber(nid)}?from=study`);

@@ -105,6 +105,25 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.locator('.amgi-rate-again').click();
     await page.locator('.amgi-show-answer-btn').waitFor();
     assert.equal(grades, 1);
+    // A finger already on 정답 보기 when a key opens the answer grades nothing on lift.
+    // Keys still grade at once.
+    await page.locator('.amgi-study-count--review.is-current').filter({ hasText: '복습2' }).waitFor();
+    const touch = await page.context().newCDPSession(page);
+    const box = await page.locator('.amgi-show-answer-btn').boundingBox();
+    const finger = { x: box.x + 30, y: box.y + box.height / 2 };
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [finger] });
+    await page.keyboard.press(' ');
+    await page.locator('.amgi-rate-again').waitFor();
+    assert.equal(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y).closest('.amgi-rate-again'), finger), true);
+    const clicked = page.evaluate(() => new Promise(done => addEventListener('click', e => done(e.detail), { once: true, capture: true })));
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    assert.equal(await clicked, 1);
+    await page.waitForTimeout(300);
+    assert.equal(grades, 1);
+    await page.keyboard.press('4');
+    await page.locator('.amgi-show-answer-btn').waitFor();
+    assert.equal(grades, 2);
+    await page.getByRole('button', { name: '되돌리기', exact: true }).click();
     page.off('request', counted);
     await page.locator('.amgi-study-count--review.is-current').filter({ hasText: '복습2' }).waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습2']);
@@ -170,6 +189,18 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.locator('.amgi-study-count--learn.is-current').waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새0', '학습1', '복습0']);
     await checkAgain(done, total);
+    // Edited while its grade is still being saved, the card comes back as a new question.
+    const slow = /\/(myamgiTodayAnswer|answerCard)$/;
+    await page.route(slow, async r => { await page.waitForTimeout(400); await r.fallback(); });
+    await grade('again');
+    await page.getByRole('button', { name: '노트 편집' }).click();
+    await page.waitForURL(/#\/note\//);
+    await page.waitForTimeout(1000);
+    await page.unroute(slow);
+    await page.goBack();
+    await page.locator('.amgi-show-answer-btn').waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.amgi-rate-again').count(), 0);
     assert.equal(await page.evaluate(() => window.settlements), 0);
     await grade();
     await page.getByText('오늘 끝', { exact: true }).waitFor();
