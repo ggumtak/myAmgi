@@ -11,6 +11,7 @@ import { invalidatePlan, planRevision } from '../jlpt/availability';
 import { HOME_PREF } from '../jlpt/constants';
 import { snapshotExpiry } from '../jlpt/optionalRead';
 import type { HomePlan } from '../jlpt/usePlan';
+import { JLPT_SUMMARY } from './jlptLead';
 import { homeGeneration, homeScope, homeWrite, MAX_ROWS, readHome, type Answers, type Counts, type HomeScope } from './snapshot';
 
 type Mode = 'initial' | 'user' | 'quiet';
@@ -243,7 +244,11 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
     void homePlan(root, latest.current, own.signal).then(plan => {
       if (own.signal.aborted || deckListCache?.epoch !== homeGeneration()) return;
       setPlanAbsent(!plan);
-      if (!plan) return;
+      if (!plan) {
+        // The decks are gone. Without this their card would hold a place on every later visit.
+        void patchPrefsFromLatest(prefs => prefs[JLPT_SUMMARY] ? { [JLPT_SUMMARY]: null } : {});
+        return;
+      }
       const scope = homeScope(plan.stamp, plan.revision, plan.day, collectionVersion, planRevision);
       if (deckListCache) {
         deckListCache = { ...deckListCache, scope };
@@ -255,7 +260,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
       active.removeEventListener('abort', stop);
       stop();
     };
-  }, [active, enabled, collectionVersion, retry]);
+  }, [active, enabled, collectionVersion, retry, patchPrefsFromLatest]);
 
   const scheduled = useMemo(() => tree ? scheduledTotal(tree) : 0, [tree]);
   const scope = current?.scope;

@@ -1,8 +1,9 @@
 import { useHomeData } from '../../home/useHomeData';
+import { JLPT_DECK, jlptMemory } from '../../home/jlptLead';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import * as host from '../../host';
-import { useApp } from '../../context/AppContext';
+import { useApp, useAppSync } from '../../context/AppContext';
 import { InlineRetry } from '../../jlpt/InlineRetry';
 import { copy } from '../../copy/remaining';
 import { useStudyGame } from '../../gameGate';
@@ -28,6 +29,7 @@ import {
   IconSearch,
   IconSort,
   IconStats,
+  IconSync,
   IconUpload,
   LoadingState,
   SheetOrDialog,
@@ -36,6 +38,7 @@ import {
 import { useDeckActions } from './DeckActions';
 import {
   filterAndSortDeckGroups,
+  heroDeckName,
   pickHeroDeck,
   rowDueCount,
   type DeckGroup,
@@ -51,15 +54,26 @@ import './decks.css';
 type Summary = typeof import('../../jlpt/HomeCard').default;
 let loadedSummary: Summary | undefined;
 const loadSummary = () => import('../../jlpt/HomeCard').then(module => loadedSummary = module.default);
-function JlptCard(props: React.ComponentProps<Summary>) {
-  const [Card, setCard] = useState(() => loadedSummary);
+/** `null` once its code could not be loaded. */
+function useJlptCard(wanted: boolean) {
+  const [Card, setCard] = useState<Summary | null | undefined>(() => loadedSummary);
   useEffect(() => {
-    if (Card) return;
+    if (Card || !wanted) return;
     let live = true;
-    void loadSummary().then(card => { if (live) setCard(() => card); }).catch(() => {});
+    void loadSummary().then(card => { if (live) setCard(() => card); }).catch(() => { if (live) setCard(null); });
     return () => { live = false; };
-  }, [Card]);
-  return Card ? <Card {...props} /> : null;
+  }, [Card, wanted]);
+  return Card;
+}
+
+function AnkiWebButton() {
+  const { openSyncSheet } = useApp();
+  const { syncStatus } = useAppSync();
+  return syncStatus?.loggedIn ? null : (
+    <button type="button" className="amgi-btn amgi-btn-secondary" onClick={openSyncSheet}>
+      <IconSync size={18} />AnkiWeb 로그인
+    </button>
+  );
 }
 
 export interface DeckListViewProps {
@@ -200,17 +214,31 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   // Coming back from a deck (study, deck info) shows the list where it was left. The phone
   // list scrolls in the shell's <main>, the split layout in its left pane.
   const pageRef = useRef<HTMLDivElement | null>(null);
+  // The card with work left stands first. Its place comes from what it stored last time and is only
+  // reconsidered while nobody looks, so the two cards never change places under a finger.
+  const jlpt = jlptMemory(prefs);
+  const [jlptFirst, setJlptFirst] = useState<boolean>();
+  if (jlptFirst === undefined && prefsHydrated !== undefined) setJlptFirst(jlpt === 'work');
+  const latestPrefs = useRef(prefs);
+  latestPrefs.current = prefs;
+  useEffect(() => {
+    const order = () => { setJlptFirst(jlptMemory(latestPrefs.current) === 'work'); };
+    document.addEventListener('visibilitychange', order);
+    return () => document.removeEventListener('visibilitychange', order);
+  }, []);
+  const JlptCard = useJlptCard(prefs[HOME_PREF] !== false);
+  // Both are ready before the tree in practice. If not, wait instead of moving the list later.
+  const ordering = jlptFirst === undefined || (jlptFirst && JlptCard === undefined);
+  const settled = !loading && !ordering;
   useKeptScroll(
     isWide ? 'decks/split' : 'decks/page',
     () =>
       isWide
         ? pageRef.current?.querySelector<HTMLElement>('.amgi-deck-split-left') ?? null
         : pageRef.current?.closest<HTMLElement>('.amgi-main') ?? null,
-    !loading
+    settled
   );
-  useSteadyTaps(pageRef, !loading && treeRoot ? 'on' : 'wait', true);
-  // Have the card's code before the list first paints, so the card does not push it down later.
-  useEffect(() => { if (!loadedSummary && prefs[HOME_PREF] !== false) void loadSummary().catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useSteadyTaps(pageRef, settled && treeRoot ? 'on' : 'wait', true);
 
   // Pull-to-refresh state (discrete transitions to avoid 60Hz re-renders)
   const touchStartYRef = useRef<number | null>(null);
@@ -394,17 +422,17 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     }
   };
 
-  const heroTarget = useMemo(
-    () => pickHeroDeck(allRows, rows, currentDeckId ?? null),
-    [allRows, rows, currentDeckId]
-  );
-
   const deckGroups = useMemo(() => groupFlatDeckRows(rows), [rows]);
 
   const showControls = deckGroups.length >= 2;
   const visibleDeckGroups = useMemo(
     () => (showControls ? filterAndSortDeckGroups(deckGroups, dueOnly, sortBy) : deckGroups),
     [showControls, deckGroups, dueOnly, sortBy]
+  );
+  const jlptDeckId = prefs[JLPT_DECK];
+  const heroTarget = useMemo(
+    () => pickHeroDeck(allRows, visibleDeckGroups.flatMap(g => [g.root, ...g.descendants]), currentDeckId ?? null, jlptDeckId),
+    [allRows, visibleDeckGroups, currentDeckId, jlptDeckId]
   );
 
   const isFiltering = deckFilterQuery.trim().length > 0;
@@ -420,6 +448,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   }, [allRows, deckFilterQuery]);
 
   const onlyEmptyDefault = rows.length === 1 && rows[0].deckId === 1 && totalCardsAll === 0;
+  const jlptShown = totalCardsAll > 0 && !!JlptCard && !!(prepared ? planTree : planPending && treeRoot);
+  // One strong start button: while the JLPT card has work left it is the one there.
+  const quietStart = jlptShown && jlpt === 'work';
   const renderGoal = () => {
     if (!rows.length) return null;
     if (onlyEmptyDefault) {
@@ -438,13 +469,14 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
             <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => fileInputRef.current?.click()}>
               <IconUpload size={18} />가져오기
             </button>
+            <AnkiWebButton />
           </div>
         </section>
       );
     }
     return (
       <DailyGoal goal={dailyGoal} streak={streak} pending={streakPending} held={streakHeld} due={totalDue} pace={avgMsPerCard}
-        onEdit={openGoalSheet} onStreak={onShowStreak}
+        onEdit={openGoalSheet} onStreak={onShowStreak} scope={jlptShown && jlpt !== 'none' ? copy['home.allDecks'] : undefined}
         startAction={!isWide && heroTarget ? renderStart() : null} />
     );
   };
@@ -453,17 +485,20 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     if (!rows.length || onlyEmptyDefault) return null;
     // Counts being confirmed keep the button in place but not usable, like the rows below.
     // Another target is another button: a tap aimed at the old one must not start the new one.
+    const name = heroTarget && heroDeckName(heroTarget.deck);
     return heroTarget ? (
       <button
         key={String(heroTarget.deck.deckId)}
         type="button"
         inert={displayOnly}
-        className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-home-start"
+        className={`amgi-btn ${quietStart ? 'amgi-btn-secondary' : 'amgi-btn-primary'} amgi-btn-lg amgi-btn-block amgi-home-start`}
         onClick={() => navigate(`#/study/${heroTarget.deck.deckId}`)}
       >
         <IconPlay size={20} fill="currentColor" />
         <span className="amgi-home-start-verb">{heroTarget.isResume ? '이어서 학습' : '학습 시작'}</span>
-        <span className="amgi-home-start-deck">{heroTarget.deck.shortName}</span>
+        {name?.parent ? <span className="amgi-home-start-deck has-parent">
+          <span className="amgi-home-start-parent">{name.parent}</span><span> › {name.name}</span>
+        </span> : <span className="amgi-home-start-deck">{heroTarget.deck.shortName}</span>}
         <span className="amgi-home-start-count tabular">{heroTarget.due.toLocaleString()}장</span>
       </button>
     ) : (
@@ -532,7 +567,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       );
     }
 
-    const deckCountDisplay = isFiltering ? filteredRows.length : allRows.length;
+    const deckCountDisplay = isFiltering ? filteredRows.length : visibleDeckGroups.length;
 
     const items = (
       <DeckRows
@@ -634,6 +669,18 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     );
   };
 
+  const goalBlock = <React.Fragment key="goal">{renderGoal()}</React.Fragment>;
+  const jlptBlock = (
+    <React.Fragment key="jlpt">
+      {planFailed && totalCardsAll > 0 && (
+        <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={retryPlan} />
+      )}
+      {jlptShown && JlptCard && (
+        <JlptCard day={prepared?.day ?? ''} tree={(prepared ? planTree : treeRoot)!} prepared={prepared} onDeadline={onDeadline} />
+      )}
+    </React.Fragment>
+  );
+
   return (
     <div
       ref={pageRef}
@@ -705,13 +752,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       )}
 
       {unsupported && rows.length > 0 && <p role="status" className="amgi-card">{copy['deck.largeId']}</p>}
-      {renderGoal()}
-      {planFailed && totalCardsAll > 0 && (
-        <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={retryPlan} />
-      )}
-      {(prepared ? planTree : planPending && treeRoot) && totalCardsAll > 0 && (
-        <JlptCard day={prepared?.day ?? ''} tree={(prepared ? planTree : treeRoot)!} prepared={prepared} onDeadline={onDeadline} />
-      )}
+      {ordering ? <LoadingState label="덱을 불러오는 중…" /> : <>
+      {jlptFirst ? [jlptBlock, goalBlock] : [goalBlock, jlptBlock]}
       {isWide ? (
         <div className="amgi-deck-split">
           <div className="amgi-deck-split-left">{renderDeckSection()}</div>
@@ -737,6 +779,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
           {renderDeckSection()}
         </>
       )}
+      </>}
       {fileImport.progress && <ImportProgressSheet state={fileImport.progress} />}
 
       {deckActions.element}

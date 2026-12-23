@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { buildKeyIndex, eventToToken, resetToDefaults } from '../../keybindings';
-import { reviewerActions } from './reviewerActions';
+import { aimedAtGrade, reviewerActions } from './reviewerActions';
 
 it('keeps the entry load alive on U, Ctrl+Z and redo shortcuts', () => {
   const index = buildKeyIndex(resetToDefaults());
@@ -49,4 +49,10 @@ it('omits bury and suspend undo actions only in daily study', async () => {
   await regular.edit(flag);
   expect(flag).toHaveBeenCalledOnce();
   regular.end();
+});
+
+it('drops a press that lands on the grade buttons as they appear, never a later one or a key', () => {
+  expect([-40, 0, 60, 299].map(ms => aimedAtGrade(1000 + ms, 1000))).toEqual([false, false, false, false]);
+  expect([300, 400, 5000].map(ms => aimedAtGrade(1000 + ms, 1000))).toEqual([true, true, true]);
+  expect(aimedAtGrade(null, 1000)).toBe(true);
 });

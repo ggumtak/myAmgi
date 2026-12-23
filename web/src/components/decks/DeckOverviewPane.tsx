@@ -409,7 +409,7 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
       setRefreshTick((v) => v + 1);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : '숨긴 카드를 되돌리지 못했습니다.',
+        err instanceof Error ? err.message : '미룬 카드를 되돌리지 못했습니다.',
         'error'
       );
     } finally {

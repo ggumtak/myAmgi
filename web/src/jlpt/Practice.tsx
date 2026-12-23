@@ -275,6 +275,20 @@ export function Practice({ plan }: { plan: Plan }) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState<Timer>();
   const [choice, choose] = useState<Partial<Record<Skill, string>>>({});
+  const row = useRef<HTMLLIElement>(null);
+  // The end of Today's cards links here. The rows above keep growing while their reads
+  // arrive, so follow them until the page has settled or is touched.
+  const following = useRef(true);
+  useEffect(() => {
+    if (location.hash !== '#/jlpt?to=practice') return;
+    const stop = () => { following.current = false; };
+    const timer = setTimeout(stop, 3000);
+    window.addEventListener('pointerdown', stop, true);
+    return () => { clearTimeout(timer); window.removeEventListener('pointerdown', stop, true); };
+  }, []);
+  useEffect(() => {
+    if (following.current && location.hash === '#/jlpt?to=practice') row.current?.scrollIntoView();
+  }, [plan]);
   const timer = practice && activeTimer(practice.stamp, prefs);
   async function start(t: Timer) {
     if (!practice || pending) return;
@@ -286,7 +300,7 @@ export function Practice({ plan }: { plan: Plan }) {
   }
   if (plan.retryJournals && !practice && !plan.minutes) return null;
   return (
-    <li id="jlpt-practice" className="jlpt-task jlpt-section" tabIndex={-1}>
+    <li ref={row} id="jlpt-practice" className="jlpt-task jlpt-section" tabIndex={-1}>
       <div className="jlpt-line"><h3>독해·청해</h3>{plan.minutes > 0 && <strong className="jlpt-done">오늘 {plan.minutes}분 · 완료</strong>}</div>
       {practice && <>
         {practice.unsynced && <InlineRetry message="이 기기에 저장했어요. 동기화를 다시 시도해 주세요." retry={practice.retry} />}
