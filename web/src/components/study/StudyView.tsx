@@ -1,5 +1,5 @@
 import { CustomStudySheet } from '../decks/CustomStudySheet';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
 import { resolveVoice } from '../../audio/voice';
@@ -17,6 +17,7 @@ import { reviewerActions } from './reviewerActions';
 import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
+import { SETTLE_MS } from '../../ui/useSteadyTaps';
 import { useApp } from '../../context/AppContext';
 import { useStudyGame } from '../../gameGate';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
@@ -2539,8 +2540,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     syncTimer();
   }, [syncTimer, endRedraw, showToast]);
 
+  // The second half of a double tap on a start button must not turn the first card.
+  const firstCardAtRef = useRef(0);
+  const earlyPressRef = useRef(false);
+  const hasCard = !!activeCard && !!prepared;
+  useLayoutEffect(() => {
+    if (hasCard) firstCardAtRef.current ||= performance.now();
+  }, [hasCard]);
+  const justOpened = () => performance.now() - firstCardAtRef.current < SETTLE_MS;
+
   const handleCardTap = useCallback(() => {
-    if (!showAnswerRef.current && tapToFlip) {
+    if (!showAnswerRef.current && tapToFlip && !justOpened()) {
       handleShowAnswer();
     }
   }, [tapToFlip, handleShowAnswer]);
@@ -3297,7 +3307,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 <button
                   type="button"
                   className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-show-answer-btn"
-                  onClick={() => void handleShowAnswer()}
+                  onPointerDown={() => { earlyPressRef.current = justOpened(); }}
+                  onClick={() => {
+                    const early = earlyPressRef.current;
+                    earlyPressRef.current = false;
+                    if (!early) void handleShowAnswer();
+                  }}
                 >
                   <span>정답 보기</span>
                   {keyHint('showOrGood') && (
