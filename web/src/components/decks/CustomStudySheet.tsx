@@ -131,7 +131,8 @@ export function CustomStudySheet({ deckId, onClose, onExpanded, reviewerMode }: 
                 onChange={e => { setValues({ ...values, [mode]: e.target.value }); setError(''); }} />
             </label>
             <button type="button" className="amgi-btn amgi-btn-primary amgi-btn-block"
-              onClick={() => void submit()} disabled={busy}>{busy ? '준비 중…' : '맞춤 학습 시작'}</button>
+              onClick={() => void submit()} disabled={busy}>{busy ? '준비 중…'
+                : extend ? `오늘 ${mode === 'newLimitDelta' ? '새' : '복습'} 카드 늘리기` : '맞춤 학습 시작'}</button>
           </>}
         </div>
       )}

@@ -2682,6 +2682,49 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     <div className="amgi-study-screen">
       <header className="amgi-study-topbar">
         <button
+  const summary = sessionStats.answered > 0 && (
+    <div className="amgi-card amgi-study-summary-card" aria-label="이번 세션 요약">
+      <div className="amgi-study-summary-grid">
+        <div className="amgi-study-summary-cell">
+          <span className="amgi-study-summary-val tabular">
+            {sessionStats.answered}장
+          </span>
+          <span className="amgi-study-summary-lbl">이번 세션</span>
+        </div>
+        <div className="amgi-study-summary-cell">
+          <span className="amgi-study-summary-val tabular">
+            {sessionStats.accuracy}%
+          </span>
+          <span className="amgi-study-summary-lbl">정답률</span>
+        </div>
+        <div className="amgi-study-summary-cell">
+          <span className="amgi-study-summary-val tabular">
+            {formatAvgSecsKo(sessionStats.avgMs)}
+          </span>
+          <span className="amgi-study-summary-lbl">평균 시간</span>
+        </div>
+        <div className="amgi-study-summary-cell">
+          <span className="amgi-study-summary-val tabular">
+            {sessionStats.maxCombo > 0 ? `${sessionStats.maxCombo}연속` : '—'}
+          </span>
+          <span className="amgi-study-summary-lbl">최고 연속</span>
+        </div>
+      </div>
+      {congratsStreak && (
+        <div className="amgi-study-summary-streak">
+          {game && <game.FlameFilled size={16} />}
+          <span className="tabular">
+            현재{' '}
+            <strong>
+              {congratsStreak.days}
+              {congratsStreak.capped ? '+' : ''}일
+            </strong>{' '}
+            연속 학습 중
+          </span>
+        </div>
+      )}
+    </div>
+  );
           type="button"
           className="amgi-btn amgi-btn-ghost amgi-btn-icon amgi-study-top-btn"
           aria-label="학습 끝내기"
@@ -2832,7 +2875,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         </div>
       ) : flow && !activeCard ? (
         <React.Suspense fallback={null}>
-          <TodayEnd flow={flow} leave={leaveStudy} />
+          <TodayEnd flow={flow} leave={leaveStudy} summary={summary} />
         </React.Suspense>
       ) : loop && !activeCard ? (
         <React.Suspense fallback={null}>
@@ -2942,50 +2985,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               </p>
             </div>
 
-            {/* Session Summary Card */}
-            {sessionStats.answered > 0 && (
-              <div className="amgi-card amgi-study-summary-card" aria-label="이번 세션 요약">
-                <div className="amgi-study-summary-grid">
-                  <div className="amgi-study-summary-cell">
-                    <span className="amgi-study-summary-val tabular">
-                      {sessionStats.answered}장
-                    </span>
-                    <span className="amgi-study-summary-lbl">이번 세션</span>
-                  </div>
-                  <div className="amgi-study-summary-cell">
-                    <span className="amgi-study-summary-val tabular">
-                      {sessionStats.accuracy}%
-                    </span>
-                    <span className="amgi-study-summary-lbl">정답률</span>
-                  </div>
-                  <div className="amgi-study-summary-cell">
-                    <span className="amgi-study-summary-val tabular">
-                      {formatAvgSecsKo(sessionStats.avgMs)}
-                    </span>
-                    <span className="amgi-study-summary-lbl">평균 시간</span>
-                  </div>
-                  <div className="amgi-study-summary-cell">
-                    <span className="amgi-study-summary-val tabular">
-                      {sessionStats.maxCombo > 0 ? `${sessionStats.maxCombo}연속` : '—'}
-                    </span>
-                    <span className="amgi-study-summary-lbl">최고 연속</span>
-                  </div>
-                </div>
-                {congratsStreak && (
-                  <div className="amgi-study-summary-streak">
-                    {game && <game.FlameFilled size={16} />}
-                    <span className="tabular">
-                      현재{' '}
-                      <strong>
-                        {congratsStreak.days}
-                        {congratsStreak.capped ? '+' : ''}일
-                      </strong>{' '}
-                      연속 학습 중
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
+            {summary}
 
             {todayStats.answerCount > 0 && (
               <p className="amgi-study-day-total tabular">
