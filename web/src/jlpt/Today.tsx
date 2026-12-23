@@ -143,7 +143,8 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
       <PaceSummary plan={plan}>
         {!!ready && (work.stages.length ? <>
           <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => {
-            if (Date.now() < plan.cutoff) navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+            // The session comes back here by replacing its own entry. A second one would make the first back do nothing.
+            if (Date.now() < plan.cutoff) location.replace(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
           }}>
             <IconPlay size={18} />
             {work.started ? copy['jlpt.today.resume'] : copy['jlpt.today.start']}
