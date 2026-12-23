@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { inTurn } from './collectionTurn';
 import {
   checkSucceeded, CHECK_MIN_INTERVAL_MS, isCheckDue, noticeFromCheck, noticeKey, busyUpdateMessage,
   readUpdateStatus, resolveUpdateAction, scheduleSettingsReload, uiApplyResult,
@@ -14,6 +15,25 @@ describe('update notice', () => {
       location.hash = '#/study/1';
       vi.runAllTimers();
       expect(location.reload).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reloads from Settings only once a waiting change is stored', async () => {
+    vi.useFakeTimers();
+    const location = { hash: '#/settings/update', reload: vi.fn() };
+    vi.stubGlobal('window', { location, setTimeout });
+    try {
+      let finish!: () => void;
+      void inTurn(() => new Promise<void>(resolve => { finish = resolve; }));
+      scheduleSettingsReload(() => false);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(location.reload).not.toHaveBeenCalled();
+      finish();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(location.reload).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
       vi.useRealTimers();

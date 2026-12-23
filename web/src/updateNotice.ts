@@ -1,4 +1,5 @@
 import type { UpdateStatusResponse } from './host';
+import { isStoring, storingDone } from './pendingOperations';
 
 /** An update the owner has not installed yet, shown as the banner above the screen. */
 export interface UpdateNotice {
@@ -57,8 +58,12 @@ export async function resolveUpdateAction(
 
 export function scheduleSettingsReload(cancelled: () => boolean) {
   const hash = window.location.hash;
-  window.setTimeout(() => {
+  const reload = () => {
     if (!cancelled() && window.location.hash === hash) window.location.reload();
+  };
+  window.setTimeout(() => {
+    if (isStoring()) void storingDone().then(reload);
+    else reload();
   }, 1200);
 }
 

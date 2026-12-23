@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { inTurn } from './collectionTurn';
 import { useUpdateNotice, UPDATE_DISMISSED_PREF } from './useUpdateNotice';
 
 // Run the real asynchronous continuations with a controllable component lifetime.
@@ -125,4 +126,23 @@ it.each([
     vi.clearAllMocks();
     mock.apply.mockReset();
   }
+});
+
+it.each(['ready at launch', 'found at launch', 'button', 'button after download'])('a reload waits for what is still being stored (%s)', async how => {
+  let finish!: () => void;
+  const sync = inTurn(() => new Promise<void>(resolve => { finish = resolve; }));
+  const stored = vi.fn();
+  const change = inTurn(async () => stored());
+  mock.check.mockResolvedValueOnce(how === 'ready at launch' ? pending : { ...pending, reloadRequired: false, available: how === 'found at launch', uiAvailable: how === 'found at launch' });
+  mock.apply.mockResolvedValue({ ...pending, applied: true });
+  if (how.startsWith('button')) mock.initial.push({ kind: 'ui', version: '96', reloadReady: how === 'button' });
+  const { location, controller } = mount();
+  if (how.startsWith('button')) controller.apply();
+  await flush();
+  expect(location.reload).not.toHaveBeenCalled();
+  location.reload.mockImplementation(() => expect(stored).toHaveBeenCalledOnce());
+  finish();
+  await Promise.all([sync, change]);
+  await vi.waitFor(() => expect(location.reload).toHaveBeenCalledOnce());
+  expect(mock.toast).not.toHaveBeenCalled();
 });

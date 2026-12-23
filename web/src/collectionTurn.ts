@@ -1,5 +1,8 @@
 let last: Promise<unknown> | undefined;
 
+/** Work runs or waits for its turn. */
+export const turnPending = () => last !== undefined;
+
 /**
  * Runs work that reads something from the collection and writes it back, and work that replaces
  * the collection (restore, import, sync), one after another. A value read before a restore can
