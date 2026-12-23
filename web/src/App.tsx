@@ -44,6 +44,7 @@ import { FullSyncDialog } from './components/sync/FullSyncDialog';
 import type { StudyViewProps } from './components/study/StudyView';
 import { reviewerMode, type ReviewerMode } from './components/study/studyPath';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
+import { useDraftNotice } from './components/editor/useNoteDraft';
 import { useUpdateNotice } from './useUpdateNotice';
 import { AppErrorBoundary, GlobalErrorToaster, lazyRoute } from './ErrorBoundary';
 
@@ -712,6 +713,7 @@ function AppShell() {
   // Study replaces the entire chrome. Keep the controller alive across that transition.
   const updateActive = activeTab !== null && !extra && (route.kind !== 'settings' || !route.sub);
   const update = useUpdateNotice(updateActive ? hash : null);
+  useDraftNotice();
 
   const showTopBar = !isStudy && !hasOwnTopbar;
   const showNavChrome = activeTab !== null;

@@ -16,5 +16,5 @@ export const copy = {
   'tag.undone': '지운 태그를 되돌렸어요.',
   'undo.tooLate': '그 뒤에 바뀐 내용이 있어 여기서는 되돌릴 수 없어요.',
   'update.blocked': '쓰던 내용이 지워질 수 있어요. 저장하거나 비운 뒤 다시 눌러 주세요.',
-  'options.changed': '동기화나 복원으로 이 덱의 프리셋이 바뀌었어요. 화면을 다시 열어 주세요.',
+  'options.changed': '동기화나 복원으로 이 덱의 프리셋이 바뀌거나 사라져 저장되지 않았어요. 화면을 다시 열어 주세요.',
 } as const;
