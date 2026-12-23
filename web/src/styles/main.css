@@ -960,6 +960,9 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-select 
   padding-right: 48px;
 }
 
+/* The browser's own X would stand beside the button above. */
+.amgi-search > .amgi-input:has(~ .amgi-search-clear)::-webkit-search-cancel-button { display: none; }
+
 /* ==========================================================================
    Chips & count chips
    ========================================================================== */

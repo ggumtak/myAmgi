@@ -24,6 +24,7 @@ import {
   SheetOrDialog,
   Switch,
   useToast,
+  keyHint,
 } from '../../ui';
 import { findDeckParentId } from './deckListLogic';
 import { type DeckMenuTarget, type FlatDeckRow, flattenDeckTree } from './deckTree';
@@ -648,7 +649,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
             <strong className="tabular">
               {(deleteTarget?.totalIncludingChildren ?? 0).toLocaleString()}장
             </strong>
-            을 삭제합니다. 되돌리기(Ctrl+Z)로 복구할 수 있습니다.
+            을 삭제합니다. 되돌리기{keyHint('(Ctrl+Z)')}로 복구할 수 있습니다.
           </p>
         )}
       </SheetOrDialog>

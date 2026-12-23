@@ -31,6 +31,7 @@ import {
   BP_SPLIT,
   useHomeStreak,
   useMinWidth,
+  keyHint,
 } from './ui';
 import { StreakDetails } from './components/study/StreakDetails';
 import { invalidatePlan, useTodayView } from './jlpt/availability';
@@ -840,7 +841,7 @@ function AppShell() {
       {
         id: 'undo',
         label: undoInfo?.undoLabel ? `되돌리기: ${undoInfo.undoLabel}` : '방금 작업 되돌리기',
-        description: '최근 덱/카드 변경을 취소합니다 (Ctrl+Z)',
+        description: '최근 덱/카드 변경을 취소합니다' + keyHint(' (Ctrl+Z)'),
         icon: <IconUndo size={18} />,
         onSelect: () => void handleGlobalUndo(),
       },
@@ -849,7 +850,7 @@ function AppShell() {
             {
               id: 'redo',
               label: `다시 실행: ${undoInfo.redoLabel}`,
-              description: '되돌린 작업을 다시 적용합니다 (Ctrl+Shift+Z)',
+              description: '되돌린 작업을 다시 적용합니다' + keyHint(' (Ctrl+Shift+Z)'),
               icon: <IconRedo size={18} />,
               onSelect: () => void handleGlobalRedo(),
             },
@@ -858,7 +859,7 @@ function AppShell() {
       {
         id: 'quick-switcher',
         label: '빠른 이동',
-        description: '덱, 화면, 명령을 검색해 바로 이동 (Ctrl+K)',
+        description: '덱, 화면, 명령을 검색해 바로 이동' + keyHint(' (Ctrl+K)'),
         icon: <IconSearch size={18} />,
         onSelect: () => setCommandOpen(true),
       },
