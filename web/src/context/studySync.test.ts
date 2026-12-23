@@ -1,8 +1,8 @@
 import { createElement, type EffectCallback } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as api from '../host';
-import { ToastProvider } from '../ui';
+import * as ui from '../ui';
 import { AppProvider, useApp, type AppContextValue } from './AppContext';
 import { decideHidden, shouldFlush } from './studySync';
 
@@ -63,7 +63,7 @@ async function mount(pref?: unknown) {
     status.lastSync = Date.now();
     return { ok: true, needsFullSync: false, lastSync: status.lastSync };
   });
-  renderToStaticMarkup(createElement(ToastProvider, { children:
+  renderToStaticMarkup(createElement(ui.ToastProvider, { children:
     createElement(AppProvider, { children: createElement(Capture) }) }));
   const cleanup = effects.splice(0).map(effect => effect());
   unmount = () => { for (const stop of cleanup.splice(0)) stop?.(); };
@@ -813,4 +813,210 @@ it.each(['in order', 'reversed'])('keeps the newest of two status reads (%s)', a
   await settle();
   hide(true);
   expect(run).toHaveBeenCalledOnce();
+});
+
+describe('work the last sync did not carry', () => {
+  const busy = () => new api.HostApiError('sync.run', 500, 'synthetic');
+  const later = <T,>() => {
+    let done!: (value: T) => void;
+    return { promise: new Promise<T>(resolve => { done = resolve; }), done: (value: T) => done(value) };
+  };
+  const hours = 12 * 3_600_000;
+
+  async function justSynced(hash: string) {
+    const page = await mount();
+    page.route(hash);
+    page.update({ lastSync: start });
+    vi.advanceTimersByTime(30_000);
+    return page;
+  }
+
+  it('leaves the study screen: sent once, three seconds after the hide', async () => {
+    const { app, hide, run } = await justSynced('#/study/1');
+    app.markLocalActivity();
+    hide(true);
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledExactlyOnceWith('normal');
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['#/decks', '#/jlpt'])('leaves %s: submitted before the page can be closed', async hash => {
+    const { app, hide, run } = await justSynced(hash);
+    app.markLocalActivity();
+    hide(true);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('a glance at another app keeps the study session and its undo', async () => {
+    const { app, hide, run } = await justSynced('#/study/1');
+    app.markLocalActivity();
+    hide(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    hide(false);
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('nothing done since the sync: nothing is sent', async () => {
+    const { app, hide, run, update } = await justSynced('#/study/1');
+    hide(true);
+    await vi.advanceTimersByTimeAsync(hours);
+    hide(false);
+    await settle();
+    app.markLocalActivity();
+    hide(true);
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).toHaveBeenCalledOnce();
+    update({ lastSync: Date.now() });
+    hide(false);
+    await settle();
+    hide(true);
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('a file picker or lookup is not a hide', async () => {
+    const { app, hide, run } = await justSynced('#/study/1');
+    app.suppressNextHiddenSync();
+    hide(true);
+    app.markLocalActivity();
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('a grade saved after the page was hidden is sent', async () => {
+    const { app, hide, run } = await justSynced('#/study/1');
+    hide(true);
+    await vi.advanceTimersByTimeAsync(500);
+    app.markLocalActivity();
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it.each(['this page', 'elsewhere'])('grades given during a sync started by %s follow it, once', async starter => {
+    const { app, hide, run, update } = await justSynced('#/study/1');
+    const first = later<api.SyncRunResult>();
+    const own = starter === 'this page';
+    if (own) {
+      run.mockReturnValueOnce(first.promise);
+      app.startBackgroundSync('normal', { silentStartToast: true });
+    }
+    update({ running: true });
+    app.markLocalActivity();
+    hide(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    // The final event precedes the response and must not count the grade as sent.
+    update({ running: false, lastSync: Date.now() });
+    if (own) first.done({ ok: true, needsFullSync: false, lastSync: Date.now() });
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).toHaveBeenCalledTimes(own ? 2 : 1);
+  });
+
+  it('a sync that carried everything is not repeated', async () => {
+    const { app, hide, run, update } = await justSynced('#/decks');
+    app.markLocalActivity();
+    update({ running: true });
+    hide(true);
+    update({ running: false, lastSync: Date.now() });
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([['network', () => new TypeError('offline')], ['server', busy]] as const)(
+    'a hide whose sync keeps failing (%s) tries twice, then waits for the return', async (_, failure) => {
+    const { app, hide, route, run } = await mount();
+    run.mockImplementation(async () => { throw failure(); });
+    app.markLocalActivity();
+    hide(true);
+    expect(run).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).toHaveBeenCalledTimes(2);
+    hide(false); // back in the reviewer: never while a session is open
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(run).toHaveBeenCalledTimes(2);
+    route('#/decks');
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run.mock.calls.length).toBeLessThanOrEqual(8);
+    const spent = run.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).toHaveBeenCalledTimes(spent);
+  });
+
+  it('a busy server does not count as a sync', async () => {
+    const { hide, route, run } = await mount();
+    route('#/decks');
+    run.mockRejectedValueOnce(busy());
+    hide(true);
+    await settle();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(run).toHaveBeenCalledOnce(); // nothing unsent: no attempt while hidden
+    hide(false);
+    await settle();
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([[401, 'expired'], [409, 'busy'], [409, 'aborted']])('HTTP %i %s is not retried', async (status, detail) => {
+    const { hide, route, run } = await mount();
+    route('#/decks');
+    run.mockRejectedValueOnce(new api.HostApiError('sync.run', status, 'synthetic', detail));
+    hide(true);
+    hide(false);
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('a server error is shown when a retry fails too, or at once when nothing will retry', async () => {
+    const showToast = vi.fn();
+    vi.spyOn(ui, 'useToast').mockReturnValue({ showToast } as unknown as ReturnType<typeof ui.useToast>);
+    const { hide, route, run } = await mount();
+    run.mockImplementation(async () => { throw busy(); });
+    route('#/decks');
+    hide(true);
+    hide(false);
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(run).toHaveBeenCalledOnce();
+    expect(showToast).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(showToast).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(showToast).toHaveBeenCalledOnce();
+
+    unmount();
+    showToast.mockClear();
+    const off = await mount();
+    off.run.mockImplementation(async () => { throw busy(); });
+    await off.app.setPref('sync.auto', false);
+    off.events.ankiPage?.({ method: 'updateDeckConfigs', close: true } as never);
+    await settle();
+    expect(showToast).toHaveBeenCalledOnce();
+  });
+
+  it('auto sync off sends nothing', async () => {
+    const { app, hide, run } = await justSynced('#/decks');
+    await app.setPref('sync.auto', false);
+    app.markLocalActivity();
+    hide(true);
+    await vi.advanceTimersByTimeAsync(hours);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('the study deferral still holds unsent grades back', async () => {
+    const { app, hide, route, run, update } = await mount(true);
+    update({ lastSync: start });
+    vi.advanceTimersByTime(30_000);
+    app.markLocalActivity();
+    hide(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(run).not.toHaveBeenCalled();
+    hide(false);
+    await settle();
+    route('#/decks');
+    app.markLocalActivity();
+    hide(true);
+    expect(run).toHaveBeenCalledOnce();
+  });
 });
