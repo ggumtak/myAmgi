@@ -135,11 +135,11 @@ describe('browser filters: parse is exact and lossless', () => {
   });
 
   it('builds one AND node from the chips', () => {
-    expect(buildFilterNode({ states: [], tags: [], addedToday: false, freeText: 'x' })).toBeNull();
-    expect(buildFilterNode({ deck: 'a', states: [], tags: [], addedToday: false, freeText: '' })).toEqual({
+    expect(buildFilterNode({ states: [], tags: [], addedToday: false, studiedToday: false, freeText: 'x' })).toBeNull();
+    expect(buildFilterNode({ deck: 'a', states: [], tags: [], addedToday: false, studiedToday: false, freeText: '' })).toEqual({
       deck: 'a',
     });
-    const node = buildFilterNode({ deck: 'a', states: [], tags: ['t1', 't2'], addedToday: false, freeText: '' });
+    const node = buildFilterNode({ deck: 'a', states: [], tags: ['t1', 't2'], addedToday: false, studiedToday: false, freeText: '' });
     expect(node?.group?.joiner).toBe(anki.SearchNodeJoiner.AND);
     expect(node?.group?.nodes?.[1]?.group?.joiner).toBe(anki.SearchNodeJoiner.OR);
   });

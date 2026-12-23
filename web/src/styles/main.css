@@ -960,6 +960,11 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-select 
   padding-right: 48px;
 }
 
+/* Our own clear button is enough. */
+.amgi-search > .amgi-input:has(~ .amgi-search-clear)::-webkit-search-cancel-button {
+  display: none;
+}
+
 /* ==========================================================================
    Chips & count chips
    ========================================================================== */

@@ -11,6 +11,10 @@ export const copy = {
   'study.redraw.title': '카드 화면만 다시 표시해요. 채점되지 않고 지금 상태가 유지돼요.',
   'study.redraw.done': '카드를 다시 표시했어요.',
   'study.redraw.failed': "카드를 표시하지 못했어요. '카드 다시 표시'를 한 번 더 누르거나, 계속 비어 있으면 메뉴에서 노트를 확인해 주세요.",
+  // Neon. The search text has an unclosed quote or bracket.
+  'browser.unclosed.title': '아직 검색할 수 없어요',
+  'browser.unclosed.body': '닫히지 않은 따옴표나 괄호를 닫거나 지워 주세요.',
+  'browser.unclosed.clear': '검색어 지우기',
   // Neon section 5. Today's core session and the study-day boundary.
   'jlpt.today.start': '오늘 공부',
   'jlpt.today.resume': '오늘 공부 이어하기',

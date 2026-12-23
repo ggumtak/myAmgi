@@ -232,6 +232,7 @@ export async function completeTag(
 export type SearchNode = AnkiTypes.search.SearchNode.$Properties;
 export const SearchNodeJoiner = anki.search.SearchNode.Group.Joiner;
 export const SearchFlag = anki.search.SearchNode.Flag;
+export const SearchRating = anki.search.SearchNode.Rating;
 export const SearchCardState = anki.search.SearchNode.CardState;
 export const ScheduleCardsAsNewContext = anki.scheduler.ScheduleCardsAsNewRequest.Context;
 
