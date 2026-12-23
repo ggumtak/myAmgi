@@ -31,13 +31,33 @@ export function archivedBooks(books: Book[], skill: Skill) {
 }
 
 // Last edit wins by `at`. Never write a stamp at or below the one being replaced.
-export const nextAt = (book: Book, now = Date.now()) => Math.max(now, book.at + 1);
+export const nextAt = (book: { at: number }, now = Date.now()) => Math.max(now, book.at + 1);
 
 export function restoredBook(book: Book, now = Date.now()): Book {
   const rest = { ...book };
   delete rest.archived;
   return { ...rest, at: nextAt(book, now) };
 }
+
+export function finishedBooks(books: Book[], skill: Skill) {
+  return books.filter(b => b.skill === skill && b.current > b.total).reverse();
+}
+
+// A deletion stays as a row in the v1 shape. Other devices keep their own copy, so a dropped
+// row would come back on sync, and the native transfer check refuses unknown fields. Screens
+// from before this marker already leave these rows out of today's minutes and readiness.
+// Stamped with the time, so it also beats corrections this device has not seen yet.
+export const firstDay = '2000-01-01';
+const removedDay = '1970-01-01';
+export const removedSession = (s: Session): Session => ({ ...s, at: nextAt(s), day: removedDay });
+export const removedMock = (m: Mock): Mock => ({ ...m, at: nextAt(m), day: removedDay, timed: false, retake: true });
+export const removedBook = (b: Book): Book => ({ ...b, at: nextAt(b), archived: true, deadline: removedDay });
+export const live = {
+  book: (b: Book) => !b.archived || b.deadline !== removedDay,
+  dated: (row: Session | Mock) => row.day !== removedDay,
+};
+
+export const newestFirst = (a: Session | Mock, b: Session | Mock) => b.day.localeCompare(a.day) || b.at - a.at;
 
 export function bookPace(book: Book, day: string) {
   const days = Math.max(1, (Date.parse(book.deadline) - Date.parse(day)) / dayMs);

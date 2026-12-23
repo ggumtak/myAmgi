@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { cachedRetention } from './Readiness';
 import { weekly, weakest } from './readinessLogic';
-import { SheetOrDialog } from '../ui';
-import { result, scale, sections, validMock, type Mock } from './companion';
+import { SheetOrDialog, useToast } from '../ui';
+import { copy } from '../copy/remaining';
+import { firstDay, newestFirst, removedMock, result, scale, sections, validMock, type Mock } from './companion';
 import { InlineRetry } from './InlineRetry';
+import { DeleteSheet, RecordActions } from './Records';
 import { writerId } from './questions/storage';
 import { LEVELS, type Level } from './settings';
 import type { Plan } from './usePlan';
@@ -20,8 +22,11 @@ function Score({ mock }: { mock: Mock }) {
   );
 }
 
-function Entry({ plan, close }: { plan: Plan; close: () => void }) {
-  const [level, setLevel] = useState(plan.goal.level);
+const mockName = (m: Mock) => `${m.day} · ${m.level} · ${m.timed ? '시간 제한' : '시간 자유'} · ${m.retake ? '재응시' : '첫 응시'}`;
+
+export function Entry({ plan, mock: old, close }: { plan: Pick<Plan, 'goal' | 'day' | 'mock'>; mock?: Mock; close: () => void }) {
+  const { showToast } = useToast();
+  const [level, setLevel] = useState(old?.level ?? plan.goal.level);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -29,7 +34,7 @@ function Entry({ plan, close }: { plan: Plan; close: () => void }) {
     if (busy) return;
     const data = new FormData(e.currentTarget);
     const mock: Mock = {
-      id: writerId(), at: Date.now(), day: String(data.get('day')), level,
+      id: old?.id ?? writerId(), at: old?.at ?? Date.now(), day: String(data.get('day')), level,
       timed: data.has('timed'), retake: data.has('retake'), readingOnTime: data.has('readingOnTime') || undefined,
       sections: sections(level).map((_, i) => ({
         correct: Number(data.get('correct' + i)), total: Number(data.get('total' + i)),
@@ -40,37 +45,41 @@ function Entry({ plan, close }: { plan: Plan; close: () => void }) {
     setBusy(true);
     try {
       await plan.mock!.save({ mock });
+      if (old) showToast(copy['record.edited'], 'success');
       close();
     } catch { setError('저장하지 못했어요. 다시 시도해 주세요.'); }
     finally { setBusy(false); }
   }
   return (
-    <SheetOrDialog open title="모의고사 기록" onClose={close} dismissible={!busy}
+    <SheetOrDialog open title={old ? copy['mock.editTitle'] : '모의고사 기록'} onClose={close} dismissible={!busy}
       footer={<button className="amgi-btn amgi-btn-primary" form="jlpt-mock" disabled={busy} type="submit">기록 저장</button>}>
       <form className="jlpt-section jlpt-form jlpt-companion" id="jlpt-mock" onSubmit={save}>
         <div className="jlpt-fields">
           <label>급수<select className="amgi-select" value={level} onChange={e => setLevel(e.target.value as Level)}>
             {LEVELS.map(l => <option key={l}>{l}</option>)}
           </select></label>
-          <label>응시일<input className="amgi-input" type="date" name="day" required max={plan.day} defaultValue={plan.day} /></label>
+          <label>응시일<input className="amgi-input" type="date" name="day" required min={firstDay}
+            max={old && old.day > plan.day ? old.day : plan.day} defaultValue={old?.day ?? plan.day} /></label>
         </div>
         <div className="jlpt-line">
-          <label><input type="checkbox" name="timed" defaultChecked /> 시간 제한</label>
-          <label><input type="checkbox" name="retake" /> 다시 푼 시험</label>
+          <label><input type="checkbox" name="timed" defaultChecked={old?.timed ?? true} /> 시간 제한</label>
+          <label><input type="checkbox" name="retake" defaultChecked={old?.retake} /> 다시 푼 시험</label>
         </div>
-        <label><input type="checkbox" name="readingOnTime" /> 독해를 시간 안에 끝냈어요</label>
+        <label><input type="checkbox" name="readingOnTime" defaultChecked={old?.readingOnTime} /> 독해를 시간 안에 끝냈어요</label>
         <div className="jlpt-muted">교재에 환산 점수가 있으면 적어 주세요. 모든 영역을 채워야 합격선 충족 여부를 알 수 있어요.</div>
-        {sections(level).map((label, i) => (
-          <div key={level + i}>
+        {sections(level).map((label, i) => {
+          // Another level has other sections, so its numbers start empty.
+          const past = old?.level === level ? old.sections[i] : undefined;
+          return <div key={level + i}>
             <strong>{label}</strong>
             <div className="jlpt-fields jlpt-numbers">
-              <label>정답<input className="amgi-input" type="number" inputMode="numeric" required min="0" max="999" name={'correct' + i} /></label>
-              <label>전체<input className="amgi-input" type="number" inputMode="numeric" required min="1" max="999" name={'total' + i} /></label>
+              <label>정답<input className="amgi-input" type="number" inputMode="numeric" required min="0" max="999" name={'correct' + i} defaultValue={past?.correct} /></label>
+              <label>전체<input className="amgi-input" type="number" inputMode="numeric" required min="1" max="999" name={'total' + i} defaultValue={past?.total} /></label>
               <label>환산 / {60 * scale(level, i)}<input className="amgi-input" type="number" inputMode="numeric" min="0"
-                max={60 * scale(level, i)} name={'score' + i} /></label>
+                max={60 * scale(level, i)} name={'score' + i} defaultValue={past?.score} /></label>
             </div>
-          </div>
-        ))}
+          </div>;
+        })}
         {error && <div role="status">{error}</div>}
       </form>
     </SheetOrDialog>
@@ -78,7 +87,9 @@ function Entry({ plan, close }: { plan: Plan; close: () => void }) {
 }
 
 export function MockCard({ plan, compact = false }: { plan: Plan; compact?: boolean }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<{ mock?: Mock }>();
+  const [removing, setRemoving] = useState<Mock>();
+  const [count, setCount] = useState(10);
   const { mock, readiness: r, goal } = plan;
   const focus = weekly(plan, cachedRetention(plan));
   if (!r || !mock) return null;
@@ -124,21 +135,28 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
           <div className="jlpt-muted">안정권 목표 · 환산 130점 이상, 영역별 40점 이상{names.length === 2 && ' (언어지식·독해 80점 이상)'}</div>
         </>
       )}
-      {(!compact || review || focus === 'mock') && <button className="amgi-btn amgi-btn-blue" type="button" onClick={() => setEditing(true)}>모의고사 기록하기</button>}
+      {(!compact || review || focus === 'mock') && <button className="amgi-btn amgi-btn-blue" type="button" onClick={() => setEditing({})}>모의고사 기록하기</button>}
       {mock.unsynced && <InlineRetry message="이 기기에 저장했어요. 동기화를 다시 시도해 주세요." retry={mock.retry} />}
-      {!compact && [...mock.mocks].sort((a, b) => b.day.localeCompare(a.day) || b.at - a.at).slice(0, 10).map((m, i) => (
-        <details key={m.id} open={i === 0}>
-          <summary>{m.day} · {m.level} · {m.timed ? '시간 제한' : '시간 자유'} · {m.retake ? '재응시' : '첫 응시'}</summary>
-          <Score mock={m} />
-          {m.readingOnTime && <div className="jlpt-muted">독해 시간 준수</div>}
-          {m.sections.map((s, j) => <div className="jlpt-line jlpt-muted" key={j}>
-            <span>{sections(m.level)[j]}</span>
-            <span>{s.correct}/{s.total} · {pct(s.correct * 100 / s.total)}
-              {s.score !== undefined && ` · 환산 ${s.score}/${60 * scale(m.level, j)}`}</span>
-          </div>)}
-        </details>
+      {!compact && [...mock.mocks].sort(newestFirst).slice(0, count).map((m, i) => (
+        <div key={m.id} className="jlpt-mock-row">
+          <details open={i === 0}>
+            <summary>{mockName(m)}</summary>
+            <Score mock={m} />
+            {m.readingOnTime && <div className="jlpt-muted">독해 시간 준수</div>}
+            {m.sections.map((s, j) => <div className="jlpt-line jlpt-muted" key={j}>
+              <span>{sections(m.level)[j]}</span>
+              <span>{s.correct}/{s.total} · {pct(s.correct * 100 / s.total)}
+                {s.score !== undefined && ` · 환산 ${s.score}/${60 * scale(m.level, j)}`}</span>
+            </div>)}
+          </details>
+          <RecordActions name={mockName(m)} edit={() => setEditing({ mock: m })} remove={() => setRemoving(m)} />
+        </div>
       ))}
-      {editing && <Entry plan={plan} close={() => setEditing(false)} />}
+      {!compact && mock.mocks.length > count && <button type="button" className="amgi-btn amgi-btn-secondary"
+        onClick={() => setCount(count + 10)}>{copy['record.more']}</button>}
+      {editing && <Entry plan={plan} mock={editing.mock} close={() => setEditing(undefined)} />}
+      {removing && <DeleteSheet title={copy['mock.deleteTitle']} name={mockName(removing)} body={copy['mock.deleteBody']}
+        remove={() => mock.save({ mock: removedMock(removing) })} close={() => setRemoving(undefined)} />}
     </section>
   );
 }

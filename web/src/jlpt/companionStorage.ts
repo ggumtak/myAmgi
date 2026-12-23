@@ -1,7 +1,7 @@
 import { configByPrefix, setConfigJson } from '../anki/config';
 import { collectionStamp } from '../anki/noteFields';
 import type { HostPrefs } from '../host';
-import { inRange, safeLink, validMock, validPair, type Book, type Mock, type Session, type Timer } from './companion';
+import { inRange, live, safeLink, validMock, validPair, type Book, type Mock, type Session, type Timer } from './companion';
 import { writerId } from './questions/storage';
 import { validDate } from './settings';
 
@@ -40,15 +40,12 @@ function sorted<T extends { id: string; at: number }>(rows: T[]) {
   return rows.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
 }
 
-// Last metadata edit wins, but simultaneous completions of the same unit count only once.
+// The last edit of each row wins by `at`, whichever device wrote it.
 export function union(parts: Records[]): Records {
-  const books = new Map<string, Book>();
-  for (const b of sorted(parts.flatMap(p => p.books))) {
-    books.set(b.id, b);
-  }
-  const unique = <T extends Session | Mock>(items: T[]) => sorted([...new Map(items.map(x => [x.id, x])).values()]);
-  return { books: sorted([...books.values()]), sessions: unique(parts.flatMap(p => p.sessions)),
-    mocks: unique(parts.flatMap(p => p.mocks)) };
+  const latest = <T extends { id: string; at: number }>(rows: T[]) =>
+    sorted([...new Map(sorted(rows).map(row => [row.id, row])).values()]);
+  return { books: latest(parts.flatMap(p => p.books)), sessions: latest(parts.flatMap(p => p.sessions)),
+    mocks: latest(parts.flatMap(p => p.mocks)) };
 }
 
 function clean(input: unknown, domain: Domain): Records {
@@ -82,11 +79,14 @@ function local(store: Store, prefs: HostPrefs) {
 function own(store: Store, journal: Journal) {
   return union([store.parts.get(journal.writer) ?? union([]), clean(journal.records, store.domain)]);
 }
-export function records(store: Store, prefs: HostPrefs) {
+function everything(store: Store, journal?: Journal) {
   const all = new Map(store.parts);
-  const journal = local(store, prefs);
   if (journal) all.set(journal.writer, own(store, journal));
   return union([...all.keys()].sort().map(k => all.get(k)!));
+}
+export function records(store: Store, prefs: HostPrefs): Records {
+  const { books, sessions, mocks } = everything(store, local(store, prefs));
+  return { books: books.filter(live.book), sessions: sessions.filter(live.dated), mocks: mocks.filter(live.dated) };
 }
 
 // Serialize repair and saves so a stale repair cannot overwrite a new log.
@@ -136,14 +136,23 @@ export function saveRecord(store: Store, change: Change, device: Device) {
   return enqueue(async () => {
     const { domain, stamp } = store;
     const journal = local(store, await device.read()) ?? { writer: writerId(), stamp, records: union([]) };
-    const added = { books: change.book ? [change.book] : [], sessions: change.session ? [change.session] : [],
-      mocks: change.mock ? [change.mock] : [] };
+    const before = everything(store, journal);
+    // A correction must beat every copy of its row, whichever device wrote it. The smallest
+    // step keeps two mocks from one day in the order they were taken.
+    const stamped = <T extends { id: string; at: number }>(rows: T[], row?: T) => {
+      const prior = row && rows.find(r => r.id === row.id);
+      return !row ? [] : [prior ? { ...row, at: Math.max(row.at, prior.at + 1) } : row];
+    };
+    const added = { books: stamped(before.books, change.book), sessions: stamped(before.sessions, change.session),
+      mocks: stamped(before.mocks, change.mock) };
+    // Only a new session ends the timer. Correcting an old one must not discard a running clock.
+    const finished = change.session && !before.sessions.some(s => s.id === change.session!.id);
     const next = clean(union([own(store, journal), added]), domain);
     for (const key of ['books', 'sessions', 'mocks'] as const) {
       if (added[key].length && !next[key].some(r => r.id === added[key][0].id)) throw new Error('Invalid record');
     }
     const updated = { ...journal, records: next };
-    const patch = { [pref(domain)]: updated, ...(change.session && timerPatch(stamp)) };
+    const patch = { [pref(domain)]: updated, ...(finished && timerPatch(stamp)) };
     if (!await device.write(patch)) throw new Error('Local write failed');
     return publish(store, updated, device);
   });
