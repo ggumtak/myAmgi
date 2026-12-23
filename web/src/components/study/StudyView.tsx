@@ -1751,7 +1751,29 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     if (now) showToast(copy['jlpt.session.lost'], 'info');
   }, [session, syncSessionState, loadQueueAndActiveCard, showToast, markLocalActivity]);
 
-  const handleUndo = useCallback(async () => {
+  // A flag or star was taken back. The card stays on screen with its side and time.
+  const refreshAnnotation = useCallback(async () => {
+    const id = currentCardIdRef.current;
+    const nid = shownCardRef.current?.noteId;
+    if (id !== null && nid != null) {
+      preparedCacheRef.current.delete(id);
+      const gen = loadGenRef.current;
+      const [kept, note] = await Promise.all([
+        refreshShownCard(id, () => gen !== loadGenRef.current),
+        anki.getNote(nid).catch(() => null),
+      ]);
+      if (note) setIsMarked((note.tags ?? []).includes('marked'));
+      if (kept) return;
+    }
+    await loadQueueAndActiveCard(false, 'reset');
+  }, [refreshShownCard, loadQueueAndActiveCard]);
+
+  const handleUndo = useCallback(async (step?: number) => {
+    // A toast may be tapped late. It must never take back anything but its own edit.
+    if (step !== undefined && flow?.undoStep !== step) {
+      showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+      return;
+    }
     if (onBreak || !actions.beginHistory(canUndo)) return;
     loadGenRef.current++;
     stopAudio();
@@ -1766,9 +1788,16 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         return;
       }
       sent = true;
+      const keepsCard = !!flow?.undoKeepsCard;
       const result = flow ? await flow.undo(beforeStatus) : await anki.undo();
       sent = false;
       if (!result) { setCanUndo(false); return; }
+      if (keepsCard) {
+        markLocalActivity();
+        await refreshAnnotation();
+        showToast(`되돌림: ${result.operation}`, 'info');
+        return;
+      }
       invalidatePlan();
       void reloadDailyReviews();
       const undoneCardId = session.undo(result.counter, result.newStatus?.lastStep ?? undefined);
@@ -1794,7 +1823,20 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     } finally {
       actions.end();
     }
-  }, [flow, actions, canUndo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, reloadLostHistory, showToast, markLocalActivity]);
+  }, [flow, actions, canUndo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, refreshAnnotation, reloadLostHistory, showToast, markLocalActivity]);
+
+  const undoRef = useRef<typeof handleUndo | null>(null);
+  useEffect(() => {
+    undoRef.current = handleUndo;
+    return () => { undoRef.current = null; };
+  }, [handleUndo]);
+
+  // Today: only while the edit is the next thing to undo and this screen is open.
+  const undoEdit = useCallback((step: number | undefined) =>
+    step === undefined || flow?.undoStep !== step ? undefined : {
+      label: '되돌리기',
+      onClick: () => undoRef.current ? undoRef.current(step) : showToast('되돌릴 수 있는 작업이 없습니다.', 'info'),
+    }, [flow, showToast]);
 
   const handleRedo = useCallback(async () => {
     if (!canRedo || onBreak || !actions.beginHistory(canRedo)) return;
@@ -1827,12 +1869,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     }
   }, [flow, actions, canRedo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, reloadLostHistory, showToast, markLocalActivity]);
 
-  const afterAnnotation = useCallback(async () => {
+  const annotate = useCallback(async (kind: 'flag' | 'star', run: () => Promise<unknown>) => {
+    const step = flow && activeCard?.card ? await flow.edit(kind, activeCard.card, run) : void await run();
     markLocalActivity();
-    if (flow) flow.observeStatus(await studyRead('getUndoStatus', anki.undoStatus).catch(() => null));
-    setCanUndo(!flow);
+    setCanUndo(!flow || step !== undefined);
     setCanRedo(false);
-  }, [flow, markLocalActivity]);
+  }, [flow, activeCard, markLocalActivity]);
 
   const handleSetFlag = useCallback(
     (flag: number) => actions.edit(async () => {
@@ -1840,8 +1882,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (cid == null) return;
       const nextFlag = activeFlag === flag && flag !== 0 ? 0 : flag;
       try {
-        await anki.setFlag([cid], nextFlag);
-        await afterAnnotation();
+        await annotate('flag', () => anki.setFlag([cid], nextFlag));
         setActiveFlag(nextFlag);
         setFlagPickerOpen(false);
         const label = FLAG_OPTIONS.find((f) => f.flag === nextFlag)?.label ?? '깃발';
@@ -1856,7 +1897,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         );
       }
     }),
-    [activeCard, activeFlag, afterAnnotation, actions, showToast]
+    [activeCard, activeFlag, annotate, actions, showToast]
   );
 
   const handleToggleMark = useCallback(() => actions.edit(async () => {
@@ -1864,25 +1905,24 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     if (nid == null) return;
     try {
       if (isMarked) {
-        await anki.removeNoteTags([nid], 'marked');
+        await annotate('star', () => anki.removeNoteTags([nid], 'marked'));
         setIsMarked(false);
         showToast('별표 표시를 해제했습니다.', 'info');
       } else {
-        await anki.addNoteTags([nid], 'marked');
+        await annotate('star', () => anki.addNoteTags([nid], 'marked'));
         setIsMarked(true);
         showToast('노트에 별표를 표시했습니다.', 'info');
       }
       if (activeCard?.card?.id != null) {
         preparedCacheRef.current.delete(anki.toNumber(activeCard.card.id));
       }
-      await afterAnnotation();
     } catch (err) {
       showToast(
         studyErrorText(err, '별표를 변경하지 못했습니다.'),
         'error'
       );
     }
-  }), [activeCard, isMarked, afterAnnotation, actions, showToast]);
+  }), [activeCard, isMarked, annotate, actions, showToast]);
 
   const handleReplayAudio = useCallback(() => {
     if (!prepared) return;
@@ -1909,18 +1949,31 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       suspendNote: [anki.BuryOrSuspendMode.SUSPEND, '이 노트의 모든 카드를 일시 중지했습니다.', '노트를 일시 중지하지 못했습니다.'],
     } as const)[action];
     try {
-      if (flow && activeCard?.card) await flow.hide(activeCard.card, note, mode);
-      else await anki.buryOrSuspendCards(note ? [] : [id], note ? [id] : [], mode);
+      const shown = flow && activeCard?.card;
+      const step = shown ? await flow.edit('hide', shown, () => flow.hide(shown, note, mode))
+        : void await anki.buryOrSuspendCards(note ? [] : [id], note ? [id] : [], mode);
       markLocalActivity();
       currentCardIdRef.current = null;
-      showToast(success, 'info', actions.hideUndo(handleUndo));
+      if (!flow) showToast(success, 'info', { label: '되돌리기', onClick: () => handleUndo() });
       await loadQueueAndActiveCard(false, 'reset');
+      if (flow) showToast(success, 'info', undoEdit(step));
     } catch (err) {
       showToast(studyErrorText(err, failure), 'error');
     } finally {
       actions.end();
     }
-  }, [actions, flow, activeCard, stopAudio, markLocalActivity, loadQueueAndActiveCard, showToast, handleUndo]);
+  }, [actions, flow, activeCard, stopAudio, markLocalActivity, loadQueueAndActiveCard, showToast, handleUndo, undoEdit]);
+
+  // Resets, moves or deletes the shown card. Today can take back exactly this edit.
+  const editShown = async (kind: 'forget' | 'due' | 'remove', run: () => Promise<unknown>,
+    close: () => void, success: string) => {
+    const step = flow && activeCard?.card ? await flow.edit(kind, activeCard.card, run) : void await run();
+    markLocalActivity();
+    close();
+    if (!flow) showToast(success, 'success');
+    await loadQueueAndActiveCard(false, 'reset');
+    if (flow) showToast(success, 'success', undoEdit(step));
+  };
 
   const openForgetDialog = async () => {
     try {
@@ -1940,12 +1993,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     setBusyModal(true);
     stopAudio();
     try {
-      await anki.forgetCards([cid], forgetRestorePos, forgetResetCounts, true, 1);
-      flow?.invalidateSnapshot();
-      markLocalActivity();
-      setForgetOpen(false);
-      showToast('카드를 새 카드 상태로 되돌렸습니다.', 'success');
-      await loadQueueAndActiveCard(false, 'reset');
+      await editShown('forget', () => anki.forgetCards([cid], forgetRestorePos, forgetResetCounts, true, 1),
+        () => setForgetOpen(false), '카드를 새 카드 상태로 되돌렸습니다.');
     } catch (err) {
       showToast(
         studyErrorText(err, '카드를 초기화하지 못했습니다.'),
@@ -1977,12 +2026,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     setBusyModal(true);
     stopAudio();
     try {
-      await anki.setDueDate([cid], days, anki.ConfigKeyString.SET_DUE_REVIEWER);
-      flow?.invalidateSnapshot();
-      markLocalActivity();
-      setDueDialogOpen(false);
-      showToast('복습 날짜를 변경했습니다.', 'success');
-      await loadQueueAndActiveCard(false, 'reset');
+      await editShown('due', () => anki.setDueDate([cid], days, anki.ConfigKeyString.SET_DUE_REVIEWER),
+        () => setDueDialogOpen(false), '복습 날짜를 변경했습니다.');
     } catch (err) {
       showToast(
         studyErrorText(err, '복습 날짜를 바꾸지 못했습니다.'),
@@ -2011,12 +2056,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     setBusyModal(true);
     stopAudio();
     try {
-      await anki.removeNotes([nid], []);
-      flow?.invalidateSnapshot();
-      markLocalActivity();
-      setDeleteConfirmOpen(false);
-      showToast('노트를 삭제했습니다.', 'success');
-      await loadQueueAndActiveCard(false, 'reset');
+      await editShown('remove', () => anki.removeNotes([nid], []),
+        () => setDeleteConfirmOpen(false), '노트를 삭제했습니다.');
     } catch (err) {
       showToast(
         studyErrorText(err, '노트를 삭제하지 못했습니다.'),
@@ -4091,7 +4132,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       >
         <p className="amgi-prose amgi-sheet-text">
           이 노트(카드 <strong className="tabular">{deleteCardCount}장</strong>)를 삭제할까요?
-          {' '}{copy[flow ? 'study.delete.today' : 'study.delete.undo']}
+          {' '}{copy[flow?.merging ? 'study.delete.synced' : 'study.delete.undo']}
         </p>
       </SheetOrDialog>
       )}

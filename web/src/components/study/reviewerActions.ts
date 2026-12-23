@@ -6,7 +6,7 @@ export const aimedAtGrade = (pressedAt: number | null, shownAt: number) =>
   pressedAt === null || pressedAt - shownAt >= SETTLE_MS;
 
 // Keys and taps can arrive in the same tick, before React publishes busy state.
-// Daily study only knows how to undo verified grades. Regular study delegates
+// Daily study only undoes what it recorded itself. Regular study delegates
 // history to Anki and allows independent edits as before.
 export function reviewerActions(daily: boolean, loading: boolean, busy: { current: boolean },
   setBusy: (value: boolean) => void) {
@@ -25,7 +25,6 @@ export function reviewerActions(daily: boolean, loading: boolean, busy: { curren
   return {
     begin, end,
     beginHistory: (available: boolean) => (!daily || available) && begin(),
-    hideUndo: (undo: () => Promise<void>) => daily ? undefined : { label: '되돌리기', onClick: undo },
     async edit(run: () => Promise<void>) {
       if (!daily) return run();
       if (!begin()) return;

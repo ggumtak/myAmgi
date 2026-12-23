@@ -71,6 +71,8 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     }
     const word = name => page.frameLocator('iframe').first().locator('body').filter({ hasText: name }).waitFor();
     const counts = page.locator('.amgi-study-count');
+    // Not the one a toast offers.
+    const undo = page.locator('.amgi-study-top-btn[aria-label="되돌리기"]');
     async function progress(answered, total) {
       assert.equal(await page.locator('.amgi-study-goal-count').textContent(), `${answered}/${total}`);
       const bar = page.getByRole('progressbar', { name: '오늘 공부' });
@@ -82,7 +84,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     }
     async function checkAgain(before, total) {
       await progress(before + 1, total + 1);
-      await page.getByRole('button', { name: '되돌리기', exact: true }).click();
+      await undo.click();
       await counts.filter({ hasText: '학습0' }).waitFor();
       await progress(before, total);
       await page.getByRole('button', { name: '학습 메뉴' }).click();
@@ -115,6 +117,29 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습0']);
     await grade();
     await word('W01');
+    // Undo takes back the star first, with the answer still open, and then the grade before it.
+    await page.locator('.amgi-show-answer-btn').click();
+    const star = page.getByRole('button', { name: '별표 표시', exact: true });
+    await star.click();
+    await page.getByText('노트에 별표를 표시했습니다.').waitFor();
+    await undo.click();
+    await page.getByText('되돌림: 태그 업데이트').waitFor();
+    assert.equal(await star.getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('.amgi-rate-easy').count(), 1);
+    await progress(4, 29);
+    await undo.click();
+    await page.locator('.amgi-study-count--learn.is-current').waitFor();
+    await progress(3, 29);
+    await page.keyboard.press('Control+Shift+z');
+    await word('W01');
+    await progress(4, 29);
+    // The toast of a buried card brings back that card, and never a grade.
+    await page.keyboard.press('-');
+    await word('W02');
+    await page.locator('.amgi-toast-action').click();
+    await word('W01');
+    assert.deepEqual(await counts.allTextContents(), ['새25', '학습0', '복습0']);
+    await progress(4, 29);
     await page.keyboard.press('-');
     await word('W02');
     await progress(4, 29);

@@ -2621,6 +2621,300 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
     });
   }
 
+  type Shown = NonNullable<scheduler.QueuedCards['cards'][number]['card']>;
+  const { BURY_USER, SUSPEND } = scheduler.BuryOrSuspendMode;
+  const edits: Record<string, (flow: TodayStudy, card: Shown) => Promise<number | undefined>> = {
+    flag: (flow, c) => flow.edit('flag', c, () => scheduler.setFlag([c.id!], 1)),
+    star: (flow, c) => flow.edit('star', c, () => search.addNoteTags([c.noteId!], 'marked')),
+    bury: (flow, c) => flow.edit('hide', c, () => flow.hide(c, false, BURY_USER)),
+    'bury note': (flow, c) => flow.edit('hide', c, () => flow.hide(c, true, BURY_USER)),
+    suspend: (flow, c) => flow.edit('hide', c, () => flow.hide(c, false, SUSPEND)),
+    'suspend note': (flow, c) => flow.edit('hide', c, () => flow.hide(c, true, SUSPEND)),
+    due: (flow, c) => flow.edit('due', c, () => scheduler.setDueDate([c.id!], '3')),
+    forget: (flow, c) => flow.edit('forget', c, () => scheduler.forgetCards([c.id!], true)),
+    delete: (flow, c) => flow.edit('remove', c, () => notes.removeNotes([c.noteId!])),
+  };
+  const annotation = (name: string) => name === 'flag' || name === 'star';
+  const plan = (flow: TodayStudy) => structuredClone({ goal: flow.goal, blocked: flow.work.blocked,
+    stages: flow.work.stages.map(({ course, deckId, slots, greens, reds, stock }) => ({ course, deckId, slots, greens, reds, stock })) });
+  // Everything Undo must bring back, apart from the change stamps.
+  const stored = async (card: Shown) => ({
+    card: await rows('select did,ord,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data from cards where id=?', [toNumber(card.id)]),
+    tags: await rows('select tags from notes where id=?', [toNumber(card.noteId)]),
+    log: await rows('select id,ease from revlog where cid=? order by id', [toNumber(card.id)]),
+  });
+  const undo = async (flow: TodayStudy) => flow.undo(await scheduler.undoStatus());
+  const undoable = async (flow: TodayStudy) => flow.canUndo(await scheduler.undoStatus());
+  const reps = async (card: Shown) => (await search.getCard(card.id!)).reps;
+  async function finish(flow: TodayStudy) {
+    const seen: number[] = [];
+    for (let entry = await head(flow); entry; entry = await head(flow)) {
+      const { card } = entry;
+      const before = await reps(card!);
+      await answer(flow, entry);
+      expect(await reps(card!)).toBe(before + 1);
+      seen.push(toNumber(card!.id));
+    }
+    return seen;
+  }
+
+  for (const [name, edit] of Object.entries(edits)) {
+    for (const kind of ['green', 'red', 'new'] as const) {
+      // Resetting a NEW card changes nothing.
+      if (name === 'forget' && kind === 'new') continue;
+      it(`takes back ${name} on a ${kind} card, then the grade before it`, async ctx => {
+        if (!proc) return ctx.skip();
+        const a = await coreDeck('Take' + name.replace(' ', '') + kind, 3, kind === 'green' ? 3 : 1);
+        const b = await newLearningDeck('TakeNew' + name.replace(' ', '') + kind, 3);
+        ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId, b]); });
+        const last: Stage = { ...stage(b, 2), stock: { remaining: 3 } };
+        const flow = await make(...(kind === 'green' ? [a.review, last] :
+          [a.review, { ...stage(a.deckId, 2), course: 'kanji' as const, stock: { remaining: 2 } }, last]));
+        let entry = await head(flow);
+        await answer(flow, entry, kind === 'red' ? scheduler.Rating.AGAIN : undefined);
+        entry = await head(flow);
+        while (entry.card!.queue !== { green: 2, red: 1, new: 0 }[kind]) {
+          await answer(flow, entry);
+          entry = await head(flow);
+        }
+        const shown = entry.card!;
+        const total = flow.counts.total;
+        const before = { plan: plan(flow), db: await stored(shown) };
+
+        for (let round = 0; round < 2; round++) {
+          const step = await edit(flow, shown);
+          expect(step).toBe(flow.undoStep);
+          expect(await stored(shown)).not.toEqual(before.db);
+          expect(flow.undoKeepsCard).toBe(annotation(name));
+          if (annotation(name)) expect(plan(flow)).toEqual(before.plan);
+          else {
+            const next = await head(flow);
+            expect(next.card!.id).not.toEqual(shown.id);
+            // A grade given after the edit is taken back first.
+            if (round) {
+              await answer(flow, next);
+              await head(flow);
+              expect(await undo(flow)).toBeTruthy();
+              expect((await head(flow)).card!.id).toEqual(next.card!.id);
+              expect(flow.undoStep).toBe(step);
+            }
+          }
+          expect(await undoable(flow)).toBe(true);
+          expect((await undo(flow))!.counter).toBe(step);
+          expect(flow.canRedo(await scheduler.undoStatus())).toBe(false);
+          if (!annotation(name)) expect((await head(flow)).card!.id).toEqual(shown.id);
+          expect(await stored(shown)).toEqual(before.db);
+          expect(plan(flow)).toEqual(before.plan);
+        }
+
+        // The grade before the edit is next, and comes back with Redo.
+        const previous = flow.counts.total;
+        expect(await undo(flow)).toBeTruthy();
+        const back = (await head(flow)).card!;
+        expect(await reps(back)).toBe(back.reps);
+        expect(await flow.redo()).toBeTruthy();
+        const resumed = await head(flow);
+        expect(resumed.card!.id).toEqual(shown.id);
+        expect(flow.counts.total).toBe(previous);
+        expect(plan(flow)).toEqual(before.plan);
+
+        // The displayed card takes one grade, also with the states it was shown with.
+        await answer(flow, annotation(name) ? { ...resumed, states: entry.states } : resumed);
+        expect(await reps(shown)).toBe(shown.reps! + 1);
+        const seen = await finish(flow);
+        expect(new Set(seen).size).toBe(seen.length);
+        expect(seen).not.toContain(toNumber(shown.id));
+        expect(seen).toHaveLength(total - 1);
+        expect(flow.counts.total).toBe(0);
+      }, 20000);
+    }
+
+    it(`returns to the earlier stage when ${name} emptied it`, async ctx => {
+      if (!proc) return ctx.skip();
+      const a = await coreDeck('Only' + name.replace(' ', ''), 1, 1);
+      const b = await newLearningDeck('After' + name.replace(' ', ''), 2);
+      ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId, b]); });
+      const flow = await make(a.review, stage(b, 2));
+      const shown = (await head(flow)).card!;
+      const before = { plan: plan(flow), db: await stored(shown) };
+      await edit(flow, shown);
+      if (!annotation(name)) {
+        const next = await head(flow);
+        expect(toNumber(next.card!.deckId)).toBe(b);
+        expect(flow.stage.course).toBe('words');
+        await answer(flow, next);
+        await head(flow);
+        expect(await undo(flow)).toBeTruthy();
+      }
+      expect(await undo(flow)).toBeTruthy();
+      const back = await head(flow);
+      expect(back.card!.id).toEqual(shown.id);
+      expect(plan(flow)).toEqual(before.plan);
+      expect(await stored(shown)).toEqual(before.db);
+      expect(await undoable(flow)).toBe(false);
+      await answer(flow, back);
+      expect(await finish(flow)).toHaveLength(2);
+    }, 20000);
+
+    it(`takes back ${name} while a sync waits, but not once it was merged`, async ctx => {
+      if (!proc) return ctx.skip();
+      const a = await coreDeck('Sync' + name.replace(' ', ''), 5, 4);
+      ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId]); });
+      const flow = await make(a.review);
+      await answer(flow, await head(flow));
+      await head(flow);
+      await flow.refresh(2);
+      const shown = (await head(flow)).card!;
+      const db = await stored(shown);
+      const left = flow.counts.total;
+      expect(await edit(flow, shown)).toBeDefined();
+      if (!annotation(name)) await head(flow);
+      expect(await flow.quietRefresh(3)).toEqual({ undo: true, redo: false });
+      expect(await undo(flow)).toBeTruthy();
+      expect((await head(flow)).card!.id).toEqual(shown.id);
+      expect(await stored(shown)).toEqual(db);
+      await flow.refresh(3);
+      expect((await head(flow)).card!.id).toEqual(shown.id);
+      expect(flow.counts.total).toBe(left);
+
+      const step = await edit(flow, shown);
+      await flow.refresh(4);
+      const status = await scheduler.undoStatus();
+      const next = await head(flow);
+      if (annotation(name)) {
+        // Nothing about the plan has to come back, so this stays safe.
+        expect((await undo(flow))!.counter).toBe(step);
+        expect(await stored(shown)).toEqual(db);
+        return;
+      }
+      expect(flow.undoStep).toBeUndefined();
+      expect(await undoable(flow)).toBe(false);
+      expect(await undo(flow)).toBeUndefined();
+      expect(await scheduler.undoStatus()).toEqual(status);
+      // A later grade can still be undone. Undo then stops at the edit.
+      await answer(flow, next);
+      await head(flow);
+      expect(await undo(flow)).toBeTruthy();
+      expect((await head(flow)).card!.id).toEqual(next.card!.id);
+      expect(await undoable(flow)).toBe(false);
+      expect(await finish(flow)).toHaveLength(left - 1);
+    }, 20000);
+  }
+
+  it('restores slots and shared stock of a hidden NEW note with siblings', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await newLearningDeck('ShareA', 3);
+    const b = await newLearningDeck('ShareB', 1);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a, b]); });
+    const type = await notetypes.addNotetype({
+      name: 'Undo siblings', config: { kind: notetypes.NotetypeKind.KIND_NORMAL },
+      fields: [{ name: 'Test', config: {} }],
+      templates: [0, 1].map(i => ({ name: String(i), config: { qFormat: '{{Test}}' + i, aFormat: 'A' } })),
+    });
+    const { noteId } = await notes.addNote({ notetypeId: type.id, fields: ['S'], tags: [] }, a);
+    const [, sibling] = await notes.cardsOfNote(noteId);
+    await search.setDeck([sibling], b);
+    const stock = { remaining: 4 };
+    const flow = await make({ ...stage(a, 2), stock }, { ...stage(a, 2), label: 'Y', stock }, { ...stage(b, 2), stock: { remaining: 2 } });
+    let entry = await head(flow);
+    while (toNumber(entry.card!.noteId) !== toNumber(noteId)) {
+      await answer(flow, entry);
+      entry = await head(flow);
+    }
+    const before = plan(flow);
+    await flow.edit('hide', entry.card!, () => flow.hide(entry.card!, true, SUSPEND));
+    await head(flow);
+    expect(flow.counts.total).toBeLessThan(before.stages.reduce((n, s) => n + s.slots, 0));
+    expect(await undo(flow)).toBeTruthy();
+    const back = await head(flow);
+    expect(plan(flow)).toEqual(before);
+    const stocks = flow.work.stages.filter(s => s.deckId === a).map(s => s.stock);
+    expect(new Set(stocks).size).toBe(1);
+    await answer(flow, back);
+    await finish(flow);
+    expect(flow.counts.total).toBe(0);
+  });
+
+  it('undoes several edits and grades one by one in order', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await coreDeck('Chain', 5, 5);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId]); });
+    const flow = await make(a.review);
+    const trail: [Shown, ReturnType<typeof plan>][] = [];
+    for (const name of ['star', 'bury', '', 'flag', 'suspend note', 'bury note', '']) {
+      const entry = await head(flow);
+      trail.push([entry.card!, plan(flow)]);
+      if (name) expect(await edits[name](flow, entry.card!)).toBeDefined();
+      else await answer(flow, entry);
+    }
+    await head(flow);
+    for (const [card, before] of trail.reverse()) {
+      expect(await undo(flow)).toBeTruthy();
+      expect((await head(flow)).card!.id).toEqual(card.id);
+      expect(plan(flow)).toEqual(before);
+    }
+    expect(await undo(flow)).toBeUndefined();
+    expect(await finish(flow)).toHaveLength(5);
+  });
+
+  it('offers no undo for an edit it cannot be certain about', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await coreDeck('Unsure', 6, 6);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId]); });
+    const flow = await make(a.review);
+    const other = () => scheduler.setFlag([a.ids[5]], 2);
+    const start = async () => {
+      await answer(flow, await head(flow));
+      const { card } = await head(flow);
+      expect(await undoable(flow)).toBe(true);
+      return card!;
+    };
+    const blocked = async () => {
+      const status = await scheduler.undoStatus();
+      expect(flow.undoStep).toBeUndefined();
+      expect(flow.canUndo(status)).toBe(false);
+      expect(await undo(flow)).toBeUndefined();
+      expect(await scheduler.undoStatus()).toEqual(status);
+    };
+    // Something else wrote as well.
+    let card = await start();
+    expect(await flow.edit('flag', card, async () => { await scheduler.setFlag([card.id!], 1); await other(); })).toBeUndefined();
+    await blocked();
+    // Something else wrote instead.
+    card = await start();
+    expect(await flow.edit('star', card, other)).toBeUndefined();
+    await blocked();
+    // The response was lost although the edit was stored.
+    card = await start();
+    await expect(flow.edit('flag', card, async () => {
+      await scheduler.setFlag([card.id!], 3);
+      throw new TypeError('Failed to fetch');
+    })).rejects.toThrow('Failed to fetch');
+    await blocked();
+    // Refused before anything was stored: the grade can still be undone.
+    card = await start();
+    await expect(flow.edit('due', card, async () => { throw Error('refused'); })).rejects.toThrow('refused');
+    expect(await undoable(flow)).toBe(true);
+    // Someone wrote after the edit.
+    expect(await edits.flag(flow, card)).toBeDefined();
+    await other();
+    expect(flow.canUndo(await scheduler.undoStatus())).toBe(false);
+    expect(await undo(flow)).toBeUndefined();
+  });
+
+  it('takes back no edit after the study day ended', async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await coreDeck('LateEdit', 2, 2);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId]); });
+    const flow = await make(a.review);
+    const { card } = await head(flow);
+    await edits.bury(flow, card!);
+    await head(flow);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(flow.cutoff);
+    try { expect(await undo(flow)).toBeUndefined(); } finally { clock.mockRestore(); }
+    expect((await search.getCard(card!.id!)).queue).toBe(-3);
+  });
+
   it('removes hidden note siblings across decks, including a future learning step', async ctx => {
     if (!proc) return ctx.skip();
     const a = await coreDeck('SiblingA', 1, 1);
