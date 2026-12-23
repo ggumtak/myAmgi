@@ -10,6 +10,7 @@ import * as anki from '../../anki';
 import ankiProto from '../../anki/generated';
 import { IconCheck } from '../../ui';
 import {
+  columnLabel,
   exceededLongPressSlop,
   formatShortDeckLabel,
   restoredScrollTop,
@@ -436,8 +437,7 @@ export function VirtualBrowserList({
           </div>
           {effectiveColumns.map((colKey) => {
             const meta = colMetaMap.get(colKey);
-            const label =
-              (isNotesMode ? meta?.notesModeLabel : meta?.cardsModeLabel) || colKey;
+            const label = columnLabel(meta, colKey, isNotesMode);
             const sortingMode = isNotesMode
               ? meta?.sortingNotes
               : meta?.sortingCards;
@@ -605,7 +605,7 @@ export function VirtualBrowserList({
                       <div className="amgi-brow-main">
                         <div className="amgi-brow-q">
                           {status.isMarked && (
-                            <span className="amgi-brow-star" aria-label="표시됨">
+                            <span className="amgi-brow-star" aria-label="별표">
                               ★
                             </span>
                           )}
@@ -635,9 +635,9 @@ export function VirtualBrowserList({
                               </span>
                             )}
                             {status.isSuspended ? (
-                              <span className="amgi-state-pill suspended">중지</span>
+                              <span className="amgi-state-pill suspended">일시중단</span>
                             ) : status.isBuried ? (
-                              <span className="amgi-state-pill buried">숨김</span>
+                              <span className="amgi-state-pill buried">내일로 미룸</span>
                             ) : null}
                           </span>
                         </div>
@@ -707,15 +707,15 @@ export function VirtualBrowserList({
                             </span>
                           )}
                           {cIdx === 0 && status.isMarked && (
-                            <span className="amgi-brow-star" aria-label="표시됨">
+                            <span className="amgi-brow-star" aria-label="별표">
                               ★
                             </span>
                           )}
                           {cIdx === 0 && status.isSuspended && (
-                            <span className="amgi-state-pill suspended">중지</span>
+                            <span className="amgi-state-pill suspended">일시중단</span>
                           )}
                           {cIdx === 0 && status.isBuried && (
-                            <span className="amgi-state-pill buried">숨김</span>
+                            <span className="amgi-state-pill buried">내일로 미룸</span>
                           )}
                           <span className="amgi-table-cell-text">
                             {text || (cIdx === 0 ? '(내용 없음)' : '')}

@@ -302,10 +302,10 @@ export function BatchActionBar({
       const cardIds = await resolveCardIds();
       if (suspend) {
         await anki.buryOrSuspendCards(cardIds, [], anki.BuryOrSuspendMode.SUSPEND);
-        finishSuccess(`카드 ${cardIds.length}장을 일시 중지했습니다.`);
+        finishSuccess(`카드 ${cardIds.length}장을 일시중단했습니다.`);
       } else {
         await anki.restoreBuriedAndSuspendedCards(cardIds);
-        finishSuccess(`카드 ${cardIds.length}장의 일시 중지를 해제했습니다.`);
+        finishSuccess(`카드 ${cardIds.length}장의 일시중단를 해제했습니다.`);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '상태 변경에 실패했습니다.', 'error');
@@ -321,13 +321,13 @@ export function BatchActionBar({
       const cardIds = await resolveCardIds();
       if (bury) {
         await anki.buryOrSuspendCards(cardIds, [], anki.BuryOrSuspendMode.BURY_USER);
-        finishSuccess(`카드 ${cardIds.length}장을 숨겼습니다.`);
+        finishSuccess(`카드 ${cardIds.length}장을 내일로 미뤘습니다.`);
       } else {
         await anki.restoreBuriedAndSuspendedCards(cardIds);
-        finishSuccess(`카드 ${cardIds.length}장의 숨김을 해제했습니다.`);
+        finishSuccess(`카드 ${cardIds.length}장의 미룸을 해제했습니다.`);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '숨김 변경에 실패했습니다.', 'error');
+      showToast(err instanceof Error ? err.message : '미루기를 바꾸지 못했습니다.', 'error');
     } finally {
       setBusy(false);
     }
@@ -537,7 +537,7 @@ export function BatchActionBar({
               onClick={() => setModal('suspend')}
             >
               <IconClock size={20} />
-              <span>일시 중지</span>
+              <span>일시중단</span>
             </button>
 
             <button type="button" className="amgi-batch-action" onClick={() => setModal('flag')}>
@@ -595,8 +595,8 @@ export function BatchActionBar({
         items={[
           {
             id: 'bury',
-            label: '숨기기 / 숨김 해제',
-            description: '오늘 학습에서 카드를 숨기거나 다시 표시합니다',
+            label: '내일로 미루기 / 해제',
+            description: '카드를 내일로 미루거나 오늘 다시 봅니다',
             onSelect: () => setModal('bury'),
           },
           {
@@ -794,7 +794,7 @@ export function BatchActionBar({
       <SheetOrDialog
         open={modal === 'suspend'}
         onClose={() => setModal(null)}
-        title="일시 중지 / 해제"
+        title="일시중단 / 해제"
         subtitle={`선택한 ${count}개 항목`}
       >
         <div className="amgi-filter-list">
@@ -804,7 +804,7 @@ export function BatchActionBar({
             className="amgi-filter-option"
             onClick={() => void handleSuspend(true)}
           >
-            <span>일시 중지하기</span>
+            <span>일시중단하기</span>
           </button>
           <button
             type="button"
@@ -812,7 +812,7 @@ export function BatchActionBar({
             className="amgi-filter-option"
             onClick={() => void handleSuspend(false)}
           >
-            <span>일시 중지 해제하기</span>
+            <span>일시중단 해제하기</span>
           </button>
         </div>
       </SheetOrDialog>
@@ -821,7 +821,7 @@ export function BatchActionBar({
       <SheetOrDialog
         open={modal === 'bury'}
         onClose={() => setModal(null)}
-        title="숨기기 / 숨김 해제"
+        title="내일로 미루기 / 해제"
         subtitle={`선택한 ${count}개 항목`}
       >
         <div className="amgi-filter-list">
@@ -831,7 +831,7 @@ export function BatchActionBar({
             className="amgi-filter-option"
             onClick={() => void handleBury(true)}
           >
-            <span>오늘 숨기기</span>
+            <span>내일로 미루기</span>
           </button>
           <button
             type="button"
@@ -839,7 +839,7 @@ export function BatchActionBar({
             className="amgi-filter-option"
             onClick={() => void handleBury(false)}
           >
-            <span>숨김 해제하기</span>
+            <span>미룸 해제</span>
           </button>
         </div>
       </SheetOrDialog>

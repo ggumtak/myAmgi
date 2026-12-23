@@ -28,7 +28,13 @@ import {
 import { BatchActionBar } from './BatchActionBar';
 import { BrowserPreviewPane, BrowserPreviewSheet } from './BrowserPreviewPane';
 import { BrowserSidebar } from './BrowserSidebar';
-import { hasUnclosedMark, pruneSelection, type BrowserPlace } from './browserLogic';
+import {
+  byColumnUse,
+  columnLabel,
+  hasUnclosedMark,
+  pruneSelection,
+  type BrowserPlace,
+} from './browserLogic';
 import {
   composeQueryFromFilters,
   EMPTY_FILTERS,
@@ -238,10 +244,12 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
   ]);
 
   const sortableColumns = useMemo(() => {
-    return allColumns.filter((col) => {
-      const mode = isNotesMode ? col.sortingNotes : col.sortingCards;
-      return mode !== undefined && mode !== ankiProto.search.BrowserColumns.Sorting.SORTING_NONE;
-    });
+    return allColumns
+      .filter((col) => {
+        const mode = isNotesMode ? col.sortingNotes : col.sortingCards;
+        return mode !== undefined && mode !== ankiProto.search.BrowserColumns.Sorting.SORTING_NONE;
+      })
+      .sort(byColumnUse);
   }, [allColumns, isNotesMode]);
 
   const effectiveActiveColumns = useMemo(() => {
@@ -531,9 +539,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
 
   const activeSortLabel = useMemo(() => {
     if (!sortColumn) return '정렬';
-    const meta = allColumns.find((c) => c.key === sortColumn);
-    const label =
-      (isNotesMode ? meta?.notesModeLabel : meta?.cardsModeLabel) || sortColumn;
+    const label = columnLabel(allColumns.find((c) => c.key === sortColumn), sortColumn, isNotesMode);
     return `${label} ${sortReverse ? '↓' : '↑'}`;
   }, [sortColumn, sortReverse, allColumns, isNotesMode]);
 
@@ -845,8 +851,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
           </button>
           {sortableColumns.map((col) => {
             const key = col.key ?? '';
-            const label =
-              (isNotesMode ? col.notesModeLabel : col.cardsModeLabel) || key;
+            const label = columnLabel(col, key, isNotesMode);
             const isSelected = sortColumn === key;
             return (
               <button
@@ -888,8 +893,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
         <div className="amgi-filter-list">
           {allColumns.map((col) => {
             const key = col.key ?? '';
-            const label =
-              (isNotesMode ? col.notesModeLabel : col.cardsModeLabel) || key;
+            const label = columnLabel(col, key, isNotesMode);
             const visible = wideColumns.includes(key);
             return (
               <button

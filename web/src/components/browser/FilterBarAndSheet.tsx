@@ -20,8 +20,8 @@ export const STATE_OPTIONS: Array<{ value: number; label: string; token: string 
   { value: anki.SearchCardState.CARD_STATE_LEARN, label: '학습 중', token: 'is:learn' },
   { value: anki.SearchCardState.CARD_STATE_REVIEW, label: '복습', token: 'is:review' },
   { value: anki.SearchCardState.CARD_STATE_DUE, label: '오늘 만기', token: 'is:due' },
-  { value: anki.SearchCardState.CARD_STATE_SUSPENDED, label: '일시 중지', token: 'is:suspended' },
-  { value: anki.SearchCardState.CARD_STATE_BURIED, label: '숨김', token: 'is:buried' },
+  { value: anki.SearchCardState.CARD_STATE_SUSPENDED, label: '일시중단', token: 'is:suspended' },
+  { value: anki.SearchCardState.CARD_STATE_BURIED, label: '내일로 미룸', token: 'is:buried' },
 ];
 
 export const FLAG_OPTIONS: Array<{
@@ -358,7 +358,7 @@ export function FilterBarAndSheet({
     filters.tags.length === 0
       ? '태그'
       : filters.tags.length === 1
-        ? `태그: ${filters.tags[0] === 'marked' ? '표시됨(별표)' : filters.tags[0]}`
+        ? `태그: ${filters.tags[0] === 'marked' ? '별표' : filters.tags[0]}`
         : `태그: ${filters.tags.length}개`;
 
   const toggleState = (val: number) => {
@@ -711,7 +711,7 @@ export function FilterBarAndSheet({
                       className={`amgi-filter-option ${selected ? 'selected' : ''}`}
                       onClick={() => toggleTag(tag)}
                     >
-                      <span>{tag === 'marked' ? '표시됨 (별표 ★)' : tag}</span>
+                      <span>{tag === 'marked' ? '별표 ★' : tag}</span>
                       {selected && <IconCheck size={18} />}
                     </button>
                   );

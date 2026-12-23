@@ -351,10 +351,10 @@ export function BrowserPreviewContent({
     try {
       if (isSuspended) {
         await anki.restoreBuriedAndSuspendedCards([cardIdNum]);
-        showToast('일시 중지를 해제했습니다.', 'info', undoAction);
+        showToast('일시중단를 해제했습니다.', 'info', undoAction);
       } else {
         await anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.SUSPEND);
-        showToast('카드를 일시 중지했습니다.', 'info', undoAction);
+        showToast('카드를 일시중단했습니다.', 'info', undoAction);
       }
       bumpCollection();
       onMutated();
@@ -369,10 +369,10 @@ export function BrowserPreviewContent({
     try {
       if (isBuried) {
         await anki.restoreBuriedAndSuspendedCards([cardIdNum]);
-        showToast('숨김을 해제했습니다.', 'info', undoAction);
+        showToast('미룸을 해제했습니다.', 'info', undoAction);
       } else {
         await anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.BURY_USER);
-        showToast('카드를 숨겼습니다.', 'info', undoAction);
+        showToast('카드를 내일로 미뤘습니다.', 'info', undoAction);
       }
       bumpCollection();
       onMutated();
@@ -431,12 +431,12 @@ export function BrowserPreviewContent({
       },
       {
         id: 'suspend',
-        label: isSuspended ? '일시 중지 해제' : '일시 중지',
+        label: isSuspended ? '일시중단 해제' : '일시중단',
         onSelect: () => void handleToggleSuspend(),
       },
       {
         id: 'bury',
-        label: isBuried ? '숨김 해제' : '오늘 숨기기',
+        label: isBuried ? '미룸 해제' : '내일로 미루기',
         onSelect: () => void handleToggleBury(),
       },
       ...(cardIdNum
@@ -569,9 +569,9 @@ export function BrowserPreviewContent({
             {flagNum > 0 && (
               <span className={`amgi-flag-badge amgi-flag-${flagNum}`}>{flagNum}</span>
             )}
-            {isMarked && <span className="amgi-state-pill marked">★ 표시됨</span>}
-            {isSuspended && <span className="amgi-state-pill suspended">일시 중지</span>}
-            {isBuried && <span className="amgi-state-pill buried">숨김</span>}
+            {isMarked && <span className="amgi-state-pill marked">★ 별표</span>}
+            {isSuspended && <span className="amgi-state-pill suspended">일시중단</span>}
+            {isBuried && <span className="amgi-state-pill buried">내일로 미룸</span>}
           </div>
         )}
         {deckName && (

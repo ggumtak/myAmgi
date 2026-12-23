@@ -965,8 +965,8 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
             ) : null}
             {inactiveCount > 0 && maturity && (
               <p className="amgi-overview-inactive-note tabular">
-                숙련도 비율에서 제외된 카드 {inactiveCount.toLocaleString()}장 (일시 중단{' '}
-                {maturity.suspended.toLocaleString()} · 오늘 미룸 {maturity.buried.toLocaleString()})
+                숙련도 비율에서 제외된 카드 {inactiveCount.toLocaleString()}장 (일시중단{' '}
+                {maturity.suspended.toLocaleString()} · 내일로 미룸 {maturity.buried.toLocaleString()})
               </p>
             )}
           </div>

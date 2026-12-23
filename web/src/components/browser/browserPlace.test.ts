@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import * as anki from '../../anki';
 import { bothSidesHtml, backShowsFront, previewSoundUrl } from '../shared/cardPreview';
 import {
+  byColumnUse,
+  columnLabel,
   hasUnclosedMark,
   resolvePreviewFace,
   restoredScrollTop,
@@ -48,6 +50,22 @@ describe('search helpers', () => {
     });
     expect(parseQueryToFilters('rated:1:1').freeText).toBe('rated:1:1');
     expect(parseQueryToFilters('rated:7').studiedToday).toBe(false);
+  });
+});
+
+describe('column names', () => {
+  it('uses plain names, and the engine name for a column it does not know', () => {
+    const col = { key: 'retrievability', cardsModeLabel: '검색 가능성' };
+    expect(columnLabel(col, 'retrievability', false)).toBe('기억 확률');
+    expect(columnLabel({ key: 'new', cardsModeLabel: '새 열' }, 'new', false)).toBe('새 열');
+    expect(columnLabel(undefined, 'cardIvl', true)).not.toBe(columnLabel(undefined, 'cardIvl', false));
+  });
+
+  it('puts the common sort choices first and unknown ones last', () => {
+    const keys = ['cardEase', 'new', 'cardDue', 'noteFld'].map((key) => ({ key }));
+    expect(keys.sort(byColumnUse).map((c) => c.key)).toEqual([
+      'noteFld', 'cardDue', 'cardEase', 'new',
+    ]);
   });
 });
 
