@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { resolveVoice } from '../audio/voice';
-import { SheetOrDialog } from '../ui';
+import { SheetOrDialog, useToast } from '../ui';
 import { localRing, mergeRing, prepareEar, requeue, syncRing, type EarItem } from './earData';
 import { InlineRetry } from './InlineRetry';
 import { KanjiText, useKanjiOpen } from './KanjiSheet';
@@ -12,6 +12,7 @@ import { useOptional } from './usePlan';
 type Beat = 'sentence' | 'word';
 export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean }) {
   const { collectionVersion, prefs, setPrefs, markLocalActivity } = useApp();
+  const { showToast } = useToast();
   const source = useMemo(() => optionalRead(s => prepareEar(level, prefs[localRing], s)), [level, collectionVersion]);
   const data = useOptional(source, true);
   const [queue, setQueue] = useState<EarItem[]>([]);
@@ -21,6 +22,7 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
   const sheet = useKanjiOpen();
   const current = useRef<{ audio?: HTMLAudioElement; timer?: number }>({});
   const writes = useRef(Promise.resolve());
+  const session = useRef<Awaited<ReturnType<typeof prepareEar>>>(undefined);
   const item = queue[0];
 
   function stop() {
@@ -43,9 +45,22 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
     document.addEventListener('visibilitychange', hide);
     return () => { document.removeEventListener('visibilitychange', hide); stop(); };
   }, []);
-  useEffect(() => { close(); }, [source]);
+  useEffect(() => { close(); }, [level]);
+  // Every sync reads the words again. A running queue goes on unless the collection was replaced
+  // or one of its words is gone.
+  useEffect(() => {
+    const set = data?.value;
+    if (!set) return;
+    if (session.current && (session.current.stamp !== set.stamp || queue.some(q => !set.started.has(q.id)))) close();
+    session.current = set;
+  }, [data?.value]);
   useEffect(() => { if (sheet) { stop(); setContinuous(false); } }, [sheet]);
 
+  // The last recording of a queue could not be played, so the sheet closes with a reason.
+  function pass(items: EarItem[], auto: boolean) {
+    if (items.length === 1) showToast('음성을 재생할 수 없어요. 덱 미디어를 확인해 주세요.', 'error');
+    play(items.slice(1), 'sentence', auto);
+  }
   function play(items: EarItem[], beat: Beat, auto: boolean): void {
     stop();
     block(undefined);
@@ -54,12 +69,12 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
     const first = items[0];
     if (!first) { close(); return; }
     const voice = resolveVoice(beat === 'word' ? first.audio : first.example.file);
-    if (!voice) return play(items.slice(1), 'sentence', auto);
+    if (!voice) return pass(items, auto);
     const audio = new Audio(voice.url);
     current.current.audio = audio;
     const active = () => current.current.audio === audio;
     function skip() {
-      if (active()) play(items.slice(1), 'sentence', auto);
+      if (active()) pass(items, auto);
     }
     audio.onerror = skip;
     audio.onended = () => {
@@ -78,7 +93,7 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
   }
 
   function next(again: boolean) {
-    const set = data?.value;
+    const set = data?.value ?? session.current;
     if (again && set) {
       const ids = set.ring = mergeRing(set.ring, [item.id]);
       writes.current = writes.current.then(async () => {
@@ -90,12 +105,13 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
     play(requeue(queue, again), 'sentence', continuous);
   }
 
-  if (data?.failed) return <InlineRetry message="듣기 연습을 준비하지 못했어요." retry={source.retry} />;
   const ready = data?.value?.items;
-  if (!ready?.length) return null;
+  const start = data?.failed ? <InlineRetry message="듣기 연습을 준비하지 못했어요." retry={source.retry} />
+    : !!ready?.length && <button type="button" className="amgi-btn amgi-btn-secondary jlpt-ear-start"
+      onClick={() => play(ready, 'sentence', false)}>{bonus ? '5분 귀로 익히기' : '귀로 익히기'}</button>;
+  if (!start && !item) return null;
   return <>
-    <button type="button" className="amgi-btn amgi-btn-secondary jlpt-ear-start"
-      onClick={() => play(ready, 'sentence', false)}>{bonus ? '5분 귀로 익히기' : '귀로 익히기'}</button>
+    {start}
     {item && <SheetOrDialog open title="귀로 익히기" onClose={close}>
       <div className="jlpt-section jlpt-ear">
         <label><input type="checkbox" checked={continuous} onChange={e => {

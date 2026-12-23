@@ -123,7 +123,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 8px 16px;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
@@ -137,6 +137,7 @@
 .amgi-browser-chips .amgi-chip,
 .amgi-filter-bar .amgi-chip {
   flex-shrink: 0;
+  min-height: 44px;
   white-space: nowrap;
   gap: 4px;
 }
@@ -153,7 +154,7 @@
 @media (min-width: 840px) {
   .amgi-browser-chips,
   .amgi-filter-bar {
-    padding: 12px 24px;
+    padding: 8px 24px;
   }
 }
 
@@ -802,7 +803,8 @@
 }
 
 .amgi-preview-sheet-body {
-  height: min(62dvh, 480px);
+  /* At least this tall for the card; longer details scroll above the fixed buttons. */
+  min-height: min(56dvh, 460px);
   display: flex;
   flex-direction: column;
 }
@@ -830,6 +832,12 @@
   padding: 0;
   overflow: hidden;
   background: var(--surface);
+}
+
+/* The box only has a minimum height, which a percentage height inside cannot follow. */
+.amgi-preview-frame-box > iframe {
+  position: absolute;
+  inset: 0;
 }
 
 .amgi-preview-frame-box.is-tall {
@@ -899,6 +907,7 @@
 
 .amgi-preview-nav {
   display: grid;
+  width: 100%;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   flex-shrink: 0;
@@ -1058,6 +1067,27 @@
   .amgi-batch-bar {
     padding-left: 12px;
     padding-right: 16px;
+  }
+}
+
+/* Phone: all six actions fit side by side; two-word labels take two lines. */
+@media (max-width: 839px) {
+  .amgi-batch-count-text {
+    padding-right: 4px;
+  }
+
+  .amgi-batch-actions {
+    gap: 0;
+  }
+
+  .amgi-batch-action {
+    flex: 1 1 0;
+    min-width: min-content;
+    padding: 4px 2px;
+    line-height: 1.15;
+    text-align: center;
+    white-space: normal;
+    word-break: keep-all;
   }
 }
 

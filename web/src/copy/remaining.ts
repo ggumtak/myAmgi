@@ -17,7 +17,11 @@ export const copy = {
   'study.loadFailed': '앱 안에서 잠시 응답이 없었어요. 공부한 기록은 남아 있으니 다시 시도해 주세요.',
   'study.due.custom': '직접 입력',
   'study.due.hint': '3은 3일 뒤로, 1-7은 1~7일 사이 무작위로 정해져요. 7!처럼 쓰면 복습 간격도 7일로 바뀌어요.',
-  'study.unbury': '미룬 카드 꺼내기',
+  'study.unbury': '미룬 카드 다시 보기',
+  // Neon. The search text has an unclosed quote or bracket.
+  'browser.unclosed.title': '아직 검색할 수 없어요',
+  'browser.unclosed.body': '닫히지 않은 따옴표나 괄호를 닫거나 지워 주세요.',
+  'browser.unclosed.clear': '검색어 지우기',
   // Neon section 5. Today's core session and the study-day boundary.
   'jlpt.today.start': '오늘 공부',
   'jlpt.today.resume': '오늘 공부 이어하기',
@@ -72,6 +76,10 @@ export const copy = {
   'read.stale': '이전에 불러온 내용이에요.',
   'home.scheduled': (count: number) => `예정된 카드 ${count.toLocaleString()}장`,
   'home.answers': (count: number, duration: string) => `오늘 ${count.toLocaleString()}번 답했어요 · ${duration}`,
+  // Neon. The goal card counts every deck, so its number is not added to the one on the JLPT card.
+  'home.allDecks': 'JLPT 포함 전체 덱',
+  // Neon. Opens the JLPT page (today's checklist, progress, practice) without starting cards.
+  'home.jlptPage': '계획·진도',
   'home.new': '새 카드',
   'home.learning': '학습 중',
   'home.review': '복습',

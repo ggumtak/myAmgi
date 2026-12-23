@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react';
 import * as anki from './anki';
 import { AppProvider, useApp, useAppSync } from './context/AppContext';
+import { markTabEntry } from './context/backStep';
 import { copy } from './copy/remaining';
 import { SETTLE_MS } from './ui/useSteadyTaps';
 import { useReviewGame, useStudyGame } from './gameGate';
@@ -31,6 +32,7 @@ import {
   BP_SPLIT,
   useHomeStreak,
   useMinWidth,
+  keyHint,
 } from './ui';
 import { StreakDetails } from './components/study/StreakDetails';
 import { invalidatePlan, useTodayView } from './jlpt/availability';
@@ -41,9 +43,12 @@ import { parseSettingsSubPath, settingsPageTitle } from './components/settings/s
 import { SyncSheet } from './components/sync/SyncSheet';
 import { formatMediaProgressText, formatSyncProgressText } from './components/sync/SyncCard';
 import { FullSyncDialog } from './components/sync/FullSyncDialog';
+import { choiceNeeded, choiceText } from './components/sync/fullSyncText';
 import type { StudyViewProps } from './components/study/StudyView';
 import { reviewerMode, type ReviewerMode } from './components/study/studyPath';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
+import { ConfirmEmptyCards } from './components/shared/ConfirmDelete';
+import { useCollectionExport } from './components/shared/useCollectionExport';
 import { useUpdateNotice } from './useUpdateNotice';
 import { AppErrorBoundary, GlobalErrorToaster, lazyRoute } from './ErrorBoundary';
 
@@ -270,7 +275,8 @@ function useSyncPress() {
       openFullSyncDialog();
       return;
     }
-    if (syncStatusNow.lastError || syncStatusNow.mediaError) {
+    // After a failed sync the button does what it says: it tries again. The sheet explains a media error.
+    if (!syncStatusNow.lastError && syncStatusNow.mediaError) {
       openSyncSheet();
       return;
     }
@@ -297,11 +303,13 @@ function TopBarSyncButton() {
   const hasMediaError = Boolean(syncStatus?.mediaError);
   const isLoggedOut = syncStatus !== null && !syncStatus.loggedIn;
   const isPending = unsynced && !isMediaSyncing && !needsFullSync && !hasSyncError && !hasMediaError;
+  const needsChoice = needsFullSync && !isLoggedOut && !isCollectionSyncing && !isMediaSyncing;
+  const words = isPending ? copy['sync.pending.label'] : needsChoice ? choiceNeeded : '';
 
   // The words widen the button towards its neighbour. A finger already on its way there
   // meant the neighbour (useSteadyTaps leaves the top bar to itself).
   const resizedAt = useRef(-Infinity);
-  useLayoutEffect(() => { resizedAt.current = performance.now(); }, [isPending]);
+  useLayoutEffect(() => { resizedAt.current = performance.now(); }, [words]);
 
   const syncAriaLabel = isCollectionSyncing
     ? '동기화 중'
@@ -322,9 +330,9 @@ function TopBarSyncButton() {
       type="button"
       className={`amgi-sync-btn ${isCollectionSyncing ? 'is-syncing' : ''} ${
         isMediaOnlyBar ? 'is-media-syncing' : ''
-      } ${isPending ? 'is-pending' : ''}`.trim()}
-      aria-label={isPending ? undefined : syncAriaLabel}
-      title={isPending ? copy['sync.pending.title'] : syncAriaLabel}
+      } ${words ? 'is-pending' : ''}`.trim()}
+      aria-label={words ? undefined : syncAriaLabel}
+      title={isPending ? copy['sync.pending.title'] : needsChoice ? choiceText : syncAriaLabel}
       onClick={(event) => {
         if (event.detail > 0 && performance.now() - resizedAt.current < SETTLE_MS) return;
         void handleSyncPress();
@@ -332,11 +340,11 @@ function TopBarSyncButton() {
     >
       <IconSync size={24} />
       <span className="amgi-sync-chip">동기화 중</span>
-      {isPending && <span className="amgi-sync-pending">{copy['sync.pending.label']}</span>}
+      {words && <span className="amgi-sync-pending">{words}</span>}
       {!isCollectionSyncing && isMediaSyncing && (
         <span className="amgi-sync-dot is-media" aria-hidden="true" />
       )}
-      {!isCollectionSyncing && !isMediaSyncing && hasSyncError && (
+      {!isCollectionSyncing && !isMediaSyncing && !needsChoice && hasSyncError && (
         <span className="amgi-sync-badge-error" aria-hidden="true">
           !
         </span>
@@ -344,6 +352,7 @@ function TopBarSyncButton() {
       {!isCollectionSyncing &&
         !isMediaSyncing &&
         !hasSyncError &&
+        !needsChoice &&
         (needsFullSync || hasMediaError) && (
           <span className="amgi-sync-dot is-warn" aria-hidden="true" />
         )}
@@ -534,8 +543,8 @@ function AppShell() {
     null
   );
   const [checkingEmpty, setCheckingEmpty] = useState(false);
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
   const [cleaningEmpty, setCleaningEmpty] = useState(false);
-  const [exportingColpkg, setExportingColpkg] = useState(false);
 
   // Tell the native shell (watchdog) that the UI mounted. Once per page load.
   useEffect(() => {
@@ -813,34 +822,14 @@ function AppShell() {
     }
   }, [emptyCardsReport, cleaningEmpty, bumpCollection, showToast]);
 
-  const handleExportCollection = useCallback(async () => {
-    if (exportingColpkg) return;
-    setExportingColpkg(true);
-    try {
-      const res = await host.exportCollection({ withMedia: true });
-      showToast(`전체 컬렉션을 내보냈습니다 (${res.name}).`, 'success');
-      try {
-        await host.platformShare({ path: res.path, name: res.name });
-      } catch {
-        const url = host.downloadUrl(res.path, res.name);
-        window.open(url, '_blank', 'noopener');
-      }
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '컬렉션을 내보내지 못했습니다.',
-        'error'
-      );
-    } finally {
-      setExportingColpkg(false);
-    }
-  }, [exportingColpkg, showToast]);
+  const { exporting: exportingColpkg, exportCollection: handleExportCollection } = useCollectionExport();
 
   const overflowItems = useMemo<ActionMenuItem[]>(
     () => [
       {
         id: 'undo',
         label: undoInfo?.undoLabel ? `되돌리기: ${undoInfo.undoLabel}` : '방금 작업 되돌리기',
-        description: '최근 덱/카드 변경을 취소합니다 (Ctrl+Z)',
+        description: '최근 덱/카드 변경을 취소합니다' + keyHint(' (Ctrl+Z)'),
         icon: <IconUndo size={18} />,
         onSelect: () => void handleGlobalUndo(),
       },
@@ -849,7 +838,7 @@ function AppShell() {
             {
               id: 'redo',
               label: `다시 실행: ${undoInfo.redoLabel}`,
-              description: '되돌린 작업을 다시 적용합니다 (Ctrl+Shift+Z)',
+              description: '되돌린 작업을 다시 적용합니다' + keyHint(' (Ctrl+Shift+Z)'),
               icon: <IconRedo size={18} />,
               onSelect: () => void handleGlobalRedo(),
             },
@@ -858,7 +847,7 @@ function AppShell() {
       {
         id: 'quick-switcher',
         label: '빠른 이동',
-        description: '덱, 화면, 명령을 검색해 바로 이동 (Ctrl+K)',
+        description: '덱, 화면, 명령을 검색해 바로 이동' + keyHint(' (Ctrl+K)'),
         icon: <IconSearch size={18} />,
         onSelect: () => setCommandOpen(true),
       },
@@ -967,6 +956,11 @@ function AppShell() {
       </>
     );
   }
+
+  const openTab = (hash: string) => {
+    navigate(hash);
+    markTabEntry(hash);
+  };
 
   const navTabs: Array<{ id: RootTab; label: string; hash: string; icon: typeof IconDeck }> = [
     { id: 'decks', label: '학습', hash: '#/decks', icon: IconDeck },
@@ -1092,7 +1086,7 @@ function AppShell() {
                   type="button"
                   className={`amgi-nav-item ${isActive ? 'active' : ''}`}
                   aria-current={isActive ? 'page' : undefined}
-                  onClick={() => navigate(tab.hash)}
+                  onClick={() => openTab(tab.hash)}
                 >
                   <span className="amgi-nav-icon" aria-hidden="true">
                     <Icon size={24} />
@@ -1131,7 +1125,7 @@ function AppShell() {
                 type="button"
                 className={`amgi-nav-item ${isActive ? 'active' : ''}`}
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => navigate(tab.hash)}
+                onClick={() => openTab(tab.hash)}
               >
                 <span className="amgi-nav-icon" aria-hidden="true">
                   <Icon size={24} />
@@ -1201,7 +1195,7 @@ function AppShell() {
                 type="button"
                 className="amgi-btn amgi-btn-danger"
                 disabled={cleaningEmpty}
-                onClick={() => void handleDeleteEmptyCards()}
+                onClick={() => setConfirmEmpty(true)}
               >
                 {cleaningEmpty
                   ? '삭제 중...'
@@ -1218,6 +1212,16 @@ function AppShell() {
           )}
         </div>
       </SheetOrDialog>
+
+      <ConfirmEmptyCards
+        open={confirmEmpty}
+        count={emptyCardTotal}
+        onCancel={() => setConfirmEmpty(false)}
+        onConfirm={() => {
+          setConfirmEmpty(false);
+          void handleDeleteEmptyCards();
+        }}
+      />
 
       <AddActionSheet
         open={addSheetOpen}

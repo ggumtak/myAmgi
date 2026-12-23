@@ -10,6 +10,8 @@ export interface BrowserFilterState {
   /** Exact note type name (`note:` search). */
   notetype?: string;
   addedToday: boolean;
+  /** Answered at least once today (`rated:1`). */
+  studiedToday: boolean;
   freeText: string;
 }
 
@@ -18,8 +20,8 @@ export const STATE_OPTIONS: Array<{ value: number; label: string; token: string 
   { value: anki.SearchCardState.CARD_STATE_LEARN, label: '학습 중', token: 'is:learn' },
   { value: anki.SearchCardState.CARD_STATE_REVIEW, label: '복습', token: 'is:review' },
   { value: anki.SearchCardState.CARD_STATE_DUE, label: '오늘 만기', token: 'is:due' },
-  { value: anki.SearchCardState.CARD_STATE_SUSPENDED, label: '일시 중지', token: 'is:suspended' },
-  { value: anki.SearchCardState.CARD_STATE_BURIED, label: '숨김', token: 'is:buried' },
+  { value: anki.SearchCardState.CARD_STATE_SUSPENDED, label: '일시중단', token: 'is:suspended' },
+  { value: anki.SearchCardState.CARD_STATE_BURIED, label: '내일로 미룸', token: 'is:buried' },
 ];
 
 export const FLAG_OPTIONS: Array<{
@@ -113,10 +115,11 @@ function exactValueFor(tok: string, prefix: string): string | null {
   return unescapeExactValue(val);
 }
 
-const EMPTY_FILTERS: BrowserFilterState = {
+export const EMPTY_FILTERS: BrowserFilterState = {
   states: [],
   tags: [],
   addedToday: false,
+  studiedToday: false,
   freeText: '',
 };
 
@@ -138,7 +141,7 @@ export function parseQueryToFilters(query: string): BrowserFilterState {
   const lowerOf = (t: string) => t.toLowerCase().replace(/^"/, '');
   const countKind = (prefix: string) => tokens.filter((t) => lowerOf(t).startsWith(prefix)).length;
 
-  const result: BrowserFilterState = { states: [], tags: [], addedToday: false, freeText: '' };
+  const result: BrowserFilterState = { ...EMPTY_FILTERS, states: [], tags: [] };
   const leftover: string[] = [];
   const singleDeck = countKind('deck:') === 1;
   const singleTag = countKind('tag:') === 1;
@@ -182,6 +185,9 @@ export function parseQueryToFilters(query: string): BrowserFilterState {
     } else if (lower === 'added:1' && !result.addedToday) {
       result.addedToday = true;
       continue;
+    } else if (lower === 'rated:1' && !result.studiedToday) {
+      result.studiedToday = true;
+      continue;
     }
     leftover.push(tok);
   }
@@ -224,6 +230,9 @@ export function buildFilterNode(filters: BrowserFilterState): anki.SearchNode | 
   }
   if (filters.addedToday) {
     nodes.push({ addedInDays: 1 });
+  }
+  if (filters.studiedToday) {
+    nodes.push({ rated: { days: 1, rating: anki.SearchRating.RATING_ANY } });
   }
 
   if (nodes.length === 0) return null;
@@ -349,7 +358,7 @@ export function FilterBarAndSheet({
     filters.tags.length === 0
       ? '태그'
       : filters.tags.length === 1
-        ? `태그: ${filters.tags[0] === 'marked' ? '표시됨(별표)' : filters.tags[0]}`
+        ? `태그: ${filters.tags[0] === 'marked' ? '별표' : filters.tags[0]}`
         : `태그: ${filters.tags.length}개`;
 
   const toggleState = (val: number) => {
@@ -392,6 +401,24 @@ export function FilterBarAndSheet({
               <span>초기화</span>
             </button>
           )}
+
+          <button
+            type="button"
+            className="amgi-chip amgi-filter-chip"
+            aria-pressed={filters.studiedToday}
+            onClick={() => onChangeFilters({ ...filters, studiedToday: !filters.studiedToday })}
+          >
+            <span>오늘 학습함</span>
+          </button>
+
+          <button
+            type="button"
+            className="amgi-chip amgi-filter-chip"
+            aria-pressed={filters.addedToday}
+            onClick={() => onChangeFilters({ ...filters, addedToday: !filters.addedToday })}
+          >
+            <span>오늘 추가</span>
+          </button>
 
           <button
             type="button"
@@ -447,15 +474,6 @@ export function FilterBarAndSheet({
           >
             <span>{filters.notetype ? `유형: ${filters.notetype}` : '노트 유형'}</span>
             <IconChevronDown size={14} />
-          </button>
-
-          <button
-            type="button"
-            className="amgi-chip amgi-filter-chip"
-            aria-pressed={filters.addedToday}
-            onClick={() => onChangeFilters({ ...filters, addedToday: !filters.addedToday })}
-          >
-            <span>오늘 추가</span>
           </button>
         </div>
       </div>
@@ -693,7 +711,7 @@ export function FilterBarAndSheet({
                       className={`amgi-filter-option ${selected ? 'selected' : ''}`}
                       onClick={() => toggleTag(tag)}
                     >
-                      <span>{tag === 'marked' ? '표시됨 (별표 ★)' : tag}</span>
+                      <span>{tag === 'marked' ? '별표 ★' : tag}</span>
                       {selected && <IconCheck size={18} />}
                     </button>
                   );

@@ -5,6 +5,7 @@ import * as api from '../host';
 import * as ui from '../ui';
 import { AppProvider, useApp, type AppContextValue } from './AppContext';
 import { decideHidden, shouldFlush } from './studySync';
+import { waitingSave } from './waitingSaves';
 
 // Run the provider's actual effects on synthetic event targets after the server
 // render. Like a visibility event before a repaint, callbacks share live refs.
@@ -1080,6 +1081,92 @@ describe('an automatic sync that holds the cards when study opens', () => {
     await vi.advanceTimersByTimeAsync(600_000);
     expect(run).toHaveBeenCalledTimes(2);
     expect(abort).toHaveBeenCalledOnce();
+  });
+
+  it('gives way to a question set and goes out again after it', async () => {
+    const { route, run, abort } = await stalled();
+    route('#/jlpt/questions?set=daily');
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(abort).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(abort).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(run).toHaveBeenCalledOnce();
+    route('#/jlpt');
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives way to a save on the JLPT page and retries later, not at once', async () => {
+    const { route, run, abort } = await stalled();
+    route('#/jlpt');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(abort).not.toHaveBeenCalled(); // looking at the page needs no lock
+    let saved!: () => void;
+    void waitingSave(new Promise<void>(done => { saved = done; }));
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(abort).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(abort).toHaveBeenCalledOnce();
+    saved();
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(run).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets a sync go on when the save finished in time', async () => {
+    const { route, abort, run } = await stalled();
+    route('#/jlpt');
+    let saved!: () => void;
+    void waitingSave(new Promise<void>(done => { saved = done; }));
+    await vi.advanceTimersByTimeAsync(9_000);
+    saved();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(abort).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('gives a sync that starts during a save its own ten seconds', async () => {
+    const page = await mount();
+    page.route('#/jlpt');
+    const abort = vi.spyOn(api.host, 'syncAbort').mockResolvedValue({} as api.SyncStatus);
+    let saved!: () => void;
+    void waitingSave(new Promise<void>(done => { saved = done; }));
+    page.run.mockReturnValueOnce(new Promise(() => {}));
+    vi.advanceTimersByTime(60_000);
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    expect(page.run).toHaveBeenCalledOnce();
+    page.update(live);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(abort).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(abort).toHaveBeenCalledOnce();
+    saved();
+  });
+
+  it.each(['manual', 'upload'] as const)('a waiting save or question never stops a sync the owner started (%s)', async begin => {
+    const { route, abort } = await stalled(begin);
+    route('#/jlpt');
+    let saved!: () => void;
+    void waitingSave(new Promise<void>(done => { saved = done; }));
+    await vi.advanceTimersByTimeAsync(300_000);
+    route('#/jlpt/questions?set=daily');
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(abort).not.toHaveBeenCalled();
+    saved();
+  });
+
+  it.each([{ phase: 'download' }, { phase: 'backup' }, { phase: 'upload' }, { mediaRunning: true }] as const)(
+    'a waiting save leaves a full or media sync alone (%j)', async patch => {
+    const { route, update, abort } = await stalled();
+    update(patch);
+    route('#/jlpt');
+    let saved!: () => void;
+    void waitingSave(new Promise<void>(done => { saved = done; }));
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(abort).not.toHaveBeenCalled();
+    saved();
   });
 
   it('sends grades given after it when the app is left', async () => {

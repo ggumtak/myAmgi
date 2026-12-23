@@ -4,7 +4,9 @@ import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
 import { resolveVoice } from '../../audio/voice';
 import { checkedStates, currentToday } from '../../jlpt/TodayStudy';
+import { jlptDeckPatch } from '../../home/jlptLead';
 import { todayProgress } from '../../jlpt/studyPlan';
+import { leaveToPlan, replaceEntry, START_HASH } from '../../jlpt/startOnce';
 import { invalidatePlan } from '../../jlpt/availability';
 import * as host from '../../host';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
@@ -104,6 +106,9 @@ import {
   formatEstimatedRemainingKo,
   stripSoundTags,
   studyErrorText,
+  concatTemplateNodes,
+  HAS_AV_TAG,
+  replacePlayTags,
   studyAudio,
   type NextDueDeck,
 } from './studyHelpers';
@@ -167,8 +172,6 @@ const DUE_CHOICES = [['0', '오늘'], ['1', '내일'], ['3', '3일 뒤'], ['7', 
 const TYPEANS_REGEX = /\[\[type:((?:(?:cloze|nc):)*)([^\]]+)\]\]/gi;
 const HAS_TYPEANS_TAG = /\[\[type:[^\]]+\]\]/i;
 const HAS_TYPEANS_INPUT = /\bid\s*=\s*["']?typeans\b/i;
-const HAS_AV_TAG = /\[(?:sound:|anki:tts|anki:play)/i;
-const PLAY_TAG_REGEX = /\[anki:play:(q|a):(\d+)\]/g;
 
 /** Minimum ms after starting platform TTS during which stopAudio() will still issue platformTtsStop(). */
 const TTS_STOP_WINDOW_MS = 30_000;
@@ -194,23 +197,6 @@ function stripHtmlTags(html: string): string {
     return (doc.body.textContent ?? '').trim();
   }
   return html.replace(/<[^>]*>/g, '').trim();
-}
-
-function concatTemplateNodes(
-  nodes: anki.RenderCardResponse['questionNodes'] | undefined
-): string {
-  if (!nodes || nodes.length === 0) return '';
-  return nodes
-    .map((n) => n.text ?? n.replacement?.currentText ?? '')
-    .join('');
-}
-
-function replacePlayTags(html: string, hidePlayButtons: boolean): string {
-  if (!html) return '';
-  return html.replace(PLAY_TAG_REGEX, (_full, side: string, idx: string) => {
-    if (hidePlayButtons) return '';
-    return `<a class="replay-button soundLink tappable" href="#" data-myamgi-sound="${side}:${idx}" aria-label="오디오 재생"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><path d="M26 20 L46 32 L26 44 Z"/></svg></a>`;
-  });
 }
 
 function replaceFrontTypeInput(html: string): string {
@@ -307,6 +293,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const {
     prefs,
     setPref,
+    patchPrefsFromLatest,
     resolvedTheme,
     collectionVersion,
     bumpCollection,
@@ -499,7 +486,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   useLayoutEffect(() => {
     if (!showAnswer) return;
     answerShownAtRef.current = performance.now();
-    pressedAtRef.current = null;
   }, [showAnswer]);
 
   // Keep clock updates local to the badge so they don't re-render the reviewer.
@@ -1235,7 +1221,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const loadedVersionRef = useRef(collectionVersion);
   useEffect(() => {
     if (today && !flow) {
-      window.location.replace('#/jlpt?start=1');
+      replaceEntry(START_HASH);
       return;
     }
     if (loadedDeckIdRef.current !== deckId) {
@@ -1943,10 +1929,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     loadGenRef.current++;
     stopAudio();
     const [mode, success, failure] = ({
-      buryCard: [anki.BuryOrSuspendMode.BURY_USER, '이 카드를 내일까지 숨겼습니다.', '카드를 숨기지 못했습니다.'],
-      buryNote: [anki.BuryOrSuspendMode.BURY_USER, '이 노트의 카드를 내일까지 숨겼습니다.', '노트를 숨기지 못했습니다.'],
-      suspendCard: [anki.BuryOrSuspendMode.SUSPEND, '카드를 일시 중지했습니다.', '카드를 일시 중지하지 못했습니다.'],
-      suspendNote: [anki.BuryOrSuspendMode.SUSPEND, '이 노트의 모든 카드를 일시 중지했습니다.', '노트를 일시 중지하지 못했습니다.'],
+      buryCard: [anki.BuryOrSuspendMode.BURY_USER, '이 카드를 내일로 미뤘습니다.', '카드를 미루지 못했습니다.'],
+      buryNote: [anki.BuryOrSuspendMode.BURY_USER, '이 노트의 카드를 내일로 미뤘습니다.', '노트를 미루지 못했습니다.'],
+      suspendCard: [anki.BuryOrSuspendMode.SUSPEND, '카드를 일시중단했습니다.', '카드를 일시중단하지 못했습니다.'],
+      suspendNote: [anki.BuryOrSuspendMode.SUSPEND, '이 노트의 모든 카드를 일시중단했습니다.', '노트를 일시중단하지 못했습니다.'],
     } as const)[action];
     try {
       const shown = flow && activeCard?.card;
@@ -2123,10 +2109,16 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     showToast,
   ]);
 
+  // Home offers the deck selected last. It must know when a JLPT session, not the owner, chose it.
+  const selectedDeck = !queued ? 0 : flow ? anki.toNumber(flow.deck?.id) : deckId;
+  useEffect(() => {
+    if (selectedDeck) void patchPrefsFromLatest(latest => jlptDeckPatch(latest, selectedDeck, loop));
+  }, [selectedDeck, loop, patchPrefsFromLatest]);
+
   const leaveStudy = useCallback(() => {
     stopAudio();
     if (flow) {
-      window.location.replace('#/jlpt');
+      leaveToPlan();
       return;
     }
     if (!activeCard) {
@@ -2582,7 +2574,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const openEditor = useCallback(() => {
     const nid = activeCard?.card?.noteId;
     if (nid === undefined) return false;
-    editedAnswer = showAnswerRef.current && prepared
+    // Not while its grade is being saved: the card may come back as a new question.
+    editedAnswer = showAnswerRef.current && prepared && !answeringRef.current && !needsTypedAnswer(prepared)
       ? { cardId: prepared.cardId, elapsed: timer.elapsed() } : null;
     stopAudio();
     navigate(`#/note/${anki.toNumber(nid)}?from=study`);
@@ -3086,7 +3079,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                     })
                     .catch((err) =>
                       showToast(
-                        studyErrorText(err, '미룬 카드를 꺼내지 못했습니다.'),
+                        studyErrorText(err, '미룬 카드를 되돌리지 못했습니다.'),
                         'error'
                       )
                     );
@@ -3721,7 +3714,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 <IconEye size={20} />
               </span>
               <span className="amgi-action-item-text">
-                <span>카드 숨기기</span>
+                <span>카드 내일로 미루기</span>
                 <span className="amgi-action-item-desc">내일까지 이 카드를 건너뜁니다<span className="amgi-key-hint"> (-)</span></span>
               </span>
             </button>
@@ -3738,8 +3731,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 <IconEye size={20} />
               </span>
               <span className="amgi-action-item-text">
-                <span>노트 숨기기</span>
-                <span className="amgi-action-item-desc">같은 노트의 다른 카드도 내일까지 숨깁니다<span className="amgi-key-hint"> (=)</span></span>
+                <span>노트 내일로 미루기</span>
+                <span className="amgi-action-item-desc">같은 노트의 다른 카드도 내일로 미룹니다<span className="amgi-key-hint"> (=)</span></span>
               </span>
             </button>
 
@@ -3755,7 +3748,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 <IconPause size={20} />
               </span>
               <span className="amgi-action-item-text">
-                <span>카드 일시 중지</span>
+                <span>카드 일시중단</span>
                 <span className="amgi-action-item-desc">직접 풀기 전까지 이 카드가 나오지 않습니다<span className="amgi-key-hint"> (@)</span></span>
               </span>
             </button>
@@ -3772,8 +3765,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 <IconPause size={20} />
               </span>
               <span className="amgi-action-item-text">
-                <span>노트 전체 일시 중지</span>
-                <span className="amgi-action-item-desc">이 노트에 속한 모든 카드를 일시 중지합니다<span className="amgi-key-hint"> (!)</span></span>
+                <span>노트 전체 일시중단</span>
+                <span className="amgi-action-item-desc">이 노트에 속한 모든 카드를 일시중단합니다<span className="amgi-key-hint"> (!)</span></span>
               </span>
             </button>
 

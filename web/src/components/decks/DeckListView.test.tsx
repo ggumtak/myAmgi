@@ -59,3 +59,11 @@ it('reserves the week and progress only while statistics are being read', () => 
   expect(goal(true)).not.toContain('장 완료. 목표 설정');
   expect(goal(false)).not.toMatch(/amgi-week-link|amgi-progress/);
 });
+
+it('says which decks the daily number covers when the JLPT card stands beside it', () => {
+  const goal = (scope?: string) => renderToStaticMarkup(<DailyGoal goal={{ mode: 'allDue', targetCards: 30 }} streak={null}
+    due={12} pace={null} scope={scope} onEdit={() => {}} onStreak={() => {}} />);
+  expect(goal('전체')).toMatch(/aria-label="전체\. [^"]*12/);
+  expect(goal('전체')).toContain('amgi-goal-scope">전체<');
+  expect(goal()).not.toContain('amgi-goal-scope');
+});
