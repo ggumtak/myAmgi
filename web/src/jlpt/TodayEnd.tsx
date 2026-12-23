@@ -33,6 +33,18 @@ export default function TodayEnd({ flow, leave, summary }: { flow: TodayStudy; l
   </>;
 }
 
+const courseNames = { kanji: '한자', words: '단어', grammar: '문법' };
+
+// Levels that share a deck share its limit, and two courses can both have an N2 deck.
+function limitedDecks(limits: TodayStudy['work']['limits']) {
+  const decks = new Map<number, Map<string, string[]>>();
+  for (const { deckId, course, label } of limits) {
+    const deck = decks.get(deckId) ?? new Map<string, string[]>();
+    decks.set(deckId, deck.set(courseNames[course], [...deck.get(courseNames[course]) ?? [], label]));
+  }
+  return [...decks].map(([id, deck]) => ({ id, name: [...deck].map(([course, labels]) => `${course} ${labels.join('·')}`).join(', ') }));
+}
+
 export function TodayEndView({ limits, blocked, rollover, next, summary, leave, restart, extend, options, open }: {
   limits: TodayStudy['work']['limits']; blocked: TodayStudy['work']['blocked']; rollover: boolean;
   next?: Next; summary?: ReactNode; leave: () => void; restart: () => void;
@@ -62,8 +74,8 @@ export function TodayEndView({ limits, blocked, rollover, next, summary, leave, 
         onClick={() => open('#/jlpt/questions?set=daily')}>{copy['jlpt.session.nextQuestions']}</button>}
       {!!blocked.size && <button type="button" className="amgi-btn amgi-btn-secondary"
         onClick={() => options([...blocked][0])}>{copy['loop.options']}</button>}
-      {limits.map(d => <button type="button" key={d.deckId} className="amgi-btn amgi-btn-secondary"
-        onClick={() => extend(d.deckId)}>{copy['jlpt.session.endLimitDeck'](d.label)}</button>)}
+      {limitedDecks(limits).map(({ id, name }) => <button type="button" key={id} className="amgi-btn amgi-btn-secondary"
+        onClick={() => extend(id)}>{copy['jlpt.session.endLimitDeck'](name)}</button>)}
       <button type="button" className="amgi-btn amgi-btn-primary" onClick={leave}>{copy['jlpt.session.endLeave']}</button>
     </>}>{summary}</EmptyState>;
 }

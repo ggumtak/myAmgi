@@ -276,10 +276,19 @@ export function Practice({ plan }: { plan: Plan }) {
   const [failed, setFailed] = useState<Timer>();
   const [choice, choose] = useState<Partial<Record<Skill, string>>>({});
   const row = useRef<HTMLLIElement>(null);
-  // The end of Today's cards links here.
+  // The end of Today's cards links here. The rows above keep growing while their reads
+  // arrive, so follow them until the page has settled or is touched.
+  const following = useRef(true);
   useEffect(() => {
-    if (location.hash === '#/jlpt?to=practice') row.current?.scrollIntoView();
+    if (location.hash !== '#/jlpt?to=practice') return;
+    const stop = () => { following.current = false; };
+    const timer = setTimeout(stop, 3000);
+    window.addEventListener('pointerdown', stop, true);
+    return () => { clearTimeout(timer); window.removeEventListener('pointerdown', stop, true); };
   }, []);
+  useEffect(() => {
+    if (following.current && location.hash === '#/jlpt?to=practice') row.current?.scrollIntoView();
+  }, [plan]);
   const timer = practice && activeTimer(practice.stamp, prefs);
   async function start(t: Timer) {
     if (!practice || pending) return;
