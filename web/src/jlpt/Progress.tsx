@@ -92,7 +92,7 @@ export function Progress({ plan }: { plan: Plan }) {
     <div className="jlpt-section">
       <div>
         <h2 className="jlpt-title">{plan.goal.level}까지의 진도</h2>
-        <div className="jlpt-muted">시작은 한 번 이상 본 항목이에요. 등급을 누르면 장기 기억(복습 간격 21일 이상)과 정지된 카드를 따로 볼 수 있어요.</div>
+        <div className="jlpt-muted">시작은 한 번 이상 본 항목이에요. 등급을 누르면 장기 기억(복습 간격 21일 이상)과 일시중단 카드를 따로 볼 수 있어요.</div>
       </div>
       <CourseTable rows={data.rows} course="words" />
       <CourseTable rows={data.rows} course="grammar" />

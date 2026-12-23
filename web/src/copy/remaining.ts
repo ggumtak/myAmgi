@@ -17,7 +17,11 @@ export const copy = {
   'study.loadFailed': '앱 안에서 잠시 응답이 없었어요. 공부한 기록은 남아 있으니 다시 시도해 주세요.',
   'study.due.custom': '직접 입력',
   'study.due.hint': '3은 3일 뒤로, 1-7은 1~7일 사이 무작위로 정해져요. 7!처럼 쓰면 복습 간격도 7일로 바뀌어요.',
-  'study.unbury': '미룬 카드 꺼내기',
+  'study.unbury': '미룬 카드 다시 보기',
+  // Neon. The search text has an unclosed quote or bracket.
+  'browser.unclosed.title': '아직 검색할 수 없어요',
+  'browser.unclosed.body': '닫히지 않은 따옴표나 괄호를 닫거나 지워 주세요.',
+  'browser.unclosed.clear': '검색어 지우기',
   // Neon section 5. Today's core session and the study-day boundary.
   'jlpt.today.start': '오늘 공부',
   'jlpt.today.resume': '오늘 공부 이어하기',

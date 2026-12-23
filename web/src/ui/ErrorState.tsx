@@ -5,7 +5,9 @@ import { IconCheck, IconCopy, IconRefresh, IconShield } from './Icons';
 export interface ErrorStateProps {
   title?: string;
   message: string;
+  /** Goes into the copied report. Shown on screen only with `showLog`. */
   errorLog?: string;
+  showLog?: boolean;
   onRetry?: () => void;
   retryLabel?: string;
 }
@@ -14,6 +16,7 @@ export function ErrorState({
   title = '문제가 발생했습니다',
   message,
   errorLog,
+  showLog = false,
   onRetry,
   retryLabel = '다시 시도',
 }: ErrorStateProps) {
@@ -39,7 +42,7 @@ export function ErrorState({
       </span>
       <h2 className="amgi-error-head">{title}</h2>
       <p className="amgi-error-msg">{message}</p>
-      {errorLog && <pre className="amgi-error-detail">{errorLog}</pre>}
+      {showLog && errorLog && <pre className="amgi-error-detail">{errorLog}</pre>}
       <div className="amgi-error-actions">
         {onRetry && (
           <button

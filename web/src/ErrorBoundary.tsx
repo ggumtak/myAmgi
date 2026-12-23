@@ -179,6 +179,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
               : '예기치 못한 오류가 발생했습니다.'
           }
           errorLog={errorLog}
+          showLog
           onRetry={this.handleRetry}
           retryLabel={this.props.reloadOnRetry ? '다시 불러오기' : '다시 시도'}
         />
