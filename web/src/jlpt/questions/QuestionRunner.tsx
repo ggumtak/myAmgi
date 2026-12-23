@@ -272,7 +272,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
               )}
               <div className="jlpt-q-list" role="group" aria-label="보기">
                 {item.choices.map((option, i) => (
-                  <button key={option.id} className="jlpt-q-choice" type="button" aria-pressed={option.id === choice || placed.includes(option.id)}
+                  <button key={option.id} className={placed.includes(option.id) ? 'jlpt-q-choice is-placed' : 'jlpt-q-choice'} type="button" aria-pressed={option.id === choice || placed.includes(option.id)}
                     disabled={busy || placed.includes(option.id)} onClick={() => { choose(option.id); anchor.current?.focus({ preventScroll: true }); }}>
                     <span>{i + 1}</span><span lang="ja" className="jlpt-q-jp">{option.front}</span>
                   </button>
