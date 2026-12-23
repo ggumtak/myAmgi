@@ -21,7 +21,12 @@ import {
   useMinWidth,
   useToast,
 } from '../../ui';
+import { copy } from '../../copy/edits';
+import { DraftBanner } from './DraftBanner';
+import { draftContent, draftsFor, draftState, type NoteDraft } from './noteDraft';
 import { applyEdits, sameNote } from './noteEdits';
+import { pendingMedia } from './pendingMedia';
+import { isAsked, useNoteDraft } from './useNoteDraft';
 import { ChangeNotetypeDialog } from '../notetypes/ChangeNotetypeDialog';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import {
@@ -173,10 +178,21 @@ export const NoteEditorView: React.FC<{
   // Ref-backed so back handlers and async save paths never read a stale value.
   const dirtyRef = useRef(false);
   const [dirty, setDirtyState] = useState(false);
+  /** The field contents by position, with those that the chosen note type has no field for. */
+  const keptFieldsRef = useRef<string[]>([]);
+  const allFields = () => [...fields, ...keptFieldsRef.current.slice(fields.length)];
+  const allFieldsRef = useRef(allFields);
+  allFieldsRef.current = allFields;
+  const draft = useNoteDraft(`${noteId ?? 0}/${defaultDeckId ?? 0}`, dirtyRef,
+    () => note && draftContent(note, allFields(), tags, selectedDeckId, initialDeckId),
+    [dirty, note, fields, tags, selectedDeckId]);
+  const clearDraft = draft.clear;
+  const [offers, setOffers] = useState<NoteDraft[]>([]);
   const setDirty = useCallback((next: boolean) => {
     dirtyRef.current = next;
     setDirtyState(next);
-  }, []);
+    if (!next) clearDraft();
+  }, [clearDraft]);
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
   /** Where "discard" goes instead of back (set by the duplicate banner). */
   const leaveTargetRef = useRef<string | null>(null);
@@ -199,6 +215,18 @@ export const NoteEditorView: React.FC<{
   const [recording, setRecording] = useState(false);
   const [recordingSecs, setRecordingSecs] = useState(0);
   const [mic] = useState(microphone);
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const [media] = useState(() => pendingMedia(setMediaBusy));
+  const recordingJobRef = useRef<ReturnType<typeof media.start> | null>(null);
+  type SubmitOptions = { confirmedMissingCloze?: boolean; exitAfterSave?: boolean };
+  /** Set while Add or Save waits for a picture or sound. */
+  const mediaWaitRef = useRef<object | null>(null);
+  const [mediaWaiting, setMediaWaiting] = useState(false);
+  const [submitNow, setSubmitNow] = useState<{ opts?: SubmitOptions } | null>(null);
+  const stopWaiting = useCallback(() => {
+    mediaWaitRef.current = null;
+    setMediaWaiting(false);
+  }, []);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const fieldRefs = useRef<Array<RichFieldInputHandle | null>>([]);
@@ -275,6 +303,44 @@ export const NoteEditorView: React.FC<{
     if (document.activeElement === document.body) target?.focus();
   }, [saving]);
 
+  /** Puts the kept edits back into the open note. Nothing is stored until she saves. */
+  const resumeDraft = async (kept: NoteDraft, base: { note: anki.Note; notetype: anki.Notetype }) => {
+    try {
+      let { note: target, notetype: type } = base;
+      if (isAddMode && anki.notetypeKey(type.id) !== kept.notetypeId) {
+        const id = anki.notetypeLong(kept.notetypeId);
+        [type, target] = await Promise.all([anki.getNotetype(id), anki.newNote(id)]);
+      }
+      // A picture or sound on its way belongs to the note that is open now.
+      if (media.busy) return;
+      if (type !== base.notetype) {
+        applyStickyFromNotetype(type);
+        setPreviewOrd(0);
+      }
+      draft.adopt(kept.id);
+      setNotetype(type);
+      setNote(target);
+      keptFieldsRef.current = isAddMode ? kept.fields.map((f) => f ?? '') : [];
+      setFields((type.fields ?? []).map((_, idx) => kept.fields[idx] ?? target.fields?.[idx] ?? ''));
+      setTags(kept.tags ?? target.tags ?? []);
+      if (kept.deckId) setSelectedDeckId(kept.deckId);
+      setDirty(true);
+      setOffers(draftsFor(target, initialDeckId, kept.id));
+    } catch {
+      // The note type is gone. The text can still be copied.
+      setOffers((prev) => prev.map((d) => (d.id === kept.id ? { ...d, notetypeId: '' } : d)));
+    }
+  };
+  const resumeDraftRef = useRef(resumeDraft);
+  resumeDraftRef.current = resumeDraft;
+
+  const offerDrafts = useCallback((target: anki.Note, type: anki.Notetype, deckId: number) => {
+    const found = draftsFor(target, deckId, draft.id.current);
+    setOffers(found);
+    const wanted = found.find((d) => isAsked(d.id));
+    if (wanted && draftState(wanted, target, deckId) === 'ready') void resumeDraftRef.current(wanted, { note: target, notetype: type });
+  }, [draft.id]);
+
   const loadInitial = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
@@ -323,8 +389,10 @@ export const NoteEditorView: React.FC<{
           (loadedNt.fields ?? []).map((_, idx) => blankNote.fields?.[idx] ?? '')
         );
         setTags(blankNote.tags ?? []);
+        keptFieldsRef.current = [];
         applyStickyFromNotetype(loadedNt);
         setDirty(false);
+        offerDrafts(blankNote, loadedNt, targetDeck || 1);
       } else {
         const [loadedNote, cids] = await Promise.all([
           anki.getNote(noteId!),
@@ -342,11 +410,13 @@ export const NoteEditorView: React.FC<{
         setNotetype(loadedNt);
         setNote(loadedNote);
         sentRef.current = [];
+        keptFieldsRef.current = [];
         setFields(
           (loadedNt.fields ?? []).map((_, idx) => loadedNote.fields?.[idx] ?? '')
         );
         setTags(loadedNote.tags ?? []);
         setDirty(false);
+        offerDrafts(loadedNote, loadedNt, deckForNote);
       }
     } catch (err) {
       setLoadError(
@@ -355,7 +425,7 @@ export const NoteEditorView: React.FC<{
     } finally {
       setLoading(false);
     }
-  }, [isAddMode, noteId, defaultDeckId, prefs, applyStickyFromNotetype, setDirty]);
+  }, [isAddMode, noteId, defaultDeckId, prefs, applyStickyFromNotetype, offerDrafts, setDirty]);
 
   useEffect(() => {
     void loadInitial();
@@ -366,18 +436,23 @@ export const NoteEditorView: React.FC<{
   // this only guards leaving with unsaved edits.
   useEffect(() => {
     return registerBackHandler(() => {
-      if (dirtyRef.current) {
+      if (dirtyRef.current || media.busy) {
+        stopWaiting();
         setDiscardDialogOpen(true);
         return true;
       }
       return false;
     });
-  }, [registerBackHandler]);
+  }, [registerBackHandler, media, stopWaiting]);
 
   useEffect(() => {
     setRecording(false);
-    return mic.dispose;
-  }, [mic, noteId, defaultDeckId]);
+    return () => {
+      mic.dispose();
+      stopWaiting();
+      media.reset();
+    };
+  }, [mic, media, stopWaiting, noteId, defaultDeckId]);
 
   const isClozeNotetype =
     notetype?.config?.kind === anki.NotetypeKind.KIND_CLOZE;
@@ -521,9 +596,13 @@ export const NoteEditorView: React.FC<{
       ]);
       setNotetype(loadedNt);
       setNote(blank);
-      setFields((prev) =>
-        (loadedNt.fields ?? []).map((_, idx) => prev[idx] ?? blank.fields?.[idx] ?? '')
-      );
+      const all = allFieldsRef.current();
+      const count = loadedNt.fields?.length ?? 0;
+      if (all.slice(count).some((f, i) => count + i < fields.length && !isFieldHtmlEmpty(f))) {
+        showToast(copy['type.hidden']);
+      }
+      keptFieldsRef.current = all;
+      setFields((loadedNt.fields ?? []).map((_, idx) => all[idx] ?? blank.fields?.[idx] ?? ''));
       setPreviewOrd(0);
       applyStickyFromNotetype(loadedNt);
       void setPref('editor.lastNotetypeId', ntid).catch(() => undefined);
@@ -598,38 +677,35 @@ export const NoteEditorView: React.FC<{
     target.insertCloze(nextNum);
   };
 
-  const handleImagePick = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  /** Stores a picture or sound and puts it into the field that was in use when it was chosen. */
+  const putMedia = async (name: string, file: Blob, sound: boolean, done: string, failed: string,
+    idx = focusedFieldIdx, job = media.start()) => {
     try {
       const data = new Uint8Array(await file.arrayBuffer());
-      const savedName = await anki.addMediaFile(file.name, data);
-      fieldRefs.current[focusedFieldIdx]?.insertMediaHtml(`<img src="${savedName}">`);
-      showToast('이미지를 추가했습니다.', 'success');
+      if (!job.current) return;
+      const savedName = await anki.addMediaFile(name, data);
+      if (!job.current) return;
+      const field = fieldRefs.current[idx];
+      field?.insertMediaHtml(sound ? `[sound:${savedName}]` : `<img src="${savedName}">`);
+      job.done(Boolean(field));
+      if (field) showToast(done, 'success');
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '이미지를 올리지 못했습니다.',
-        'error'
-      );
+      if (!job.current) return;
+      job.done(false);
+      showToast(err instanceof Error ? err.message : failed, 'error');
     }
   };
 
-  const handleAudioPick = async (e: ChangeEvent<HTMLInputElement>) => {
+  const handleImagePick = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
-    try {
-      const data = new Uint8Array(await file.arrayBuffer());
-      const savedName = await anki.addMediaFile(file.name, data);
-      fieldRefs.current[focusedFieldIdx]?.insertMediaHtml(`[sound:${savedName}]`);
-      showToast('오디오를 추가했습니다.', 'success');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '오디오를 올리지 못했습니다.',
-        'error'
-      );
-    }
+    if (file) void putMedia(file.name, file, false, '이미지를 추가했습니다.', '이미지를 올리지 못했습니다.');
+  };
+
+  const handleAudioPick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void putMedia(file.name, file, true, '오디오를 추가했습니다.', '오디오를 올리지 못했습니다.');
   };
 
   const handleToggleRecord = async () => {
@@ -644,27 +720,18 @@ export const NoteEditorView: React.FC<{
     }
 
     await mic.toggle(setRecording, () => {
+      recordingJobRef.current?.done(false);
       showToast('마이크 권한을 사용할 수 없어 파일 선택기를 엽니다.');
       audioInputRef.current?.click();
-    }, () => showToast('녹음 저장에 실패했습니다.', 'error'), () => {
+    }, () => {
+      recordingJobRef.current?.done(false);
+      showToast('녹음 저장에 실패했습니다.', 'error');
+    }, () => {
       const targetFieldIdx = focusedFieldIdxRef.current;
-      return async (blob, current) => {
-        const ext = blob.type.includes('ogg') ? 'ogg' : 'webm';
-        try {
-          const data = new Uint8Array(await blob.arrayBuffer());
-          if (!current()) return;
-          const savedName = await anki.addMediaFile(`rec_${Date.now()}.${ext}`, data);
-          if (!current()) return;
-          fieldRefs.current[targetFieldIdx]?.insertMediaHtml(`[sound:${savedName}]`);
-          showToast('녹음 파일을 추가했습니다.', 'success');
-        } catch (err) {
-          if (!current()) return;
-          showToast(
-            err instanceof Error ? err.message : '녹음 저장에 실패했습니다.',
-            'error'
-          );
-        }
-      };
+      // The note waits for the sound from here on, not only from the end of the recording.
+      const job = (recordingJobRef.current = media.start());
+      return (blob) => void putMedia(`rec_${Date.now()}.${blob.type.includes('ogg') ? 'ogg' : 'webm'}`, blob, true,
+        '녹음 파일을 추가했습니다.', '녹음 저장에 실패했습니다.', targetFieldIdx, job);
     });
   };
 
@@ -705,11 +772,20 @@ export const NoteEditorView: React.FC<{
     }
   };
 
-  const handleSubmit = async (opts?: {
-    confirmedMissingCloze?: boolean;
-    exitAfterSave?: boolean;
-  }) => {
-    if (!notetype || saving) return;
+  const handleSubmit = async (opts?: SubmitOptions) => {
+    if (!notetype || saving || mediaWaitRef.current) return;
+    if (media.busy) {
+      const wait = (mediaWaitRef.current = {});
+      setMediaWaiting(true);
+      if (recording) void handleToggleRecord();
+      const inserted = await media.settled();
+      if (mediaWaitRef.current !== wait) return;
+      stopWaiting();
+      // Continue once the inserted text is part of the note.
+      if (inserted) setSubmitNow({ opts });
+      return;
+    }
+    const draftId = draft.id.current;
     // Commit a tag still being typed (e.g. Ctrl+Enter / Ctrl+S without leaving the tag box).
     const flushedTags = tagInputRef.current?.flush() ?? tags;
     const payload: AnkiTypes.notes.Note.$Properties = { ...currentNotePayload, tags: flushedTags };
@@ -747,17 +823,19 @@ export const NoteEditorView: React.FC<{
       }
 
       if (isAddMode) {
+        // Asked for first: once the note is added, nothing may fail and leave its text in the form.
+        const blank = opts?.exitAfterSave ? null : await anki.newNote(notetype.id);
         const createdCount = await addOnce(payload);
+        clearDraft(draftId);
+        setDirty(false);
         bumpCollection();
         showToast(`노트가 추가되었습니다 (카드 ${createdCount}장).`, 'success');
 
-        if (opts?.exitAfterSave) {
-          setDirty(false);
+        if (!blank) {
           goBack('#/decks', { force: true });
           return;
         }
 
-        const blank = await anki.newNote(notetype.id);
         setNote(blank);
         setEmptyWarn(false);
         setFields((prev) =>
@@ -765,11 +843,12 @@ export const NoteEditorView: React.FC<{
             pinnedFields[idx] ? prev[idx] ?? '' : ''
           )
         );
-        setDirty(false);
+        keptFieldsRef.current = [];
         setFocusedFieldIdx(0);
         window.setTimeout(() => fieldRefs.current[0]?.focus(), 30);
       } else {
         await saveExistingNote(payload);
+        clearDraft(draftId);
         bumpCollection();
         setDirty(false);
         showToast('노트를 저장했습니다.', 'success');
@@ -787,6 +866,11 @@ export const NoteEditorView: React.FC<{
 
   const handleSubmitRef = useRef(handleSubmit);
   handleSubmitRef.current = handleSubmit;
+  useEffect(() => {
+    if (!submitNow) return;
+    setSubmitNow(null);
+    void handleSubmitRef.current(submitNow.opts);
+  }, [submitNow]);
   const handleInsertClozeRef = useRef(handleInsertCloze);
   handleInsertClozeRef.current = handleInsertCloze;
 
@@ -824,7 +908,7 @@ export const NoteEditorView: React.FC<{
         dupe: { notetypeId: notetype.id, firstField: fields[0] ?? '' },
       });
       const target = `#/browse?q=${encodeURIComponent(q)}`;
-      if (dirtyRef.current) {
+      if (dirtyRef.current || media.busy) {
         // Leaving drops the typed note: ask first, like the back button does.
         leaveTargetRef.current = target;
         setDiscardDialogOpen(true);
@@ -963,12 +1047,12 @@ export const NoteEditorView: React.FC<{
           </button>
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || mediaWaiting}
             className="amgi-btn amgi-btn-primary amgi-btn-sm"
             onClick={() => void handleSubmit()}
           >
             <IconCheck size={16} />
-            <span>{saving ? '처리 중...' : isAddMode ? '추가' : '저장'}</span>
+            <span>{mediaWaiting ? copy['media.busy'] : saving ? '처리 중...' : isAddMode ? '추가' : '저장'}</span>
           </button>
         </div>
       </header>
@@ -979,6 +1063,19 @@ export const NoteEditorView: React.FC<{
         }`.trim()}
       >
         <div className="amgi-editor-form-pane" inert={saving}>
+          {offers[0] && note && (
+            <DraftBanner
+              draft={offers[0]}
+              changed={!offers[0].notetypeId || draftState(offers[0], note, initialDeckId) === 'changed'}
+              busy={mediaBusy}
+              onResume={() => void resumeDraft(offers[0], { note, notetype })}
+              onDrop={() => {
+                clearDraft(offers[0].id);
+                setOffers((prev) => prev.slice(1));
+              }}
+            />
+          )}
+
           {/* Deck & NoteType Pickers */}
           <div className="amgi-editor-pickers">
             <div className="amgi-editor-picker-box">
@@ -1011,6 +1108,7 @@ export const NoteEditorView: React.FC<{
                   id="note-type-select"
                   className="amgi-select"
                   value={anki.notetypeKey(notetype.id)}
+                  disabled={mediaBusy}
                   onChange={(e) =>
                     void handleSwitchNotetypeInAddMode(e.target.value)
                   }
@@ -1036,6 +1134,7 @@ export const NoteEditorView: React.FC<{
                   <button
                     type="button"
                     className="amgi-btn amgi-btn-secondary amgi-btn-sm"
+                    disabled={mediaBusy}
                     onClick={() => setChangeNtOpen(true)}
                   >
                     변경...
@@ -1394,6 +1493,7 @@ export const NoteEditorView: React.FC<{
                 pasteStripsFormatting={pasteStrips}
                 onFocus={handleFieldFocus}
                 onChange={handleFieldChange}
+                startMedia={media.start}
               />
 
               {idx === 0 && fieldCheckBanner && (

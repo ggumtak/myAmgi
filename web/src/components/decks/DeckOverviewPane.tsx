@@ -1,6 +1,7 @@
 import { CustomStudySheet } from './CustomStudySheet';
 import React, { useEffect, useMemo, useState } from 'react';
 import * as anki from '../../anki';
+import { inTurn } from '../../collectionTurn';
 import { useApp } from '../../context/AppContext';
 import {
   ErrorState,
@@ -364,12 +365,17 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
     if (!deckObj || deckObj.filtered) return;
     setBusyAction('desc');
     try {
-      await anki.updateDeck({
-        ...deckObj,
-        normal: {
-          ...(deckObj.normal ?? {}),
-          description: descDraft,
-        },
+      // Write over the deck as it is now, not as it was when this screen opened.
+      await inTurn(async () => {
+        const stored = await anki.getDeck(deckId);
+        if (stored.filtered) return;
+        await anki.updateDeck({
+          ...stored,
+          normal: {
+            ...(stored.normal ?? {}),
+            description: descDraft,
+          },
+        });
       });
       setDescEditOpen(false);
       showToast('덱 설명을 저장했습니다.', 'success');

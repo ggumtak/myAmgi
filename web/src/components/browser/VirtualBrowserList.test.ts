@@ -4,7 +4,7 @@ import { columnSetup } from './VirtualBrowserList';
 
 afterEach(() => vi.restoreAllMocks());
 
-it('requires an explicit retry after setup failure and reuses columns on row retry', async () => {
+it('requires an explicit retry after setup failure and sets the columns again on row retry', async () => {
   const setup = vi.spyOn(anki, 'setActiveBrowserColumns').mockRejectedValueOnce(Error()).mockResolvedValue(undefined);
   const columns = columnSetup();
   const viewport = () => columns.ensure('C:deck', ['deck']);
@@ -13,7 +13,10 @@ it('requires an explicit retry after setup failure and reuses columns on row ret
   expect(setup).toHaveBeenCalledOnce();
   columns.retry();
   expect(await viewport()).toBe(true);
-  columns.retry();
   expect(await viewport()).toBe(true);
   expect(setup).toHaveBeenCalledTimes(2);
+  // Rows also fail when a restore or full sync reopened the collection without columns.
+  columns.retry();
+  expect(await viewport()).toBe(true);
+  expect(setup).toHaveBeenCalledTimes(3);
 });

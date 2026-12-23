@@ -228,7 +228,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   }, []);
   const JlptCard = useJlptCard(prefs[HOME_PREF] !== false);
   // Both are ready before the tree in practice. If not, wait instead of moving the list later.
-  const ordering = jlptFirst === undefined || (jlptFirst && JlptCard === undefined);
+  const ordering = jlptFirst === undefined || (jlpt !== 'none' && JlptCard === undefined);
   const settled = !loading && !ordering;
   useKeptScroll(
     isWide ? 'decks/split' : 'decks/page',

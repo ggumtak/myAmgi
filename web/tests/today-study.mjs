@@ -217,6 +217,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.waitForTimeout(1100);
     await page.goBack();
     await page.locator('.amgi-rate-again:enabled').waitFor();
+    await page.waitForTimeout(350); // the first card on a new screen takes no tap for 300 ms
     assert.deepEqual(await page.locator('.amgi-study-timer').allTextContents(), time);
     await progress(done, total);
     await page.locator('.amgi-rate-again').dispatchEvent('click');
