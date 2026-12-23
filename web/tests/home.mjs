@@ -167,6 +167,62 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  // The JLPT card stands first only while its stored summary has work left, from the first frame on,
+  // and its button opens the session page at once even though the plan is still being read.
+  for (const end of [undefined, 'done']) {
+    const page = await browser.newPage({ viewport: { width: 400, height: 900 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    const now = new Date(Date.now() - 4 * 3600e3);
+    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    const days = (Date.parse('2099-07-04') - Date.parse(day)) / 864e5;
+    const summary = { level: 'N2', date: '2099-07-04', countdown: 'D-' + days, status: '측정 중', due: 1, words: 1, grammar: 1,
+      started: 1, count: 2, next: 'N5 어휘', kanji: 3, ...(end && { end }) };
+    const prefs = { 'jlpt.home.summary.v1': { id: `1/${day}/1/N2/2099-07-04/1/-1/session/105/16/2/210/4`, summary }, 'home.jlptDeck.v1': 3 };
+    await page.addInitScript(() => {
+      window.places = new Set();
+      const look = () => {
+        const boxes = ['.jlpt-home', '.amgi-daily', '.amgi-home-start', '.amgi-deck-heading'].map(q => document.querySelector(q)?.getBoundingClientRect().top);
+        if (boxes.some(top => top !== undefined)) window.places.add(boxes.join());
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
+      if (path === '/') return route.fulfill({ path: dist + 'index.html' });
+      if (/^\/assets\/[\w.-]+$/.test(path)) return route.fulfill({ path: dist + path.slice(1) });
+      if (path === '/api/host/events') return route.fulfill({ contentType: 'text/event-stream', body: '' });
+      if (path.startsWith('/api/host/')) return route.fulfill({ json: path.endsWith('prefs.get') ? prefs : {} });
+      const respond = (type, data) =>
+        route.fulfill({ body: Buffer.from(root.lookupType('anki.' + type).encode(data).finish()) });
+      if (path === '/_anki/deckTree') return respond('decks.DeckTreeNode', { children: ['A', 'B'].map((name, i) =>
+        ({ deckId: i + 2, level: 1, name, reviewCount: 1, totalIncludingChildren: 1 })) });
+      if (path === '/_anki/getCurrentDeck') {
+        await new Promise(done => setTimeout(done, 300));
+        return respond('decks.Deck', { id: 3 });
+      }
+      // The plan and the statistics never answer.
+    });
+    await page.goto(origin);
+    await page.locator('.jlpt-home[data-waiting]').waitFor();
+    await page.waitForTimeout(700);
+    const places = (await page.evaluate(() => [...window.places])).map(place => place.split(',').map(Number));
+    assert.equal(places.length, 1, 'Home moved: ' + JSON.stringify(places));
+    assert.equal(places[0][0] < places[0][1], !end);
+    // B was selected by a JLPT session, so it is not offered as something to continue.
+    assert.equal(await page.locator('.amgi-home-start-deck').textContent(), 'A');
+    assert.equal(await page.locator('.amgi-home-start-verb').textContent(), '학습 시작');
+    const strong = page.locator('.amgi-btn-primary, .jlpt-home .amgi-btn-blue');
+    assert.equal(await strong.count(), 1);
+    assert.equal(await strong.evaluate(el => !!el.closest('.jlpt-home')), !end);
+    if (!end) {
+      await strong.click();
+      assert.equal(await page.evaluate(() => location.hash), '#/jlpt?start=1');
+    }
+    await page.close();
+  }
   console.log('Home statistics passed');
 } finally {
   await browser.close();

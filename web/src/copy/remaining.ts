@@ -62,6 +62,10 @@ export const copy = {
   'read.stale': '이전에 불러온 내용이에요.',
   'home.scheduled': (count: number) => `예정된 카드 ${count.toLocaleString()}장`,
   'home.answers': (count: number, duration: string) => `오늘 ${count.toLocaleString()}번 답했어요 · ${duration}`,
+  // Neon. The goal card counts every deck, so its number is not added to the one on the JLPT card.
+  'home.allDecks': 'JLPT 포함 전체 덱',
+  // Neon. Opens the JLPT page (today's checklist, progress, practice) without starting cards.
+  'home.jlptPage': '계획·진도',
   'home.new': '새 카드',
   'home.learning': '학습 중',
   'home.review': '복습',

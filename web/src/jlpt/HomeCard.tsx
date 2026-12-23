@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
-import { IconChevronRight } from '../ui';
+import { IconPlay } from '../ui';
+import { jlptMemory } from '../home/jlptLead';
 import { usePlan, type HomePlan } from './usePlan';
 import { prepareToday } from './availability';
 import { InlineRetry } from './InlineRetry';
+import { kanjiQuota } from './dailyExtras';
+import { optionalRead } from './optionalRead';
+import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
-import { dailyKey, heldBase, homeView, lastSummary, readSummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary, type HeldSummary,
-  type Summary } from './homePrefs';
+import { dailyKey, heldBase, homeView, lastSummary, readSummary, sameDaySummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary,
+  withKanji, type HeldSummary, type Summary } from './homePrefs';
 import { DEFAULT_DAILY, readDaily } from './settings';
 import './jlpt.css';
+import './homeCard.css';
 
 // Same-origin cache from 2.0.85 and earlier. Read once for an exact identity match, never written,
 // and kept for rollback. Host prefs hold the summary from now on.
@@ -19,6 +24,18 @@ function legacySummary(id?: string): Summary | undefined {
     const cached = JSON.parse(localStorage.getItem(SUMMARY_PREF) ?? 'null');
     if (cached?.id === id && validSummary(cached.summary, id)) return cached.summary;
   } catch { /* Storage may be unavailable in a WebView. */ }
+}
+
+// The plan on Home does not read kanji. Its count comes later, one read for each state of the collection.
+function readKanji(tree: DeckTreeNode, day: string, clock: NonNullable<HomePlan['timingToday']>) {
+  return optionalRead(async signal => ({ day: (await kanjiQuota(tree, day, clock, signal))?.base ?? null }));
+}
+let kanjiCache: { id: string; read: ReturnType<typeof readKanji> } | undefined;
+function kanjiFor(id: string, tree: DeckTreeNode, { day, timingToday }: HomePlan) {
+  if (kanjiCache?.id !== id || kanjiCache.read.get().failed) {
+    kanjiCache = timingToday && { id, read: readKanji(tree, day, timingToday) };
+  }
+  return kanjiCache?.read;
 }
 
 export default function HomeCard({ day, tree, prepared, onDeadline }: { day: string; tree: DeckTreeNode; prepared?: HomePlan; onDeadline?: (at: number) => void }) {
@@ -39,32 +56,40 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
   const held = useRef<HeldSummary | undefined>(undefined);
   // Without a day the plan is being read again: keep the card this screen last showed.
   const view = homeView({ plan, error, id, day: day || held.current?.day || '', daily, cached: previous, held: held.current, retry });
-  const { item, fresh: complete } = view;
+  const complete = !!view.fresh;
+  const source = useMemo(() => complete && prepared ? kanjiFor(prepared.id, tree, prepared) : undefined, [complete, prepared, tree]);
+  const kanji = useOptional(source, true);
+  const fresh = view.fresh && plan ? withKanji(plan, kanji?.value?.day, cacheId ? sameDaySummary(prefs, cacheId) : undefined) : undefined;
+  const item = fresh ?? view.item;
+  // Written once the kanji are known too, so the remembered end of the day never drops out for a moment.
+  const written = fresh && !kanji?.pending ? JSON.stringify(fresh) : undefined;
   useEffect(() => {
     if (id && item) held.current = { base: heldBase(id), day, quotas, item };
     else if (!item) held.current = undefined;
   }, [id, day, quotas, item]);
   useEffect(() => {
-    if (!cacheId || !complete || prefsHydrated !== true) return;
+    if (!cacheId || !written || prefsHydrated !== true) return;
     let live = true;
-    void patchPrefsFromLatest(latest => live ? summaryWrite(latest, cacheId, complete) : {});
+    void patchPrefsFromLatest(latest => live ? summaryWrite(latest, cacheId, JSON.parse(written)) : {});
     return () => { live = false; };
-  }, [cacheId, prefsHydrated, complete?.due, complete?.words, complete?.grammar, complete?.started, complete?.count,
-    complete?.next, complete?.status, complete?.countdown]);
+  }, [cacheId, prefsHydrated, written, patchPrefsFromLatest]);
   useEffect(() => {
     if (!id) return;
     const timer = setTimeout(() => { void prepareToday().catch(() => {}); }, 100);
     return () => clearTimeout(timer);
   }, [id]);
   if (!daily.showHome || (plan && !plan.daily.showHome)) return null;
-  // A failed or partial read never implies zero work: show the matching cached summary as stale, or only a retry.
-  const shown = item ?? (view.busy && !view.retry ? lastSummary(prefs) : undefined);
+  // A failed or partial read never implies zero work: show the matching cached summary as stale, or no amounts at all.
+  // The last known card keeps its size and its buttons, which read everything again themselves.
+  const last = !item && (view.busy || view.retry) ? lastSummary(prefs) : undefined;
+  const shown = item ?? last;
   if (!shown) return view.retry ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
     <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={view.retry} /></section> : null;
-  const { level, date, countdown, status, due, words, grammar, started, count, next } = shown;
+  const { level, date, countdown, status, due, words, grammar, started, count, next, kanji: characters } = shown;
+  const end = item || jlptMemory(prefs) === 'finished' ? shown.end : undefined;
   const percent = count ? started * 100 / count : 0;
   return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={item && status}
-    {...(!item && { 'data-waiting': true, 'aria-hidden': true, inert: true })}
+    {...(!item && { 'data-waiting': true })}
     {...(view.stale && { 'data-stale': true })} {...(view.busy && { 'aria-busy': true })}>
     <div className="jlpt-line jlpt-summary-top">
       <div className="jlpt-line jlpt-summary-goal">
@@ -75,14 +100,17 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
     </div>
     <div className="jlpt-work">
       <div className="jlpt-line"><strong>오늘 남은 양</strong>
-        <span className="jlpt-muted">어휘 · 기본 문법</span></div>
-      <dl className="jlpt-amounts">
-        <div><dt>핵심 복습</dt><dd>{due.toLocaleString()}<span>장</span></dd></div>
+        {next && !end && <span className="jlpt-muted jlpt-upcoming">다음 · {next}</span>}</div>
+      <dl className={characters === 'none' ? 'jlpt-amounts' : 'jlpt-amounts has-kanji'}>
+        <div><dt>복습</dt><dd>{due.toLocaleString()}<span>장</span></dd></div>
+        {characters !== 'none' && <div><dt>새 한자</dt>
+          {characters === 'optional' ? <dd className="jlpt-optional">선택</dd>
+            : <dd>{characters === undefined ? '–' : <>{characters.toLocaleString()}<span>자</span></>}</dd>}</div>}
         <div><dt>새 단어</dt><dd>{words.toLocaleString()}<span>개</span></dd></div>
         <div><dt>문법</dt><dd>{grammar.toLocaleString()}<span>개</span></dd></div>
       </dl>
     </div>
-    {count > 0 && <div className="jlpt-vocab">
+    {last && view.retry ? <InlineRetry message={copy['jlpt.readFailed']} retry={view.retry} /> : count > 0 && <div className="jlpt-vocab">
       <div className="jlpt-line"><strong>{level}까지 어휘 시작</strong>
         <span>{started.toLocaleString()} / {count.toLocaleString()}개 · {Math.floor(percent)}%</span></div>
       <div className="amgi-progress amgi-progress-sm" role="progressbar" aria-label={level + '까지 어휘 시작'}
@@ -91,11 +119,13 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
       </div>
     </div>}
     {view.stale && view.retry && <InlineRetry message={copy['read.stale']} retry={view.retry} />}
-    <div className="jlpt-next">
-      <span className="jlpt-muted">{next ? '다음 · ' + next : '오늘의 학습 순서 확인하기'}</span>
-      <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate('#/jlpt')}>
-        오늘의 JLPT 시작하기 <IconChevronRight size={18} />
-      </button>
+    <div className="jlpt-next jlpt-home-actions">
+      {end ? <strong className="jlpt-done">{end === 'order' ? copy['loop.order']
+        : end === 'limit' ? copy['jlpt.session.endLimit'](next) : copy['jlpt.today.allDone']}</strong>
+        : <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate('#/jlpt?start=1')}>
+          <IconPlay size={18} />오늘의 JLPT 시작하기
+        </button>}
+      <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => navigate('#/jlpt')}>{copy['home.jlptPage']}</button>
     </div>
   </section>;
 }

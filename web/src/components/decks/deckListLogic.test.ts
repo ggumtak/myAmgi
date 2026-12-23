@@ -9,6 +9,7 @@ import {
   filterAndSortDeckGroups,
   findDeckParentId,
   formatEstimatedMinutesKo,
+  heroDeckName,
   pickHeroDeck,
   studyDayKey,
   type DeckGroup,
@@ -134,6 +135,17 @@ describe('pickHeroDeck', () => {
 
   it('returns null when no deck has due cards', () => {
     expect(pickHeroDeck([jpn], [jpn], 2)).toBeNull();
+  });
+
+  it('never offers the deck a JLPT session left selected as something to continue', () => {
+    expect(pickHeroDeck([eng, kor], [kor, eng], 1, 1)).toMatchObject({ deck: kor, isResume: false });
+    expect(pickHeroDeck([eng, kor], [kor, eng], 1, 3)).toMatchObject({ deck: eng, isResume: true });
+  });
+
+  it('names the parent of a deck whose own name is too short to recognise', () => {
+    expect(heroDeckName({ fullName: '일본어::어휘::N5', shortName: 'N5' })).toEqual({ parent: '어휘', name: 'N5' });
+    expect(heroDeckName({ fullName: '일본어::일본어 단어장', shortName: '일본어 단어장' })).toEqual({ name: '일본어 단어장' });
+    expect(heroDeckName({ fullName: 'N5', shortName: 'N5' })).toEqual({ name: 'N5' });
   });
 });
 

@@ -1,0 +1,27 @@
+/* Amounts are hidden, not removed, until they are read, so nothing below the card moves. */
+.jlpt-home[data-waiting] :is(.jlpt-summary-goal > :not(h2), .jlpt-status, .jlpt-upcoming, .jlpt-amounts dd, .jlpt-vocab > *) {
+  visibility: hidden;
+}
+/* The label can be long and changes with the queue. A second line would move the buttons. */
+.jlpt-home .jlpt-work > .jlpt-line { flex-wrap: nowrap; }
+.jlpt-home .jlpt-work > .jlpt-line > strong { flex: none; }
+.jlpt-home .jlpt-upcoming {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jlpt-home .jlpt-home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+.jlpt-home .jlpt-home-actions > .amgi-btn { flex: 1 0 auto; padding-inline: 12px; }
+.jlpt-home .jlpt-home-actions > :first-child { flex-grow: 4; }
+.jlpt-home .jlpt-home-actions > .jlpt-done {
+  flex: 4 1 9em;
+  min-height: 50px;
+  display: grid;
+  place-content: center;
+  word-break: keep-all;
+}

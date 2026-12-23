@@ -4,6 +4,7 @@ import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
 import { resolveVoice } from '../../audio/voice';
 import { checkedStates, currentToday } from '../../jlpt/TodayStudy';
+import { jlptDeckPatch } from '../../home/jlptLead';
 import { todayProgress } from '../../jlpt/studyPlan';
 import { invalidatePlan } from '../../jlpt/availability';
 import * as host from '../../host';
@@ -296,6 +297,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const {
     prefs,
     setPref,
+    patchPrefsFromLatest,
     resolvedTheme,
     collectionVersion,
     bumpCollection,
@@ -2061,6 +2063,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     loadQueueAndActiveCard,
     showToast,
   ]);
+
+  // Home offers the deck selected last. It must know when a JLPT session, not the owner, chose it.
+  const selectedDeck = !queued ? 0 : flow ? anki.toNumber(flow.deck?.id) : deckId;
+  useEffect(() => {
+    if (selectedDeck) void patchPrefsFromLatest(latest => jlptDeckPatch(latest, selectedDeck, loop));
+  }, [selectedDeck, loop, patchPrefsFromLatest]);
 
   const leaveStudy = useCallback(() => {
     stopAudio();

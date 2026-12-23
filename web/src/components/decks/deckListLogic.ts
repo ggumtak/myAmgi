@@ -142,13 +142,16 @@ export function rowDueCount(row: Pick<FlatDeckRow, 'newCount' | 'learnCount' | '
 /**
  * Picks the deck for the Home hero CTA: prefers the current/last studied deck if it still
  * has due cards (labelled "이어서 학습"), otherwise falls back to the first due deck.
+ * `visibleRows` is in the order on screen. `jlptDeckId` was left selected by a JLPT session: it is a
+ * part of that session, continued from the JLPT card, not a deck the owner chose.
  */
 export function pickHeroDeck(
   allRows: readonly FlatDeckRow[],
   visibleRows: readonly FlatDeckRow[],
-  currentDeckId: number | null
+  currentDeckId: number | null,
+  jlptDeckId?: unknown
 ): HeroDeckTarget | null {
-  if (currentDeckId !== null) {
+  if (currentDeckId !== null && currentDeckId !== jlptDeckId) {
     const cur = allRows.find((r) => r.deckId === currentDeckId);
     if (cur) {
       const due = rowDueCount(cur);
@@ -166,6 +169,12 @@ export function pickHeroDeck(
     return { deck: firstAny, due: rowDueCount(firstAny), isResume: false };
   }
   return null;
+}
+
+/** The deck on the start button. A short name such as "N5" says little without its parent. */
+export function heroDeckName(row: Pick<FlatDeckRow, 'fullName' | 'shortName'>): { parent?: string; name: string } {
+  const parent = [...row.shortName].length <= 6 ? row.fullName.split('::').at(-2) : undefined;
+  return { ...(parent && { parent }), name: row.shortName };
 }
 
 export function computeDailyGoalProgress(
