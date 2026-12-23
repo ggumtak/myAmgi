@@ -22,6 +22,10 @@
   min-width: 0;
 }
 
+.amgi-stats-scope-bar > .amgi-chip {
+  min-height: 44px;
+}
+
 .amgi-stats-scope-chip {
   gap: 4px;
   max-width: 100%;
@@ -44,12 +48,12 @@
 }
 
 .amgi-stats-range-chip.amgi-chip {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 11px;
 }
 
 .amgi-stats-action-chip.amgi-chip {
-  min-height: 36px;
+  min-height: 44px;
   gap: 4px;
   color: var(--blue-text);
   border-color: var(--blue);

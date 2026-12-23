@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { host, type ReminderStatus } from '../../host';
 import { SectionCard, SettingRow, Switch, useToast } from '../../ui';
+import { minuteLabel } from './settingsSummary';
 
 /** Older APKs can still receive the web bundle. Only show controls when the host advertises them. */
 export function StudyReminderSettings() {
@@ -60,19 +61,17 @@ function ReminderControls() {
     );
   }
   if (!status) return null;
-  const time = [Math.floor(status.minuteOfDay / 60), status.minuteOfDay % 60]
-    .map((value) => String(value).padStart(2, '0')).join(':');
+  const time = minuteLabel(status.minuteOfDay);
 
   return (
     <SectionCard title="학습 알림">
       <SettingRow
-        label="아직 학습하지 않은 날만"
+        label="매일 알림 받기"
         htmlFor="daily-reminder"
-        description="예정된 카드가 있고 한 장도 풀지 않았다면 하루 한 번 알려드려요."
+        description="아직 학습하지 않았고 학습할 카드가 있는 날에만 하루 한 번 알려 드려요."
         control={
           <Switch
             id="daily-reminder"
-            aria-label="학습 알림"
             checked={status.enabled}
             disabled={busy}
             onChange={(enabled) => void save(enabled, status.minuteOfDay)}

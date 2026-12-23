@@ -61,7 +61,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
     } catch (err) {
       discardPreview();
       setPanel({
-        kind: 'error', title: '이전을 마치지 못했어요',
+        kind: 'error', title: '옮기기를 마치지 못했어요',
         message: err instanceof HostApiError
           ? err.detail === 'transfer_jlpt_invalid' ? copy.transfer_jlpt_invalid : err.message
           : '앱을 다시 열어 현재 데이터와 안전 백업을 확인해 주세요.',
@@ -77,7 +77,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
   }
 
   function preview(file: File | BackupEntry) {
-    void run('이전 파일 확인 중…', async () => {
+    void run('파일을 확인하는 중…', async () => {
       // Mark this upload for the host's transfer quota even if the picker omits the extension.
       // The original display name stays local. Stream the File directly to fetch.
       const source = 'time' in file
@@ -85,7 +85,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
         : { path: (await host.upload(file, 'transfer.myamgi')).path };
       const item = await host.transferPreview(source);
       pending.current = item.id;
-      return { kind: 'preview', title: '이전 파일 미리보기', name: file.name, item };
+      return { kind: 'preview', title: '파일에 담긴 내용', name: file.name, item };
     });
   }
 
@@ -102,27 +102,27 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
 
   return (
     <>
-      <SectionCard title="오프라인 이전" action={<span className="amgi-setting-pill">.myamgi · v1</span>}>
-        <p className="amgi-settings-footnote">{copy.transfer_jlpt_version}</p>
+      <SectionCard title="다른 기기로 옮기기">
+        <p className="amgi-transfer-notice">{copy.transfer_jlpt_version}</p>
         <SettingRow
-          label="이전 파일 만들기"
+          label="옮길 파일 만들기"
           description={'덱과 카드 원본, 미디어, 학습 기록과 일정, FSRS, 획순 배속 등 앱 ' + settings}
-          onClick={() => void run('이전 파일 만드는 중…', async () => ({
-            kind: 'save', title: '이전 파일 저장', file: await host.transferExport(),
+          onClick={() => void run('파일을 만드는 중…', async () => ({
+            kind: 'save', title: '파일 저장하기', file: await host.transferExport(),
           }))}
           control={<IconUpload />}
         />
         <SettingRow
-          label="이전 파일 가져오기"
+          label="다른 기기 파일 가져오기"
           description="폴더나 USB에서 선택하고 교체 전 내용을 확인해요"
           onClick={() => { openPicker(); input.current?.click(); }}
           control={<IconDownload />}
         />
         <SettingRow
-          label="이전 전 안전 백업"
-          description="교체 직전 이 기기에 저장한 사본으로 되돌려요"
+          label="옮기기 전으로 되돌리기"
+          description="바꾸기 직전에 이 기기에 저장해 둔 사본으로 되돌려요"
           onClick={() => void run('안전 백업 확인 중…', async () => ({
-            kind: 'list', title: '이전 전 안전 백업', backups: (await host.transferList()).backups,
+            kind: 'list', title: '옮기기 전으로 되돌리기', backups: (await host.transferList()).backups,
           }))}
           control={<IconShield />}
         />
@@ -183,11 +183,11 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
             <>
               <strong>{panel.file.name} · {formatSize(panel.file.size)}</strong>
               <p>‘파일 저장’을 누르고 허용된 폴더나 USB를 선택하세요. 파일은 암호화되지 않으니 안전하게 보관하세요.</p>
-              <p className="amgi-sheet-note">받는 기기에서 설정 → 백업 → 이전 파일 가져오기를 누르세요.</p>
+              <p className="amgi-sheet-note">받는 기기에서 설정 → 백업 → 다른 기기 파일 가져오기를 눌러 주세요.</p>
             </>
           )}
           {panel?.kind === 'list' && (
-            panel.backups.length === 0 ? <p>아직 교체 전 안전 백업이 없어요.</p> :
+            panel.backups.length === 0 ? <p>저장된 사본이 아직 없어요.</p> :
               <div className="amgi-card amgi-card-list">
                 {panel.backups.map((backup) => (
                   <SettingRow
@@ -203,7 +203,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
               <div>
                 <strong>{panel.name}</strong>
                 <p className="amgi-sheet-note">
-                  {panel.item.format} v{panel.item.version} · {panel.item.flavor} · {formatDate(panel.item.created)}
+                  {formatDate(panel.item.created)}
                 </p>
               </div>
               <dl>
@@ -220,7 +220,7 @@ export default function OfflineTransfer({ formatDate, formatSize }: Props) {
           {panel?.kind === 'confirm' && (
             <>
               <strong>{panel.name}</strong>
-              <p>이 기기의 덱과 카드, 미디어, 학습 기록과 일정, 이전 대상 {settings}을 교체해요.</p>
+              <p>이 기기의 덱과 카드, 미디어, 학습 기록과 일정, {settings}을 교체해요.</p>
               <p>같은 파일을 다시 써도 카드가 늘지 않아요. 단, 이후에 편집하거나 공부한 내용도 파일 시점으로 돌아가요.</p>
               <p className="amgi-sheet-note">먼저 이 기기에 안전 백업을 남겨요. AnkiWeb 전체 동기화 시 덮어쓸 방향을 확인하세요.</p>
               <label className="amgi-transfer-consent">
