@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { copy } from '../copy/remaining';
 import { effort, MIN_DAYS, paceStatus } from './plan';
+import type { Course } from './studyPlan';
 import type { Plan } from './usePlan';
 
 export function monthDay(date: string) {
@@ -64,17 +65,19 @@ export function Status({ pace }: Pick<Plan, 'pace'>) {
   return <strong className="jlpt-status" data-pace={pace.status}>{paceLabel(pace)}</strong>;
 }
 
-export function PaceSummary({ plan, children }: {
-  plan: Plan; children: ReactNode;
+export function PaceSummary({ plan, amounts, children }: {
+  plan: Plan; amounts: Record<Course, number>; children: ReactNode;
 }) {
-  const { goal, reviews, words, grammar, pace } = plan;
+  const { goal, reviews, pace } = plan;
+  // What the session gives, so the start button keeps the promise made above it.
+  const { kanji, words, grammar } = amounts;
   const { started, remaining } = pace.words;
   const showKanji = plan.kanji;
   const due = reviews.total;
   const count = started + remaining;
   const percent = count ? started * 100 / count : 0;
   // Three digits and their unit need smaller type to stay on one line at a large text size.
-  const long = Math.max(due, plan.kanji?.remaining ?? 0, words.remaining, grammar.remaining) >= 100;
+  const long = Math.max(due, kanji, words, grammar) >= 100;
   return (
     <section className="amgi-card jlpt-summary tabular jlpt-today" aria-label="오늘의 학습 계획" data-pace={pace.status}>
       <div className="jlpt-line jlpt-summary-top">
@@ -89,11 +92,11 @@ export function PaceSummary({ plan, children }: {
           {showKanji && (
             <div><dt>새 한자</dt>
               {showKanji.done && showKanji.target ? <dd className="jlpt-optional">선택</dd>
-                : <dd>{showKanji.remaining.toLocaleString()}<span>자</span></dd>}
+                : <dd>{kanji.toLocaleString()}<span>자</span></dd>}
             </div>
           )}
-          <div><dt>새 단어</dt><dd>{words.remaining.toLocaleString()}<span>개</span></dd></div>
-          <div><dt>문법</dt><dd>{grammar.remaining.toLocaleString()}<span>개</span></dd></div>
+          <div><dt>새 단어</dt><dd>{words.toLocaleString()}<span>개</span></dd></div>
+          <div><dt>문법</dt><dd>{grammar.toLocaleString()}<span>개</span></dd></div>
         </dl>
       </div>
       {count > 0 && (

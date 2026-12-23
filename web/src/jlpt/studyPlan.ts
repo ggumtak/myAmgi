@@ -72,10 +72,21 @@ export function studyPlan(plan: Plan) {
           slots, stock, spare: available - slots, standby: !slots });
       }
       left -= slots;
-      if (left && available > newCount) limits.push(target);
+      if (left && available > newCount) limits.push({ ...target, course, spare: available - slots });
     }
   }
   return { stages, started, limits, blocked };
+}
+
+/**
+ * How many new cards of a course the session gives. It can be fewer than the day still asks for.
+ * `limited` is then the first deck whose daily limit holds some back, and `more` how far to raise it.
+ */
+export function offer(plan: Plan, work: ReturnType<typeof studyPlan>, course: Course) {
+  const given = work.stages.reduce((n, s) => s.course === course ? n + s.slots : n, 0);
+  const missing = Math.max(0, (plan[course]?.remaining ?? 0) - given);
+  const deck = missing ? work.limits.find(l => l.course === course) : undefined;
+  return { given, missing, limited: deck && { deckId: deck.deckId, label: deck.label, more: Math.min(missing, deck.spare) } };
 }
 
 // A hidden NEW reduces supply, not the course quota. Only pass unfilled

@@ -18,7 +18,7 @@ import { MockCard } from './MockCard';
 import type { Plan } from './usePlan';
 import { plannedPath } from './continuation';
 import { copy } from '../copy/remaining';
-import { studyPlan } from './studyPlan';
+import { offer, studyPlan, type Course } from './studyPlan';
 import { startToday } from './TodayStudy';
 
 function Check({ done }: { done: boolean }) {
@@ -109,8 +109,9 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
   const session = useSession(plan.practice);
   const step = nextStep(plan);
   const finished = !step && !!plan.practice && !plan.questionsPending && !questionRetry;
-  // The deck can hold fewer new kanji than this sitting asks for.
-  const supply = work.stages.reduce((n, s) => s.course === 'kanji' ? n + s.slots : n, 0);
+  const offers = useMemo(() => ({ kanji: offer(plan, work, 'kanji'), words: offer(plan, work, 'words'), grammar: offer(plan, work, 'grammar') }), [plan, work]);
+  const amounts = { kanji: offers.kanji.given, words: plan.failedCourses?.has('words') ? words.remaining : offers.words.given,
+    grammar: plan.failedCourses?.has('grammar') ? grammar.remaining : offers.grammar.given };
   const extra = kanji?.done && kanji.target?.newCount ? kanji.target : undefined;
   const optionalIncomplete = optionalKinds.some(kind => reviews.rows[kind]?.retry || reviews.rows[kind]?.pending);
   useEffect(() => {
@@ -127,11 +128,25 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
     session.start(skill);
   }, [linked]);
 
-  function newTask(title: string, quota: Plan['words']) {
-    if (plan.failedCourses?.has(quota === words ? 'words' : 'grammar') && plan.retryCourses) {
+  // Limits and small decks can leave the session with fewer new cards than the row asks for.
+  function supply(course: Course) {
+    const { given, missing, limited } = offers[course];
+    if (!ready || !missing || (!given && !limited)) return null;
+    return (
+      <div className="jlpt-limit">
+        <div>{given ? copy['jlpt.today.supply'][course](given) : copy['jlpt.today.noSupply']}</div>
+        {limited && <button className="amgi-btn amgi-btn-secondary" type="button"
+          onClick={() => setCustomDeck({ deckId: limited.deckId, newCards: limited.more })}>{copy['jlpt.today.raise'](limited.label)}</button>}
+      </div>
+    );
+  }
+
+  function newTask(title: string, course: 'words' | 'grammar') {
+    const quota = plan[course];
+    if (plan.failedCourses?.has(course) && plan.retryCourses) {
       return <li className="jlpt-task"><InlineRetry message={title + ' 기록을 불러오지 못했어요.'} retry={plan.retryCourses} /></li>;
     }
-    const { reason, target, limited, introduced, limit, baseline } = quota;
+    const { reason, target, introduced, limit, baseline } = quota;
     const detail = reason || (target ? target.label + ' · ' : '') + `${introduced} / ${limit}개`;
     return (
       <Task title={title} done={quota.done} detail={detail}>
@@ -142,14 +157,7 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
               : `하루 최소량은 ${baseline}개예요. 오늘은 마지막 ${limit}개만 보면 돼요.`}
           </div>
         )}
-        {!quota.done && limited && target && (
-          <div className="jlpt-limit">
-            <div>이 덱의 오늘 한도로 새 카드를 {target.newCount}장 더 볼 수 있어요.</div>
-            <button className="amgi-btn amgi-btn-secondary" type="button"
-              onClick={() => setCustomDeck({ deckId: target.deckId,
-                newCards: Math.min(quota.remaining, target.uncapped) - target.newCount })}>오늘 새 카드 늘리기</button>
-          </div>
-        )}
+        {supply(course)}
       </Task>
     );
   }
@@ -157,7 +165,7 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
   return (
     <>
       <RunningSession {...session} />
-      <PaceSummary plan={plan}>
+      <PaceSummary plan={plan} amounts={amounts}>
         {!ready && (waiting.length ? <InlineRetry message={copy['jlpt.today.failed']} retry={() => new Set(waiting).forEach(retry => retry())} />
           : <button type="button" className="amgi-btn amgi-btn-blue" disabled>{copy['jlpt.today.loading']}</button>)}
         {!!ready && (work.stages.length ? <>
@@ -195,9 +203,6 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
               {!kanji.target && (!kanji.done || kanji.stats.bookRemaining > 0) && (
                 <div className="jlpt-adjustment">지금 볼 수 있는 새 한자 카드가 없어요.</div>
               )}
-              {!!ready && !kanji.done && !kanji.limited && supply > 0 && supply < kanji.remaining && (
-                <div className="jlpt-adjustment">{copy['kanji.supply'](supply)}</div>
-              )}
               {kanji.done && kanji.studied < kanji.block && (
                 <div className="jlpt-adjustment">{copy[kanji.onPace ? 'kanji.onPace' : 'kanji.noStock']}</div>
               )}
@@ -205,19 +210,12 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
               {kanji.history.carried > 0 && (
                 <div className="jlpt-adjustment">학습일이 바뀌기 전에 이어서 공부한 {kanji.history.carried}자도 포함했어요.</div>
               )}
-              {!kanji.done && kanji.limited && kanji.target && (
-                <div className="jlpt-limit">
-                  <div>오늘 이 덱에서 새 카드를 {kanji.target.newCount}장 더 볼 수 있어요.
-                      {kanji.extra > 0 && ` 남은 분량을 다 보려면 한도를 ${kanji.extra}장 늘리면 돼요.`}</div>
-                  <button className="amgi-btn amgi-btn-secondary" type="button"
-                    onClick={() => setCustomDeck({ deckId: kanji.target!.deckId, newCards: kanji.extra })}>오늘 새 카드 늘리기</button>
-                </div>
-              )}
+              {supply('kanji')}
               <RelatedWords plan={plan} />
             </Task>
           )}
-          {newTask('새 단어', words)}
-          {newTask('기본 문법', grammar)}
+          {newTask('새 단어', 'words')}
+          {newTask('기본 문법', 'grammar')}
         </ul>
       </section>
       <section className="amgi-card">

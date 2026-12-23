@@ -130,8 +130,15 @@ export const copy = {
   'questions.more': (count: number) => `${count}문제 더 풀기`,
   'questions.few': (count: number) => `아직 풀이가 적은 유형 ${count}개`,
   'questions.fewHelp': (count: number) => `유형별로 ${count}문제 이상 풀면 정답률이 나와요.`,
-  // Neon. Why a kanji sitting is short or already complete.
-  'kanji.supply': (count: number) => `오늘은 새 한자 ${count}자까지 공부할 수 있어요.`,
+  // Neon. Fewer new cards than the row asks for, because of a daily limit or a small deck.
+  'jlpt.today.supply': {
+    kanji: (count: number) => `오늘은 새 한자 ${count}자까지 공부할 수 있어요.`,
+    words: (count: number) => `오늘은 새 단어 ${count}개까지 공부할 수 있어요.`,
+    grammar: (count: number) => `오늘은 새 문법 ${count}개까지 공부할 수 있어요.`,
+  },
+  'jlpt.today.noSupply': '새 카드가 남았지만 하루 한도를 채웠어요. 아래에서 오늘만 늘릴 수 있어요.',
+  'jlpt.today.raise': (deck: string) => `${deck} 새 카드 늘리기`,
+  // Neon. Why a kanji sitting is already complete.
   'kanji.onPace': '최근 7일 목표대로 가고 있어요.',
   'kanji.noStock': '더 공부할 새 한자가 없어요.',
   'advice.today': (name: string) => `오늘은 ${name}부터 시작해 보세요.`,

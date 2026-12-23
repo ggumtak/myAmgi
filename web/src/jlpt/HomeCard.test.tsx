@@ -406,7 +406,8 @@ describe('JLPT home entry', () => {
     };
     for (const slot of [undefined, questionSlot([], day)]) {
       const withKanji = targetPlan('N3', DEFAULT_GOAL.examDate, kanji, slot);
-      const html = renderToStaticMarkup(<PaceSummary plan={withKanji}>{null}</PaceSummary>);
+      const html = renderToStaticMarkup(<PaceSummary plan={withKanji} amounts={{ kanji: 27, words: 5, grammar: 1 }}>{null}</PaceSummary>);
+      expect(html).toContain('<dd>27<span>자');
       expect(html).toContain(slot ? '잡은 시간에 남은 덱 문제 시간을 더했어요.' : '잡은 시간이에요.');
     }
   });
