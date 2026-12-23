@@ -18,6 +18,7 @@ vi.mock('react', async importOriginal => ({
   useEffect: (effect: EffectCallback) => effects.push(effect),
 }));
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ prefs: {} }) }));
+vi.mock('../ui/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock('./usePlan', () => ({
   useOptional: () => ({ value: {
     items: ['../unsafe.wav', 'missing.wav', 'rejected.wav', '次 の文.wav'].map(file => ({ example: { file } })),

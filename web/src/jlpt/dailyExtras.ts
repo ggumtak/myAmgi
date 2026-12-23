@@ -40,7 +40,10 @@ export async function kanjiQuota(tree: DeckTreeNode, day: string, clock: Clock, 
         if (!candidate) continue;
         choice = { ...candidate, available: 0 };
         choices.set(did, choice);
-        if (!target || (!target.newCount && choice.newCount)) target = candidate;
+        if (!target || (!target.newCount && choice.newCount)) {
+          target = candidate;
+          available = 0;
+        }
       }
       choice.available++;
       if (target?.deckId === did) available++;

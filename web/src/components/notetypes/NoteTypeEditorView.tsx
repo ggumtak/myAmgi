@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import type { AnkiTypes } from '../../anki/generated';
 import { useApp } from '../../context/AppContext';
+import { resolveAudioRate } from '../../studyPrefs';
 import {
   BP_SPLIT,
   ErrorState,
@@ -17,6 +18,12 @@ import {
   useToast,
 } from '../../ui';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
+import {
+  previewSide as loadPreviewSide,
+  previewSoundUrl,
+  usePreviewSound,
+  type PreviewSide,
+} from '../shared/cardPreview';
 import { ChunkedCodeEditor, type ChunkedCodeEditorHandle } from './ChunkedCodeEditor';
 import { copy } from '../../copy/remaining';
 import { editorBack, saveAndReadBack } from './notetypeSave';
@@ -38,15 +45,6 @@ import './notetypes.css';
 type EditorTab = 'fields' | 'templates' | 'css';
 type TemplateSide = 'q' | 'a';
 
-function renderNodesToHtml(
-  nodes: anki.RenderCardResponse['questionNodes'] | undefined
-): string {
-  if (!nodes || nodes.length === 0) return '';
-  return nodes
-    .map((n) => n.text ?? n.replacement?.currentText ?? '')
-    .join('');
-}
-
 type FieldItem = Keyed<BaseFieldItem>;
 type TemplateItem = Keyed<BaseTemplateItem>;
 
@@ -54,7 +52,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   notetypeId,
 }) => {
   const isWide = useMinWidth(BP_SPLIT);
-  const { resolvedTheme, bumpCollection, goBack, registerBackHandler } = useApp();
+  const { prefs, resolvedTheme, bumpCollection, goBack, registerBackHandler } = useApp();
   const { showToast } = useToast();
 
   const [loading, setLoading] = useState(true);
@@ -107,7 +105,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
   const [sampleNote, setSampleNote] = useState<AnkiTypes.notes.Note.$Properties | null>(
     null
   );
-  const [rendered, setRendered] = useState<{ question: string; answer: string } | null>(null);
+  const [rendered, setRendered] = useState<{ question: PreviewSide; answer: PreviewSide } | null>(null);
+  const { play: playSound } = usePreviewSound(resolveAudioRate(prefs));
   const [codeDocVersion, setCodeDocVersion] = useState(0);
   const loadRef = useRef<AbortController | null>(null);
   const renderRef = useRef<AbortController | null>(null);
@@ -276,10 +275,12 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
           s
         ), controller.signal);
         if (controller.signal.aborted) return;
-        setRendered({
-          question: renderNodesToHtml(res.questionNodes),
-          answer: renderNodesToHtml(res.answerNodes),
-        });
+        const [question, answer] = await Promise.all([
+          loadPreviewSide(res.questionNodes, true),
+          loadPreviewSide(res.answerNodes, false),
+        ]);
+        if (controller.signal.aborted) return;
+        setRendered({ question, answer });
       } catch {
         // Ignore live template syntax errors while user is typing
       }
@@ -307,8 +308,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
     // nor requires sending a potentially multi-megabyte template to Anki.
     frameRef.current.render({
       side: previewSide,
-      html: rendered[previewSide],
-      preloadAnswerHtml: rendered.answer,
+      html: rendered[previewSide].html,
+      preloadAnswerHtml: rendered.answer.html,
       css: cssText,
       theme: resolvedTheme,
       tapToFlip: true,
@@ -537,6 +538,9 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
           title="템플릿 미리보기"
           onCardTap={() =>
             setPreviewSide((s) => (s === 'question' ? 'answer' : 'question'))
+          }
+          onPlaySound={(tag) =>
+            playSound(rendered ? previewSoundUrl(tag, rendered.question, rendered.answer) : null)
           }
         />
       </div>

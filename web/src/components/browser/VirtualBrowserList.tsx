@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -8,7 +9,13 @@ import {
 import * as anki from '../../anki';
 import ankiProto from '../../anki/generated';
 import { IconCheck } from '../../ui';
-import { exceededLongPressSlop, formatShortDeckLabel } from './browserLogic';
+import {
+  columnLabel,
+  exceededLongPressSlop,
+  formatShortDeckLabel,
+  restoredScrollTop,
+  type BrowserPlace,
+} from './browserLogic';
 
 // A previous instance may still be finishing a read while a new browser mounts.
 let rowQueue = Promise.resolve();
@@ -143,6 +150,9 @@ export interface VirtualBrowserListProps {
   loadingSearch: boolean;
   /** Scroll returns to the top whenever this changes (new query, mode or sort). */
   scrollResetKey?: string;
+  /** Read once, with the first results: where to open the list. */
+  initialPlace?: BrowserPlace | null;
+  onScrollRow?: (key: string, row: number) => void;
   onTapItem: (id: number, e: MouseEvent) => void;
   onToggleSelect: (id: number, shiftKey: boolean) => void;
   onEnterSelectionMode: (initialId: number) => void;
@@ -164,7 +174,9 @@ export function VirtualBrowserList({
   sortReverse,
   cacheGeneration,
   loadingSearch,
-  scrollResetKey,
+  scrollResetKey = '',
+  initialPlace = null,
+  onScrollRow,
   onTapItem,
   onToggleSelect,
   onEnterSelectionMode,
@@ -252,6 +264,21 @@ export function VirtualBrowserList({
     if (el) el.scrollTop = 0;
     updateStartRowFromScrollTop(0);
   }, [scrollResetKey]);
+
+  // Back from the editor: reopen at the same rows. Only the first results may move the list,
+  // so nothing can pull it away once the owner scrolls or searches.
+  const placeRef = useRef(initialPlace);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || cacheGeneration === 0) return;
+    const place = placeRef.current;
+    placeRef.current = null;
+    const top = restoredScrollTop(place, scrollResetKey, ids.length, rowHeight, el.clientHeight);
+    if (top <= 0) return;
+    el.scrollTop = top;
+    updateStartRowFromScrollTop(top, rowHeight);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids, cacheGeneration]);
 
   // Result list replaced (e.g. shrank after a delete): keep the rendered window in sync
   // with the element's real (possibly clamped) scroll offset.
@@ -383,7 +410,9 @@ export function VirtualBrowserList({
     scrollRafRef.current = requestAnimationFrame(() => {
       scrollRafRef.current = 0;
       const el = scrollRef.current;
-      if (el) updateStartRowFromScrollTop(el.scrollTop);
+      if (!el) return;
+      updateStartRowFromScrollTop(el.scrollTop);
+      onScrollRow?.(scrollResetKey, el.scrollTop / rowHeightRef.current);
     });
   };
 
@@ -408,8 +437,7 @@ export function VirtualBrowserList({
           </div>
           {effectiveColumns.map((colKey) => {
             const meta = colMetaMap.get(colKey);
-            const label =
-              (isNotesMode ? meta?.notesModeLabel : meta?.cardsModeLabel) || colKey;
+            const label = columnLabel(meta, colKey, isNotesMode);
             const sortingMode = isNotesMode
               ? meta?.sortingNotes
               : meta?.sortingCards;
@@ -577,7 +605,7 @@ export function VirtualBrowserList({
                       <div className="amgi-brow-main">
                         <div className="amgi-brow-q">
                           {status.isMarked && (
-                            <span className="amgi-brow-star" aria-label="표시됨">
+                            <span className="amgi-brow-star" aria-label="별표">
                               ★
                             </span>
                           )}
@@ -607,9 +635,9 @@ export function VirtualBrowserList({
                               </span>
                             )}
                             {status.isSuspended ? (
-                              <span className="amgi-state-pill suspended">중지</span>
+                              <span className="amgi-state-pill suspended">일시중단</span>
                             ) : status.isBuried ? (
-                              <span className="amgi-state-pill buried">숨김</span>
+                              <span className="amgi-state-pill buried">내일로 미룸</span>
                             ) : null}
                           </span>
                         </div>
@@ -679,15 +707,15 @@ export function VirtualBrowserList({
                             </span>
                           )}
                           {cIdx === 0 && status.isMarked && (
-                            <span className="amgi-brow-star" aria-label="표시됨">
+                            <span className="amgi-brow-star" aria-label="별표">
                               ★
                             </span>
                           )}
                           {cIdx === 0 && status.isSuspended && (
-                            <span className="amgi-state-pill suspended">중지</span>
+                            <span className="amgi-state-pill suspended">일시중단</span>
                           )}
                           {cIdx === 0 && status.isBuried && (
-                            <span className="amgi-state-pill buried">숨김</span>
+                            <span className="amgi-state-pill buried">내일로 미룸</span>
                           )}
                           <span className="amgi-table-cell-text">
                             {text || (cIdx === 0 ? '(내용 없음)' : '')}
