@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
 import { resolveVoice } from '../../audio/voice';
-import { checkedStates, currentToday } from '../../jlpt/TodayStudy';
+import { checkedStates, currentToday, type EditResult } from '../../jlpt/TodayStudy';
 import { jlptDeckPatch } from '../../home/jlptLead';
 import { todayProgress } from '../../jlpt/studyPlan';
 import { leaveToPlan, replaceEntry, START_HASH } from '../../jlpt/startOnce';
@@ -939,6 +939,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         forceMetaRefresh?: boolean;
         entering?: boolean;
         expandGoal?: boolean;
+        /** The caller announces the change to new cards together with its own message. */
+        holdNotice?: boolean;
         expectedTopCardId?: number;
         prefetchedQueued?: anki.QueuedCards;
       }
@@ -1031,7 +1033,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         const applyCommon = () => {
           setError(null);
           setDeckName(flow ? flow.title : shortTitle);
-          if (flow?.notice) {
+          if (flow?.notice && !opts?.holdNotice) {
             showToast(copy['jlpt.session.transition'], 'info');
             flow.notice = false;
           }
@@ -1770,14 +1772,18 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (flow ? !flow.canUndo(beforeStatus) : beforeStatus && !canUndoInStudy(beforeStatus)) {
         setCanUndo(false);
         setCanRedo(flow ? flow.canRedo(beforeStatus) : Boolean(beforeStatus?.redo));
-        if (!flow) showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
         return;
       }
       sent = true;
       const keepsCard = !!flow?.undoKeepsCard;
       const result = flow ? await flow.undo(beforeStatus) : await anki.undo();
       sent = false;
-      if (!result) { setCanUndo(false); return; }
+      if (!result) {
+        setCanUndo(false);
+        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+        return;
+      }
       if (keepsCard) {
         markLocalActivity();
         await refreshAnnotation();
@@ -1818,11 +1824,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   }, [handleUndo]);
 
   // Today: only while the edit is the next thing to undo and this screen is open.
-  const undoEdit = useCallback((step: number | undefined) =>
-    step === undefined || flow?.undoStep !== step ? undefined : {
+  // An edit can also end the reviews. One toast replaces another, so this one says both.
+  const announceEdit = useCallback((message: string, kind: 'info' | 'success', step: number | undefined) => {
+    const notice = flow?.notice ? ' ' + copy['jlpt.session.transition'] : '';
+    if (flow) flow.notice = false;
+    showToast(message + notice, kind, step === undefined || flow?.undoStep !== step ? undefined : {
       label: '되돌리기',
       onClick: () => undoRef.current ? undoRef.current(step) : showToast('되돌릴 수 있는 작업이 없습니다.', 'info'),
-    }, [flow, showToast]);
+    });
+  }, [flow, showToast]);
 
   const handleRedo = useCallback(async () => {
     if (!canRedo || onBreak || !actions.beginHistory(canRedo)) return;
@@ -1855,10 +1865,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     }
   }, [flow, actions, canRedo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, reloadLostHistory, showToast, markLocalActivity]);
 
-  const annotate = useCallback(async (kind: 'flag' | 'star', run: () => Promise<unknown>) => {
-    const step = flow && activeCard?.card ? await flow.edit(kind, activeCard.card, run) : void await run();
+  const annotate = useCallback(async (kind: 'flag' | 'star', run: () => Promise<EditResult>) => {
+    if (flow && activeCard?.card) await flow.edit(kind, activeCard.card, run);
+    else await run();
     markLocalActivity();
-    setCanUndo(!flow || step !== undefined);
+    setCanUndo(!flow || flow.undoStep !== undefined);
     setCanRedo(false);
   }, [flow, activeCard, markLocalActivity]);
 
@@ -1941,24 +1952,24 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       markLocalActivity();
       currentCardIdRef.current = null;
       if (!flow) showToast(success, 'info', { label: '되돌리기', onClick: () => handleUndo() });
-      await loadQueueAndActiveCard(false, 'reset');
-      if (flow) showToast(success, 'info', undoEdit(step));
+      await loadQueueAndActiveCard(false, 'reset', undefined, { holdNotice: true });
+      if (flow) announceEdit(success, 'info', step);
     } catch (err) {
       showToast(studyErrorText(err, failure), 'error');
     } finally {
       actions.end();
     }
-  }, [actions, flow, activeCard, stopAudio, markLocalActivity, loadQueueAndActiveCard, showToast, handleUndo, undoEdit]);
+  }, [actions, flow, activeCard, stopAudio, markLocalActivity, loadQueueAndActiveCard, showToast, handleUndo, announceEdit]);
 
   // Resets, moves or deletes the shown card. Today can take back exactly this edit.
-  const editShown = async (kind: 'forget' | 'due' | 'remove', run: () => Promise<unknown>,
+  const editShown = async (kind: 'forget' | 'due' | 'remove', run: () => Promise<EditResult>,
     close: () => void, success: string) => {
     const step = flow && activeCard?.card ? await flow.edit(kind, activeCard.card, run) : void await run();
     markLocalActivity();
     close();
     if (!flow) showToast(success, 'success');
-    await loadQueueAndActiveCard(false, 'reset');
-    if (flow) showToast(success, 'success', undoEdit(step));
+    await loadQueueAndActiveCard(false, 'reset', undefined, { holdNotice: true });
+    if (flow) announceEdit(success, 'success', step);
   };
 
   const openForgetDialog = async () => {

@@ -134,6 +134,15 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await grade();
     await page.locator('.amgi-study-count--learn.is-current').waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습0']);
+    if (reviewsFirst) {
+      // Hiding the last review ends the reviews. Its toast says both and still takes it back.
+      await page.keyboard.press('-');
+      await word('W01');
+      await page.locator('.amgi-toast').filter({ hasText: '복습 끝 · 새 카드로 넘어가요' }).filter({ hasText: '내일' }).waitFor();
+      await page.locator('.amgi-toast-action').click();
+      await page.locator('.amgi-study-count--learn.is-current').waitFor();
+      assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습0']);
+    }
     await grade();
     await word('W01');
     // Undo takes back the star first, with the answer still open, and then the grade before it.
@@ -152,16 +161,31 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.keyboard.press('Control+Shift+z');
     await word('W01');
     await progress(4, 29);
-    // The toast of a buried card brings back that card, and never a grade.
+    // An engine without that order leaves such an edit final.
+    if (reviewsFirst) {
+      // The toast of a buried card brings back that card, and never a grade.
+      await page.keyboard.press('-');
+      await word('W02');
+      await page.locator('.amgi-toast-action').click();
+      await word('W01');
+      assert.deepEqual(await counts.allTextContents(), ['새25', '학습0', '복습0']);
+      await progress(4, 29);
+    }
     await page.keyboard.press('-');
     await word('W02');
-    await page.locator('.amgi-toast-action').click();
-    await word('W01');
-    assert.deepEqual(await counts.allTextContents(), ['새25', '학습0', '복습0']);
     await progress(4, 29);
-    await page.keyboard.press('-');
-    await word('W02');
-    await progress(4, 29);
+    if (reviewsFirst) {
+      // Something else wrote meanwhile, so the same button says why it does nothing.
+      const type = root.lookupType('anki.config.SetConfigJsonRequest');
+      const write = await fetch(baseUrl + '/_anki/setConfigJson', { method: 'POST', headers,
+        body: type.encode({ key: 'elsewhere', valueJson: Buffer.from('1'), undoable: true }).finish() });
+      assert.equal(write.status, 200);
+      await page.locator('.amgi-toast-action').click();
+      await page.getByText('되돌릴 수 있는 작업이 없습니다.').waitFor();
+      assert.equal(await undo.isDisabled(), true);
+      await word('W02');
+      await progress(4, 29);
+    } else assert.equal(await page.locator('.amgi-toast-action').count(), 0);
     let done = 4, total = 29, left = 25;
     if (reviewsFirst) {
       // The grade is stored, its response is lost and nothing can be read either.
