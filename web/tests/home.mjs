@@ -223,6 +223,17 @@ try {
       // The wish to start is used once and never stays in the address.
       await page.locator('.jlpt-page').waitFor();
       await page.waitForFunction(() => location.hash === '#/jlpt');
+      // A session started on that page that was interrupted asks to start again. Whether or not it does,
+      // the page must not be left twice in the way back.
+      await page.evaluate(() => {
+        location.hash = '#/study/2?jlpt=1&today=1';
+        history.replaceState({ amgiFromPlan: true }, '');
+      });
+      await page.waitForFunction(() => location.hash === '#/jlpt' && !history.state?.amgiFromPlan);
+      await page.locator('.jlpt-page').waitFor();
+      await page.waitForTimeout(300);
+      await page.evaluate(() => history.back());
+      await page.waitForFunction(() => location.hash === ''); // Home
     }
     await page.close();
   }

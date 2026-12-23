@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const PLAN_HASH = '#/jlpt';
 export const START_HASH = '#/jlpt?start=1';
@@ -9,19 +9,37 @@ export const START_HASH = '#/jlpt?start=1';
  */
 export function useStartOnce(failed: boolean) {
   const [on, setOn] = useState(() => typeof window !== 'undefined' && window.location.hash === START_HASH);
+  // `there`: standing on the JLPT page that was behind this entry, so a session goes on top of it.
+  const [behind, setBehind] = useState<'no' | 'going' | 'there'>(() => on && marked() ? 'going' : 'no');
+  const looked = useRef(false);
   const cancel = useCallback(() => setOn(false), []);
   useEffect(() => {
     if (window.location.hash === START_HASH) window.history.replaceState(window.history.state, '', PLAN_HASH);
   }, []);
+  useEffect(() => {
+    if (behind === 'going') return dropCopy(there => setBehind(there ? 'there' : 'no'));
+  }, [behind]);
   useEffect(() => { if (failed) setOn(false); }, [failed]);
-  return { on, cancel };
+  return {
+    on, cancel, settled: behind !== 'going',
+    /** True the first time only. What had failed by then was read for an earlier visit. */
+    firstLook: () => !looked.current && (looked.current = true),
+    go(hash: string) {
+      setOn(false);
+      if (behind !== 'there') return replaceEntry(hash);
+      window.location.hash = hash;
+      markFromPlan();
+    },
+  };
 }
 
 /** Starts only from a page nobody has touched yet. Anything but a plan still being read ends the wish. */
-export function startStep({ ready, failed, work, open, late }: {
-  ready: boolean; failed: boolean; work: boolean; open: boolean; late: boolean;
-}): 'start' | 'cancel' | 'wait' {
-  if (failed || open || (ready && !work)) return 'cancel';
+export function startStep({ ready, failed, first, work, open, late }: {
+  ready: boolean; failed: boolean; first: boolean; work: boolean; open: boolean; late: boolean;
+}): 'start' | 'cancel' | 'wait' | 'retry' {
+  if (open || (ready && !work)) return 'cancel';
+  // A failed read stays with the plan. One found on arrival is read once more before giving up.
+  if (failed) return first ? 'retry' : 'cancel';
   // Past the day's end the plan is read again for the new day.
   return ready && !late ? 'start' : 'wait';
 }
@@ -42,6 +60,24 @@ export function replaceEntry(hash: string) {
   const kept = marked();
   window.location.replace(hash);
   if (kept) markFromPlan();
+}
+
+/**
+ * An interrupted session asks to start again on its own entry, a second copy of the page behind it.
+ * Goes back to that page once: the mark is gone first, so neither a repeat nor another entry can follow.
+ */
+export function dropCopy(arrived: (there: boolean) => void) {
+  const there = () => arrived(true);
+  const missed = setTimeout(() => arrived(false), 1000);
+  window.addEventListener('popstate', there);
+  if (marked()) {
+    window.history.replaceState({ ...window.history.state, [FROM_PLAN]: false }, '');
+    window.history.back();
+  }
+  return () => {
+    clearTimeout(missed);
+    window.removeEventListener('popstate', there);
+  };
 }
 
 /** Ends the session on the JLPT page behind it. `hash` can ask that page to start something. */

@@ -19,7 +19,7 @@ import type { Plan } from './usePlan';
 import { plannedPath } from './continuation';
 import { copy } from '../copy/remaining';
 import { offer, studyPlan, type Course } from './studyPlan';
-import { markFromPlan, replaceEntry, startStep, type useStartOnce } from './startOnce';
+import { markFromPlan, startStep, type useStartOnce } from './startOnce';
 import { startToday } from './TodayStudy';
 
 function Check({ done }: { done: boolean }) {
@@ -96,7 +96,17 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
   );
 }
 
-export function Today({ plan, questionRetry, stale, start }: { plan: Plan; questionRetry?: ReactNode; stale?: () => void; start?: ReturnType<typeof useStartOnce> }) {
+/** Reads again what failed. Reading the courses again reads the whole plan. */
+export function retryFailed({ kanjiError, retryKanji, retryCourses, reviews }: Pick<Plan, 'kanjiError' | 'retryKanji' | 'retryCourses' | 'reviews'>) {
+  if (retryCourses) return retryCourses();
+  if (kanjiError) retryKanji();
+  // The rows share one read.
+  reviewOrder.map(k => reviews.rows[k]?.retry).find(Boolean)?.();
+}
+
+export function Today({ plan, questionRetry, stale, start, refreshing }: {
+  plan: Plan; questionRetry?: ReactNode; stale?: () => void; start?: ReturnType<typeof useStartOnce>; refreshing?: boolean;
+}) {
   const { navigate, collectionVersion, info } = useApp();
   const first = info?.todayReviewsFirstV1 === true;
   const [customDeck, setCustomDeck] = useState<{ deckId: number; newCards: number }>();
@@ -105,9 +115,8 @@ export function Today({ plan, questionRetry, stale, start }: { plan: Plan; quest
   const work = useMemo(() => studyPlan(plan), [plan]);
   const ready = plan.cutoff && !plan.kanjiError && !plan.kanjiPending && !plan.failedCourses &&
     !reviewOrder.some(k => reviews.rows[k]?.pending || reviews.rows[k]?.retry);
-  const waiting = [stale, plan.kanjiError && plan.retryKanji, plan.failedCourses && plan.retryCourses,
-    ...reviewOrder.map(k => reviews.rows[k]?.retry)].filter(f => !!f);
-  const failed = !!plan.kanjiError || !!plan.failedCourses || reviewOrder.some(k => reviews.rows[k]?.retry);
+  // While the plan is read again, the earlier one still shows what failed.
+  const failed = !refreshing && (!!plan.kanjiError || !!plan.failedCourses || reviewOrder.some(k => reviews.rows[k]?.retry));
   const session = useSession(plan.practice);
   const after = plan.questionsPending ? undefined : nextSteps(plan)[0];
   const finished = !after && !!plan.practice && !plan.questionsPending && !questionRetry;
@@ -117,11 +126,12 @@ export function Today({ plan, questionRetry, stale, start }: { plan: Plan; quest
   const extra = kanji?.done && kanji.target?.newCount ? kanji.target : undefined;
   const optionalIncomplete = optionalKinds.some(kind => reviews.rows[kind]?.retry || reviews.rows[kind]?.pending);
   useEffect(() => {
-    if (!start?.on) return;
-    const step = startStep({ ready: !!ready, failed, work: !!work.stages.length, open: hasOpenModal(), late: Date.now() >= plan.cutoff });
-    if (step !== 'wait') start.cancel();
-    if (step === 'start') replaceEntry(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
-  }, [start, ready, failed, work, plan.cutoff, collectionVersion, plan.goal.level, first]);
+    if (!start?.on || !start.settled) return;
+    const step = startStep({ ready: !!ready, failed, first: start.firstLook(), work: !!work.stages.length, open: hasOpenModal(), late: Date.now() >= plan.cutoff });
+    if (step === 'cancel') start.cancel();
+    if (step === 'retry') retryFailed(plan);
+    if (step === 'start') start.go(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+  }, [start, ready, failed, work, plan, plan.cutoff, collectionVersion, plan.goal.level, first]);
   // A link from another screen starts the clock once. Reloading or coming back must not start another.
   const linked = !!plan.practice && !session.pending;
   useEffect(() => {
@@ -169,7 +179,7 @@ export function Today({ plan, questionRetry, stale, start }: { plan: Plan; quest
     <>
       <RunningSession {...session} />
       <PaceSummary plan={plan} amounts={amounts}>
-        {!ready && (waiting.length ? <InlineRetry message={copy['jlpt.today.failed']} retry={() => new Set(waiting).forEach(retry => retry())} />
+        {!ready && (stale || failed ? <InlineRetry message={copy['jlpt.today.failed']} retry={stale ?? (() => retryFailed(plan))} />
           : <button type="button" className="amgi-btn amgi-btn-blue" disabled>{copy['jlpt.today.loading']}</button>)}
         {!!ready && (work.stages.length ? <>
           <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => {

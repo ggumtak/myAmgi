@@ -58,13 +58,45 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.route(baseUrl + '/index.html', r => r.fulfill({ contentType: 'text/html',
       body: '<div id="root"></div><script>window.settlements=0</script><script type="module" src="/main.js"></script>' }));
     await page.route(baseUrl + '/main.js', r => r.fulfill({ contentType: 'application/javascript', body: main }));
-    await page.goto(baseUrl + '/index.html#/jlpt');
+    const at = hash => page.waitForFunction(hash => location.hash.startsWith(hash), hash);
+    // A tap within 300 ms of the first card is dropped, so that a double tap on a start button never shows its answer.
+    const firstCard = async () => { await page.locator('.amgi-show-answer-btn').waitFor(); await page.waitForTimeout(350); };
+    const close = () => page.getByRole('button', { name: '학습 끝내기' }).click();
+    // The start on Home reads a kanji list that had failed before once more, and gives up when it fails again.
+    let broken = true;
+    await page.route(baseUrl + '/_anki/runDbCommand', r =>
+      broken && /select nt\.name,field_at_index/.test(r.request().postDataBuffer().toString()) ? r.abort() : r.fallback());
+    await page.goto(baseUrl + '/index.html#/decks');
+    const kanjiFailed = page.getByText('한자 기록을 불러오지 못했어요.').first();
+    const startFromHome = () => page.evaluate(() => { location.hash = '#/jlpt?start=1'; });
+    for (let i = 0; i < 2; i++) {
+      await startFromHome();
+      await kanjiFailed.waitFor();
+      await page.waitForTimeout(350);
+      await page.getByRole('button', { name: '뒤로 가기' }).click();
+      await at('#/decks');
+    }
+    broken = false;
+    await startFromHome();
+    await at('#/study/');
+    await firstCard();
+    // Closing goes back to where the session was started: Home, or the JLPT page.
+    await close();
+    await at('#/decks');
+    await page.evaluate(() => { location.hash = '#/jlpt'; });
     const start = page.getByRole('button', { name: /^오늘 공부( 이어하기)?$/ });
     await start.waitFor();
     // A tap within 300 ms of the button appearing is dropped (useSteadyTaps).
     await page.waitForTimeout(350);
     const planAt = await page.evaluate(() => navigation.currentEntry.index);
     await start.click();
+    await firstCard();
+    await close();
+    await page.waitForFunction(() => location.hash === '#/jlpt');
+    await start.waitFor();
+    await page.waitForTimeout(350);
+    await start.click();
+    await firstCard();
     async function grade(rating = 'easy') {
       await page.locator('.amgi-show-answer-btn').click();
       // Without a press, like a screen reader: a tap this soon would be the rest of a double tap.
@@ -166,6 +198,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
       // A page the system threw away starts a new session where the collection stands.
       await page.reload();
       await word('W03');
+      await firstCard();
       done = 0;
       total = left = 24;
       await progress(done, total);
@@ -223,6 +256,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     assert.equal(await next.count(), 0);
     await page.getByRole('button', { name: '오늘의 JLPT로' }).click();
     await page.getByText('오늘 카드 공부를 마쳤어요.').waitFor();
+    assert.equal(await page.evaluate(() => location.hash), '#/jlpt');
     assert.match(await page.locator('[data-course="새 단어"]').innerText(), /25 \/ 25개/);
     assert.equal(await start.count(), 0);
     assert.equal(await page.evaluate(() => window.settlements), 1);

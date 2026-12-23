@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { leaveToPlan, markFromPlan, replaceEntry, startStep } from './startOnce';
+import { retryFailed } from './Today';
+import { dropCopy, leaveToPlan, markFromPlan, replaceEntry, startStep } from './startOnce';
 
 afterEach(() => vi.unstubAllGlobals());
 
 it('starts by itself only while nothing was touched, failed or finished', () => {
-  const now = { ready: true, failed: false, work: true, open: false, late: false };
+  const now = { ready: true, failed: false, first: false, work: true, open: false, late: false };
   expect(startStep(now)).toBe('start');
   expect(startStep({ ...now, ready: false })).toBe('wait');
   expect(startStep({ ...now, late: true })).toBe('wait');
@@ -12,6 +13,9 @@ it('starts by itself only while nothing was touched, failed or finished', () => 
   expect(startStep({ ...now, open: true })).toBe('cancel');
   expect(startStep({ ...now, ready: false, open: true })).toBe('cancel');
   expect(startStep({ ...now, ready: false, failed: true })).toBe('cancel');
+  // Found failed on arrival: read once more, unless something was opened meanwhile.
+  expect(startStep({ ...now, ready: false, failed: true, first: true })).toBe('retry');
+  expect(startStep({ ...now, ready: false, failed: true, first: true, open: true })).toBe('cancel');
 });
 
 it('ends a session on the JLPT page behind it, or in its own place without one', () => {
@@ -39,4 +43,39 @@ it('hands a wish to the JLPT page behind the session instead of opening a second
   leaveToPlan('#/jlpt?practice=reading');
   leaveToPlan('#/jlpt?practice=reading');
   expect(trace).toEqual(['back', '#/jlpt?practice=reading', 'replace #/jlpt?practice=reading']);
+});
+
+it('reads again only what had failed, each read once', () => {
+  const retryKanji = vi.fn(), rows = vi.fn(), retryCourses = vi.fn();
+  const plan = { retryKanji, reviews: { rows: {} } } as unknown as Parameters<typeof retryFailed>[0];
+  const failedRows = { rows: { word: { due: 0, retry: rows }, grammar: { due: 0, retry: rows } } } as unknown as typeof plan.reviews;
+  retryFailed({ ...plan, kanjiError: 'x' });
+  expect([retryKanji, rows].map(f => f.mock.calls.length)).toEqual([1, 0]);
+  retryFailed({ ...plan, reviews: failedRows });
+  expect([retryKanji, rows].map(f => f.mock.calls.length)).toEqual([1, 1]);
+  // The whole plan is read again with the courses.
+  retryFailed({ ...plan, kanjiError: 'x', reviews: failedRows, retryCourses });
+  expect([retryKanji, rows, retryCourses].map(f => f.mock.calls.length)).toEqual([1, 1, 1]);
+});
+
+it('goes back once from the copy an interrupted session leaves, and never from another entry', () => {
+  vi.useFakeTimers();
+  const back = vi.fn(), arrived = vi.fn(), listeners = new Set<() => void>();
+  const history = { state: null as unknown, replaceState(state: unknown) { this.state = state; }, back };
+  vi.stubGlobal('window', { history, addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f) });
+  dropCopy(arrived)();
+  expect(back).not.toHaveBeenCalled();
+  markFromPlan();
+  const stop = dropCopy(arrived);
+  dropCopy(arrived)();
+  expect(back).toHaveBeenCalledTimes(1);
+  listeners.forEach(f => f());
+  expect(arrived.mock.calls).toEqual([[true]]);
+  stop();
+  expect(listeners.size).toBe(0);
+  // Without an answer the page stays usable where it is.
+  dropCopy(arrived);
+  vi.advanceTimersByTime(1000);
+  expect(arrived).toHaveBeenLastCalledWith(false);
+  vi.useRealTimers();
 });
