@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react';
 import * as anki from './anki';
 import { AppProvider, useApp, useAppSync } from './context/AppContext';
+import { markTabEntry } from './context/backStep';
 import { copy } from './copy/remaining';
 import { SETTLE_MS } from './ui/useSteadyTaps';
 import { useReviewGame, useStudyGame } from './gameGate';
@@ -969,6 +970,11 @@ function AppShell() {
     );
   }
 
+  const openTab = (hash: string) => {
+    navigate(hash);
+    markTabEntry(hash);
+  };
+
   const navTabs: Array<{ id: RootTab; label: string; hash: string; icon: typeof IconDeck }> = [
     { id: 'decks', label: '학습', hash: '#/decks', icon: IconDeck },
     { id: 'browse', label: '찾아보기', hash: '#/browse', icon: IconSearch },
@@ -1093,7 +1099,7 @@ function AppShell() {
                   type="button"
                   className={`amgi-nav-item ${isActive ? 'active' : ''}`}
                   aria-current={isActive ? 'page' : undefined}
-                  onClick={() => navigate(tab.hash)}
+                  onClick={() => openTab(tab.hash)}
                 >
                   <span className="amgi-nav-icon" aria-hidden="true">
                     <Icon size={24} />
@@ -1132,7 +1138,7 @@ function AppShell() {
                 type="button"
                 className={`amgi-nav-item ${isActive ? 'active' : ''}`}
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => navigate(tab.hash)}
+                onClick={() => openTab(tab.hash)}
               >
                 <span className="amgi-nav-icon" aria-hidden="true">
                   <Icon size={24} />
