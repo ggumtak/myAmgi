@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
 import { copy } from '../../copy/edits';
-import { childTags, tagUndo } from './tagDelete';
+import { withOwnUndo } from './ownUndo';
+import { childTags } from './tagDelete';
 import {
   IconEdit,
   IconSearch,
@@ -122,7 +123,7 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
     if (!deleteTarget || busy) return;
     setBusy(true);
     try {
-      const undo = await tagUndo(await anki.removeTags(deleteTarget));
+      const { undo } = await withOwnUndo(() => anki.removeTags(deleteTarget));
       const removed = deleteTarget;
       setDeleteTarget(null);
       bumpCollection();

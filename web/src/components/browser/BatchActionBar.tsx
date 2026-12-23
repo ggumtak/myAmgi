@@ -218,9 +218,6 @@ export function BatchActionBar({
         showToast(copy['undo.tooLate'], 'info');
         return;
       }
-      dropResolved();
-      bumpCollection();
-      onMutated();
       showToast('되돌렸습니다.', 'info');
     } catch (err) {
       showToast(
@@ -228,6 +225,10 @@ export function BatchActionBar({
         'error'
       );
     }
+    // Also after an error: the undo may have been stored although its reply was lost.
+    dropResolved();
+    bumpCollection();
+    onMutated();
   };
 
   const finishSuccess = (message: string, undo?: OwnUndo) => {

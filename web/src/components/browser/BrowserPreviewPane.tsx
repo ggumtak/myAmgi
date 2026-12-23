@@ -290,9 +290,6 @@ export function BrowserPreviewContent({
         showToast(copy['undo.tooLate'], 'info');
         return;
       }
-      bumpCollection();
-      onMutated();
-      reloadShown.current();
       showToast('되돌렸습니다.', 'info');
     } catch (err) {
       showToast(
@@ -300,6 +297,10 @@ export function BrowserPreviewContent({
         'error'
       );
     }
+    // Also after an error: the undo may have been stored although its reply was lost.
+    bumpCollection();
+    onMutated();
+    reloadShown.current();
   } };
 
   const handleToggleMark = async () => {

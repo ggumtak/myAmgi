@@ -56,7 +56,7 @@ function fakeEngine() {
   w.engine = {
     getDeckNames: () => [{ id: 1, name: 'D' }], getNotetypeNames: () => [{ id: 1, name: 'T1' }, { id: 2, name: 'T2' }],
     getPreferences: () => structuredClone(w.prefs), setPreferences: (next: unknown) => { w.prefs = next; },
-    getAllTags: () => ['책', '책::1과', '책::2과', '책장', '단어_1'], removeTags: () => ({ count: 1, changes: { tag: true } }), undoStatus: () => ({ undo: 'Remove Tag', lastStep: 3 }), undo: () => ({}), defaultsForAdding: () => ({ deckId: 1, notetypeId: 1 }),
+    getAllTags: () => ['책', '책::1과', '책::2과', '책장', '단어_1'], removeTags: () => { (window as any).step = 4; return { count: 1, changes: { tag: true } }; }, undoStatus: () => ({ undo: 'Remove Tag', lastStep: (window as any).step ?? 3 }), undo: () => ({}), defaultsForAdding: () => ({ deckId: 1, notetypeId: 1 }),
     getNotetype: (id: unknown) => types[Number(id)], newNote: (id: unknown) => ({ id: 0, notetypeId: Number(id), fields: Number(id) === 1 ? ['', '', ''] : [''], tags: [] }),
     getNote: note, cardsOfNote: (id: number) => [id], getCard: (id: number) => ({ id, noteId: id, deckId: 1, queue: 0 }),
     noteFieldsCheck: () => ({ state: 0 }), addNote: () => ({ noteId: 9, changes: { count: 1 } }), updateNotes: () => ({}),

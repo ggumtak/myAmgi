@@ -49,6 +49,7 @@ import { DEFAULT_DAILY, DEFAULT_GOAL } from '../jlpt/settings';
 import { startCustomStudy, studyChoices } from '../components/decks/customStudy';
 import * as scheduler from '../anki/scheduler';
 import * as today from '../anki/today';
+import { withOwnUndo } from '../components/shared/ownUndo';
 import * as notes from '../anki/notes';
 import * as notetypes from '../anki/notetypes';
 import * as search from '../anki/search';
@@ -1991,6 +1992,63 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
     const review: Stage = { ...stage(deckId, 0), course: 'review', greens };
     return { deckId, ids, review };
   }
+
+  it('offers to take back each browse action, but not one that changed nothing', { timeout: 30000 }, async ctx => {
+    if (!proc || !engineOrder) return ctx.skip();
+    const engine = await import('../anki');
+    const made = await decks.createSimpleDeck('OwnUndo');
+    const other = await decks.createSimpleDeck('OwnUndoOther');
+    ctx.onTestFinished(async () => { await decks.removeDecks([made, other]); });
+    const ntid = (await notetypes.getNotetypeNames())[0].id!;
+    const nids: number[] = [];
+    for (const name of ['own a', 'own b']) nids.push(toNumber((await notes.addNote({ notetypeId: ntid, fields: [name, 'A'], tags: ['keep'] }, made)).noteId));
+    const cids = (await Promise.all(nids.map(id => notes.cardsOfNote(id)))).flat().map(id => toNumber(id));
+    const data = async () => JSON.stringify([
+      await rows('select id,did,ord,type,queue,due,ivl,reps,flags from cards order by id', []),
+      await rows('select id,tags,flds from notes order by id', []), await rows('select id,name from decks order by id', []),
+    ]);
+    const due = (days: string) => () => scheduler.setDueDate(cids, days, engine.ConfigKeyString.SET_DUE_BROWSER);
+    const swap = (from: string) => () => search.findAndReplace({ nids, search: from, replacement: 'mine', regex: false, matchCase: false, fieldName: '' });
+    // [name, change, the same or another call that changes nothing]
+    const actions: [string, () => Promise<any>, (() => Promise<any>)?][] = [
+      ['flag', () => scheduler.setFlag(cids, 3), () => scheduler.setFlag(cids, 3)],
+      ['suspend', () => scheduler.buryOrSuspendCards(cids, [], scheduler.BuryOrSuspendMode.SUSPEND), () => scheduler.buryOrSuspendCards(cids, [], scheduler.BuryOrSuspendMode.SUSPEND)],
+      ['restore', () => scheduler.restoreBuriedAndSuspendedCards(cids), () => scheduler.restoreBuriedAndSuspendedCards(cids)],
+      ['bury', () => scheduler.buryOrSuspendCards(cids, [], scheduler.BuryOrSuspendMode.BURY_USER)],
+      ['deck', () => search.setDeck(cids, toNumber(other)), () => search.setDeck(cids, toNumber(other))],
+      ['add tag', () => search.addNoteTags(nids, 'own'), () => search.addNoteTags(nids, 'own')],
+      ['remove tag', () => search.removeNoteTags(nids, 'own'), () => search.removeNoteTags(nids, 'own')],
+      ['delete tag', () => search.removeTags('keep'), () => search.removeTags('keep')],
+      ['replace', swap('own'), swap('absent')],
+      ['order', () => scheduler.repositionNewCards({ cardIds: cids, startingFrom: 900, stepSize: 1, randomize: false, shiftExisting: false })],
+      ['due', due('3')],
+      ['reset', () => engine.scheduleCardsAsNew({ cardIds: cids, log: true, restorePosition: true, resetCounts: false, context: engine.ScheduleCardsAsNewContext.BROWSER })],
+      ['delete notes', () => notes.removeNotes([nids[0]], []), () => notes.removeNotes([nids[0]], [])],
+      ['delete deck', () => decks.removeDecks([made])],
+    ];
+    for (const [name, change, same] of actions) {
+      const before = await data();
+      const first = await withOwnUndo(change);
+      expect(first.undo, name).toBeDefined();
+      const after = await data();
+      expect(after, name).not.toBe(before);
+      expect(await first.undo!(), name).toBe(true);
+      expect(await data(), name).toBe(before);
+      expect(await first.undo!(), name + ' twice').toBe(false);
+      await change();
+      if (!same) continue;
+      const second = await data();
+      expect((await withOwnUndo(same)).undo, name + ' again').toBeUndefined();
+      expect(await data(), name).toBe(second);
+    }
+    // Another change before the first one's step was read.
+    const raced = await withOwnUndo(async () => {
+      const reply = await scheduler.setFlag([cids[1]], 5);
+      await scheduler.setFlag([cids[1]], 6);
+      return reply;
+    });
+    expect(raced.undo).toBeUndefined();
+  });
 
   it.runIf(import.meta.env.TODAY_CHROME)('takes back only what its toast names', { timeout: 60000 }, async ctx => {
     if (!proc || !engineOrder) return ctx.skip();
