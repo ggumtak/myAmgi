@@ -79,11 +79,16 @@ export interface BackupEntry {
   name: string;
   size: number;
   time: number;
+  /** Made by the app itself, once a day. */
+  auto?: boolean;
 }
 
 export interface BackupListResponse {
   keep: number;
   backups: BackupEntry[];
+  /** How many automatic backups are kept. Missing on APK 97 and older, which make none. */
+  autoKeep?: number;
+  autoFailedAt?: number | null;
 }
 
 export interface BackupRestoreResponse {

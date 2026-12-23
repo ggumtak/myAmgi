@@ -108,11 +108,13 @@ class HostServer(
     fun start(): HostServer {
         http.start(SOCKET_READ_TIMEOUT_MS, true)
         Thread({ runCatching { api.cleanTemp() } }, "amgi-clean-temp").apply { isDaemon = true }.start()
+        api.startDailyBackup()
         log.info("host listening on 127.0.0.1:$port")
         return this
     }
 
     fun stop() {
+        api.stopDailyBackup()
         events.closeAll()
         http.stop()
     }

@@ -220,7 +220,8 @@ function SessionSheet({ plan, practice, timer, book, close }: {
     void perform(async () => {
       const at = Date.now();
       await practice.save({
-        session: { id: writerId(), at, day: timerDay(timer, plan), minutes: Number(data.get('minutes')),
+        // One timer is one session, also when it is saved again after a lost reply.
+        session: { id: timer.start.toString(16).padStart(24, '0'), at, day: timerDay(timer, plan), minutes: Number(data.get('minutes')),
           skill: timer.skill, book: book?.id, ...score, reasons: selected },
         book: advance && data.has('advance') ? { ...book, current: book.current + 1, at: nextAt(book, at) } : undefined,
       });

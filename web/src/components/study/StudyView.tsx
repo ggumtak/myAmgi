@@ -1793,7 +1793,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       showToast('작업을 다시 실행했습니다.', 'info');
       await loadQueueAndActiveCard(false, 'reset');
     } catch (err) {
-      if (sent && !flow && !(err instanceof anki.AnkiError)) return await reloadLostHistory();
+      if (sent && !flow && !(err instanceof anki.AnkiError)) {
+        // It may have introduced a new card again.
+        if (loop) session.stopNew();
+        return await reloadLostHistory();
+      }
       showToast(
         err instanceof Error ? err.message : '다시 실행할 작업이 없습니다.',
         'error'

@@ -650,6 +650,28 @@ object AnkiEngine {
         b.createBackup(backupDir.absolutePath, force, true)
     }
 
+    /**
+     * Copies the collection for a backup and leaves the slow part, compressing it into [folder], to the
+     * backend's own thread. Unlike [exportColpkg] it keeps the collection open, so undo and a Today session go on.
+     */
+    internal fun startBackup(folder: File): Boolean = withBackend("startBackup") {
+        it.createBackup(folder.absolutePath, true, false)
+    }
+
+    /** Waits for [startBackup] and throws if it failed. Never under the engine lock: grading goes on meanwhile. */
+    internal fun finishBackup() {
+        checkNotNull(backend) { "closed" }.awaitBackupCompletion()
+    }
+
+    /** End of the learning day, in seconds. */
+    internal fun dayEnd(): Long = withBackend("schedTimingToday") { it.schedTimingToday().nextDayAt }
+
+    /** When the collection last changed, in milliseconds. */
+    internal fun changedAt(): Long = withBackend(DB_READ) {
+        val query = """{"kind":"query","sql":"select mod from col","args":[],"first_row_only":false}"""
+        it.runDbCommand(ByteString.copyFromUtf8(query)).toStringUtf8().filter(Char::isDigit).toLong()
+    }
+
     fun importCsvUtf8(utf8Path: String, deckId: Long, notetypeId: Long): ImportResponse = withBackend("importCsvUtf8") { b ->
         val req = CsvMetadataRequest.newBuilder()
             .setPath(utf8Path)

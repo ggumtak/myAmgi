@@ -109,4 +109,12 @@ describe('applyEdits', () => {
     expect(applyEdits(opened, edited, note(['1', '2', '3'], [], 2))).toBe(edited);
     expect(applyEdits(opened, edited, note(['a', 'b'], []))).toBe(edited);
   });
+  it('takes back an edit that an earlier attempt may have stored', () => {
+    const first = note(['a2', 'b', 'c'], ['x', 'typo']);
+    const stored = note(['a2', 'PC', 'c'], ['x', 'typo', 'theirs']);
+    const back = { fields: ['a', 'PC', 'c'], tags: ['x', 'theirs', 'y'] };
+    expect(applyEdits(opened, opened, stored, [first])).toMatchObject(back);
+    // The attempt to take it back may have failed as well.
+    expect(applyEdits(opened, opened, stored, [first, opened])).toMatchObject(back);
+  });
 });

@@ -103,6 +103,38 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await page.waitForFunction(() => location.hash.startsWith('#/browse'));
     assert.deepEqual(await read(note), { fields: ['front mine', 'from the PC'], tags: ['new'] });
 
+    await page.unroute(baseUrl + '/_anki/updateNotes');
+
+    // An edit that was stored without an answer can still be taken back. The focus stays in the form.
+    await page.evaluate(id => { location.hash = '#/note/' + id; }, note);
+    await box.first().waitFor();
+    await box.first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('X');
+    await lose('/_anki/updateNotes', 1);
+    await page.keyboard.press('Control+s');
+    await page.waitForFunction(() => !document.querySelector('.amgi-editor-form-pane[inert]') &&
+      document.activeElement?.isContentEditable);
+    assert.equal((await read(note)).fields[0], 'front mineX');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Control+s');
+    await page.waitForFunction(() => location.hash.startsWith('#/browse'));
+    assert.equal((await read(note)).fields[0], 'front mine');
+
+    // A new note is added once.
+    await page.unroute(baseUrl + '/_anki/updateNotes');
+    await page.evaluate(() => { location.hash = '#/note/new'; });
+    await box.first().click();
+    await page.keyboard.type('added once');
+    await lose('/_anki/addNote', 1);
+    await page.keyboard.press('Control+s');
+    await page.waitForFunction(() => !document.querySelector('.amgi-editor-form-pane[inert]') &&
+      document.activeElement?.isContentEditable);
+    assert.equal((await find('"added once"')).length, 1);
+    await page.keyboard.press('Control+s');
+    await page.waitForFunction(() => !document.querySelector('[contenteditable=true]').textContent);
+    assert.equal((await find('"added once"')).length, 1);
+
     // One form is one record, also when it is sent twice.
     const journal = async (key, kind) => (await host.prefsGet())[key]?.records[kind] ?? [];
     const jlpt = async () => {
@@ -155,8 +187,20 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await host.prefsSet({ 'jlpt.timer.v1': { ...timer, start: timer.start - day, end: timer.end - day } });
     await jlpt();
     await page.locator('.jlpt-launch', { hasText: '기록 이어 쓰기' }).click();
+    // Stored without an answer, and the app cannot look either: the form comes back and is sent again.
+    await lose('/api/host/prefs.set', 1, body => body.includes('jlpt.practice.v1'));
+    let blind = true;
+    await page.route(baseUrl + '/api/host/prefs.get', r => blind && sent['/api/host/prefs.set'] ? r.abort() : r.fallback());
+    await save.click();
+    await page.waitForTimeout(1500);
+    assert.equal((await journal('jlpt.practice.v1', 'sessions')).length, 1);
+    blind = false;
+    await host.prefsSet({ 'jlpt.timer.v1': { ...timer, start: timer.start - day, end: timer.end - day } });
+    await jlpt();
+    await page.locator('.jlpt-launch', { hasText: '기록 이어 쓰기' }).click();
     await save.click();
     await save.waitFor({ state: 'detached' });
+    assert.equal((await journal('jlpt.practice.v1', 'sessions')).length, 1);
     const [session] = await journal('jlpt.practice.v1', 'sessions');
     const [mock] = await journal('jlpt.mock.v1', 'mocks');
     assert.equal(Date.parse(mock.day) - Date.parse(session.day), day);

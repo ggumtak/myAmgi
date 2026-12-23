@@ -24,7 +24,7 @@ data class EngineHealth(
 
 // noteFields.rows sends the slow aggregate reads as a query, including on older OTA pages.
 // Keep all ambiguous commands unsafe. Never include the SQL or bindings in health or logs.
-private const val DB_READ = "runDbCommand.read"
+internal const val DB_READ = "runDbCommand.read"
 internal fun measuredMethod(method: String, body: ByteArray): String {
     if (method != "runDbCommand" || body.size > 65536) return method
     return runCatching {
