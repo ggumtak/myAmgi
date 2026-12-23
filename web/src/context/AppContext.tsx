@@ -392,8 +392,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /*
+   * The host answers a status read while the sync that asked for it is still ending, and
+   * that answer can arrive after the final state event. Every application takes a number,
+   * a read takes its number when it is sent, and an answer older than what is shown is dropped.
+   */
+  const statusSeqRef = useRef(0);
+  const appliedStatusRef = useRef(0);
   const applySyncStatus = useCallback(
-    (st: SyncStatus) => {
+    (st: SyncStatus, seq = ++statusSeqRef.current) => {
+      if (seq < appliedStatusRef.current) return;
+      appliedStatusRef.current = seq;
       const previous = syncStatusRef.current;
       if (!st.loggedIn || st.needsFullSync || previous?.user !== st.user || previous?.endpoint !== st.endpoint) {
         deferredHide.current = false;
@@ -486,9 +495,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const refreshSyncStatus = useCallback(async () => {
+    const seq = ++statusSeqRef.current;
     const status = await host.syncStatus();
-    applySyncStatus(status);
-    return status;
+    applySyncStatus(status, seq);
+    return syncStatusRef.current ?? status;
   }, [applySyncStatus]);
 
   const syncInFlightRef = useRef(false);

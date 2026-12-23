@@ -778,3 +778,39 @@ it('requires pending work, visibility, a safe screen and eligibility together', 
     expect(shouldFlush(!!(mask & 1), !!(mask & 2), !!(mask & 4), !!(mask & 8))).toBe(mask === 15);
   }
 });
+
+it('drops a status answer that is older than the final sync event', async () => {
+  const { events, hide, route, run, read, update, app } = await mount();
+  route('#/decks');
+  update({ running: true });
+  let answer!: (st: api.SyncStatus) => void;
+  read.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+  // Host order: progress "done" while the sync still counts as running, then the final state.
+  events.progress?.({ op: 'sync', phase: 'done' });
+  update({ running: false, lastSync: start });
+  answer({ loggedIn: true, user: 'a', endpoint: null, running: true, phase: 'collection',
+    needsFullSync: false, lastSync: null, lastError: null });
+  await settle();
+  // A page that believes a sync is running never starts one.
+  vi.advanceTimersByTime(600_000);
+  app.markLocalActivity();
+  hide(true);
+  expect(run).toHaveBeenCalledExactlyOnceWith('normal');
+});
+
+it.each(['in order', 'reversed'])('keeps the newest of two status reads (%s)', async order => {
+  const { events, hide, route, run, read } = await mount();
+  route('#/decks');
+  const answers: ((running: boolean) => void)[] = [];
+  const pending = () => new Promise<api.SyncStatus>(resolve => answers.push(running => resolve({
+    loggedIn: true, user: 'a', endpoint: null, running, phase: 'idle',
+    needsFullSync: false, lastSync: null, lastError: null })));
+  read.mockImplementationOnce(pending).mockImplementationOnce(pending);
+  events.progress?.({ op: 'sync', phase: 'done' });
+  events.progress?.({ op: 'media-sync', phase: 'done' });
+  if (order === 'reversed') { answers[1](false); await settle(); answers[0](true); }
+  else { answers[0](true); await settle(); answers[1](false); }
+  await settle();
+  hide(true);
+  expect(run).toHaveBeenCalledOnce();
+});
