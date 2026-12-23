@@ -29,17 +29,17 @@
 .amgi-review-end .amgi-btn { overflow-wrap: anywhere; white-space: normal; }
 
 /* Text size and spacing are tried on the card itself: it keeps the part above the sheet. */
-.amgi-overlay:has(.amgi-qs-body) { background: transparent; }
+.amgi-overlay:has(.amgi-qs-tuning) { background: transparent; }
 
 @media (max-width: 839px) and (min-height: 560px) {
   .amgi-study-screen.is-tuning { height: 48dvh; }
   .is-tuning .amgi-answer-bar,
   .is-tuning .amgi-study-card-pills { display: none; }
-  .amgi-overlay:has(.amgi-qs-body) .amgi-sheet-dialog { max-height: 52dvh; }
+  .amgi-overlay:has(.amgi-qs-tuning) .amgi-sheet-dialog { max-height: 52dvh; }
 }
 
 @media (min-width: 840px) {
-  .amgi-overlay:has(.amgi-qs-body) { justify-content: flex-end; padding-right: 24px; }
+  .amgi-overlay:has(.amgi-qs-tuning) { justify-content: flex-end; padding-right: 24px; }
 }
 
 /* --- Top bar --------------------------------------------------------------- */

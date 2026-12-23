@@ -79,7 +79,7 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
       title="화면 및 학습 설정"
       subtitle="카드를 보면서 바로 바꿀 수 있어요"
     >
-      <div className="amgi-qs-body">
+      <div className="amgi-qs-body amgi-qs-tuning">
         {/* Display & Typography */}
         <div className="amgi-section-label">글자 및 화면</div>
         <div className="amgi-card amgi-qs-card">
