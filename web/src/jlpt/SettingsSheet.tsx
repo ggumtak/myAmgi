@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { SheetOrDialog, Switch, useToast } from '../ui';
 import { sittingSize } from './plan';
+import { waitingSave } from '../context/waitingSaves';
 import { copy } from '../copy/remaining';
 import { dailyFields, dailyPatch, LEVELS, openGoalDraft, saveSettings, syncGoalDraft, type DailySettings, type Goal } from './settings';
 
@@ -35,8 +36,8 @@ export function SettingsSheet({ goal, daily, close }: Props) {
     const patch = dailyPatch(daily, next);
     setSaving(true);
     try {
-      const saved = await saveSettings(goal, { level, examDate },
-        patch, bumpCollection, setPrefs, synced.opened);
+      const saved = await waitingSave(saveSettings(goal, { level, examDate },
+        patch, bumpCollection, setPrefs, synced.opened));
       if (saved) close();
     } catch {
       showToast('목표 등급과 시험일을 저장하지 못했어요. 다시 시도해 주세요.', 'error');
