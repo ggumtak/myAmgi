@@ -226,6 +226,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     // Edited while its grade is still being saved, the card comes back as a new question.
     const slow = /\/(myamgiTodayAnswer|answerCard)$/;
     await page.route(slow, async r => { await page.waitForTimeout(400); await r.fallback(); });
+    await page.waitForTimeout(350);
     await grade('again');
     await page.getByRole('button', { name: '노트 편집' }).click();
     await page.waitForURL(/#\/note\//);
@@ -246,7 +247,16 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     // The next step opens on the page the session came from, so the back key never finds a second copy of it.
     await page.waitForTimeout(350);
     await next.click();
-    await page.getByRole('dialog', { name: '독해 연습' }).waitFor();
+    const clock = page.getByRole('dialog', { name: '독해 연습' });
+    const discard = clock.getByRole('button', { name: '기록 없이 종료' });
+    await discard.waitFor();
+    // The rest of a double tap lands on the sheet that opened under it. It must not end the clock.
+    await discard.evaluate(button => {
+      button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    await page.waitForTimeout(400);
+    assert.equal(await clock.count(), 1);
     assert.deepEqual(await page.evaluate(() => [location.hash, navigation.currentEntry.index,
       navigation.entries().slice(0, navigation.currentEntry.index).filter(e => e.url.includes('#/jlpt')).length]), ['#/jlpt', planAt, 0]);
     await page.goForward();
@@ -262,5 +272,37 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     assert.equal(await page.evaluate(() => window.settlements), 1);
     assert.equal(used.has('myamgiTodayAnswer'), reviewsFirst);
     assert.equal(used.has('answerCard'), !reviewsFirst);
+    // A clock just opened still goes at once, when meant.
+    await page.waitForTimeout(350);
+    await page.getByRole('button', { name: /^독해 공부 중/ }).click();
+    await page.waitForTimeout(650);
+    await discard.click();
+    await clock.waitFor({ state: 'detached' });
+    // The records arrive after she went to another tab and came back, or not at all. Neither starts a clock later.
+    const config = baseUrl + '/_anki/getAllConfig';
+    for (const lost of [false, true]) {
+      let release;
+      const held = new Promise(done => { release = done; });
+      await page.route(config, async r => { await held; await (lost ? r.abort() : r.fallback()); });
+      await page.goto('about:blank');
+      await page.goto(baseUrl + '/index.html#/jlpt?practice=reading');
+      const today = page.getByRole('button', { name: '오늘', exact: true });
+      await today.waitFor();
+      assert.equal(await page.evaluate(() => location.hash), '#/jlpt');
+      await page.waitForTimeout(350);
+      if (!lost) await page.getByRole('button', { name: '진도', exact: true }).click();
+      release();
+      if (lost) {
+        await page.getByText('교재·모의고사·문제 기록을 불러오지 못했어요.').first().waitFor();
+        await page.unroute(config);
+        await page.getByRole('button', { name: '다시 시도' }).first().click();
+      }
+      await page.waitForTimeout(500);
+      await today.click();
+      await page.locator('.jlpt-launch').filter({ hasText: '독해 시작' }).waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await clock.count(), 0);
+      await page.unroute(config);
+    }
   } finally { await browser.close(); }
 }

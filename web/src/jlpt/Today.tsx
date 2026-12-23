@@ -13,7 +13,7 @@ import { typeLabels } from './questions/types';
 import { levelsThrough } from './scope';
 import { clock } from './questions/logic';
 import { Practice, RunningSession, useSession } from './Practice';
-import { linkedSkill, nextSteps } from './nextSteps';
+import { nextSteps } from './nextSteps';
 import { MockCard } from './MockCard';
 import type { Plan } from './usePlan';
 import { plannedPath } from './continuation';
@@ -132,14 +132,12 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
     if (step === 'retry') retryFailed(plan);
     if (step === 'start') start.go(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
   }, [start, ready, failed, work, plan, plan.cutoff, collectionVersion, plan.goal.level, first]);
-  // A link from another screen starts the clock once. Reloading or coming back must not start another.
-  const linked = !!plan.practice && !session.pending;
+  // The end of a session asks for reading or listening. Without the records there is nothing to start it on.
   useEffect(() => {
-    const skill = linkedSkill(location.hash);
-    if (!linked || !skill) return;
-    history.replaceState(history.state, '', '#/jlpt');
-    session.start(skill);
-  }, [linked]);
+    if (!start?.skill || (!plan.practice && !plan.retryJournals)) return;
+    start.cancel();
+    if (plan.practice && !hasOpenModal()) session.start(start.skill);
+  }, [start, plan, session]);
 
   // Limits and small decks can leave the session with fewer new cards than the row asks for.
   function supply(course: Course) {

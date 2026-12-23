@@ -83,8 +83,8 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   return (
     <KanjiProvider level={plan?.goal.level ?? 'N3'}>
     <div ref={page} className="jlpt-page tabular" onClick={e => {
-      // Whoever opens or writes something here is no longer waiting for the session. Sheets bubble up to here too.
-      if (start.on && (e.target as Element).closest('button, a, summary, label, input, select, textarea')) start.cancel();
+      // Whoever opens or writes something here is no longer waiting for it to start. Sheets bubble up to here too.
+      if ((start.on || start.skill) && (e.target as Element).closest('button, a, summary, label, input, select, textarea')) start.cancel();
     }}>
       <header className="amgi-topbar has-back jlpt-bar">
         <button className="amgi-btn amgi-btn-icon" aria-label="뒤로 가기" onClick={leave}>

@@ -5,7 +5,7 @@ import { useApp } from '../context/AppContext';
 import { copy } from '../copy/remaining';
 import { EmptyState } from '../ui';
 import { readNextSteps, type NextStep } from './nextSteps';
-import { leaveToPlan, replaceEntry, START_HASH } from './startOnce';
+import { leaveFromPlan, leaveToPlan, replaceEntry, START_HASH } from './startOnce';
 import type { TodayStudy } from './TodayStudy';
 
 export default function TodayEnd({ flow, leave, summary }: { flow: TodayStudy; leave: () => void; summary?: ReactNode }) {
@@ -26,7 +26,7 @@ export default function TodayEnd({ flow, leave, summary }: { flow: TodayStudy; l
   return <>
     <TodayEndView limits={flow.work.limits} blocked={flow.work.blocked} rollover={rollover} next={next} summary={summary}
       leave={leave} restart={restart} extend={setDeck}
-      options={id => navigate(`#/deck-options/${id}`)} open={({ skill, path }) => skill ? leaveToPlan(path) : window.location.replace(path)} />
+      options={id => navigate(`#/deck-options/${id}`)} open={({ skill, path }) => skill ? leaveToPlan(path) : leaveFromPlan(path)} />
     {deck && <CustomStudySheet deckId={deck} reviewerMode="jlpt" onClose={() => setDeck(undefined)}
       onExpanded={async () => restart()} />}
   </>;

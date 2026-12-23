@@ -23,12 +23,6 @@ export function nextSteps(plan: Pick<Plan, 'open' | 'skills'>): NextStep[] {
   });
 }
 
-/** The skill a link such as `#/jlpt?practice=reading` asks to start. */
-export function linkedSkill(hash: string): Skill | undefined {
-  const skill = /^#\/jlpt\?practice=(\w+)$/.exec(hash)?.[1];
-  return skill === 'reading' || skill === 'listening' ? skill : undefined;
-}
-
 // The same steps without a plan, read only at the end of a session. A failed read leaves its
 // step out, and 오늘의 JLPT로 leads to all of them.
 export async function readNextSteps(level: Level, day: string, prefs: HostPrefs, signal: AbortSignal) {

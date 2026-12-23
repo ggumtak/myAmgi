@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { skillMinutes, type Session } from './companion';
 import { readRecords } from './companionStorage';
 import { dailyQuestions } from './dailyExtras';
-import { linkedSkill, nextSteps, readNextSteps } from './nextSteps';
+import { nextSteps, readNextSteps } from './nextSteps';
 import { checklist } from './plan';
 import { loadQuestions } from './questions/catalog';
 import { questionSlot } from './questions/logic';
@@ -50,11 +50,6 @@ it('adds up the minutes of the day per skill', () => {
   const s = (skill: Session['skill'], minutes: number, on = day): Session => ({ id: 'a', at: 1, day: on, skill, minutes, reasons: [] });
   expect(skillMinutes([s('reading', 5), s('reading', 8), s('listening', 3), s('listening', 60, '2026-12-18')], day))
     .toEqual({ reading: 13, listening: 3 });
-});
-
-it('starts a clock only for a link that names a skill', () => {
-  expect(linkedSkill('#/jlpt?practice=listening')).toBe('listening');
-  for (const hash of ['#/jlpt', '#/jlpt?start=1', '#/jlpt?practice=words', '#/jlpt/questions?practice=reading']) expect(linkedSkill(hash)).toBeUndefined();
 });
 
 const read = (domain: 'practice' | 'mock', on = '', minutes = { reading: 0, listening: 0 }) => ({ domain, stamp: '1', restored: false, parts: new Map([['w', {
