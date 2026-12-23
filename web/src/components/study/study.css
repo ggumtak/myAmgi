@@ -1347,44 +1347,33 @@
   transform: translateX(-50%);
   z-index: 14;
   pointer-events: auto;
+  /* Two rows on a phone, so undo, clear and close are always in view. */
   display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: flex-start;
-  overflow-x: auto;
-  overflow-y: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  gap: 4px;
-  padding: 4px 6px;
+  flex-direction: column;
+  width: calc(100% - 8px);
+  max-width: 460px;
+  padding: 2px 4px;
   border-radius: 22px;
   background: var(--surface);
   border: var(--outline) solid var(--line);
   border-bottom-width: 4px;
-  max-width: calc(100% - 16px);
 }
 
-.amgi-wb-toolbar::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
+.amgi-wb-row,
+.amgi-wb-colors {
+  display: flex;
+  align-items: center;
 }
 
 .amgi-wb-colors {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding-right: 4px;
-  border-right: var(--outline) solid var(--line);
+  flex: 5 1 0;
 }
 
 .amgi-wb-swatch {
-  flex-shrink: 0;
-  width: 44px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 48px;
   height: 44px;
-  min-width: 44px;
   min-height: 44px;
   padding: 0;
   border: var(--outline) solid transparent;
@@ -1409,11 +1398,11 @@
 }
 
 .amgi-wb-btn {
-  flex-shrink: 0;
-  min-width: 44px;
+  flex: 1 1 auto;
+  min-width: 0;
   height: 44px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 4px;
   border-radius: var(--radius-pill);
   border: var(--outline) solid transparent;
   background: transparent;
@@ -1449,6 +1438,23 @@
   font-size: 12px;
   font-weight: 800;
   white-space: nowrap;
+}
+
+/* One row, close last, where the card is wide enough for all of them */
+@media (min-width: 760px) {
+  .amgi-wb-toolbar {
+    flex-direction: row;
+    gap: 4px;
+    width: auto;
+    max-width: calc(100% - 16px);
+    padding: 4px 6px;
+  }
+
+  .amgi-wb-row { display: contents; }
+  .amgi-wb-colors { flex: none; gap: 2px; }
+  .amgi-wb-swatch { flex: none; width: 44px; }
+  .amgi-wb-btn { min-width: 44px; padding: 0 10px; }
+  .amgi-wb-close { order: 1; }
 }
 
 /* --- E-ink (§11): labels and shapes; zero chromatic colours, zero motion ---- */

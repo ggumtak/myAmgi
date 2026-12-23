@@ -590,134 +590,138 @@ export const WhiteboardOverlay = React.memo(
         />
 
         <div className="amgi-wb-toolbar" role="toolbar" aria-label="필기장 도구">
-          {!isEink && (
-            <div className="amgi-wb-colors" role="group" aria-label="펜 색상">
-              {palette.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`amgi-wb-swatch ${!eraserMode && !hideStrokes && colorId === p.id ? 'active' : ''}`}
-                  aria-label={`${p.label} 펜`}
-                  aria-pressed={!eraserMode && !hideStrokes && colorId === p.id}
-                  onClick={() => {
-                    setColorId(p.id);
-                    setEraserMode(false);
-                    setHideStrokes(false);
-                  }}
-                >
-                  <span className="amgi-wb-swatch-dot" style={{ background: `var(${p.token})` }} />
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="amgi-wb-row">
+            {!isEink && (
+              <div className="amgi-wb-colors" role="group" aria-label="펜 색상">
+                {palette.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`amgi-wb-swatch ${!eraserMode && !hideStrokes && colorId === p.id ? 'active' : ''}`}
+                    aria-label={`${p.label} 펜`}
+                    aria-pressed={!eraserMode && !hideStrokes && colorId === p.id}
+                    onClick={() => {
+                      setColorId(p.id);
+                      setEraserMode(false);
+                      setHideStrokes(false);
+                    }}
+                  >
+                    <span className="amgi-wb-swatch-dot" style={{ background: `var(${p.token})` }} />
+                  </button>
+                ))}
+              </div>
+            )}
 
-          <button
-            type="button"
-            className={`amgi-wb-btn ${!eraserMode && !hideStrokes ? 'active' : ''}`}
-            aria-label={`펜 굵기 변경 (${WIDTH_PRESETS[widthIdx].label})`}
-            title={`펜 굵기: ${WIDTH_PRESETS[widthIdx].label}`}
-            onClick={() => {
-              if (eraserMode || hideStrokes) {
-                setEraserMode(false);
+            <button
+              type="button"
+              className={`amgi-wb-btn ${eraserMode && !hideStrokes ? 'active' : ''}`}
+              aria-label="지우개"
+              aria-pressed={eraserMode && !hideStrokes}
+              title="지우개 (S펜 버튼 지원)"
+              onClick={() => {
                 setHideStrokes(false);
-              } else {
-                setWidthIdx((i) => (i + 1) % WIDTH_PRESETS.length);
-              }
-            }}
-          >
-            <IconPen size={18} />
-            <span className="amgi-wb-size-tag">{WIDTH_PRESETS[widthIdx].label}</span>
-          </button>
+                setEraserMode((v) => !v);
+              }}
+            >
+              <IconEraser size={18} />
+            </button>
 
-          <button
-            type="button"
-            className={`amgi-wb-btn ${eraserMode && !hideStrokes ? 'active' : ''}`}
-            aria-label="지우개"
-            aria-pressed={eraserMode && !hideStrokes}
-            title="지우개 (S펜 버튼 지원)"
-            onClick={() => {
-              setHideStrokes(false);
-              setEraserMode((v) => !v);
-            }}
-          >
-            <IconEraser size={18} />
-          </button>
+            <button
+              type="button"
+              className="amgi-wb-btn amgi-wb-close"
+              aria-label="필기장 닫기"
+              title="필기장 닫기 (Esc)"
+              onClick={onClose}
+            >
+              <IconClose size={18} />
+            </button>
+          </div>
 
-          <button
-            type="button"
-            className={`amgi-wb-btn ${penOnly ? 'active' : ''}`}
-            aria-label="S펜 전용 (손바닥 무시)"
-            aria-pressed={penOnly}
-            title={penOnly ? 'S펜 전용 켜짐 (손 터치 무시)' : 'S펜 전용 (손바닥 무시)'}
-            onClick={togglePenOnly}
-          >
-            <span className="amgi-wb-text-tag">펜전용</span>
-          </button>
+          <div className="amgi-wb-row">
+            <button
+              type="button"
+              className={`amgi-wb-btn ${!eraserMode && !hideStrokes ? 'active' : ''}`}
+              aria-label={`펜 굵기 변경 (${WIDTH_PRESETS[widthIdx].label})`}
+              title={`펜 굵기: ${WIDTH_PRESETS[widthIdx].label}`}
+              onClick={() => {
+                if (eraserMode || hideStrokes) {
+                  setEraserMode(false);
+                  setHideStrokes(false);
+                } else {
+                  setWidthIdx((i) => (i + 1) % WIDTH_PRESETS.length);
+                }
+              }}
+            >
+              <IconPen size={18} />
+              <span className="amgi-wb-size-tag">{WIDTH_PRESETS[widthIdx].label}</span>
+            </button>
 
-          <button
-            type="button"
-            className={`amgi-wb-btn ${showGrid ? 'active' : ''}`}
-            aria-label="한자 글씨 격자"
-            aria-pressed={showGrid}
-            title="한자·글씨 연습 격자 (田)"
-            onClick={toggleShowGrid}
-          >
-            <IconGrid size={18} />
-          </button>
+            <button
+              type="button"
+              className={`amgi-wb-btn ${penOnly ? 'active' : ''}`}
+              aria-label="S펜 전용 (손바닥 무시)"
+              aria-pressed={penOnly}
+              title={penOnly ? 'S펜 전용 켜짐 (손 터치 무시)' : 'S펜 전용 (손바닥 무시)'}
+              onClick={togglePenOnly}
+            >
+              <span className="amgi-wb-text-tag">펜전용</span>
+            </button>
 
-          <button
-            type="button"
-            className={`amgi-wb-btn ${hideStrokes ? 'active' : ''}`}
-            aria-label={hideStrokes ? '필기 다시 보기' : '획 숨기기 (카드 스크롤)'}
-            aria-pressed={hideStrokes}
-            title={hideStrokes ? '필기 다시 보기' : '획 숨기고 카드 스크롤'}
-            onClick={() => setHideStrokes((v) => !v)}
-          >
-            <IconEye size={18} />
-          </button>
+            <button
+              type="button"
+              className={`amgi-wb-btn ${showGrid ? 'active' : ''}`}
+              aria-label="한자 글씨 격자"
+              aria-pressed={showGrid}
+              title="한자·글씨 연습 격자 (田)"
+              onClick={toggleShowGrid}
+            >
+              <IconGrid size={18} />
+            </button>
 
-          <button
-            type="button"
-            className="amgi-wb-btn"
-            aria-label="획 되돌리기"
-            title="획 되돌리기 (Ctrl+Z)"
-            disabled={strokeCount === 0}
-            onClick={handleUndoStroke}
-          >
-            <IconUndo size={18} />
-          </button>
+            <button
+              type="button"
+              className={`amgi-wb-btn ${hideStrokes ? 'active' : ''}`}
+              aria-label={hideStrokes ? '필기 다시 보기' : '획 숨기기 (카드 스크롤)'}
+              aria-pressed={hideStrokes}
+              title={hideStrokes ? '필기 다시 보기' : '획 숨기고 카드 스크롤'}
+              onClick={() => setHideStrokes((v) => !v)}
+            >
+              <IconEye size={18} />
+            </button>
 
-          <button
-            type="button"
-            className="amgi-wb-btn"
-            aria-label="획 다시 실행"
-            title="획 다시 실행 (Ctrl+Shift+Z)"
-            disabled={redoCount === 0}
-            onClick={handleRedoStroke}
-          >
-            <IconRedo size={18} />
-          </button>
+            <button
+              type="button"
+              className="amgi-wb-btn"
+              aria-label="획 되돌리기"
+              title="획 되돌리기 (Ctrl+Z)"
+              disabled={strokeCount === 0}
+              onClick={handleUndoStroke}
+            >
+              <IconUndo size={18} />
+            </button>
 
-          <button
-            type="button"
-            className="amgi-wb-btn"
-            aria-label="전체 지우기"
-            title="전체 지우기"
-            disabled={strokeCount === 0}
-            onClick={handleClear}
-          >
-            <IconTrash size={18} />
-          </button>
+            <button
+              type="button"
+              className="amgi-wb-btn"
+              aria-label="획 다시 실행"
+              title="획 다시 실행 (Ctrl+Shift+Z)"
+              disabled={redoCount === 0}
+              onClick={handleRedoStroke}
+            >
+              <IconRedo size={18} />
+            </button>
 
-          <button
-            type="button"
-            className="amgi-wb-btn"
-            aria-label="필기장 닫기"
-            title="필기장 닫기 (Esc)"
-            onClick={onClose}
-          >
-            <IconClose size={18} />
-          </button>
+            <button
+              type="button"
+              className="amgi-wb-btn"
+              aria-label="전체 지우기"
+              title="전체 지우기"
+              disabled={strokeCount === 0}
+              onClick={handleClear}
+            >
+              <IconTrash size={18} />
+            </button>
+          </div>
         </div>
       </div>
     );
