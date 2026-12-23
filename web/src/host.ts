@@ -300,7 +300,7 @@ function postHost<TReq extends object | undefined, TRes>(
 
 // Audited host reads that get the transport timeout. Writes, sync, transfer,
 // import, export, backup and recovery keep their existing semantics.
-const AUDITED_HOST_READS = new Set(['info', 'prefs.get']);
+const AUDITED_HOST_READS = new Set(['info', 'prefs.get', 'sync.status']);
 
 export function sendHost<TReq extends object | undefined, TRes>(
   fn: string,
@@ -309,8 +309,7 @@ export function sendHost<TReq extends object | undefined, TRes>(
 ): Promise<TRes> {
   return AUDITED_HOST_READS.has(fn)
     ? withReadTimeout(signal, s => fetchHost<TReq, TRes>(fn, args, s))
-    : fn === 'sync.status' ? fetchHost<TReq, TRes>(fn, args, signal)
-      : observeOperation(fetchHost<TReq, TRes>(fn, args, signal));
+    : observeOperation(fetchHost<TReq, TRes>(fn, args, signal));
 }
 
 async function fetchHost<TReq extends object | undefined, TRes>(

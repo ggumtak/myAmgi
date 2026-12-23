@@ -55,9 +55,9 @@ describe('withReadTimeout', () => {
       expect(state()).toBeInstanceOf(ReadTimeoutError);
     }
 
-    // A SELECT through rows() and both audited host reads opt in.
+    // A SELECT through rows() and the audited host reads opt in.
     hangingFetch('headers');
-    const selects = [rows('select 1', []), host.prefsGet(), host.info()].map(outcome);
+    const selects = [rows('select 1', []), host.prefsGet(), host.info(), host.syncStatus()].map(outcome);
     const states = await Promise.all(selects);
     await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
     for (const s of states) expect(s()).toBeInstanceOf(ReadTimeoutError);

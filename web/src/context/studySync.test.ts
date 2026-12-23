@@ -1020,3 +1020,21 @@ describe('work the last sync did not carry', () => {
     expect(run).toHaveBeenCalledOnce();
   });
 });
+
+it.each(['manual', 'auto'])('a status read that never answers does not block later syncs (%s)', async kind => {
+  const { app, hide, route, run, read, update } = await mount();
+  route('#/decks');
+  read.mockRestore();
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+  if (kind === 'manual') app.startBackgroundSync('normal', { silentStartToast: true });
+  else hide(true);
+  await settle();
+  expect(run).toHaveBeenCalledOnce();
+  update({ running: false, lastSync: Date.now() });
+  await vi.advanceTimersByTimeAsync(29_999);
+  app.startBackgroundSync('normal', { silentStartToast: true });
+  expect(run).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  app.startBackgroundSync('normal', { silentStartToast: true });
+  expect(run).toHaveBeenCalledTimes(2);
+});
