@@ -21,6 +21,7 @@ import {
   useMinWidth,
   useToast,
 } from '../../ui';
+import { applyEdits, sameNote } from './noteEdits';
 import { ChangeNotetypeDialog } from '../notetypes/ChangeNotetypeDialog';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { RichFieldInput, type RichFieldInputHandle } from './RichFieldInput';
@@ -222,6 +223,19 @@ export const NoteEditorView: React.FC<{
     [prefs]
   );
 
+  /** Every version of the open note that this screen tried to save. */
+  const sentRef = useRef<AnkiTypes.notes.Note.$Properties[]>([]);
+  /** An add whose reply was lost. The note may be stored. */
+  const lostAddRef = useRef<{ since: number; deckId: number; payload: AnkiTypes.notes.Note.$Properties } | null>(null);
+  /** The form is inert while saving, which drops the focus. */
+  const focusAfterSaveRef = useRef<{ focus(): void } | null>(null);
+  useEffect(() => {
+    if (saving) return;
+    const target = focusAfterSaveRef.current;
+    focusAfterSaveRef.current = null;
+    if (document.activeElement === document.body) target?.focus();
+  }, [saving]);
+
   const loadInitial = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
@@ -287,6 +301,7 @@ export const NoteEditorView: React.FC<{
         setInitialDeckId(deckForNote);
         setNotetype(loadedNt);
         setNote(loadedNote);
+        sentRef.current = [];
         setFields(
           (loadedNt.fields ?? []).map((_, idx) => loadedNote.fields?.[idx] ?? '')
         );
@@ -610,12 +625,40 @@ export const NoteEditorView: React.FC<{
     });
   };
 
-  /** Saves edits of an existing note (fields, tags, deck). */
+  /** Saves edits of an existing note (fields, tags, deck) over what is stored now. */
   const saveExistingNote = async (payload: AnkiTypes.notes.Note.$Properties) => {
-    await anki.updateNotes([payload], false);
+    const stored = await anki.getNote(payload.id!);
+    const next = applyEdits(note ?? payload, payload, stored, sentRef.current);
+    sentRef.current.push(payload);
+    await anki.updateNotes([next], false);
     if (selectedDeckId !== initialDeckId && cardIdsOfEditedNote.length > 0) {
       await anki.setDeck(cardIdsOfEditedNote, selectedDeckId);
       setInitialDeckId(selectedDeckId);
+    }
+  };
+
+  /** Adds a note once, also when it is sent again after a lost reply. Returns the number of cards. */
+  const addOnce = async (payload: AnkiTypes.notes.Note.$Properties) => {
+    const lost = lostAddRef.current;
+    if (lost && lost.deckId === selectedDeckId && sameNote(lost.payload, payload)) {
+      const query = await anki.buildSearchString({
+        dupe: { notetypeId: payload.notetypeId, firstField: payload.fields?.[0] ?? '' },
+      });
+      // A note's id is the time it was made.
+      for (const id of (await anki.searchNotes(query)).filter(id => id >= lost.since)) {
+        if (!sameNote(await anki.getNote(id), payload)) continue;
+        lostAddRef.current = null;
+        return (await anki.cardsOfNote(id)).length;
+      }
+    }
+    const since = lost?.since ?? Date.now();
+    try {
+      const res = await anki.addNote(payload, selectedDeckId);
+      lostAddRef.current = null;
+      return res.changes?.count ?? 1;
+    } catch (err) {
+      if (!(err instanceof anki.AnkiError)) lostAddRef.current = { since, deckId: selectedDeckId, payload };
+      throw err;
     }
   };
 
@@ -627,6 +670,8 @@ export const NoteEditorView: React.FC<{
     // Commit a tag still being typed (e.g. Ctrl+Enter / Ctrl+S without leaving the tag box).
     const flushedTags = tagInputRef.current?.flush() ?? tags;
     const payload: AnkiTypes.notes.Note.$Properties = { ...currentNotePayload, tags: flushedTags };
+    // The form takes no input while saving, so nothing typed late is lost with it.
+    focusAfterSaveRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSaving(true);
     try {
       // Validate in BOTH Add Mode and Edit Mode: block empty first field and stray cloze
@@ -639,7 +684,7 @@ export const NoteEditorView: React.FC<{
             : '첫 번째 필드가 비어 있어 저장할 수 없습니다.',
           'error'
         );
-        fieldRefs.current[0]?.focus();
+        focusAfterSaveRef.current = fieldRefs.current[0];
         return;
       }
       if (check.state === anki.NoteFieldsState.NOTETYPE_NOT_CLOZE) {
@@ -657,8 +702,7 @@ export const NoteEditorView: React.FC<{
       }
 
       if (isAddMode) {
-        const res = await anki.addNote(payload, selectedDeckId);
-        const createdCount = res.changes?.count ?? 1;
+        const createdCount = await addOnce(payload);
         bumpCollection();
         showToast(`노트가 추가되었습니다 (카드 ${createdCount}장).`, 'success');
 
@@ -911,7 +955,7 @@ export const NoteEditorView: React.FC<{
           isWide && showPreview ? 'with-preview' : ''
         }`.trim()}
       >
-        <div className="amgi-editor-form-pane">
+        <div className="amgi-editor-form-pane" inert={saving}>
           {/* Deck & NoteType Pickers */}
           <div className="amgi-editor-pickers">
             <div className="amgi-editor-picker-box">

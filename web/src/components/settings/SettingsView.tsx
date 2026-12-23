@@ -11,6 +11,7 @@ import {
   HostApiError,
   uploadHostFile,
   type BackupEntry,
+  type BackupListResponse,
   type CollectionStatus,
   type UpdateStatusResponse,
 } from '../../host';
@@ -168,6 +169,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   // Backups & Updates metadata
   const [backups, setBackups] = useState<BackupEntry[]>([]);
   const [backupKeep, setBackupKeep] = useState<number>(20);
+  const [autoBackup, setAutoBackup] = useState<{ keep?: number; failed: boolean }>({ failed: false });
   const [collectionStatus, setCollectionStatus] = useState<CollectionStatus | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusResponse | null>(null);
   const [updateUnsupported, setUpdateUnsupported] = useState(false);
@@ -259,16 +261,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     }
   }, [showToast]);
 
+  const showBackups = useCallback((res: BackupListResponse) => {
+    setBackups(res.backups ?? []);
+    // A `backup.keep` pref still wins at render time (effectiveBackupKeep).
+    setBackupKeep(res.keep ?? 20);
+    setAutoBackup({ keep: res.autoKeep, failed: Boolean(res.autoFailedAt) });
+  }, []);
+
   const loadHostMeta = useCallback(async () => {
     const [backupRes, colRes] = await Promise.all([
       host.backupList().catch(() => ({ keep: 20, backups: [] })),
       host.collectionStatus().catch(() => null),
     ]);
-    setBackups(backupRes.backups ?? []);
-    // A `backup.keep` pref still wins at render time (effectiveBackupKeep).
-    setBackupKeep(backupRes.keep ?? 20);
+    showBackups(backupRes);
     if (colRes) setCollectionStatus(colRes);
-  }, []);
+  }, [showBackups]);
 
   const loadAll = useCallback(async () => {
     await Promise.all([loadAnkiPrefs(), loadHostMeta()]);
@@ -319,13 +326,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
   const refreshBackups = useCallback(async () => {
     try {
-      const res = await host.backupList();
-      setBackups(res.backups ?? []);
-      setBackupKeep(res.keep ?? 20);
+      showBackups(await host.backupList());
     } catch {
       // Ignore background backup list error
     }
-  }, []);
+  }, [showBackups]);
 
   const updateAnkiReviewingPref = async (
     patch: Partial<{
@@ -939,7 +944,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     display: {
       text: `${THEME_OPTIONS.find((o) => o.value === prefTheme)?.label ?? '자동'} · 글자 ${fontScalePct}%`,
     },
-    backup: info?.offlineTransfer ? { text: `오프라인 이전 · ${lastBackup.text}` } : lastBackup,
+    backup: autoBackup.failed ? { text: '최근 자동 백업에 실패했어요', alert: true }
+      : info?.offlineTransfer ? { text: `오프라인 이전 · ${lastBackup.text}` } : lastBackup,
     tools: { text: '노트 편집 · 태그 · 점검 · 정리' },
     about: aboutSummary(appVersionLabel, updateAvailable, updateStatus?.version),
   };
@@ -1441,6 +1447,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               <OfflineTransfer formatDate={formatBackupDate} formatSize={formatSize} />
             </Suspense>
           )}
+          {autoBackup.failed && (
+            <p className="amgi-settings-footnote" role="status">
+              최근 자동 백업에 실패해서 나중에 다시 시도하겠지만, 저장 공간에 여유가 있는지도 확인해 보세요.
+            </p>
+          )}
           <SectionCard title="이 기기의 Anki 백업">
             <input
               ref={colpkgInputRef}
@@ -1477,8 +1488,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               }
             />
             <SettingRow
-              label="자동 백업 보관 개수"
-              description="오래된 자동 백업은 설정한 개수를 넘으면 정리돼요"
+              label="백업 보관 개수"
+              description={autoBackup.keep
+                ? `자동 백업은 하루 한 번 만들어져요. 최근 ${autoBackup.keep}개는 설정한 개수와는 따로 보관해요.`
+                : '직접 만들 때와 복원, 전체 가져오기, 서버 전체 받기 전에만 저장돼요. 넘으면 오래된 것부터 지워져요.'}
               onClick={() => setBackupKeepMenuOpen(true)}
               control={valueTrigger(`${effectiveBackupKeep}개`)}
             />
@@ -1785,7 +1798,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       <ActionMenu
         open={backupKeepMenuOpen}
         onClose={() => setBackupKeepMenuOpen(false)}
-        title="자동 백업 보관 개수"
+        title="백업 보관 개수"
         items={backupKeepChoices.map((opt) => ({
           id: String(opt.value),
           label: opt.label,
@@ -1908,7 +1921,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
                 <div key={entry.name} className="amgi-row amgi-backup-row">
                   <div className="amgi-backup-meta">
                     <span className="amgi-backup-date">{formatBackupDate(entry.time)}</span>
-                    <span className="amgi-backup-size">{formatSize(entry.size)}</span>
+                    <span className="amgi-backup-size">{entry.auto && '자동 · '}{formatSize(entry.size)}</span>
                   </div>
                   <button
                     type="button"

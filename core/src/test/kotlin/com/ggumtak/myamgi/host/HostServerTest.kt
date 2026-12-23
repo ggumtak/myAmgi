@@ -454,6 +454,8 @@ class HostServerTest {
         val backups = list["backups"]!!.jsonArray
         assertEquals(1, backups.size)
         assertEquals(name, backups[0].jsonObject.s("name"))
+        assertEquals("false", backups[0].jsonObject["auto"].toString())
+        assertEquals("null", list["autoFailedAt"].toString())
 
         AnkiEngine.deleteDeck(deckId)
         assertFalse(AnkiEngine.getDeckNames().any { it.name == "백업 덱" })

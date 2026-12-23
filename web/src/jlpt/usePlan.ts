@@ -277,6 +277,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
     plan: data && computed && {
       ...(data.failed.size ? { failedCourses: data.failed, retryCourses: reload } : {}),
       goal: data.goal, progress: data.progress, day, daily, minutes, attempts,
+      rollover: new Date(data.clock.start).getHours(),
       cutoff: current?.key === key && !stale && prefsHydrated ? data.clock.cutoff * 1000 : 0,
       // Held forms and question sets are usable while their replacement loads,
       // but they must never establish the baseline for a new achievement.

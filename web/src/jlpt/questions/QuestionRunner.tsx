@@ -68,6 +68,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   const anchor = useRef<HTMLDivElement>(null);
   const timing = useRef({ start: 0, total: 0 });
   const timedItem = useRef<QuestionSet['items'][number] | undefined>(undefined);
+  const submitted = useRef<{ item: QuestionSet['items'][number]; at: number } | undefined>(undefined);
   const item = set?.items[index];
   const choice = item?.star === undefined ? picked : placed.filter(Boolean).length === 4 ? placed[item.star] : undefined;
   function choose(id: string) {
@@ -133,6 +134,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   const start = useCallback((session: QuestionSet) => {
     if (!data) return;
     timedItem.current = undefined;
+    submitted.current = undefined;
     sessionData.current = data;
     origin.current = data.log.collection;
     setSession(session);
@@ -156,6 +158,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
     try {
       const synced = await storeAttempt(data.log, host.prefsGet, attempt, setPrefs, markLocalActivity);
       if (!synced) showToast('이 기기에 먼저 저장했어요. 다음에 기록을 불러올 때 동기화를 다시 준비해요.', 'error');
+      submitted.current = undefined;
       setAnswers([...answers.slice(0, index), attempt]);
       if (!practice) advance();
     } catch {
@@ -168,8 +171,12 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
 
   function submit(id: string | null) {
     if (!set || !item || answer || busy) return;
-    const at = Math.max(Date.now(), (answers.at(-1)?.at ?? 0) + 1);
-    const attempt = grade(item, id, set.mode, studyDayKey(new Date(), hour), elapsed(), at);
+    // Storage keys an answer by its time. Repeating a save whose reply was lost keeps that key.
+    if (submitted.current?.item !== item) {
+      submitted.current = { item, at: Math.max(Date.now(), (answers.at(-1)?.at ?? 0) + 1) };
+    }
+    const { at } = submitted.current;
+    const attempt = grade(item, id, set.mode, studyDayKey(new Date(at), hour), elapsed(), at);
     if (!practice && index === set.items.length - 1) {
       attempt.finished = summarize([...answers, attempt]).percent!;
     }

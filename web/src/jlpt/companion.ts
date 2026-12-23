@@ -1,3 +1,4 @@
+import { studyDayKey } from '../components/decks/deckListLogic';
 import { LEVELS, validDate, type Goal, type Level } from './settings';
 
 export const skills = { reading: '독해', listening: '청해' };
@@ -67,6 +68,12 @@ export function bookPace(book: Book, day: string) {
 export function elapsed(timer: Timer, now: number) {
   const seconds = Math.max(0, Math.floor(((timer.end ?? now) - timer.start) / 1000));
   return { seconds, minutes: Math.min(90, Math.max(1, Math.ceil(seconds / 60))), capped: seconds > 5400 };
+}
+
+// The study day a timer stopped on. The form may be filled in after the next day started.
+export function timerDay(timer: Timer, plan: { day: string; rollover: number }) {
+  const day = studyDayKey(new Date(timer.end ?? Date.now()), plan.rollover);
+  return day < plan.day ? day : plan.day;
 }
 
 export function safeLink(value: string) {

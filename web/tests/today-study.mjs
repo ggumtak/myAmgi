@@ -9,7 +9,7 @@ import root from '../src/anki/generated/anki-json.js';
 
 // Bundle the current sources in memory. Desktop has no Pro ledger, so count
 // calls at the reviewer boundary and leave the production settlement path intact.
-export async function studyWords({ baseUrl, headers, reviewsFirst }) {
+export async function bundle() {
   const output = await build({
     entryPoints: ['../src/main.tsx'], bundle: true, write: false, jsx: 'automatic', format: 'esm',
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{"BASE_URL":"./"}' },
@@ -31,6 +31,11 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
       });
     } }],
   });
+  return output.outputFiles[0].text;
+}
+
+export async function studyWords({ baseUrl, headers, reviewsFirst }) {
+  const main = await bundle();
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
     const page = await browser.newPage({ extraHTTPHeaders: headers, viewport: { width: 400, height: 820 } });
@@ -52,7 +57,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     page.on('request', r => used.add(r.url().split('/').pop()));
     await page.route(baseUrl + '/index.html', r => r.fulfill({ contentType: 'text/html',
       body: '<div id="root"></div><script>window.settlements=0</script><script type="module" src="/main.js"></script>' }));
-    await page.route(baseUrl + '/main.js', r => r.fulfill({ contentType: 'application/javascript', body: output.outputFiles[0].text }));
+    await page.route(baseUrl + '/main.js', r => r.fulfill({ contentType: 'application/javascript', body: main }));
     await page.goto(baseUrl + '/index.html#/jlpt');
     const start = page.getByRole('button', { name: /^오늘 공부( 이어하기)?$/ });
     await start.waitFor();

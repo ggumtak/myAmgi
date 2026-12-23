@@ -12,6 +12,7 @@ import anki.decks.DeckNameId
 import anki.decks.DeckTreeNode
 import anki.decks.SetDeckCollapsedRequest
 import anki.generic.Empty
+import anki.generic.Json
 import anki.import_export.CsvMetadata
 import anki.import_export.CsvMetadataRequest
 import anki.import_export.ExportAnkiPackageOptions
@@ -33,6 +34,7 @@ import anki.sync.SyncAuth
 import anki.sync.SyncCollectionResponse
 import anki.sync.SyncLoginRequest
 import anki.sync.SyncStatusResponse
+import com.google.protobuf.ByteString
 import net.ankiweb.rsdroid.Backend
 import net.ankiweb.rsdroid.BackendFactory
 import java.io.File
@@ -69,8 +71,12 @@ object AnkiEngine {
         set(value) {
             if (field && !value) forgetToday()
             field = value
+            dayEnds = 0
             if (value) rollover = readRollover()
         }
+
+    /** End of the learning day [startDay] last prepared, in seconds. Zero for a collection just opened. */
+    private var dayEnds = 0L
 
     @Volatile
     private var collectionDir: File? = null
@@ -171,8 +177,44 @@ object AnkiEngine {
             if (!media.exists()) media.mkdirs()
             b.openCollection(colFile.absolutePath)
             collectionOpened = true
+            startDay(b)
         }
         b
+    }
+
+    /**
+     * The first clock read of a learning day returns every card buried yesterday to its queue, and the
+     * backend commits those one by one: a disk flush per card, seconds on a phone. Do the same read
+     * inside one transaction. It changes nothing else, and if it fails the ordinary read does the work.
+     */
+    private fun startDay(b: Backend) {
+        if (System.currentTimeMillis() / 1000 < dayEnds) return
+        runCatching { oneCommit(b) { b.schedTimingToday().nextDayAt } }
+            .onSuccess { dayEnds = it }
+            .onFailure { slowOperation("startDay failed: ${it.javaClass.simpleName}") }
+    }
+
+    /** A transaction left open would swallow every later write, so the collection is reopened if one cannot be closed. */
+    internal fun <T> oneCommit(b: Backend, command: (String) -> Unit = { transaction(b, it) }, block: () -> T): T {
+        command("begin")
+        try {
+            return block().also { command("commit") }
+        } catch (t: Throwable) {
+            try {
+                command("rollback")
+            } catch (_: Throwable) {
+                collectionOpened = false
+                runCatching { b.closeCollection(false) }
+                b.openCollection(getCollectionFile().absolutePath)
+                collectionOpened = true
+            }
+            throw t
+        }
+    }
+
+    private fun transaction(b: Backend, kind: String) {
+        invokeRaw(b, "runDbCommand", Json.newBuilder()
+            .setJson(ByteString.copyFromUtf8("""{"kind":"$kind"}""")).build().toByteArray())
     }
 
     private fun closeCollectionOnlyLocked() {
@@ -299,6 +341,7 @@ object AnkiEngine {
             b = ensureOpen()
         }
         if (today != null) endToday(b)
+        startDay(b)
         val day = b.schedTimingToday().nextDayAt
         // The engine starts a new day (unbury, drop yesterday's undo) on a fetch in the mode the
         // attached queue was built in. Switching modes first would throw that queue away unseen.
@@ -607,6 +650,31 @@ object AnkiEngine {
         b.createBackup(backupDir.absolutePath, force, true)
     }
 
+    /**
+     * Copies the collection for a backup and leaves the slow part, compressing it into [folder], to the
+     * backend's own thread. Unlike [exportColpkg] it keeps the collection open, so undo and a Today session go on.
+     */
+    internal fun startBackup(folder: File): Backend = withBackend("startBackup") {
+        // After a failed backup the engine makes no other until the collection changes.
+        check(it.createBackup(folder.absolutePath, true, false)) { "no change since the last attempt" }
+        it
+    }
+
+    /** Waits for [startBackup] and throws if it failed. Never under the engine lock: grading goes on meanwhile. */
+    internal fun finishBackup(started: Backend) = started.awaitBackupCompletion()
+
+    /** End of the learning day, in seconds. */
+    internal fun dayEnd(): Long = withBackend("schedTimingToday") {
+        startDay(it)
+        it.schedTimingToday().nextDayAt
+    }
+
+    /** When the collection last changed, in milliseconds. */
+    internal fun changedAt(): Long = withBackend(DB_READ) {
+        val query = """{"kind":"query","sql":"select mod from col","args":[],"first_row_only":false}"""
+        it.runDbCommand(ByteString.copyFromUtf8(query)).toStringUtf8().filter(Char::isDigit).toLong()
+    }
+
     fun importCsvUtf8(utf8Path: String, deckId: Long, notetypeId: Long): ImportResponse = withBackend("importCsvUtf8") { b ->
         val req = CsvMetadataRequest.newBuilder()
             .setPath(utf8Path)
@@ -730,6 +798,8 @@ object AnkiEngine {
         }
         return withBackend(measuredMethod(methodName, body)) { b ->
             if (methodName == "getQueuedCards" || methodName == "answerCard") endToday(b)
+            // Both begin with the read that starts a new day.
+            if (methodName == "deckTree" || methodName == "schedTimingToday") startDay(b)
             invokeRaw(b, methodName, body).also {
                 // This path refreshes the engine's clock itself.
                 if (methodName == "setPreferences") rollover = readRollover()

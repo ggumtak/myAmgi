@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { host } from '../host';
 import { SheetOrDialog, useToast } from '../ui';
-import { activeBooks, archivedBooks, bookPace, elapsed, finishedBooks, removedBook, safeLink, skills, units, nextAt, restoredBook, type Book, type Skill, type Timer } from './companion';
+import { activeBooks, archivedBooks, bookPace, elapsed, finishedBooks, removedBook, safeLink, skills, timerDay, units, nextAt, restoredBook, type Book, type Skill, type Timer } from './companion';
 import { displayTicks } from './displayTicks';
 import { activeTimer, timerPatch } from './companionStorage';
 import { InlineRetry, retryLabel } from './InlineRetry';
@@ -25,6 +25,8 @@ function BookSetup({ book, skill, deadline, practice, close }: {
   // A finished book sits one past its last unit.
   const finished = !!book && book.current > book.total;
   const [done, setDone] = useState(finished);
+  // One form is one book, also when its save is repeated after a lost reply.
+  const [newId] = useState(writerId);
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
@@ -40,7 +42,7 @@ function BookSetup({ book, skill, deadline, practice, close }: {
     setBusy(true);
     try {
       await practice.save({ book: {
-        id: book?.id ?? writerId(), at: book ? nextAt(book) : Date.now(), skill, title, current: done ? total + 1 : current, total,
+        id: book?.id ?? newId, at: book ? nextAt(book) : Date.now(), skill, title, current: done ? total + 1 : current, total,
         unit: Number(data.get('unit')), deadline: String(data.get('deadline')), link, ...(book?.archived && { archived: true }),
       } });
       close();
@@ -218,7 +220,8 @@ function SessionSheet({ plan, practice, timer, book, close }: {
     void perform(async () => {
       const at = Date.now();
       await practice.save({
-        session: { id: writerId(), at, day: plan.day, minutes: Number(data.get('minutes')),
+        // One timer is one session, also when it is saved again after a lost reply.
+        session: { id: timer.start.toString(16).padStart(24, '0'), at, day: timerDay(timer, plan), minutes: Number(data.get('minutes')),
           skill: timer.skill, book: book?.id, ...score, reasons: selected },
         book: advance && data.has('advance') ? { ...book, current: book.current + 1, at: nextAt(book, at) } : undefined,
       });

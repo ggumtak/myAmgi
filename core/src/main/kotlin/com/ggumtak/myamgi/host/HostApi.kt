@@ -50,6 +50,21 @@ class HostApi(
     // Downloads run under the shared lock of sync.run, so they need a gate of their own.
     private val replaceGate = ReentrantReadWriteLock()
     @Volatile private var replacing = false
+    /** Set while the server runs. */
+    @Volatile internal var dailyBackup: DailyBackup? = null
+        private set
+
+    internal fun startDailyBackup() {
+        dailyBackup = DailyBackup(log, {
+            replacing || collectionExclusive || !AnkiEngine.isCollectionOpen() || AnkiEngine.health().activeOp != null
+        }) { backups.daily() }
+    }
+
+    internal fun stopDailyBackup() {
+        dailyBackup?.stop()
+        dailyBackup = null
+    }
+
     @Volatile var applyingTransfer = false
         private set
 
@@ -101,7 +116,10 @@ class HostApi(
         "sync.mediaRun" to { _ -> sync.mediaRun() },
         "sync.mediaAbort" to { _ -> sync.abortMedia() },
         "backup.create" to { _ -> entryJson(progress.run("backup") { backups.create("manual") }) },
-        "backup.list" to { _ -> jsonOf("keep" to backups.keep(), "backups" to backups.list().map { entryJson(it) }) },
+        "backup.list" to { _ ->
+            jsonOf("keep" to backups.keep(), "backups" to backups.list().map { entryJson(it) },
+                "autoKeep" to BackupService.AUTO_KEEP, "autoFailedAt" to dailyBackup?.failedAt)
+        },
         "backup.restore" to { a ->
             sync.abortMedia()
             // First, while a failure still means that nothing was replaced.
@@ -178,6 +196,7 @@ class HostApi(
 
     // The editor, reviewer and official Anki pages call the protobuf API directly.
     internal fun ankiCall(method: String, body: ByteArray): ByteArray {
+        dailyBackup?.used()
         val importing = method == "importAnkiPackage"
         val lock = if (importing) collectionAccess.writeLock() else collectionAccess.readLock()
         // Progress and abort requests never touch the collection.
@@ -256,7 +275,7 @@ class HostApi(
         )
     }
 
-    private fun entryJson(e: BackupService.Entry) = jsonOf("name" to e.name, "size" to e.size, "time" to e.time)
+    private fun entryJson(e: BackupService.Entry) = jsonOf("name" to e.name, "size" to e.size, "time" to e.time, "auto" to e.auto)
 
     private fun logGet(): JsonObject {
         val (lines, errors) = log.snapshot()
