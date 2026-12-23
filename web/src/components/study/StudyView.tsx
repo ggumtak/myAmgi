@@ -354,14 +354,33 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   // "카드 다시 표시": a new frame for the same showing of the same card (see redrawCard).
   const [frameAttempt, setFrameAttempt] = useState(0);
   const [redraw, setRedraw] = useState<'idle' | 'running' | 'failed'>('idle');
+  const redrawRef = useRef(redraw);
   const redrawTimerRef = useRef<number | undefined>(undefined);
+  /** Card scripts may not grade: from a redraw until the next card has shown its question. */
   const redrawnRef = useRef(false);
+  /** The frame has not shown the question of the card in currentCardIdRef yet. */
+  const unseenRef = useRef(false);
+  /** The owner pressed the button for the card on screen. */
+  const redrawAskedRef = useRef(false);
   const typedBeforeRedrawRef = useRef('');
+  /** The card currentCardIdRef names, ahead of React's commit of `prepared`. */
+  const shownPreparedRef = useRef<PreparedCardData | null>(null);
   const endRedraw = useCallback((next: 'idle' | 'failed' = 'idle') => {
     window.clearTimeout(redrawTimerRef.current);
     redrawTimerRef.current = undefined;
+    redrawRef.current = next;
     setRedraw(next);
   }, []);
+  /** Replaces only the frame. Its ready handler sends the side on screen again. */
+  const replaceFrame = useCallback(() => {
+    redrawnRef.current = true;
+    frameReadyRef.current = false;
+    endRedraw();
+    redrawRef.current = 'running';
+    setRedraw('running');
+    setFrameAttempt(n => n + 1);
+    redrawTimerRef.current = window.setTimeout(() => endRedraw('failed'), REDRAW_TIMEOUT_MS);
+  }, [endRedraw]);
   useEffect(() => () => window.clearTimeout(redrawTimerRef.current), []);
   const lastAnswerPayloadRef = useRef<{
     cardId: number;
@@ -1112,10 +1131,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         applyCommon();
         hadActiveCardRef.current = true;
         currentCardIdRef.current = firstId;
-        // A new showing: what a redraw held back belonged to the last one.
-        redrawnRef.current = false;
+        shownPreparedRef.current = firstPrepared;
+        unseenRef.current = true;
+        redrawAskedRef.current = false;
+        questionReadyRef.current = false;
         typedBeforeRedrawRef.current = '';
-        endRedraw();
+        // A redraw still running goes on and brings this card. After one that failed the
+        // frame is dead, so this card needs another. The hold on scripts ends when this
+        // card's question is up: its back alone must not decide a grade.
+        if (redrawRef.current === 'failed') replaceFrame();
         shownCardRef.current = firstCard.card ?? null;
         lastAnswerPayloadRef.current = null;
         revealingRef.current = false;
@@ -1245,9 +1269,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   useEffect(() => {
     if (!frameVisible) {
       frameReadyRef.current = false;
+      endRedraw();
       setCardInputFocused(false);
     }
-  }, [frameVisible, setCardInputFocused]);
+  }, [frameVisible, setCardInputFocused, endRedraw]);
 
   useStudyRollover(homeStreak?.rolloverHour, () => {
     void reloadDailyReviews();
@@ -1280,9 +1305,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   useEffect(() => {
     if (onBreak) {
       frameReadyRef.current = false;
+      endRedraw();
       stopAudio();
     }
-  }, [onBreak, stopAudio]);
+  }, [onBreak, stopAudio, endRedraw]);
 
   // Keep screen awake while actively reviewing cards (releases on break, congrats, hidden, or unmount).
   // Uses AndroidShell native FLAG_KEEP_SCREEN_ON when available, plus Web Wake Lock fallback.
@@ -1471,6 +1497,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     (explicitTyped?: string) => {
       if (!prepared || showAnswerRef.current || revealingRef.current) return;
       if (currentCardIdRef.current !== prepared.cardId) return;
+      // The question is on its way with the new frame. Nothing to answer yet.
+      if (unseenRef.current && redrawRef.current === 'running') return;
 
       // Capture the first reveal request before audio cleanup, IPC or typed-answer comparison.
       timer.freezeOnReveal();
@@ -1494,12 +1522,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       const data = prepared;
       void (async () => {
         try {
+          // Set only while a redrawn frame has not taken the text back.
+          const kept = typedBeforeRedrawRef.current;
           let typed = explicitTyped;
           if (typed === undefined && frontHasTypeAnswer(data)) {
-            // A frame still coming back from a redraw does not hold the text yet.
-            const kept = typedBeforeRedrawRef.current;
-            typed = (await cardFrameRef.current?.getTypedAnswer()) || kept;
+            typed = await cardFrameRef.current?.getTypedAnswer();
           }
+          typed ||= kept;
           const answerHtml = await resolveTypeAnswerHtml(data, typed ?? '');
           revealAnswerNow(data, answerHtml);
         } finally {
@@ -1524,7 +1553,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   // deck's recording limit caps the logged duration, not the live stopwatch.
   const syncTimer = useCallback(() => {
     timer.setRunning(
-      frameVisible && (frameReadyRef.current || redrawTimerRef.current !== undefined) &&
+      frameVisible && (frameReadyRef.current || redrawRef.current === 'running') &&
       questionReadyRef.current && !onBreak &&
       !answeringRef.current && !hasOpenModal() && document.visibilityState !== 'hidden'
     );
@@ -1565,7 +1594,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [
-    timer, syncTimer, prepared, frameVisible, onBreak, answering, showAnswer, showTimer,
+    timer, syncTimer, prepared, frameVisible, onBreak, answering, showAnswer, showTimer, redraw,
     speedFocusSecs, speedFocusAutoReveal, updateTimerDisplay, handleShowAnswer,
   ]);
 
@@ -2395,7 +2424,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     (cmd: string) => {
       // A redraw runs the card's scripts a second time. They may have graded (or be about
       // to grade) this card already, so from here only the app's own controls grade it.
-      if (redrawnRef.current) return;
+      // Likewise a back whose question never came up: the script may be missing its half.
+      if (redrawnRef.current || unseenRef.current) return;
       if (cmd === 'ease1') void handleRate(anki.Rating.AGAIN);
       else if (cmd === 'ease2') void handleRate(anki.Rating.HARD);
       else if (cmd === 'ease3') void handleRate(anki.Rating.GOOD);
@@ -2436,7 +2466,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   const handleFrameReady = useCallback(() => {
     frameReadyRef.current = true;
-    if (!prepared) return;
+    // Between a grade and the next card there is nothing to draw; that card is sent when
+    // it arrives. `prepared` would still be the card before it for a moment.
+    const prepared = shownPreparedRef.current;
+    if (!prepared || currentCardIdRef.current !== prepared.cardId) return;
     if (
       showAnswerRef.current &&
       lastAnswerPayloadRef.current &&
@@ -2445,39 +2478,34 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       sendAnswerToFrame(lastAnswerPayloadRef.current, prepared.aAvTags.length);
     } else if (!showAnswerRef.current) {
       // Redrawing is not a new question: the running answer time goes on.
-      const counting = redrawTimerRef.current !== undefined && questionReadyRef.current;
+      const counting = redrawRef.current === 'running' && questionReadyRef.current;
       sendFrontToFrame(prepared);
       if (counting) questionReadyRef.current = true;
     }
-  }, [prepared, sendAnswerToFrame, sendFrontToFrame]);
+  }, [sendAnswerToFrame, sendFrontToFrame]);
 
   const redrawCard = useCallback(() => {
     if (!prepared || currentCardIdRef.current !== prepared.cardId || answeringRef.current ||
-        revealingRef.current || redrawTimerRef.current !== undefined || hasOpenModal()) return;
+        revealingRef.current || redrawRef.current === 'running' || hasOpenModal()) return;
     if (showAnswerRef.current && lastAnswerPayloadRef.current?.cardId !== prepared.cardId) return;
     if (!showAnswerRef.current) {
       typedBeforeRedrawRef.current = cardFrameRef.current?.typedText() || typedBeforeRedrawRef.current;
     }
-    redrawnRef.current = true;
-    frameReadyRef.current = false;
-    // Only the frame is replaced. Its ordinary ready handler sends the side on screen
-    // again, without a second reveal, audio or clock reset.
-    setFrameAttempt(n => n + 1);
-    setRedraw('running');
-    redrawTimerRef.current = window.setTimeout(() => {
-      endRedraw('failed');
-      syncTimer();
-    }, REDRAW_TIMEOUT_MS);
-  }, [prepared, endRedraw, syncTimer]);
+    redrawAskedRef.current = true;
+    replaceFrame();
+  }, [prepared, replaceFrame]);
 
   const handleCardRendered = useCallback((side: 'question' | 'answer') => {
-    if (redrawTimerRef.current !== undefined) {
-      showToast(copy['study.redraw.done'], 'info');
+    if (redrawRef.current !== 'idle') {
+      // Not for a card that came up while the frame was away: nobody asked for that one.
+      if (redrawRef.current === 'running' && redrawAskedRef.current) showToast(copy['study.redraw.done'], 'info');
       endRedraw();
-    } else if (redrawnRef.current) {
-      endRedraw(); // It came after the wait was over: take the failure message away.
     }
     if (side !== 'question') return;
+    if (unseenRef.current) {
+      unseenRef.current = false;
+      if (!redrawAskedRef.current) redrawnRef.current = false;
+    }
     questionReadyRef.current = true;
     syncTimer();
   }, [syncTimer, endRedraw, showToast]);

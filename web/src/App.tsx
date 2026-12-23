@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react';
 import * as anki from './anki';
 import { AppProvider, useApp, useAppSync } from './context/AppContext';
 import { copy } from './copy/remaining';
+import { SETTLE_MS } from './ui/useSteadyTaps';
 import { useReviewGame, useStudyGame } from './gameGate';
 import { host, signalUiReady } from './host';
 import {
@@ -297,6 +298,11 @@ function TopBarSyncButton() {
   const isLoggedOut = syncStatus !== null && !syncStatus.loggedIn;
   const isPending = unsynced && !isMediaSyncing && !needsFullSync && !hasSyncError && !hasMediaError;
 
+  // The words widen the button towards its neighbour. A finger already on its way there
+  // meant the neighbour (useSteadyTaps leaves the top bar to itself).
+  const resizedAt = useRef(-Infinity);
+  useLayoutEffect(() => { resizedAt.current = performance.now(); }, [isPending]);
+
   const syncAriaLabel = isCollectionSyncing
     ? '동기화 중'
     : isMediaSyncing
@@ -319,7 +325,10 @@ function TopBarSyncButton() {
       } ${isPending ? 'is-pending' : ''}`.trim()}
       aria-label={isPending ? undefined : syncAriaLabel}
       title={isPending ? copy['sync.pending.title'] : syncAriaLabel}
-      onClick={() => void handleSyncPress()}
+      onClick={(event) => {
+        if (event.detail > 0 && performance.now() - resizedAt.current < SETTLE_MS) return;
+        void handleSyncPress();
+      }}
     >
       <IconSync size={24} />
       <span className="amgi-sync-chip">동기화 중</span>

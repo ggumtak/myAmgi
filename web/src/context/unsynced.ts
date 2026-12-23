@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { rows } from '../anki/noteFields';
+import { subscribeWrites } from '../anki/rpc';
 import type { SyncStatus } from '../host';
 
 /**
@@ -58,7 +59,6 @@ export function unsyncedReader(
 /** The mark is not on the study screen, and one read per graded card would be waste. */
 const showsMark = () => !document.hidden && !(window.location.hash || '').startsWith('#/study/');
 
-/** `check` is stable: call it after any local write. */
 export function useUnsynced(status: SyncStatus | null, collectionVersion: number) {
   const [pending, setPending] = useState(false);
   const ready = Boolean(status?.loggedIn) && !status?.running;
@@ -66,7 +66,6 @@ export function useUnsynced(status: SyncStatus | null, collectionVersion: number
   readyRef.current = ready;
   const [reader] = useState(() =>
     unsyncedReader(hasUnsyncedChanges, () => readyRef.current && showsMark(), setPending));
-  const check = useCallback(() => reader.check(), [reader]);
 
   useEffect(() => {
     if (ready) {
@@ -80,14 +79,18 @@ export function useUnsynced(status: SyncStatus | null, collectionVersion: number
   }, [reader, ready, status?.lastSync, status?.user, collectionVersion]);
 
   useEffect(() => {
+    // No list of what counts as a change: every write goes through the engine calls.
+    const check = () => { if (showsMark()) reader.check(); };
+    const unsubscribe = subscribeWrites(check);
     window.addEventListener('hashchange', check);
     document.addEventListener('visibilitychange', check);
     return () => {
+      unsubscribe();
       window.removeEventListener('hashchange', check);
       document.removeEventListener('visibilitychange', check);
       reader.cancel();
     };
-  }, [check, reader]);
+  }, [reader]);
 
-  return { unsynced: ready && pending, check };
+  return ready && pending;
 }

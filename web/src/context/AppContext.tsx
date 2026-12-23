@@ -361,10 +361,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     collectionChanged();
   }, []);
 
-  const checkUnsyncedRef = useRef<() => void>(() => undefined);
   const markLocalActivity = useCallback(() => {
     localActivityRef.current = true;
-    checkUnsyncedRef.current();
   }, []);
 
   const suppressHiddenSyncUntilRef = useRef(0);
@@ -1224,8 +1222,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ]
   );
 
-  const { unsynced, check: checkUnsynced } = useUnsynced(syncStatus, collectionVersion);
-  checkUnsyncedRef.current = checkUnsynced;
+  const unsynced = useUnsynced(syncStatus, collectionVersion);
 
   const syncValue = useMemo<AppSyncContextValue>(
     () => ({
