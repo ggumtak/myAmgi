@@ -326,6 +326,7 @@
   border: none;
   border-radius: 50%;
   background: transparent;
+  color: var(--text-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -504,19 +505,17 @@
 
 @media (max-width: 440px) {
   .amgi-study-card-badges { gap: 4px; }
-  .amgi-study-redraw { padding: 0 4px; }
-  /* Star and flag together with the timer leave no room for the words. */
-  .amgi-study-card-badges:has(.amgi-study-mark):has(.amgi-study-flag-btn) .amgi-study-redraw { min-width: 44px; justify-content: center; }
-  .amgi-study-card-badges:has(.amgi-study-mark):has(.amgi-study-flag-btn) .amgi-study-redraw span {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-  }
-}
-
-@media (max-width: 350px) {
+  /* Star and edit beside the timer leave no room for the words. */
   .amgi-study-redraw { min-width: 44px; justify-content: center; }
   .amgi-study-redraw span {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
+  .amgi-study-scroll-hint span { display: none; }
+}
+
+@media (max-width: 380px) {
+  /* A flag needs the room of the word. The grade buttons already tell the sides apart. */
+  .amgi-study-card-badges:has(.amgi-study-flag-btn) .amgi-study-side { display: none; }
 }
 
 .amgi-study-redraw-failed {
@@ -548,10 +547,6 @@
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
-}
-
-.amgi-study-card-badges:has(.amgi-study-badge-btn, .amgi-study-card-top-left) .amgi-study-scroll-hint span {
-  display: none;
 }
 
 @media (pointer: coarse), (hover: none) {

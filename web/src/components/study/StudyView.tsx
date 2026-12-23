@@ -3188,8 +3188,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                   </button>
                 )}
 
-                {/* Top-right 1-tap clickable mark & flag badges + timer */}
-                {(activeFlag > 0 || isMarked || showTimer) && (
+                {/* Recall time and the one-tap note tools, far from the grade buttons */}
                   <div className="amgi-study-card-top-right">
                     {showTimer && (
                       <span ref={timerBadgeRef} className="amgi-study-timer tabular" role="timer">
@@ -3200,19 +3199,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                         ) : <IconClock size={14} aria-hidden="true" />}
                         <span ref={timerSpanRef} />
                       </span>
-                    )}
-
-                    {isMarked && (
-                      <button
-                        type="button"
-                        className="amgi-study-badge-btn amgi-study-mark compact"
-                        data-compact="true"
-                        aria-label="별표 표시 해제"
-                        title="별표 표시 해제 (*)"
-                        onClick={() => void handleToggleMark()}
-                      >
-                        <IconStar size={20} strokeWidth={2.2} />
-                      </button>
                     )}
 
                     {activeFlag > 0 && (
@@ -3229,8 +3215,34 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                         </span>
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      className={`amgi-study-badge-btn ${isMarked ? 'amgi-study-mark' : ''} compact`}
+                      data-compact="true"
+                      aria-label="별표 표시"
+                      aria-pressed={isMarked}
+                      title="별표 표시"
+                      disabled={answering}
+                      onClick={(event) => {
+                        event.currentTarget.blur();
+                        void handleToggleMark();
+                      }}
+                    >
+                      <IconStar size={20} strokeWidth={2.2} />
+                    </button>
+
+                    <button
+                      type="button"
+                      className="amgi-study-badge-btn compact"
+                      data-compact="true"
+                      aria-label="노트 편집"
+                      title="노트 편집"
+                      onClick={openEditor}
+                    >
+                      <IconEdit size={20} strokeWidth={2.2} />
+                    </button>
                   </div>
-                )}
               </div>
 
               {/* Swipe-to-grade overlay pill (non-eink answer side only) */}
