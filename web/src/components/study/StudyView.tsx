@@ -102,6 +102,9 @@ import {
   formatCountdownKo,
   formatEstimatedRemainingKo,
   stripSoundTags,
+  concatTemplateNodes,
+  HAS_AV_TAG,
+  replacePlayTags,
   studyAudio,
   type NextDueDeck,
 } from './studyHelpers';
@@ -159,8 +162,6 @@ const FLAG_OPTIONS = [
 const TYPEANS_REGEX = /\[\[type:((?:(?:cloze|nc):)*)([^\]]+)\]\]/gi;
 const HAS_TYPEANS_TAG = /\[\[type:[^\]]+\]\]/i;
 const HAS_TYPEANS_INPUT = /\bid\s*=\s*["']?typeans\b/i;
-const HAS_AV_TAG = /\[(?:sound:|anki:tts|anki:play)/i;
-const PLAY_TAG_REGEX = /\[anki:play:(q|a):(\d+)\]/g;
 
 /** Minimum ms after starting platform TTS during which stopAudio() will still issue platformTtsStop(). */
 const TTS_STOP_WINDOW_MS = 30_000;
@@ -183,23 +184,6 @@ function stripHtmlTags(html: string): string {
     return (doc.body.textContent ?? '').trim();
   }
   return html.replace(/<[^>]*>/g, '').trim();
-}
-
-function concatTemplateNodes(
-  nodes: anki.RenderCardResponse['questionNodes'] | undefined
-): string {
-  if (!nodes || nodes.length === 0) return '';
-  return nodes
-    .map((n) => n.text ?? n.replacement?.currentText ?? '')
-    .join('');
-}
-
-function replacePlayTags(html: string, hidePlayButtons: boolean): string {
-  if (!html) return '';
-  return html.replace(PLAY_TAG_REGEX, (_full, side: string, idx: string) => {
-    if (hidePlayButtons) return '';
-    return `<a class="replay-button soundLink tappable" href="#" data-myamgi-sound="${side}:${idx}" aria-label="오디오 재생"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><path d="M26 20 L46 32 L26 44 Z"/></svg></a>`;
-  });
 }
 
 function replaceFrontTypeInput(html: string): string {
