@@ -27,3 +27,16 @@ it('ends a session on the JLPT page behind it, or in its own place without one',
   leaveToPlan();
   expect(trace).toEqual(['#/jlpt', '#/jlpt?start=1', 'back', '#/study/1', '#/jlpt']);
 });
+
+it('hands a wish to the JLPT page behind the session instead of opening a second one', () => {
+  const trace: string[] = [];
+  let arrive = () => {};
+  const history = { state: null as unknown, replaceState(state: unknown, _: string, hash?: string) { this.state = state; if (hash) trace.push(hash); },
+    back() { trace.push('back'); this.state = null; arrive(); } };
+  vi.stubGlobal('window', { history, location: { replace(hash: string) { trace.push('replace ' + hash); } },
+    addEventListener: (_: string, listener: () => void) => { arrive = listener; } });
+  markFromPlan();
+  leaveToPlan('#/jlpt?practice=reading');
+  leaveToPlan('#/jlpt?practice=reading');
+  expect(trace).toEqual(['back', '#/jlpt?practice=reading', 'replace #/jlpt?practice=reading']);
+});

@@ -43,8 +43,6 @@ export const copy = {
   'jlpt.session.endLimit': (deck: string) => `${deck}의 오늘 새 카드 한도에 도달했어요. 더 보려면 한도를 늘려 주세요.`,
   'jlpt.session.endLimits': '새 카드가 남았지만 하루 한도를 채웠어요. 아래에서 오늘만 늘릴 수 있어요.',
   'jlpt.session.endLimitDeck': (deck: string) => `${deck} 새 카드 늘리기`,
-  'jlpt.session.nextQuestions': '덱 문제 15분 하러 가기',
-  'jlpt.session.nextPractice': '독해·청해 하러 가기',
   'jlpt.session.endLeave': '오늘의 JLPT로',
   'jlpt.session.rolloverTitle': '하루가 바뀌었어요.',
   'jlpt.session.rolloverBody': '지금까지 공부한 기록은 저장했어요. 새 하루 분량으로 이어서 공부할 수 있어요.',

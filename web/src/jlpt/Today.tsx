@@ -13,7 +13,7 @@ import { typeLabels } from './questions/types';
 import { levelsThrough } from './scope';
 import { clock } from './questions/logic';
 import { Practice, RunningSession, useSession } from './Practice';
-import { linkedSkill, nextStep } from './nextStep';
+import { linkedSkill, nextSteps } from './nextSteps';
 import { MockCard } from './MockCard';
 import type { Plan } from './usePlan';
 import { plannedPath } from './continuation';
@@ -109,7 +109,7 @@ export function Today({ plan, questionRetry, stale, start }: { plan: Plan; quest
     ...reviewOrder.map(k => reviews.rows[k]?.retry)].filter(f => !!f);
   const failed = !!plan.kanjiError || !!plan.failedCourses || reviewOrder.some(k => reviews.rows[k]?.retry);
   const session = useSession(plan.practice);
-  const after = nextStep(plan);
+  const after = plan.questionsPending ? undefined : nextSteps(plan)[0];
   const finished = !after && !!plan.practice && !plan.questionsPending && !questionRetry;
   const offers = useMemo(() => ({ kanji: offer(plan, work, 'kanji'), words: offer(plan, work, 'words'), grammar: offer(plan, work, 'grammar') }), [plan, work]);
   const amounts = { kanji: offers.kanji.given, words: plan.failedCourses?.has('words') ? words.remaining : offers.words.given,

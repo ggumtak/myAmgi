@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { copy } from '../copy/remaining';
-import { effort, MIN_DAYS, paceStatus } from './plan';
+import { effort, MIN_DAYS, paceStatus, studyTime } from './plan';
 import type { Course } from './studyPlan';
 import type { Plan } from './usePlan';
 
@@ -34,8 +34,8 @@ function StoppingPoint({ stop }: Pick<Plan, 'stop'>) {
   );
 }
 
-function Budget({ plan }: { plan: Plan }) {
-  const { warning, daily, time } = plan;
+function Budget({ plan, warning }: { plan: Plan; warning: ReturnType<typeof studyTime>['warning'] }) {
+  const { daily, time } = plan;
   if (!warning) return null;
   if (plan.kanji || plan.slot?.available) return (
     <div className="jlpt-budget">
@@ -71,6 +71,7 @@ export function PaceSummary({ plan, amounts, children }: {
   const { goal, reviews, pace } = plan;
   // What the session gives, so the start button keeps the promise made above it.
   const { kanji, words, grammar } = amounts;
+  const { needed, warning } = studyTime(plan, amounts, plan.daily.minutes);
   const { started, remaining } = pace.words;
   const showKanji = plan.kanji;
   const due = reviews.total;
@@ -84,7 +85,7 @@ export function PaceSummary({ plan, amounts, children }: {
         <h2 className="jlpt-title">{copy['jlpt.today.start']}</h2>
         <Status pace={pace} />
       </div>
-      <div className="jlpt-muted">{plan.needed !== undefined && `남은 학습 약 ${plan.needed}분 · `}하루 목표 {plan.daily.minutes}분</div>
+      <div className="jlpt-muted">{needed !== undefined && `남은 학습 약 ${needed}분 · `}하루 목표 {plan.daily.minutes}분</div>
       <div className="jlpt-work">
         <dl className={'jlpt-amounts' + (showKanji ? ' has-kanji' : '') + (long ? ' is-long' : '')}>
           <div><dt>복습</dt><dd>{reviews.incomplete && !due ? '…'
@@ -116,7 +117,7 @@ export function PaceSummary({ plan, amounts, children }: {
         <StoppingPoint stop={pace.status === '지연' ? undefined : plan.stop} />
         {children}
       </div>
-      <Budget plan={plan} />
+      <Budget plan={plan} warning={warning} />
     </section>
   );
 }

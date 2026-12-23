@@ -44,7 +44,10 @@ export function replaceEntry(hash: string) {
   if (kept) markFromPlan();
 }
 
-export function leaveToPlan() {
-  if (marked()) window.history.back();
-  else window.location.replace(PLAN_HASH);
+/** Ends the session on the JLPT page behind it. `hash` can ask that page to start something. */
+export function leaveToPlan(hash = PLAN_HASH) {
+  if (!marked()) return window.location.replace(hash);
+  // The page reads its address after this event, so the wish is there when it opens.
+  if (hash !== PLAN_HASH) window.addEventListener('popstate', () => window.history.replaceState(window.history.state, '', hash), { once: true });
+  window.history.back();
 }

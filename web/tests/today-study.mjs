@@ -63,6 +63,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await start.waitFor();
     // A tap within 300 ms of the button appearing is dropped (useSteadyTaps).
     await page.waitForTimeout(350);
+    const planAt = await page.evaluate(() => navigation.currentEntry.index);
     await start.click();
     async function grade(rating = 'easy') {
       await page.locator('.amgi-show-answer-btn').click();
@@ -205,9 +206,21 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await grade();
     await page.getByText('오늘 끝', { exact: true }).waitFor();
     await page.getByLabel('이번 세션 요약').waitFor();
-    await page.getByRole('button', { name: '독해·청해 하러 가기' }).waitFor();
+    const next = page.getByRole('button', { name: '독해 시작하기' });
+    await next.waitFor();
     assert.equal(await page.getByRole('button', { name: /늘리기$/ }).count(), 0);
     assert.equal(await page.evaluate(() => window.settlements), 1);
+    // The next step opens on the page the session came from, so the back key never finds a second copy of it.
+    await page.waitForTimeout(350);
+    await next.click();
+    await page.getByRole('dialog', { name: '독해 연습' }).waitFor();
+    assert.deepEqual(await page.evaluate(() => [location.hash, navigation.currentEntry.index,
+      navigation.entries().slice(0, navigation.currentEntry.index).filter(e => e.url.includes('#/jlpt')).length]), ['#/jlpt', planAt, 0]);
+    await page.goForward();
+    // With the clock running, nothing here offers to start one.
+    await page.getByText('오늘 끝', { exact: true }).waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await next.count(), 0);
     await page.getByRole('button', { name: '오늘의 JLPT로' }).click();
     await page.getByText('오늘 카드 공부를 마쳤어요.').waitFor();
     assert.match(await page.locator('[data-course="새 단어"]').innerText(), /25 \/ 25개/);

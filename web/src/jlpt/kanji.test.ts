@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { plannedNew } from './continuation';
 import { glyphs, relatedWords, summarizeKanji, vocabularyIndex, type Character, type KanjiDay } from './kanji';
 import { earnedMilestones, milestoneUpdate } from './milestoneLogic';
-import { checklist, type Today } from './plan';
+import { checklist, studyTime, type Today } from './plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from './settings';
 
 const day = '2026-12-19';
@@ -81,6 +81,10 @@ const progress = { days: 10, rows: [{
 const plan = (kanji: KanjiDay | undefined, date = day, daily = DEFAULT_DAILY) =>
   checklist({ ...base, kanji }, date, DEFAULT_GOAL, daily, 0, progress);
 
+// The minutes of everything the day asks for, with no deck limit in the way.
+const time = (p: ReturnType<typeof plan>, minutes = DEFAULT_DAILY.minutes) => studyTime(p,
+  { kanji: p.kanji?.remaining ?? 0, words: p.words.remaining, grammar: p.grammar.remaining }, minutes);
+
 function work(counts: number[], oldest = 12, carried = 0) {
   return { ...data, introduced: counts[0] ?? 0, history: { counts: counts.concat(Array(7 - counts.length).fill(0)), oldest, carried } };
 }
@@ -97,11 +101,10 @@ describe('rolling kanji plan', () => {
     expect(today.words).toEqual(before.words);
     expect(today.grammar).toEqual(before.grammar);
     expect(today).toMatchObject({ total: before.total + 1, next: '새 한자',
-      kanji: { weekly: 105, block: 30, remaining: 30, limited: true, extra: 27 } });
+      kanji: { weekly: 105, block: 30, remaining: 30 } });
     const target = { deckId: 1, label: '기초 한자', mixed: false };
     const due = checklist({ ...base, kanji: data, reviews: { basic: { due: 8, target } } }, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, progress);
     expect(due).toMatchObject({ reviews: { due: 8, target }, next: '오늘 복습' });
-    expect(plan({ ...data, available: 5 }).kanji?.extra).toBe(2);
   });
 
   it('tracks three- and four-sitting weeks including the first off day without assigning catch-up work', () => {
@@ -166,25 +169,25 @@ describe('rolling kanji plan', () => {
     const input = { ...base, kanji: data, reviews: { book: { due: 80 } } };
     const slot = { ms: 4 * 60000, available: true, done: false, correct: 0, percent: 0, count: 1 };
     const result = checklist(input, day, DEFAULT_GOAL, { ...DEFAULT_DAILY, minutes: 120 }, 30, progress, slot);
-    expect(result.needed).toBe(123);
-    expect(result.warning?.needed).toBe(123);
+    expect(time(result, 120).needed).toBe(123);
+    expect(time(result, 120).warning?.needed).toBe(123);
     expect(result.kanji?.block).toBe(30);
-    expect(plan(work([0, 30, 0, 30, 0, 30])).needed).toBe(32);
-    expect(plan(data, '2027-06-06').needed).toBe(60);
+    expect(time(plan(work([0, 30, 0, 30, 0, 30]))).needed).toBe(32);
+    expect(time(plan(data, '2027-06-06')).needed).toBe(60);
   });
 
   it('retains long-term targets without assigning unavailable new cards or inflating the estimate', () => {
     const unavailable = plan({ ...data, target: undefined });
     expect(unavailable.kanji).toMatchObject({ active: false, remaining: 0, stats: { remaining: 850 } });
-    expect(unavailable.needed).toBe(32);
+    expect(time(unavailable).needed).toBe(32);
     expect(unavailable.total).toBe(plan(undefined).total);
   });
 
   it('keeps the block intact across decks and recognizes the actual end of the book', () => {
     const stats = { ...data.stats, basicStarted: 310, remaining: 0, bookRemaining: 2 };
     const last = plan({ ...work([0, 0, 0, 30]), available: 2, stats });
-    expect(last.kanji).toMatchObject({ block: 30, remaining: 2, extra: 0, nudge: false, done: false });
-    expect(last.needed).toBe(36);
+    expect(last.kanji).toMatchObject({ block: 30, remaining: 2, nudge: false, done: false });
+    expect(time(last).needed).toBe(36);
     const end = plan({ ...work([2]), available: 0, target: undefined, stats: { ...stats, bookRemaining: 0 } });
     expect(end.kanji).toMatchObject({ block: 30, remaining: 0, done: true });
     expect(end.total).toBe(last.total);

@@ -93,10 +93,8 @@ function quota(day: CourseDay, baseline: number, unseen: number, time: Timeline)
   const remaining = Math.max(0, limit - introduced);
   const active = limit > 0 && (target !== undefined || remaining === 0);
   const done = active && !remaining;
-  const limited = !!target && active && Math.min(remaining, target.uncapped) > target.newCount;
   return {
-    active, done, limited, remaining, introduced, limit, baseline, available: day.available, targets: day.targets,
-    recommended: target ? Math.min(remaining, target.newCount, day.available ?? target.uncapped) : 0,
+    active, done, remaining, introduced, limit, baseline, available: day.available, targets: day.targets,
     target: active && !done ? target : undefined,
     reason: time.pause || (!active ? '새로 볼 카드가 없어요' : ''),
   };
@@ -120,12 +118,9 @@ function kanjiPlan(day: KanjiDay, weekly: number) {
   const { target } = day;
   const active = !!target || done;
   const left = Math.min(stock, Math.max(0, block - studied));
-  const inDeck = Math.min(left, day.available ?? target?.uncapped ?? 0);
-  const extra = target ? Math.max(0, inDeck - target.newCount) : 0;
   const nudge = !!target && stock >= block && oldest >= 3 && !counts.slice(0, 3).some(Boolean);
   return {
-    ...day, block, studied, week, weekly, onPace, done, active, nudge, extra,
-    limited: !!target && (!target.newCount || (extra > 0 && (!done || studied > 0))),
+    ...day, block, studied, week, weekly, onPace, done, active, nudge,
     remaining: target && !done ? left : 0,
   };
 }
@@ -170,13 +165,16 @@ export function reviewTitle(target: NonNullable<ReviewRow['target']>) {
   return target.label + (target.mixed ? ' · 다른 복습 포함' : '');
 }
 
-function studyTime(due: number, words: number, grammar: number, kanji: ReturnType<typeof kanjiPlan> | undefined,
-  pace: ReturnType<typeof forecast>, studyDays: number, minutes: number, slot?: ReturnType<typeof questionSlot>) {
-  const reviewMinutes = due * effort.reviewSeconds / 60;
+/** Minutes left today for the reviews, the questions and the new cards in `amounts`. */
+export function studyTime({ reviews, kanji, pace, time, slot }: ReturnType<typeof checklist>,
+  amounts: Record<'kanji' | 'words' | 'grammar', number>, minutes: number) {
+  const { words, grammar } = amounts;
+  const { studyDays } = time;
+  const reviewMinutes = reviews.total * effort.reviewSeconds / 60;
   const questions = slot?.available ? Math.max(0, 15 - slot.ms / 60_000) : 0;
   const daily = reviewMinutes + words * effort.wordMinutes + grammar * effort.grammarMinutes + questions;
   if (kanji || slot?.available) {
-    const needed = Math.ceil(daily + (kanji?.remaining ?? 0) * effort.kanjiMinutes);
+    const needed = Math.ceil(daily + amounts.kanji * effort.kanjiMinutes);
     return { needed, warning: needed > minutes ? { needed, gap: null } : null };
   }
   if (!studyDays || (!words && !grammar) || daily <= minutes * 1.2) return { warning: null };
@@ -188,6 +186,19 @@ function studyTime(due: number, words: number, grammar: number, kanji: ReturnTyp
   const gap = cost ? Math.ceil((w + g) * Math.max(0, cost - available) / cost) : 0;
   return { warning: { needed: Math.ceil(daily), gap } };
 }
+
+/** Practice left once the cards are done, in the order to do it. */
+export function openPractice(slot: ReturnType<typeof questionSlot> | undefined, skills: Record<Skill, number> | undefined,
+  minutes: number, hasPractice: boolean, prioritize: boolean) {
+  const open: ('덱 문제' | '독해·청해')[] = [];
+  if (slot?.available && !slot.done) open.push('덱 문제');
+  if (hasPractice && !practiced(skills, minutes)) open.push('독해·청해');
+  return prioritize && hasPractice && !minutes ? open.reverse() : open;
+}
+
+// Listening is not done because reading is. Without records per skill any minutes count.
+const practiced = (skills: Record<Skill, number> | undefined, minutes: number) =>
+  skills ? Object.values(skills).every(n => n >= skillTarget) : minutes > 0;
 
 export function checklist(day: Today, date: string, goal: Goal, daily: DailySettings, minutes: number,
   progress: { rows: ProgressRow[]; days: number; elapsed?: number }, slot?: ReturnType<typeof questionSlot>,
@@ -202,18 +213,13 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const stop = reviews.incomplete || kanjiPending ? undefined : stoppingPoint(reviews.remaining, reviews.finished,
     daily.minutes, sitting, words.active ? words.limit : 0, grammar.active ? grammar.limit : 0,
     slot?.available || slot?.done ? 15 : 0, reviews.total - reviews.remaining);
-  const estimate = studyTime(reviews.total, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
   const total = Number(hasPractice) + Number(!reviews.incomplete) + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
     + Number(!!(slot?.available || slot?.done));
-  // Listening is not done because reading is. Without records per skill any minutes count.
-  const practiced = skills ? Object.values(skills).every(n => n >= skillTarget) : minutes > 0;
-  const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, practiced].filter(Boolean).length;
-  // What is left once the cards are done or their limits are reached.
-  const nextPractice = slot?.available && !slot.done && !(prioritizePractice && hasPractice && !minutes) ? '덱 문제'
-    : practiced || !hasPractice ? null : '독해·청해';
+  const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, practiced(skills, minutes)].filter(Boolean).length;
+  const open = openPractice(slot, skills, minutes, hasPractice, prioritizePractice);
   const next = reviews.current ? (reviews.target ? '오늘 복습' : null)
-    : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법' : nextPractice;
-  return { time, reviews, stop, kanji, words, grammar, total, done, next, nextPractice, skills, pace, ...estimate, slot };
+    : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법' : open[0] ?? null;
+  return { time, reviews, stop, kanji, words, grammar, total, done, next, open, skills, pace, slot };
 }
 
 export const breakdown = {

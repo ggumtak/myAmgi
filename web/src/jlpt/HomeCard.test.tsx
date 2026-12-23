@@ -94,7 +94,7 @@ describe('JLPT home entry', () => {
     expect(withKanji(idle, kanji(0)).end).toBeUndefined();
     expect(withKanji(idle, kanji(30))).toMatchObject({ kanji: 'optional', end: 'done' });
     expect(withKanji(idle, null)).toMatchObject({ kanji: 'none', end: 'done' });
-    expect(withKanji(idle, kanji(0, 0))).toMatchObject({ kanji: left, end: 'limit', next: '기초' });
+    expect(withKanji(idle, kanji(0, 0))).toMatchObject({ kanji: 0, end: 'limit', next: '기초' });
     const blocked = targetPlan('N3', undefined, undefined, undefined,
       { words: { due: 0, steps: [{ label: 'N5 어휘', deckId: 1, due: 0, blocked: 4 }] } });
     expect(withKanji(blocked, null).end).toBe('order');
@@ -131,6 +131,28 @@ describe('JLPT home entry', () => {
       expect(html).not.toContain('오늘의 JLPT 시작하기');
       expect(html).toContain(copy['home.jlptPage']);
     } finally { app.prefs = {}; }
+  });
+
+  it('counts what a session gives when a deck limit is below the target, with the minutes for it', () => {
+    const target = (deckId: number, label: string, newCount: number, available: number) => ({ deckId, label, newCount, uncapped: available, available });
+    const words = [target(1, 'N5', 5, 5), target(2, 'N4', 3, 40)];
+    const kanji = {
+      stats: { total: 60, started: 0, remaining: 60, missing: 0, recent: 0, bookRemaining: 30, basic: 30, basicStarted: 0, allStarted: 0, next: undefined },
+      history: { counts: [0, 0, 0, 0, 0, 0, 0], oldest: 0, carried: 0 }, introduced: 0, related: [], upcoming: 0, query: '',
+      target: { deckId: 5, label: '기초', newCount: 9, uncapped: 30 },
+    } as KanjiDay;
+    const full = targetPlan('N3', undefined, kanji);
+    const limited = { ...full, ...checklist({ ...today, kanji, words: { introduced: 0, target: words[0], targets: words },
+      grammar: { introduced: 0, target: target(3, 'N5', 1, 9) } }, day, full.goal, full.daily, 0,
+    { ...full.progress, rows: [...full.progress.rows, { ...full.progress.rows[0], course: 'grammar' as const }] }) };
+    expect([limited.kanji!.remaining, limited.words.remaining > 8, limited.grammar.remaining > 1]).toEqual([30, true, true]);
+    const item = withKanji(limited, kanji);
+    expect(item).toMatchObject({ kanji: 9, words: 8, grammar: 1 });
+    // The count without kanji is the one before their read, so it must not differ.
+    expect(summary(limited)).toMatchObject({ words: 8, grammar: 1 });
+    const page = renderToStaticMarkup(<Today plan={limited} />);
+    for (const [name, count] of [['새 한자', 9], ['새 단어', 8], ['문법', 1]]) expect(page).toContain(`${name}</dt><dd>${count}<`);
+    expect(page).toContain(`남은 학습 약 ${Math.ceil(38 * 15 / 60 + 9 * 2 + 8 * 2 + 10)}분`);
   });
 
   it('is absent while loading, without material, or when explicitly hidden', () => {

@@ -1,7 +1,7 @@
 import type { HostPrefs } from '../host';
 import { DEFAULT_DAILY, LEVELS, readDaily, validDate, type DailySettings, type Goal, type Level } from './settings';
 import { checklist, paceStatus, timeline } from './plan';
-import { studyPlan } from './studyPlan';
+import { offer, studyPlan } from './studyPlan';
 import type { KanjiDay } from './kanji';
 import type { ReadState } from './optionalRead';
 import type { Plan } from './usePlan';
@@ -91,11 +91,12 @@ export function clockWriter(stamp: string, goal: Goal, at: number) {
   };
 }
 
-export function summary(plan: Plan) {
-  const { goal, pace, time, reviews, words, grammar } = plan;
+/** Counts the new cards a session gives, like Today, not the ones a deck limit holds back. */
+export function summary(plan: Plan, work = studyPlan(plan)) {
+  const { goal, pace, time, reviews } = plan;
   return {
     level: goal.level, date: goal.examDate, countdown: time.dDay, status: pace.status,
-    due: reviews.total, words: words.remaining, grammar: grammar.remaining,
+    due: reviews.total, words: offer(plan, work, 'words').given, grammar: offer(plan, work, 'grammar').given,
     started: pace.words.started, count: pace.words.started + pace.words.remaining,
     next: reviews.label || '',
   };
@@ -111,14 +112,15 @@ const ends = ['done', 'order', 'limit'];
 
 /** Adds the new kanji and the end of the day. Until they are read (undefined), `last` from the same day stands in. */
 export function withKanji(plan: Plan, day: KanjiDay | null | undefined, last?: Summary): Summary {
-  const base = summary(plan);
   const none = { introduced: 0 };
   const kanji = day ? checklist({ reviews: {}, kanji: day, words: none, grammar: none }, plan.day, plan.goal,
     plan.daily, 0, plan.progress).kanji : undefined;
-  const { stages, blocked, limits } = studyPlan({ ...plan, kanji });
-  const known = day === undefined ? last?.kanji : !kanji ? 'none' : kanji.done && kanji.target ? 'optional' : kanji.remaining;
+  const counted = { ...plan, kanji };
+  const work = studyPlan(counted);
+  const { stages, blocked, limits } = work;
+  const known = day === undefined ? last?.kanji : !kanji ? 'none' : kanji.done && kanji.target ? 'optional' : offer(counted, work, 'kanji').given;
   const end = stages.length ? undefined : day === undefined ? last?.end : blocked.size ? 'order' : limits.length ? 'limit' : 'done';
-  return { ...base, ...(known !== undefined && { kanji: known }), ...(end && { end }),
+  return { ...summary(plan, work), ...(known !== undefined && { kanji: known }), ...(end && { end }),
     ...(end === 'limit' && { next: (day === undefined ? last!.next : limits[0].label).slice(0, MAX_LABEL) }) };
 }
 const summaryKeys: (keyof Summary)[] = ['level', 'date', 'countdown', 'status', 'due', 'words', 'grammar', 'started', 'count', 'next'];

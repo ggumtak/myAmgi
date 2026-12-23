@@ -1345,7 +1345,7 @@ describe('Live desktop host RPC integration', () => {
     await decks.updateDeck({ ...base, normal: { ...base.normal, newLimit: 1 } });
     const capped = checklist({ ...await read(), reviews: {} }, '2027-01-01', DEFAULT_GOAL, DEFAULT_DAILY, 0,
       await loadProgress('N3'));
-    expect(capped.words).toMatchObject({ limited: true, recommended: 1 });
+    expect(studyPlan(capped).stages[0]).toMatchObject({ deckId: ids.base, slots: 1 });
     expect((await decks.getDeck(ids.base)).normal?.newLimit).toBe(1);
     await decks.updateDeck(base);
 
