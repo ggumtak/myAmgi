@@ -2,14 +2,14 @@
 .jlpt-home[data-waiting] :is(.jlpt-summary-goal > :not(h2), .jlpt-status, .jlpt-upcoming, .jlpt-amounts dd, .jlpt-vocab > *) {
   visibility: hidden;
 }
-/* The label can be long and changes with the queue. A second line would move the buttons. */
-.jlpt-home .jlpt-work > .jlpt-line { flex-wrap: nowrap; }
-.jlpt-home .jlpt-work > .jlpt-line > strong { flex: none; }
-.jlpt-home .jlpt-upcoming {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* A long label takes a line of its own. */
+.jlpt-home .jlpt-upcoming { overflow-wrap: anywhere; }
+/* Four equal columns: one size and one baseline, words included, with room for three digits at large text. */
+.jlpt-home .jlpt-amounts.has-kanji { container-type: inline-size; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.jlpt-home .jlpt-amounts.has-kanji div:nth-child(n) dd,
+.jlpt-home .jlpt-amounts.has-kanji dd.jlpt-optional::before { font-size: min(1.45rem, 6.5cqi); white-space: nowrap; }
+.jlpt-home .jlpt-amounts.has-kanji div:nth-child(n) dd.jlpt-optional { font-size: min(1.125rem, 5vw); }
+.jlpt-home .jlpt-amounts.has-kanji dd.jlpt-optional::before { content: '\200b'; }
 .jlpt-home .jlpt-home-actions {
   display: flex;
   flex-wrap: wrap;

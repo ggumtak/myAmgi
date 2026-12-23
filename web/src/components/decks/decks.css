@@ -459,6 +459,10 @@
   --btn-h: 44px;
 }
 
+/* The icons are far smaller than their 44 px targets. The empty margin goes to the name. */
+.amgi-deck-chevron.amgi-btn-icon { margin-inline: -8px -6px; }
+.amgi-deck-more-btn.amgi-btn-icon { margin-inline: -4px; }
+
 .amgi-deck-chevron svg {
   transform: rotate(-90deg);
   transition: transform 0.18s ease-out;
