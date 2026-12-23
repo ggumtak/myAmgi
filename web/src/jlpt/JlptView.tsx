@@ -19,6 +19,7 @@ import { QuestionAccuracy, RetryEntry } from './questions/QuestionAccuracy';
 import { QuestionRunner } from './questions/QuestionRunner';
 import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
+import { useStartOnce } from './startOnce';
 import { Today } from './Today';
 import { recentPlanHour, usePlan, type Plan } from './usePlan';
 import { useSteadyTaps } from '../ui/useSteadyTaps';
@@ -56,6 +57,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   }, [collectionVersion]);
 
   const { plan, error, stale, refreshing, retry, retryClock } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
+  const start = useStartOnce(!!error || stale || plan === null);
   // The second half of a double tap on Home must not press a button that just appeared here.
   const page = useRef<HTMLDivElement | null>(null);
   // Only the first plan of a visit counts, never a refresh, a question set or the way back from one.
@@ -70,7 +72,10 @@ export default function JlptView({ questions = false, practice, progress }: { pr
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
   return (
     <KanjiProvider level={plan?.goal.level ?? 'N3'}>
-    <div ref={page} className="jlpt-page tabular">
+    <div ref={page} className="jlpt-page tabular" onClick={e => {
+      // Whoever opens or writes something here is no longer waiting for the session. Sheets bubble up to here too.
+      if (start.on && (e.target as Element).closest('button, a, summary, label, input, select, textarea')) start.cancel();
+    }}>
       <header className="amgi-topbar has-back jlpt-bar">
         <button className="amgi-btn amgi-btn-icon" aria-label="뒤로 가기" onClick={leave}>
           <IconArrowLeft />
@@ -107,7 +112,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
               )}
               {section === '오늘' && <button type="button" className="amgi-btn amgi-btn-ghost jlpt-edit-goal"
                 onClick={() => setSettings(true)}>목표 {plan.goal.level} · {plan.goal.examDate} <IconSettings size={16} /></button>}
-              {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} />}
+              {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} start={start} />}
               {section === '진도' && <Readiness plan={plan} open={exam => setSection(exam ? sections[2] : sections[0])} />}
               {section === '진도' && <Progress plan={plan} />}
               {section === '진도' && questionRetry}

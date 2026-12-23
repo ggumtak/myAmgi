@@ -33,7 +33,7 @@ export {
   type EmptyStateProps,
   type LoadingStateProps,
 } from './States';
-export { BP_RAIL, BP_SPLIT, useMediaWidth, useMinWidth } from './breakpoints';
+export { BP_RAIL, BP_SPLIT, keyHint, useMediaWidth, useMinWidth } from './breakpoints';
 export {
   DECK_TILE_TONES,
   deckTileLetter,

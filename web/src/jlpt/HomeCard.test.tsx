@@ -23,7 +23,8 @@ import { checklist, type ProgressRow, type Today as DayData } from './plan';
 import { levelsThrough } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL, type Level } from './settings';
 import { usePlan } from './usePlan';
-import { dailyKey, heldBase, homeView, readSummary, summary, summaryId, summaryWrite, SUMMARY_PREF } from './homePrefs';
+import { dailyKey, heldBase, homeView, kanjiCount, readSummary, sameDaySummary, summary, summaryId, summaryWrite, SUMMARY_PREF, withKanji } from './homePrefs';
+import { jlptMemory } from '../home/jlptLead';
 import { readDaily } from './settings';
 
 const app = vi.hoisted(() => ({ prefs: {} as Record<string, unknown> }));
@@ -64,13 +65,74 @@ describe('JLPT home entry', () => {
       vi.mocked(usePlan).mockReturnValue({ plan: undefined, error, stale: false, retry: vi.fn() });
       return renderToStaticMarkup(<HomeCard day="" tree={{} as DeckTreeNode} />);
     };
-    expect(waiting()).toMatch(/^<section[^>]*data-waiting="true"[^>]*aria-hidden="true"[^>]*inert=""/);
-    expect(waiting()).not.toMatch(/<dd>[1-9]/);
-    expect(waiting('x')).not.toContain('data-waiting');
+    expect(waiting()).toMatch(/^<section[^>]*data-waiting="true"[^>]*aria-busy="true"/);
+    // The start page reads the plan itself, so its button is ready before the amounts are.
+    expect(waiting()).toContain('오늘의 JLPT 시작하기');
+    // A failure keeps the size too, and the amounts stay hidden.
+    expect(waiting('x')).toMatch(/^<section[^>]*data-waiting="true"/);
+    expect(waiting('x')).toContain('다시 시도');
+    for (const html of [waiting(), waiting('x')]) expect(html).not.toMatch(/<dd>[1-9]/);
     vi.mocked(usePlan).mockReturnValue({ plan: null, error: undefined, stale: false, retry: vi.fn() } as never);
     expect(renderToStaticMarkup(<HomeCard day="" tree={{} as DeckTreeNode} />)).toBe('');
     app.prefs = {};
   });
+
+  it('counts new kanji like the plan page and tells a finished day from a blocked one', () => {
+    const kanji = (introduced: number, newCount = 30) => ({
+      stats: { total: 60, started: introduced, remaining: 60 - introduced, missing: 0, recent: introduced, bookRemaining: 30,
+        basic: 30, basicStarted: 0, allStarted: introduced, next: undefined },
+      history: { counts: [introduced, 0, 0, 0, 0, 0, 0], oldest: 0, carried: 0 }, introduced, related: [], upcoming: 0, query: '',
+      target: { deckId: 5, label: '기초', newCount, uncapped: 60 },
+    }) as KanjiDay;
+    const planId = '1700000000/' + day + '/1/N3/2027-07-04/5/-1';
+    const id = summaryId(planId, DEFAULT_DAILY)!;
+    const idle = targetPlan('N3', undefined, undefined, undefined, {});
+    const left = targetPlan('N3', undefined, kanji(0), undefined, {}).kanji!.remaining;
+    expect(left).toBeGreaterThan(0);
+    // Only kanji are left: still work, whatever the rest of the plan says.
+    expect(withKanji(idle, kanji(0))).toMatchObject({ due: 0, kanji: left });
+    expect(withKanji(idle, kanji(0)).end).toBeUndefined();
+    expect(withKanji(idle, kanji(30))).toMatchObject({ kanji: 'optional', end: 'done' });
+    expect(withKanji(idle, null)).toMatchObject({ kanji: 'none', end: 'done' });
+    expect(withKanji(idle, kanji(0, 0))).toMatchObject({ kanji: left, end: 'limit', next: '기초' });
+    const blocked = targetPlan('N3', undefined, undefined, undefined,
+      { words: { due: 0, steps: [{ label: 'N5 어휘', deckId: 1, due: 0, blocked: 4 }] } });
+    expect(withKanji(blocked, null).end).toBe('order');
+    // Until they are read, the last count of the same day stands in and never ends the day by itself.
+    const before = { [SUMMARY_PREF]: { id: id.replace('/5/-1', '/4/-1'), summary: withKanji(idle, kanji(30)) } };
+    expect(withKanji(idle, undefined)).toEqual(summary(idle));
+    expect(withKanji(idle, undefined, sameDaySummary(before, id))).toMatchObject({ kanji: 'optional', end: 'done' });
+    const due = targetPlan('N3', undefined, undefined, undefined, { words: { due: 3, steps: [{ label: 'N5 어휘', deckId: 1, due: 3 }] } });
+    expect(withKanji(due, undefined, sameDaySummary(before, id)).end).toBeUndefined();
+    expect(sameDaySummary(before, id.replace(day, '2026-12-20'))).toBeUndefined();
+    expect(sameDaySummary(before, id + '1')).toBeUndefined();
+    // After a failed read the amount is unknown, whatever was stored: it shows as such and is not written.
+    const stored = sameDaySummary(before, id);
+    expect(kanjiCount({ pending: true, failed: false }, stored)).toEqual({ last: stored });
+    expect(kanjiCount({ pending: false, failed: false, value: { day: null } }, stored)).toEqual({ day: null });
+    for (const read of [undefined, { pending: false, failed: true }, { pending: false, failed: true, stale: true, value: { day: kanji(0) } }]) {
+      expect(kanjiCount(read, stored)).toEqual({});
+    }
+    // Stored, read back and shown without the start button.
+    const now = new Date(day + 'T12:00:00');
+    const done = summaryWrite({}, id, withKanji(idle, kanji(30)));
+    expect(summaryWrite(done, id, withKanji(idle, kanji(30)))).toEqual({});
+    expect(jlptMemory(done, now)).toBe('finished');
+    expect(jlptMemory(summaryWrite(done, id, withKanji(idle, kanji(0))), now)).toBe('work');
+    for (const bad of [{ kanji: -1 }, { kanji: 'x' }, { end: 'x' }]) {
+      expect(readSummary({ [SUMMARY_PREF]: { id, summary: { ...summary(idle), ...bad } } }, id)).toBeUndefined();
+    }
+    app.prefs = done;
+    try {
+      vi.mocked(usePlan).mockReturnValue({ id: planId, plan: undefined, error: undefined, stale: false, retry: vi.fn() });
+      const html = render();
+      expect(html).toContain(copy['jlpt.today.allDone']);
+      expect(html).toContain('선택</dd>');
+      expect(html).not.toContain('오늘의 JLPT 시작하기');
+      expect(html).toContain(copy['home.jlptPage']);
+    } finally { app.prefs = {}; }
+  });
+
   it('is absent while loading, without material, or when explicitly hidden', () => {
     const hidden = { ...plan, daily: { ...plan.daily, showHome: false } };
     for (const value of [undefined, null, hidden]) {
@@ -100,12 +162,12 @@ describe('JLPT home entry', () => {
     };
     try {
       // A matching host summary paints before the plan, also on a new origin with empty localStorage.
-      expect(show(stored)).toContain('핵심 복습</dt><dd>38<');
+      expect(show(stored)).toContain('복습</dt><dd>38<');
       // A failed refresh keeps the good summary visible as stale with a retry, and writes nothing.
       const failed = show(stored, { error: 'failed' });
       expect(failed).toContain(copy['read.stale']);
       expect(failed).toContain('다시 시도');
-      expect(failed).toContain('핵심 복습</dt><dd>38<');
+      expect(failed).toContain('복습</dt><dd>38<');
       // Changed day, goal or daily settings are a miss: the identity differs.
       for (const other of [planId.replace(day, '2026-12-20'), planId.replace('N3', 'N2'), planId.replace('2027-07-04', '2027-12-05')]) {
         expect(readSummary(stored, summaryId(other, readDaily({}))!)).toBeUndefined();
@@ -225,7 +287,7 @@ describe('JLPT home entry', () => {
     vi.mocked(usePlan).mockReturnValue({ plan, error: undefined, stale: false, retry: vi.fn() });
     const html = render();
     expect(html.match(/오늘의 JLPT 시작하기/g)).toHaveLength(1);
-    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '어휘 · 기본 문법', '다음 · N5 어휘', '오늘 남은 양', '핵심 복습</dt><dd>38<']) {
+    for (const text of ['JLPT N3', 'D-197', '2027-07-04', '새 한자', '다음 · N5 어휘', copy['home.jlptPage'], '오늘 남은 양', '복습</dt><dd>38<']) {
       expect(html).toContain(text);
     }
   });
@@ -234,7 +296,7 @@ describe('JLPT home entry', () => {
     const failed = { ...plan, kanjiError: 'Kanji unavailable' };
     vi.mocked(usePlan).mockReturnValue({ plan: failed, error: undefined, stale: false, retry: vi.fn() });
     const home = render();
-    expect(home).toContain('어휘 · 기본 문법');
+    expect(home).toContain('새 한자</dt><dd>–<');
     expect(home).toContain('오늘의 JLPT 시작하기');
     const today = renderToStaticMarkup(<Today plan={failed} />);
     const progress = renderToStaticMarkup(<Progress plan={failed} />);

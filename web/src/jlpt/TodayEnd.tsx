@@ -5,6 +5,7 @@ import { useApp } from '../context/AppContext';
 import { copy } from '../copy/remaining';
 import { EmptyState } from '../ui';
 import { nextSteps } from './nextSteps';
+import { replaceEntry, START_HASH } from './startOnce';
 import type { TodayStudy } from './TodayStudy';
 
 type Next = Awaited<ReturnType<typeof nextSteps>>;
@@ -23,7 +24,7 @@ export default function TodayEnd({ flow, leave, summary }: { flow: TodayStudy; l
       .then(result => { if (!controller.signal.aborted) setNext(result); }, () => {});
     return () => controller.abort();
   }, [flow, rollover]);
-  const restart = () => window.location.replace('#/jlpt?start=1');
+  const restart = () => replaceEntry(START_HASH);
   return <>
     <TodayEndView limits={flow.work.limits} blocked={flow.work.blocked} rollover={rollover} next={next} summary={summary}
       leave={leave} restart={restart} extend={setDeck}
