@@ -1569,6 +1569,8 @@ describe('Live desktop host RPC integration', () => {
     expect(compact?.introduced).toBe(1);
     expect((await loadReview('N3', 'basic')).later).toBe(1);
     expect(compact?.target?.deckId).toBe(book);
+    // Only the deck now suggested counts. The basic deck at its limit still holds new cards.
+    expect(compact?.available).toBe(compact?.target?.uncapped);
     expect(compact?.enrichment?.get().pending).toBe(true);
     await compact?.enrichment?.load();
     expect(compact?.enrichment?.get().value).toMatchObject({ related: after.related, upcoming: after.upcoming });

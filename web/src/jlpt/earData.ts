@@ -80,7 +80,7 @@ export async function prepareEar(level: Level, local: unknown, signal?: AbortSig
       if (items.length === 10) break;
     }
   }
-  return { items, stamp, ring };
+  return { items, stamp, ring, started: new Set(rows.map(r => r.id)) };
 }
 export type EarItem = ReturnType<typeof entry> & { audio: string; example: ReturnType<typeof examples>[number] };
 export const syncRing = (ids: string[]) => setConfigJson(key, ids);

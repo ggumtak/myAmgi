@@ -140,4 +140,4 @@
 }
 .jlpt-order .jlpt-q-choice { padding: 8px; gap: 6px; overflow-wrap: anywhere; }
 .jlpt-order .jlpt-q-choice:disabled { color: var(--text-2); cursor: default; }
-.jlpt-q-choice:disabled[aria-pressed="true"] { text-decoration: line-through; }
+.jlpt-q-choice.is-placed { text-decoration: line-through; }
