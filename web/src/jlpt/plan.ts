@@ -217,7 +217,7 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
 }
 
 export const breakdown = {
-  unseen: '처음 보는 카드', learning: '학습 중', review: '복습 중', mature: '장기 기억', suspended: '정지된 카드',
+  unseen: '처음 보는 카드', learning: '학습 중', review: '복습 중', mature: '장기 기억', suspended: '일시중단한 카드',
 };
 export type State = keyof typeof breakdown;
 export type NoteSets = Record<Exclude<State, 'review'> | 'introduced', Set<number>>;
