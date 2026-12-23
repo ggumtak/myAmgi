@@ -10,6 +10,11 @@ const read = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
 vi.mock('../context/AppContext', () => ({ useApp: () => app }));
 vi.mock('../ui', () => ({ SheetOrDialog: 'dialog', useToast: () => ({ showToast }) }));
 vi.mock('./KanjiSheet', () => ({ KanjiText: 'span', useKanjiOpen: () => false }));
+const stamp = vi.hoisted(() => ({ now: '100', wait: undefined as Promise<void> | undefined }));
+const syncRing = vi.hoisted(() => vi.fn());
+vi.mock('../anki/noteFields', async importOriginal => ({ ...await importOriginal<typeof import('../anki/noteFields')>(),
+  collectionStamp: async () => { await stamp.wait; return stamp.now; } }));
+vi.mock('./earData', async importOriginal => ({ ...await importOriginal<typeof import('./earData')>(), syncRing }));
 vi.mock('../ui/useKeepAwake', () => ({ useKeepAwake: vi.fn() }));
 vi.mock('./usePlan', () => ({ useOptional: () => read.state }));
 
@@ -39,6 +44,10 @@ beforeEach(() => {
   app.collectionVersion = 1;
   read.state = ready();
   showToast.mockClear();
+  app.setPrefs.mockClear();
+  syncRing.mockClear();
+  stamp.now = '100';
+  stamp.wait = undefined;
 });
 afterEach(() => { resetLive(); vi.unstubAllGlobals(); });
 
@@ -95,6 +104,70 @@ it('says why when no recording is on the device, once', () => {
   }
   expect(open(render())).toBe(false);
   expect(showToast).toHaveBeenCalledExactlyOnceWith('음성을 재생할 수 없어요. 덱 미디어를 확인해 주세요.', 'error');
+});
+
+const settled = () => new Promise(done => setTimeout(done));
+const again = (name = '문장과 뜻 보기') => { press(name); press('다시'); };
+
+it('adds a word asked for again during a re-read to the ring that arrives', async () => {
+  press('귀로 익히기');
+  read.state = { pending: true };
+  again();
+  await settled();
+  expect(syncRing).not.toHaveBeenCalled(); // The old ring would undo what the sync brought.
+  read.state = ready({ ring: ['7', '8'] });
+  render();
+  await settled();
+  expect(syncRing).toHaveBeenCalledExactlyOnceWith(['7', '8', '1']);
+  expect(app.setPrefs).toHaveBeenCalledExactlyOnceWith({ 'jlpt.ear1': { stamp: '100', ids: ['7', '8', '1'] } });
+  // A later read that started before that write gets it again, one that has it does not.
+  read.state = ready({ ring: ['7', '8', '1'] });
+  render();
+  await settled();
+  expect(syncRing).toHaveBeenCalledOnce();
+  read.state = ready({ ring: ['9'] });
+  render();
+  await settled();
+  expect(syncRing).toHaveBeenLastCalledWith(['9', '1']);
+});
+
+it('stores a word asked for again when a re-read starts before the write', async () => {
+  read.state = ready({ stamp: '101' });
+  stamp.now = '101';
+  press('귀로 익히기');
+  let go!: () => void;
+  stamp.wait = new Promise(done => { go = done; });
+  again();
+  await settled();
+  read.state = { pending: true };
+  render();
+  go();
+  await settled();
+  expect(syncRing).not.toHaveBeenCalled();
+  read.state = ready({ stamp: '101', ring: ['5'] });
+  render();
+  await settled();
+  expect(syncRing).toHaveBeenCalledExactlyOnceWith(['5', '1']);
+});
+
+it('never writes into a replaced collection', async () => {
+  read.state = ready({ stamp: '102' });
+  stamp.now = '102';
+  press('귀로 익히기');
+  read.state = { pending: true };
+  again();
+  read.state = ready({ stamp: '200', ring: ['5'] });
+  stamp.now = '200';
+  render();
+  await settled();
+  expect(syncRing).not.toHaveBeenCalled();
+  // Replaced, but not read again yet.
+  press('귀로 익히기');
+  stamp.now = '300';
+  again();
+  await settled();
+  expect(syncRing).not.toHaveBeenCalled();
+  expect(app.setPrefs).not.toHaveBeenCalled();
 });
 
 it('counts the sentences, says when the round is over and offers another one', () => {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { collectionStamp } from '../anki/noteFields';
 import { useApp } from '../context/AppContext';
 import { resolveVoice } from '../audio/voice';
 import { copy } from '../copy/remaining';
@@ -14,6 +15,9 @@ import { useOptional } from './usePlan';
 type Beat = 'sentence' | 'word';
 // Only for picking other words next time. A restart forgets it.
 const heard = new Set<string>();
+// Words asked for again, for the collection they were heard in. Kept here because the words can be
+// read again, or the screen left, before they are stored.
+const tapped = { stamp: '', ids: [] as string[], unsaved: false };
 export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean }) {
   const { collectionVersion, prefs, setPrefs, markLocalActivity } = useApp();
   const { showToast } = useToast();
@@ -33,6 +37,8 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
   const current = useRef<{ audio?: HTMLAudioElement; timer?: number }>({});
   const writes = useRef(Promise.resolve());
   const session = useRef<Awaited<ReturnType<typeof prepareEar>>>(undefined);
+  const latest = useRef(data?.value);
+  latest.current = data?.value;
   const item = queue[0];
 
   function stop() {
@@ -79,6 +85,9 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
     if (!set) return;
     if (session.current && (session.current.stamp !== set.stamp || queue.some(q => !set.started.has(q.id)))) close();
     session.current = set;
+    // The ring was read before the last taps, or while they had nowhere to go.
+    if (tapped.stamp === set.stamp && tapped.ids.some(id => !set.ring.includes(id))) tapped.unsaved = true;
+    store();
   }, [data?.value]);
   useEffect(() => { if (sheet) { stop(); setContinuous(false); } }, [sheet]);
 
@@ -126,15 +135,29 @@ export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean })
     });
   }
 
+  // Only the ring read last is written, and only over the collection it came from. While the words
+  // are being read again the taps wait for that ring.
+  function store() {
+    writes.current = writes.current.then(async () => {
+      const read = latest.current;
+      if (!read || !tapped.unsaved || tapped.stamp !== read.stamp || await collectionStamp() !== read.stamp) return;
+      const set = latest.current;
+      if (set?.stamp !== read.stamp) return;
+      tapped.unsaved = false;
+      const ids = set.ring = mergeRing(set.ring, tapped.ids);
+      await setPrefs({ [localRing]: { stamp: set.stamp, ids } });
+      await syncRing(ids);
+      markLocalActivity();
+    }).catch(() => { /* The local ring remains usable offline. */ });
+  }
+
   function next(again: boolean) {
-    const set = data?.value ?? session.current;
-    if (again && set) {
-      const ids = set.ring = mergeRing(set.ring, [item.id]);
-      writes.current = writes.current.then(async () => {
-        await setPrefs({ [localRing]: { stamp: set.stamp, ids } });
-        await syncRing(ids);
-        markLocalActivity();
-      }).catch(() => { /* The local ring remains usable offline. */ });
+    const stamp = session.current?.stamp;
+    if (again && stamp) {
+      tapped.ids = mergeRing(tapped.stamp === stamp ? tapped.ids : [], [item.id]);
+      tapped.stamp = stamp;
+      tapped.unsaved = true;
+      store();
     }
     mark(item.id, again);
     play(requeue(queue, again), 'sentence', continuous);
