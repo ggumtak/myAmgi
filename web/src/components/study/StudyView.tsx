@@ -2751,7 +2751,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   );
 
   return (
-    <div className="amgi-study-screen">
+    <div className={`amgi-study-screen ${quickSettingsOpen ? 'is-tuning' : ''}`}>
       <header className="amgi-study-topbar">
         <button
           type="button"
