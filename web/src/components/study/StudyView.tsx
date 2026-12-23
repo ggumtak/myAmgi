@@ -2058,7 +2058,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const leaveStudy = useCallback(() => {
     stopAudio();
     if (flow) {
-      leaveToPlan();
+      // Back to the screen the session was started on, like the back key.
+      goBack('#/decks', { force: true });
       return;
     }
     if (!activeCard) {
@@ -2070,6 +2071,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     }
     goBack(reviewerMode === 'regular' ? '#/decks' : '#/jlpt', { force: true });
   }, [stopAudio, activeCard, deckId, goBack, reviewerMode]);
+  const endToday = useCallback(() => {
+    stopAudio();
+    leaveToPlan();
+  }, [stopAudio]);
 
   // Android back: open sheets/dialogs (flag picker, menu, shortcuts, forms, card info)
   // are closed by SheetOrDialog itself before this runs. The whiteboard is an overlay,
@@ -2348,7 +2353,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (reviewerMode !== 'regular' && !activeCard && (e.key === 'Enter' || e.key === 'Escape')) {
         if (e.key === 'Enter' && e.target instanceof HTMLElement && e.target.closest('button')) return;
         e.preventDefault();
-        leaveStudy();
+        if (flow && e.key === 'Enter') endToday();
+        else leaveStudy();
         return;
       }
       if (!loading && !error && (!activeCard || !prepared) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -2402,6 +2408,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     reviewerMode,
     waitingAtNew,
     leaveStudy,
+    endToday,
+    flow,
     deckId,
     navigate,
   ]);
@@ -2807,7 +2815,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         </div>
       ) : flow && !activeCard ? (
         <React.Suspense fallback={null}>
-          <TodayEnd flow={flow} leave={leaveStudy} />
+          <TodayEnd flow={flow} leave={endToday} />
         </React.Suspense>
       ) : loop && !activeCard ? (
         <React.Suspense fallback={null}>
