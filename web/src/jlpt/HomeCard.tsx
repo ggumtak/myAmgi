@@ -6,7 +6,7 @@ import { usePlan, type HomePlan } from './usePlan';
 import { prepareToday } from './availability';
 import { InlineRetry } from './InlineRetry';
 import { copy } from '../copy/remaining';
-import { dailyKey, heldBase, homeView, readSummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary, type HeldSummary,
+import { dailyKey, heldBase, homeView, lastSummary, readSummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary, type HeldSummary,
   type Summary } from './homePrefs';
 import { DEFAULT_DAILY, readDaily } from './settings';
 import './jlpt.css';
@@ -37,7 +37,8 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
     if (quotas === dailyKey(DEFAULT_DAILY)) return legacySummary(id);
   }, [cacheId, hosted, id, quotas]);
   const held = useRef<HeldSummary | undefined>(undefined);
-  const view = homeView({ plan, error, id, day, daily, cached: previous, held: held.current, retry });
+  // Without a day the plan is being read again: keep the card this screen last showed.
+  const view = homeView({ plan, error, id, day: day || held.current?.day || '', daily, cached: previous, held: held.current, retry });
   const { item, fresh: complete } = view;
   useEffect(() => {
     if (id && item) held.current = { base: heldBase(id), day, quotas, item };
@@ -57,11 +58,13 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
   }, [id]);
   if (!daily.showHome || (plan && !plan.daily.showHome)) return null;
   // A failed or partial read never implies zero work: show the matching cached summary as stale, or only a retry.
-  if (!item) return view.retry ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
+  const shown = item ?? (view.busy && !view.retry ? lastSummary(prefs) : undefined);
+  if (!shown) return view.retry ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
     <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={view.retry} /></section> : null;
-  const { level, date, countdown, status, due, words, grammar, started, count, next } = item;
+  const { level, date, countdown, status, due, words, grammar, started, count, next } = shown;
   const percent = count ? started * 100 / count : 0;
-  return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={status}
+  return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={item && status}
+    {...(!item && { 'data-waiting': true, 'aria-hidden': true, inert: true })}
     {...(view.stale && { 'data-stale': true })} {...(view.busy && { 'aria-busy': true })}>
     <div className="jlpt-line jlpt-summary-top">
       <div className="jlpt-line jlpt-summary-goal">

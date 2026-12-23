@@ -63,8 +63,11 @@ try {
     await retry.waitFor();
     assert.equal(await retry.locator('[role=status]').textContent(), copy['home.statsFailed']);
     assert.equal(await page.locator('.amgi-home-start-deck').textContent(), 'B');
+    // Taps within 300 ms of a block moving are dropped (useSteadyTaps). A cold start loads fonts late.
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(600);
     await retry.locator('button').click();
-    await page.locator('.amgi-week-link').waitFor();
+    await page.locator('button.amgi-week-link').waitFor();
     assert.deepEqual({ trees, current, graphs }, { trees: 1, current: 1, graphs: 2 });
     assert.equal(await page.evaluate(() => window.rowFormats), 1);
     assert.equal(await page.locator('.amgi-goal-copy strong').textContent(), copy['home.scheduled'](319));
@@ -85,6 +88,8 @@ try {
       assert.deepEqual(row, columns[0]);
     }
     if (!showHome) {
+      // The week that came back with the retry has just moved the rows below it.
+      await page.waitForTimeout(350);
       for (const trigger of ['.amgi-home-goal', '.amgi-deck-more-btn']) {
         const button = page.locator(trigger).first();
         await button.click();
@@ -123,8 +128,11 @@ try {
       const [first, second] = await measureColumns();
       assert(!first.includes(null));
       assert.deepEqual(first, second);
+      // The narrower screen has just moved the search field.
+      await page.waitForTimeout(350);
       await page.locator('.amgi-search-clear').click();
       await child.waitFor({ state: 'detached' });
+      await page.waitForTimeout(350); // The rows have just come back.
       await page.locator('.amgi-deck-chevron').click();
       await child.waitFor();
       assert.deepEqual(await measureColumns().then(rows => rows[0]), first);

@@ -9,6 +9,10 @@ import { computeDailyGoalProgress, formatEstimatedMinutesKo } from './deckListLo
 interface DailyGoalProps {
   goal: DailyGoalPref;
   streak: HomeStreak | null;
+  /** The week is still being read. Its space is kept so the buttons below do not move. */
+  pending?: boolean;
+  /** The week shown is from before a refresh. Its details have nothing to show yet. */
+  held?: boolean;
   due: number;
   pace: number | null;
   startAction?: ReactNode;
@@ -16,7 +20,9 @@ interface DailyGoalProps {
   onStreak: () => void;
 }
 
-export function DailyGoal({ goal, streak, due, pace, startAction, onEdit, onStreak }: DailyGoalProps) {
+const blankWeek = [...'월화수목금토일'].map(label => ({ label, count: 0, isToday: false }));
+
+export function DailyGoal({ goal, streak, pending = false, held = false, due, pace, startAction, onEdit, onStreak }: DailyGoalProps) {
   const game = useStudyGame();
   const count = streak?.todayCount ?? 0;
   const progress = computeDailyGoalProgress(count, due, goal);
@@ -24,7 +30,8 @@ export function DailyGoal({ goal, streak, due, pace, startAction, onEdit, onStre
   const estimate = formatEstimatedMinutesKo(Math.min(progress.remainingForGoal, due), pace);
   // The total includes all decks. A fixed goal and the deck on the start button can both be smaller.
   const title = copy['home.scheduled'](due);
-  const detail = !streak ? ''
+  const waiting = !streak && pending;
+  const detail = !streak && !waiting ? ''
     : progress.restDay ? '지금 학습할 카드가 없어요'
     : progress.done ? (due ? '목표 달성 · ' : '오늘 ') + count.toLocaleString() + '장 완료'
     : (goal.mode === 'cards' ? '목표 ' : '') + count.toLocaleString() + ' / '
@@ -36,14 +43,14 @@ export function DailyGoal({ goal, streak, due, pace, startAction, onEdit, onStre
         type="button"
         className="amgi-home-goal"
         onClick={onEdit}
-        aria-label={[title, detail, '목표 설정'].filter(Boolean).join('. ')}
+        aria-label={[title, !waiting && detail, '목표 설정'].filter(Boolean).join('. ')}
       >
         {game && <game.GoalArt celebrate={progress.done || allClear} />}
         <span className="amgi-goal-copy tabular">
           <span className="amgi-goal-edit"><IconTarget size={17} />오늘의 목표<IconEdit size={14} /></span>
           <strong>{title}</strong>
-          {detail && <span className="amgi-goal-detail">{detail}</span>}
-          {streak && !progress.restDay && (
+          {detail && <span className="amgi-goal-detail" data-waiting={waiting || undefined}>{detail}</span>}
+          {(streak || waiting) && !progress.restDay && (
             <span className="amgi-progress" aria-hidden="true">
               <span className="amgi-progress-fill" style={{ width: (progress.value * 100) + '%' }} />
             </span>
@@ -52,13 +59,19 @@ export function DailyGoal({ goal, streak, due, pace, startAction, onEdit, onStre
       </button>
       {startAction && <div className="amgi-goal-action">{startAction}</div>}
       {streak && (
-        <button className="amgi-week-link" type="button" onClick={onStreak}>
+        <button className="amgi-week-link" type="button" inert={held} onClick={onStreak}>
           <span className="amgi-week-heading">
             {game ? <game.WeekHeading streak={streak} due={due} /> : <strong>최근 7일 학습 기록</strong>}
             <span>기록 보기<IconChevronRight size={15} /></span>
           </span>
           <StreakWeek days={streak.weekDays} />
         </button>
+      )}
+      {waiting && (
+        <div className="amgi-week-link" data-waiting aria-hidden="true">
+          <span className="amgi-week-heading"><strong>최근 7일 학습 기록</strong><span>기록 보기<IconChevronRight size={15} /></span></span>
+          <StreakWeek days={blankWeek} />
+        </div>
       )}
     </section>
   );

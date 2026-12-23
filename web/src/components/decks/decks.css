@@ -1240,3 +1240,7 @@
 }
 .amgi-custom-submit input { width: 92px; text-align: center; }
 .amgi-custom-submit [role="alert"] { margin: 0; font-size: 14px; color: var(--red-text); }
+
+/* Same size as the loaded text and week, so nothing below moves when they arrive. */
+.amgi-goal-detail[data-waiting], .amgi-week-link[data-waiting] > * { visibility: hidden; }
+.amgi-week-link[data-waiting] { cursor: default; }

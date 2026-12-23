@@ -44,19 +44,19 @@ import {
 import { type FlatDeckRow, homeDeckRows } from './deckTree';
 import { DeckOverviewPane } from './DeckOverviewPane';
 import { ImportProgressSheet, importErrorMessage, useFileImport } from './ImportProgressSheet';
+import { useSteadyTaps } from '../../ui/useSteadyTaps';
+import { HOME_PREF } from '../../jlpt/constants';
 import './decks.css';
 
 type Summary = typeof import('../../jlpt/HomeCard').default;
 let loadedSummary: Summary | undefined;
+const loadSummary = () => import('../../jlpt/HomeCard').then(module => loadedSummary = module.default);
 function JlptCard(props: React.ComponentProps<Summary>) {
   const [Card, setCard] = useState(() => loadedSummary);
   useEffect(() => {
     if (Card) return;
     let live = true;
-    void import('../../jlpt/HomeCard').then(module => {
-      loadedSummary = module.default;
-      if (live) setCard(() => module.default);
-    }).catch(() => {});
+    void loadSummary().then(card => { if (live) setCard(() => card); }).catch(() => {});
     return () => { live = false; };
   }, [Card]);
   return Card ? <Card {...props} /> : null;
@@ -161,7 +161,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const sortBy: DeckSortMode = prefs['decks.sort'] === 'due' ? 'due' : 'name';
 
   const { tree: treeRoot, displayOnly, currentDeckId, pending: loading, refreshing, error, reload: loadDecks,
-    updateTree, streak, avgMsPerCard, prepared, planTree, onDeadline, planFailed, retryPlan,
+    updateTree, streak, avgMsPerCard, prepared, planPending, streakPending, streakHeld, planTree, onDeadline, planFailed, retryPlan,
     scheduled: totalDue, cachedRows, today, statsFailed, retryStats } = useHomeData(collectionVersion, prefs);
   const [deckFilterQuery, setDeckFilterQuery] = useState('');
   const [selectedDeckId, setSelectedDeckId] = useState<number | null>(
@@ -208,6 +208,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         : pageRef.current?.closest<HTMLElement>('.amgi-main') ?? null,
     !loading
   );
+  useSteadyTaps(pageRef, !loading && treeRoot ? 'on' : 'wait', true);
+  // Have the card's code before the list first paints, so the card does not push it down later.
+  useEffect(() => { if (!loadedSummary && prefs[HOME_PREF] !== false) void loadSummary().catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Pull-to-refresh state (discrete transitions to avoid 60Hz re-renders)
   const touchStartYRef = useRef<number | null>(null);
@@ -392,8 +395,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   };
 
   const heroTarget = useMemo(
-    () => displayOnly ? null : pickHeroDeck(allRows, rows, currentDeckId ?? null),
-    [displayOnly, allRows, rows, currentDeckId]
+    () => pickHeroDeck(allRows, rows, currentDeckId ?? null),
+    [allRows, rows, currentDeckId]
   );
 
   const deckGroups = useMemo(() => groupFlatDeckRows(rows), [rows]);
@@ -440,17 +443,21 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       );
     }
     return (
-      <DailyGoal goal={dailyGoal} streak={streak} due={totalDue} pace={avgMsPerCard}
+      <DailyGoal goal={dailyGoal} streak={streak} pending={streakPending} held={streakHeld} due={totalDue} pace={avgMsPerCard}
         onEdit={openGoalSheet} onStreak={onShowStreak}
         startAction={!isWide && heroTarget ? renderStart() : null} />
     );
   };
 
   const renderStart = () => {
-    if (displayOnly || !rows.length || onlyEmptyDefault) return null;
+    if (!rows.length || onlyEmptyDefault) return null;
+    // Counts being confirmed keep the button in place but not usable, like the rows below.
+    // Another target is another button: a tap aimed at the old one must not start the new one.
     return heroTarget ? (
       <button
+        key={String(heroTarget.deck.deckId)}
         type="button"
+        inert={displayOnly}
         className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-home-start"
         onClick={() => navigate(`#/study/${heroTarget.deck.deckId}`)}
       >
@@ -461,7 +468,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       </button>
     ) : (
       <button
+        key={streak?.studiedToday ? 'stats' : 'note'}
         type="button"
+        inert={displayOnly}
         className="amgi-btn amgi-btn-secondary amgi-btn-lg amgi-btn-block amgi-home-start"
         onClick={() => navigate(streak?.studiedToday ? '#/stats' : '#/note/new')}
       >
@@ -700,8 +709,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       {planFailed && totalCardsAll > 0 && (
         <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={retryPlan} />
       )}
-      {prepared && planTree && totalCardsAll > 0 && (
-        <JlptCard day={prepared.day} tree={planTree} prepared={prepared} onDeadline={onDeadline} />
+      {(prepared ? planTree : planPending && treeRoot) && totalCardsAll > 0 && (
+        <JlptCard day={prepared?.day ?? ''} tree={(prepared ? planTree : treeRoot)!} prepared={prepared} onDeadline={onDeadline} />
       )}
       {isWide ? (
         <div className="amgi-deck-split">
