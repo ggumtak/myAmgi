@@ -1,7 +1,7 @@
 import { graphs } from '../../anki';
 import { HostApiError, sendHost, type HistoryAction, type HostPrefs } from '../../host';
 import { canPass, SYNC_CHECK_MS, within } from '../../syncPass';
-import { companionFor, homeCompanion, lookPatch, readAlbum, readDraws } from './hatching';
+import { companionFor, homeCompanion, lookPatch, readAlbum, readDraws, type HatchResult } from './hatching';
 import type { Friend, Look } from './friends';
 import { clock, encode, nonce, requireValid } from '../../game/ledger';
 import { advance, elapsedSince, tap, type Mill, type Options } from '../../game/work';
@@ -27,7 +27,7 @@ export const profileClient: ProfileClient = {
 
 const interrupted = () => new Error('기록을 확인할 수 없어요. 잠시 뒤에 다시 해 주세요.');
 const sessionKey = 'myamgi.review.checkpoint';
-const sessionEnd = 'myamgi.review.latest';
+const sessionEnd = 'myamgi.review.end';
 const receipt = (s: Mill) => ({ work: s.work, gross: s.gross, spent: s.spent });
 
 export function createStudyGame(
@@ -113,19 +113,35 @@ export function createStudyGame(
     } catch { /* optional evidence */ }
   }
 
-  async function checkpoint(open?: OpenRequest) {
+  /** What an interrupted session had reached when a sync passed the check, if reviews came after it. */
+  function ownSession(before: Snapshot) {
+    const end = JSON.parse(localStorage.getItem(sessionEnd) ?? 'null') as Evidence['activity'];
+    return end && before.activity && !before.generation && Number.isSafeInteger(end.count) &&
+      end.count < before.activity.count ? end : null;
+  }
+
+  async function checkpoint(open?: OpenRequest): Promise<HatchResult | null> {
     studied = null;
     const before = await read(true);
     studied = before.activity;
     const g = await graphs('', 0);
     const state = readGame(before.prefs);
+    let own: Evidence['activity'] = null;
     try {
       before.interrupted = !reviewing && !!state?.mill.rev && localStorage.getItem(sessionKey) === state.mill.tx;
-      const end = Number(localStorage.getItem(sessionEnd));
-      if (before.interrupted && before.activity && end) {
-        before.activity = { ...before.activity, latest: Math.min(end, before.activity.latest) };
-      }
+      own = before.interrupted ? ownSession(before) : null;
     } catch { /* Missing local evidence never backdates income. */ }
+    if (own) {
+      // Settle this device's session by itself, then the rest like any other arrival.
+      const none = [0, 0, 0, 0];
+      const part = { ...g, buttons: { allTime: { learning: [own.count, 0, 0, 0], young: none, mature: none } } };
+      const first = settleGame(before.prefs, part as typeof g, { ...before, activity: own });
+      if (first) {
+        await commit(before, first.patch, true);
+        forget();
+        return checkpoint(open);
+      }
+    }
     const tx = settleGame(before.prefs, g, before, open);
     if (!tx) throw interrupted();
     await commit(before, tx.patch, true);
@@ -164,15 +180,17 @@ export function createStudyGame(
   async function sync<T>(action: () => Promise<T>): Promise<T> {
     let sent: Promise<T> | undefined, ended = false;
     const send = () => {
-      sent ??= action();
-      passing = sent.then(() => undefined, () => undefined);
+      if (!sent) {
+        sent = action();
+        passing = sent.then(() => undefined, () => undefined);
+      }
       return sent;
     };
     const pass = () => {
       // The sync may bring later reviews from another device. An interrupted session keeps its own end.
       try {
-        if (studied && localStorage.getItem(sessionKey) && !localStorage.getItem(sessionEnd)) {
-          localStorage.setItem(sessionEnd, String(studied.latest));
+        if (!reviewing && studied && localStorage.getItem(sessionKey) && !localStorage.getItem(sessionEnd)) {
+          localStorage.setItem(sessionEnd, JSON.stringify(studied));
         }
       } catch { /* optional evidence */ }
       return send();
