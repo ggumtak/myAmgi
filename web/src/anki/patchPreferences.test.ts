@@ -1,7 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { host } from '../host';
-import { inTurn } from '../collectionTurn';
-import { patchPreferences, storeLeftPreferences } from './patchPreferences';
+import { patchPreferences } from './patchPreferences';
 
 const engine = vi.hoisted(() => ({ prefs: {} as Record<string, any>, fail: false }));
 vi.mock('./tools', () => ({
@@ -49,30 +48,4 @@ it('reports a refused change and still takes the next one', async () => {
   engine.fail = false;
   await patchPreferences('scheduling', { learnAheadSecs: 0 });
   expect(engine.prefs).toEqual({ scheduling: { rollover: 4, learnAheadSecs: 0 } });
-});
-
-it('stores a waiting change at the next start, unless its setting changed since', async () => {
-  const items = new Map<string, string>();
-  vi.stubGlobal('localStorage', { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => items.set(k, v), removeItem: (k: string) => items.delete(k) });
-  engine.prefs = { scheduling: { rollover: 4, learnAheadSecs: 1200 }, reviewing: { showIntervalsOnButtons: true } };
-  const start = structuredClone(engine.prefs);
-  let finish!: () => void;
-  const sync = inTurn(() => new Promise<void>(resolve => { finish = resolve; }));
-  const waits = [
-    patchPreferences('scheduling', { rollover: 5 }, start.scheduling),
-    patchPreferences('scheduling', { learnAheadSecs: 0 }, start.scheduling),
-    patchPreferences('reviewing', { showIntervalsOnButtons: false }, start.reviewing),
-  ];
-  const left = new Map(items);
-  // Nobody closed the app: nothing is left over.
-  finish();
-  await Promise.all([sync, ...waits]);
-  expect(items.size).toBe(0);
-  // Closed during the sync, which brought another start of the day.
-  left.forEach((v, k) => items.set(k, v));
-  engine.prefs = { ...start, scheduling: { rollover: 6, learnAheadSecs: 1200 } };
-  expect(await storeLeftPreferences()).toBe(true);
-  expect(engine.prefs).toEqual({ scheduling: { rollover: 6, learnAheadSecs: 0 }, reviewing: { showIntervalsOnButtons: false } });
-  expect(items.size).toBe(0);
-  expect(await storeLeftPreferences()).toBe(false);
 });

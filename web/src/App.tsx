@@ -723,10 +723,6 @@ function AppShell() {
   const updateActive = activeTab !== null && !extra && (route.kind !== 'settings' || !route.sub);
   const update = useUpdateNotice(updateActive ? hash : null);
   useDraftNotice();
-  useEffect(() => {
-    void anki.storeLeftPreferences().then((stored) => stored && bumpCollection(), () => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const showTopBar = !isStudy && !hasOwnTopbar;
   const showNavChrome = activeTab !== null;

@@ -366,7 +366,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     const change = ++ankiPrefsChangeRef.current;
     setAnkiPrefs((prev) => prev && anki.withPatch(prev, group, patch));
     try {
-      const saved = await anki.patchPreferences(group, patch, ankiPrefs[group] ?? undefined);
+      const saved = await anki.patchPreferences(group, patch);
       if (change === ankiPrefsChangeRef.current) setAnkiPrefs(saved);
       onSaved?.();
     } catch (err) {
