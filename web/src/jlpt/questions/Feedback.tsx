@@ -131,7 +131,7 @@ export function Results({ items, answers, retry, leave, retryIds, slot, more }: 
   return (
     <>
       <section className="amgi-card jlpt-card">
-        <h2 className="jlpt-title">{answers[0].mode === 'exam' ? '실전' : '연습'} 결과</h2>
+        <h2 className="jlpt-title">{answers[0].mode === 'exam' ? copy['questions.timed'] : '연습'} 결과</h2>
         <div className="jlpt-q-score">
           <strong>{stats.percent}%</strong>
           <div>정답 {stats.correct} / {stats.count}문제 · {clock(stats.ms)}</div>

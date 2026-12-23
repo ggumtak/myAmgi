@@ -36,5 +36,7 @@
 .jlpt-records { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .jlpt-record-name { flex: 1 1 11rem; overflow-wrap: anywhere; }
 .jlpt-record-actions { flex: none; max-width: 100%; }
-.jlpt-content .jlpt-delete.amgi-btn { color: var(--red-text); }
+/* Away from the button beside it, so a slip does not land on deleting. */
+.jlpt-content .jlpt-delete.amgi-btn { color: var(--red-text); margin-inline-start: 20px; }
+.jlpt-unit { gap: 8px; }
 .jlpt-mock-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { EmptyState, IconChevronDown } from '../ui';
 import { Status } from './PaceSummary';
 import { KanjiProgress } from './KanjiView';
-import { breakdown, MIN_DAYS, totals, type ProgressRow, type State } from './plan';
+import { breakdown, MIN_DAYS, paceStatus, totals, type ProgressRow, type State } from './plan';
 import type { Course } from './scope';
 import type { Plan } from './usePlan';
 
@@ -64,19 +64,19 @@ function Pace({ plan }: { plan: Plan }) {
         <Status pace={pace} />
       </div>
       <div className="jlpt-line"><span>목표 완료일</span><strong>{time.deadline}</strong></div>
-      <div className="jlpt-line"><span>현재 속도 예상 완료일</span><strong>{pace.estimate}</strong></div>
+      {pace.measured && <div className="jlpt-line"><span>현재 속도 예상 완료일</span><strong>{pace.estimate}</strong></div>}
       <div className="jlpt-muted">목표 설정 후 최근 {pace.window}일 · 쉬는 날을 포함한 하루 평균</div>
       {(['words', 'grammar'] as const).map(course => {
         const { actual, required } = pace[course];
         return (
           <div className="jlpt-line" key={course}>
             <strong>{names[course]}</strong>
-            <span>{required === null ? '목표일 도달' : `필요 ${required.toFixed(1)}개`} · 현재 {pace.status === '측정 중' ? '측정 중' : !actual && pace[course].remaining ? '측정 필요' : actual.toFixed(1) + '개'}</span>
+            <span>{required === null ? '목표일 도달' : `필요 ${required.toFixed(1)}개`}{pace.status !== paceStatus.warming && ` · 현재 ${actual.toFixed(1)}개`}</span>
           </div>
         );
       })}
       <div className="jlpt-muted jlpt-note">
-        목표를 정한 뒤 {MIN_DAYS}일 동안은 '측정 중', 남은 과목에 새 학습 기록이 없으면 '측정 필요'예요. 어휘와 문법 모두 필요한 속도 이상이면 '순조로움', 더 느린 쪽이 필요 속도의 80% 이상이면 '주의', 그보다 낮거나 목표일까지 마치지 못하면 '지연'이에요.
+        목표를 정한 뒤 {MIN_DAYS}일 동안은 '속도 계산 중', 남은 과목에 새 학습 기록이 없으면 '속도 알 수 없음'이에요. 어휘와 문법 모두 필요한 속도 이상이면 '순조로움', 더 느린 쪽이 필요 속도의 80% 이상이면 '주의', 그보다 낮거나 목표일까지 마치지 못하면 '지연'이에요.
       </div>
     </section>
   );

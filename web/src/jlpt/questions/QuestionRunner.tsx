@@ -11,6 +11,7 @@ import type { Plan } from '../usePlan';
 import { Feedback, Results } from './Feedback';
 import { QuickSet, QuestionSetup, type QuestionSet } from './QuestionSetup';
 import { ordered } from './selection';
+import { copy } from '../../copy/remaining';
 import { useSteadyTaps } from '../../ui/useSteadyTaps';
 import { backAction, clock, grade, leaveMessage, shuffle, summarize } from './logic';
 import { storeAttempt } from './storage';
@@ -238,7 +239,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
         <>
           <div className="jlpt-card jlpt-q-meta">
             <div className="jlpt-line">
-              <strong aria-live="polite">{practice ? '연습' : '실전'} · {index + 1} / {set.items.length}</strong>
+              <strong aria-live="polite">{practice ? '연습' : copy['questions.timed']} · {index + 1} / {set.items.length}</strong>
               {practice ? <span className="jlpt-muted">{item.level} · {typeLabels[item.type]}</span>
                 : <Timer key={index} elapsed={elapsed} seconds={set.seconds} />}
             </div>

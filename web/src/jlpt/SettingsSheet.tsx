@@ -37,7 +37,10 @@ export function SettingsSheet({ goal, daily, close }: Props) {
     try {
       const saved = await saveSettings(goal, { level, examDate },
         patch, bumpCollection, setPrefs, synced.opened);
-      if (saved) close();
+      if (saved) {
+        showToast(copy['jlpt.settingsSaved'], 'success');
+        close();
+      }
     } catch {
       showToast('목표 등급과 시험일을 저장하지 못했어요. 다시 시도해 주세요.', 'error');
     } finally {
@@ -71,6 +74,7 @@ export function SettingsSheet({ goal, daily, close }: Props) {
         </div>
         <div className="jlpt-muted">{copy['jlpt.goalSyncHelp']}</div>
         <h3 className="jlpt-title">이 기기 설정</h3>
+        <div className="jlpt-muted">{copy['jlpt.settingsDevice']}</div>
         <div className="jlpt-muted">단어와 문법은 하루 최소량이에요. 목표까지 필요한 양이 더 많으면 그만큼 추천해요. 한자는 복습 기간에도 계속해요.</div>
         <div className="jlpt-fields">
           {dailyFields.map(({ label, key, min, max }) => (

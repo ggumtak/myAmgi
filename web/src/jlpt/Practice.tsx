@@ -189,6 +189,8 @@ function Clock({ timer }: { timer: Timer }) {
   );
 }
 
+const alert = (e: HTMLElement | null) => e?.scrollIntoView({ block: 'nearest' });
+
 export function DiscardConfirm({ minutes, keep, discard }: { minutes: number; keep: () => void; discard: () => void }) {
   return (
     <SheetOrDialog open title={copy['session.discardTitle'](minutes)} onClose={keep}
@@ -211,6 +213,8 @@ function SessionSheet({ plan, practice, timer, book, close }: {
   const [link, setLink] = useState(book?.link || String(prefs[audioKey] ?? ''));
   const [edit, setEdit] = useState(!link);
   const [discard, setDiscard] = useState<number>();
+  const [moved, setMoved] = useState<boolean>();
+  const [unanswered, setUnanswered] = useState(false);
   const listening = timer.skill === 'listening';
   const { minutes, capped } = elapsed(timer, Date.now());
   const advance = book && book.current === timer.unit && book.current <= book.total;
@@ -237,13 +241,16 @@ function SessionSheet({ plan, practice, timer, book, close }: {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const score = readScore(data);
+    // The book must neither stay behind nor move on without her saying so.
+    setUnanswered(!!advance && moved === undefined);
+    if (advance && moved === undefined) return;
     if (!score) return setError('정답 수와 전체 문제 수를 함께 확인해 주세요.');
     void perform(async () => {
       const at = Date.now();
       await practice.save({
         session: { id: timerSession(timer), at, day: timerDay(timer, plan), minutes: Number(data.get('minutes')),
           skill: timer.skill, book: book?.id, ...score, reasons: selected },
-        book: advance && data.has('advance') ? { ...book, current: book.current + 1, at: nextAt(book, at) } : undefined,
+        book: advance && moved ? { ...book, current: book.current + 1, at: nextAt(book, at) } : undefined,
       });
       close();
     });
@@ -274,8 +281,18 @@ function SessionSheet({ plan, practice, timer, book, close }: {
         ) : (
           <form id="jlpt-finish" className="jlpt-section jlpt-form" onSubmit={save}>
             {capped && <strong>90분이 지나 우선 90분으로 맞춰 두었어요. 실제 공부한 시간을 확인해 주세요.</strong>}
+            {advance && <div className="jlpt-section jlpt-unit" role="group" aria-label={copy['session.unitDone'](timer.unit + units[book.unit])}>
+              <strong>{copy['session.unitDone'](timer.unit + units[book.unit])}</strong>
+              <div className="jlpt-chips">
+                {[true, false].map(value => (
+                  <button key={String(value)} type="button" aria-pressed={moved === value}
+                    className={'amgi-btn ' + (moved === value ? 'amgi-btn-blue' : 'amgi-btn-secondary')}
+                    onClick={() => { setMoved(value); setUnanswered(false); }}>{copy[value ? 'session.unitYes' : 'session.unitNo']}</button>
+                ))}
+              </div>
+              {unanswered && <div role="alert" ref={alert}>{copy['session.unitMissing']}</div>}
+            </div>}
             <SessionFields skill={timer.skill} minutes={minutes} selected={selected} select={select} />
-            {advance && <label><input name="advance" type="checkbox" /> +1{units[book.unit]} 완료</label>}
           </form>
         )}
         <button className="amgi-btn amgi-btn-secondary" type="button" disabled={busy} onClick={() => {
@@ -369,10 +386,10 @@ export function Practice({ plan, session }: { plan: Plan; session: SessionContro
                 </select>}
                 {book && <button type="button" className="amgi-btn amgi-btn-secondary"
                   aria-label={book.title + ' 교재 수정'} onClick={() => setEditing({ skill, book })}>교재 수정</button>}
-                {book && <button type="button" className="amgi-btn amgi-btn-secondary jlpt-delete"
-                  aria-label={`${book.title} ${copy['book.delete']}`} onClick={() => setRemoving(book)}>{copy['book.delete']}</button>}
                 {books.length < 2 && <button type="button" className="amgi-btn amgi-btn-secondary"
                   onClick={() => setEditing({ skill })}>{skills[skill]} 교재 추가</button>}
+                {book && <button type="button" className="amgi-btn amgi-btn-secondary jlpt-delete"
+                  aria-label={`${book.title} ${copy['book.delete']}`} onClick={() => setRemoving(book)}>{copy['book.delete']}</button>}
               </div>
               <ArchivedBooks skill={skill} books={practice.books} save={practice.save}
                 restored={id => choose(old => ({ ...old, [skill]: id }))}
