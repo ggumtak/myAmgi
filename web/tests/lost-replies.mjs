@@ -206,5 +206,31 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     const [session] = await journal('jlpt.practice.v1', 'sessions');
     const [mock] = await journal('jlpt.mock.v1', 'mocks');
     assert.equal(Date.parse(mock.day) - Date.parse(session.day), day);
+
+    // A refused save leaves the open form as it was filled in.
+    await jlpt();
+    await page.getByRole('button', { name: '청해 교재 추가', exact: true }).click();
+    await page.locator('[name=title]').fill('A');
+    await page.locator('[name=total]').fill('10');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    await page.locator('.jlpt-launch', { hasText: '청해 시작A' }).click();
+    await page.getByRole('button', { name: '마치고 시간 입력', exact: true }).click();
+    const yes = page.getByRole('button', { name: '다 끝냈어요', exact: true });
+    const reason = page.getByRole('dialog').getByRole('button', { name: '어휘', exact: true });
+    await yes.click();
+    await reason.click();
+    for (const [name, value] of [['minutes', '33'], ['correct', '4'], ['total', '5']]) await page.locator(`[name=${name}]`).fill(value);
+    const refuse = r => r.request().postData()?.includes('jlpt.practice.v1') ? r.fulfill({ status: 500, body: '' }) : r.fallback();
+    await page.route(baseUrl + '/api/host/prefs.set', refuse);
+    await save.click();
+    await page.getByText('잠시 문제가 생겼어요. 다시 시도해 주세요.').waitFor();
+    for (const [name, value] of [['minutes', '33'], ['correct', '4'], ['total', '5']]) assert.equal(await page.locator(`[name=${name}]`).inputValue(), value);
+    for (const button of [yes, reason]) assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    await page.unroute(baseUrl + '/api/host/prefs.set', refuse);
+    await save.click();
+    await save.waitFor({ state: 'detached' });
+    const [heard] = (await journal('jlpt.practice.v1', 'sessions')).filter(s => s.skill === 'listening');
+    assert.deepEqual([heard.minutes, heard.correct, heard.total], [33, 4, 5]);
+    assert.equal((await journal('jlpt.practice.v1', 'books'))[0].current, 2);
   } finally { await browser.close(); }
 }

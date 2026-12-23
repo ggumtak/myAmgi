@@ -317,6 +317,11 @@ export function useSession(practice?: Practice) {
   const [failed, setFailed] = useState<Timer>();
   const [choice, choose] = useState<Partial<Record<Skill, string>>>({});
   const timer = practice && activeTimer(practice.stamp, prefs);
+  // Saving clears the clock at once and puts it back when it fails. The open sheet must outlast that,
+  // or the answers typed into it are gone.
+  const held = useRef<{ stamp: string; timer: Timer }>(undefined);
+  if (timer) held.current = { stamp: practice.stamp, timer };
+  const open = show ? timer ?? (held.current?.stamp === practice?.stamp ? held.current?.timer : undefined) : undefined;
   async function begin(t: Timer) {
     if (!practice || pending) return;
     setPending(true);
@@ -334,7 +339,7 @@ export function useSession(practice?: Practice) {
     const reading = book(skill);
     void begin({ skill, start: Date.now(), book: reading?.id, unit: reading?.current });
   }
-  return { timer, show, setShow, pending, failed, begin, book, choice, choose, start };
+  return { timer, open, setShow, pending, failed, begin, book, choice, choose, start };
 }
 type SessionControl = ReturnType<typeof useSession>;
 
@@ -350,7 +355,7 @@ export function RunningSession({ timer, setShow }: SessionControl) {
 
 export function Practice({ plan, session }: { plan: Plan; session: SessionControl }) {
   const { practice } = plan;
-  const { timer, show, setShow, pending, failed, begin, choice, choose, start } = session;
+  const { timer, open, setShow, pending, failed, begin, choice, choose, start } = session;
   const [editing, setEditing] = useState<{ skill: Skill; book?: Book }>();
   const [removing, setRemoving] = useState<Book>();
   const [adding, setAdding] = useState<Session>();
@@ -408,8 +413,8 @@ export function Practice({ plan, session }: { plan: Plan; session: SessionContro
         {removing && <DeleteSheet title={copy['book.deleteTitle']} name={removing.title} body={copy['book.deleteBody']}
           remove={() => practice.save({ book: removedBook(removing) })} close={() => setRemoving(undefined)} />}
         {editing && <BookSetup {...editing} deadline={plan.time.deadline} practice={practice} close={() => setEditing(undefined)} />}
-        {timer && show && <SessionSheet plan={plan} practice={practice} timer={timer}
-          book={practice.books.find(b => b.id === timer.book)} close={() => setShow(false)} />}
+        {open && <SessionSheet plan={plan} practice={practice} timer={open}
+          book={practice.books.find(b => b.id === open.book)} close={() => setShow(false)} />}
       </>}
     </li>
   );
