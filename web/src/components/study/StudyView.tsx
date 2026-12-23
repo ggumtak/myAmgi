@@ -164,6 +164,8 @@ const PLAY_TAG_REGEX = /\[anki:play:(q|a):(\d+)\]/g;
 
 /** Minimum ms after starting platform TTS during which stopAudio() will still issue platformTtsStop(). */
 const TTS_STOP_WINDOW_MS = 30_000;
+/** How long a redrawn card may take before the screen says it did not come. */
+const REDRAW_TIMEOUT_MS = 8_000;
 
 /** Whether the question side of this card has a type-in-answer box. */
 function frontHasTypeAnswer(data: { rawFront: string; qHtml: string }): boolean {
@@ -349,6 +351,18 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const timerSpanRef = useRef<HTMLSpanElement | null>(null);
   const frameReadyRef = useRef(false);
   const questionReadyRef = useRef(false);
+  // "카드 다시 표시": a new frame for the same showing of the same card (see redrawCard).
+  const [frameAttempt, setFrameAttempt] = useState(0);
+  const [redraw, setRedraw] = useState<'idle' | 'running' | 'failed'>('idle');
+  const redrawTimerRef = useRef<number | undefined>(undefined);
+  const redrawnRef = useRef(false);
+  const typedBeforeRedrawRef = useRef('');
+  const endRedraw = useCallback((next: 'idle' | 'failed' = 'idle') => {
+    window.clearTimeout(redrawTimerRef.current);
+    redrawTimerRef.current = undefined;
+    setRedraw(next);
+  }, []);
+  useEffect(() => () => window.clearTimeout(redrawTimerRef.current), []);
   const lastAnswerPayloadRef = useRef<{
     cardId: number;
     html: string;
@@ -773,6 +787,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   const sendFrontToFrame = useCallback(
     (data: PreparedCardData) => {
+      const inspect = inspectStrokes(data.qHtml);
+      const typed = typedBeforeRedrawRef.current;
       questionReadyRef.current = false;
       lastAnswerPayloadRef.current = null;
       cardFrameRef.current?.render({
@@ -788,7 +804,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         hanjaEnabled,
         swipeEnabled: false,
         bottomInset: data.qAvTags.length > 0 ? 64 : 0,
-      }, inspectStrokes(data.qHtml));
+      }, typed ? qa => {
+        inspect?.(qa);
+        typedBeforeRedrawRef.current = '';
+        const box = qa.querySelector<HTMLInputElement>('#typeans');
+        if (box && !box.value) box.value = typed;
+      } : inspect);
     },
     [inspectStrokes, resolvedTheme, fontScale, lineHeight, tapToFlip, hanjaEnabled]
   );
@@ -1091,6 +1112,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         applyCommon();
         hadActiveCardRef.current = true;
         currentCardIdRef.current = firstId;
+        // A new showing: what a redraw held back belonged to the last one.
+        redrawnRef.current = false;
+        typedBeforeRedrawRef.current = '';
+        endRedraw();
         shownCardRef.current = firstCard.card ?? null;
         lastAnswerPayloadRef.current = null;
         revealingRef.current = false;
@@ -1471,7 +1496,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         try {
           let typed = explicitTyped;
           if (typed === undefined && frontHasTypeAnswer(data)) {
-            typed = (await cardFrameRef.current?.getTypedAnswer()) ?? '';
+            // A frame still coming back from a redraw does not hold the text yet.
+            const kept = typedBeforeRedrawRef.current;
+            typed = (await cardFrameRef.current?.getTypedAnswer()) || kept;
           }
           const answerHtml = await resolveTypeAnswerHtml(data, typed ?? '');
           revealAnswerNow(data, answerHtml);
@@ -1497,7 +1524,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   // deck's recording limit caps the logged duration, not the live stopwatch.
   const syncTimer = useCallback(() => {
     timer.setRunning(
-      frameVisible && frameReadyRef.current && questionReadyRef.current && !onBreak &&
+      frameVisible && (frameReadyRef.current || redrawTimerRef.current !== undefined) &&
+      questionReadyRef.current && !onBreak &&
       !answeringRef.current && !hasOpenModal() && document.visibilityState !== 'hidden'
     );
   }, [timer, frameVisible, onBreak]);
@@ -2184,8 +2212,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       shift?: boolean;
       ctrl?: boolean;
       meta?: boolean;
+      trusted?: boolean;
     }): boolean => {
       if (hasOpenModal()) return false;
+      if (redrawnRef.current && ev.trusted === false) return false;
       if (ev.alt) return false;
       if (!activeCard) {
         // End-of-queue screen: only undo/redo make sense without a card.
@@ -2363,6 +2393,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   const handleBridgeCommand = useCallback(
     (cmd: string) => {
+      // A redraw runs the card's scripts a second time. They may have graded (or be about
+      // to grade) this card already, so from here only the app's own controls grade it.
+      if (redrawnRef.current) return;
       if (cmd === 'ease1') void handleRate(anki.Rating.AGAIN);
       else if (cmd === 'ease2') void handleRate(anki.Rating.HARD);
       else if (cmd === 'ease3') void handleRate(anki.Rating.GOOD);
@@ -2411,15 +2444,43 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     ) {
       sendAnswerToFrame(lastAnswerPayloadRef.current, prepared.aAvTags.length);
     } else if (!showAnswerRef.current) {
+      // Redrawing is not a new question: the running answer time goes on.
+      const counting = redrawTimerRef.current !== undefined && questionReadyRef.current;
       sendFrontToFrame(prepared);
+      if (counting) questionReadyRef.current = true;
     }
   }, [prepared, sendAnswerToFrame, sendFrontToFrame]);
 
+  const redrawCard = useCallback(() => {
+    if (!prepared || currentCardIdRef.current !== prepared.cardId || answeringRef.current ||
+        revealingRef.current || redrawTimerRef.current !== undefined || hasOpenModal()) return;
+    if (showAnswerRef.current && lastAnswerPayloadRef.current?.cardId !== prepared.cardId) return;
+    if (!showAnswerRef.current) {
+      typedBeforeRedrawRef.current = cardFrameRef.current?.typedText() || typedBeforeRedrawRef.current;
+    }
+    redrawnRef.current = true;
+    frameReadyRef.current = false;
+    // Only the frame is replaced. Its ordinary ready handler sends the side on screen
+    // again, without a second reveal, audio or clock reset.
+    setFrameAttempt(n => n + 1);
+    setRedraw('running');
+    redrawTimerRef.current = window.setTimeout(() => {
+      endRedraw('failed');
+      syncTimer();
+    }, REDRAW_TIMEOUT_MS);
+  }, [prepared, endRedraw, syncTimer]);
+
   const handleCardRendered = useCallback((side: 'question' | 'answer') => {
+    if (redrawTimerRef.current !== undefined) {
+      showToast(copy['study.redraw.done'], 'info');
+      endRedraw();
+    } else if (redrawnRef.current) {
+      endRedraw(); // It came after the wait was over: take the failure message away.
+    }
     if (side !== 'question') return;
     questionReadyRef.current = true;
     syncTimer();
-  }, [syncTimer]);
+  }, [syncTimer, endRedraw, showToast]);
 
   const handleCardTap = useCallback(() => {
     if (!showAnswerRef.current && tapToFlip) {
@@ -2996,6 +3057,22 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               <div className="amgi-study-card-badges">
                 <span className="amgi-study-side">{showAnswer ? '정답' : '문제'}</span>
 
+                <button
+                  type="button"
+                  className="amgi-study-redraw compact"
+                  data-compact="true"
+                  title={copy['study.redraw.title']}
+                  disabled={answering || redraw === 'running'}
+                  onClick={(event) => {
+                    // Space and 1-4 must go on to the card, not press this again.
+                    event.currentTarget.blur();
+                    redrawCard();
+                  }}
+                >
+                  <IconRefresh size={16} strokeWidth={2.4} aria-hidden="true" />
+                  <span>{copy['study.redraw.label']}</span>
+                </button>
+
                 {canScrollDown && !whiteboardOpen && (
                   <button
                     type="button"
@@ -3079,7 +3156,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
               {controls}
               <div className="amgi-study-frame-wrap">
+                {redraw === 'failed' && (
+                  <p className="amgi-study-redraw-failed" role="alert">{copy['study.redraw.failed']}</p>
+                )}
                 <CardFrame
+                  key={frameAttempt}
                   ref={cardFrameRef}
                   theme={resolvedTheme}
                   fontScale={fontScale}

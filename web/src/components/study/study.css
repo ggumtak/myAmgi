@@ -471,6 +471,54 @@
 }
 
 /* Touch-only scroll cue when card overflows below the fold */
+.amgi-study-redraw {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.amgi-study-redraw:disabled { opacity: 0.5; cursor: default; }
+
+@media (max-width: 440px) {
+  .amgi-study-card-badges { gap: 4px; }
+  .amgi-study-redraw { padding: 0 4px; }
+  /* Star and flag together with the timer leave no room for the words. */
+  .amgi-study-card-badges:has(.amgi-study-mark):has(.amgi-study-flag-btn) .amgi-study-redraw { min-width: 44px; justify-content: center; }
+  .amgi-study-card-badges:has(.amgi-study-mark):has(.amgi-study-flag-btn) .amgi-study-redraw span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 350px) {
+  .amgi-study-redraw { min-width: 44px; justify-content: center; }
+  .amgi-study-redraw span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}
+
+.amgi-study-redraw-failed {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  margin: 0;
+  padding: 16px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+
 .amgi-study-scroll-hint {
   display: none;
   align-items: center;

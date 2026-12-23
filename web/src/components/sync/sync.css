@@ -295,6 +295,7 @@
 }
 
 .amgi-sync-pill--running,
+.amgi-sync-pill--pending,
 .amgi-sync-pill--media {
   background: var(--blue-soft);
   color: var(--blue-text);
@@ -342,6 +343,12 @@
   font-weight: 700;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+}
+
+.amgi-sync-pending-note {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--blue-text);
 }
 
 .amgi-sync-last-sub {
