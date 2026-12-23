@@ -2,8 +2,9 @@ import {
   createContext, useContext, useEffect, useMemo, useState,
   type Dispatch, type SetStateAction,
 } from 'react';
-import { host, watchHistory, type HostInfo, type HostPrefs } from './host';
+import { host, watchHistory, type HistoryAction, type HostInfo, type HostPrefs } from './host';
 import { restartAfterTransfer } from './transferSession';
+import { canPass, within } from './syncPass';
 
 export type StudyGame = ReturnType<typeof import('./game/ProGame').createGame>;
 
@@ -36,6 +37,19 @@ function mergeProfile(previous: HostPrefs, source: HostPrefs) {
   return result;
 }
 
+/** A game that cannot be loaded, or not in time, holds back a normal sync no more than a failed check. */
+export async function guardHistory<T>(kind: HistoryAction, run: () => Promise<T>,
+  load: () => Promise<StudyGame | null>) {
+  const loading = load();
+  if (kind === 'sync') {
+    let loaded = false;
+    await within(loading.then(() => { loaded = true; }));
+    if (!loaded && await canPass()) return run();
+  }
+  const game = await loading;
+  return game ? game.collection(kind, run) : run();
+}
+
 export function useGameState(
   info: HostInfo | null | undefined,
   setPrefs: Dispatch<SetStateAction<HostPrefs>>,
@@ -51,10 +65,10 @@ export function useGameState(
 
   useEffect(() => watchHistory(async (kind, run) => {
     if (window.location.hash.startsWith('#/study/') && kind === 'sync') return run();
-    const loader = load ?? studyGameLoader(info ?? await host.info());
-    if (!loader) return run();
-    const profile = await get(loader);
-    return profile.collection(kind, run);
+    return guardHistory(kind, run, async () => {
+      const loader = load ?? studyGameLoader(info ?? await host.info());
+      return loader ? get(loader) : null;
+    });
   }), [get, load, info]);
 
   useEffect(() => {
