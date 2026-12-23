@@ -1392,7 +1392,7 @@ export const StatsView: React.FC = () => {
                       className="amgi-chip amgi-stats-action-chip"
                       onClick={browseSuspended}
                     >
-                      <span>일시중단 카드 보기 ({cardDist.suspended.toLocaleString('ko-KR')}장)</span>
+                      <span>일시중단한 카드 보기 ({cardDist.suspended.toLocaleString('ko-KR')}장)</span>
                       <IconChevronRight size={15} />
                     </button>
                   )}
@@ -1533,7 +1533,7 @@ export const StatsView: React.FC = () => {
                         className="amgi-chip amgi-stats-action-chip"
                         onClick={browseSuspended}
                       >
-                        <span>일시중단 카드 보기</span>
+                        <span>일시중단한 카드 보기</span>
                         <IconChevronRight size={15} />
                       </button>
                     )}
