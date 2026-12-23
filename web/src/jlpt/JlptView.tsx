@@ -33,7 +33,7 @@ function RunnerCelebration({ plan }: { plan: Plan }) {
 }
 
 export default function JlptView({ questions = false, practice, progress }: { progress?: boolean; questions?: boolean; practice?: 'daily' | 'retry' }) {
-  const { collectionVersion, goBack, navigate } = useApp();
+  const { collectionVersion, goBack, navigate, registerBackHandler } = useApp();
   const [section, setSection] = useState<typeof sections[number]>(progress ? sections[1] : sections[0]);
   const [settings, setSettings] = useState(false);
   const [hour, setHour] = useState(() => getHomeStreak()?.rolloverHour);
@@ -67,14 +67,24 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   useSteadyTaps(page, guard);
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
     !refreshing && !questions && section === '진도' && !!plan && completeHistory(plan));
+  // Back from a tab opened here goes to 오늘 first. A link straight to 진도 goes back to where it came from.
+  const nested = !questions && !progress && section !== '오늘';
+  useEffect(() => {
+    if (!nested) return;
+    return registerBackHandler(() => {
+      setSection('오늘');
+      page.current?.closest('.amgi-main')?.scrollTo(0, 0);
+      return true;
+    });
+  }, [nested, registerBackHandler]);
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
   const questionRetry = plan && !plan.retryJournals && !plan.questionsPending && ((!plan.questions && !plan.previewReady) || plan.questions?.partial)
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
   return (
     <KanjiProvider level={plan?.goal.level ?? 'N3'}>
     <div ref={page} className="jlpt-page tabular" onClick={e => {
-      // Whoever opens or writes something here is no longer waiting for the session. Sheets bubble up to here too.
-      if (start.on && (e.target as Element).closest('button, a, summary, label, input, select, textarea')) start.cancel();
+      // Whoever opens or writes something here is no longer waiting for it to start. Sheets bubble up to here too.
+      if ((start.on || start.skill) && (e.target as Element).closest('button, a, summary, label, input, select, textarea')) start.cancel();
     }}>
       <header className="amgi-topbar has-back jlpt-bar">
         <button className="amgi-btn amgi-btn-icon" aria-label="뒤로 가기" onClick={leave}>
@@ -110,9 +120,8 @@ export default function JlptView({ questions = false, practice, progress }: { pr
               {(plan.questionsRestored || plan.practice?.restored || plan.mock?.restored) && (
                 <div className="jlpt-muted" role="status">이 기기의 기록을 복원했어요. 여기서 한 번 더 동기화한 뒤 다른 기기에서도 동기화해 주세요.</div>
               )}
-              {section === '오늘' && <button type="button" className="amgi-btn amgi-btn-ghost jlpt-edit-goal"
-                onClick={() => setSettings(true)}>목표 {plan.goal.level} · {plan.goal.examDate} <IconSettings size={16} /></button>}
-              {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} start={start} refreshing={refreshing} />}
+              {section === '오늘' && <div className="jlpt-muted jlpt-goal">목표 {plan.goal.level} · {plan.goal.examDate}</div>}
+              {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} stale={stale ? retry : undefined} start={start} refreshing={refreshing} />}
               {section === '진도' && <Readiness plan={plan} open={exam => setSection(exam ? sections[2] : sections[0])} />}
               {section === '진도' && <Progress plan={plan} />}
               {section === '진도' && questionRetry}

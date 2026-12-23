@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { retryFailed } from './Today';
-import { dropCopy, leaveToPlan, markFromPlan, replaceEntry, startStep } from './startOnce';
+import { dropCopy, leaveFromPlan, leaveToPlan, linkedSkill, markFromPlan, replaceEntry, startStep } from './startOnce';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -30,6 +30,40 @@ it('ends a session on the JLPT page behind it, or in its own place without one',
   replaceEntry('#/study/1');
   leaveToPlan();
   expect(trace).toEqual(['#/jlpt', '#/jlpt?start=1', 'back', '#/study/1', '#/jlpt']);
+});
+
+it('hands a wish to the JLPT page behind the session instead of opening a second one', () => {
+  const trace: string[] = [];
+  let arrive = () => {};
+  const history = { state: null as unknown, replaceState(state: unknown, _: string, hash?: string) { this.state = state; if (hash) trace.push(hash); },
+    back() { trace.push('back'); this.state = null; arrive(); } };
+  vi.stubGlobal('window', { history, location: { replace(hash: string) { trace.push('replace ' + hash); } },
+    addEventListener: (_: string, listener: () => void) => { arrive = listener; } });
+  markFromPlan();
+  leaveToPlan('#/jlpt?practice=reading');
+  leaveToPlan('#/jlpt?practice=reading');
+  expect(trace).toEqual(['back', '#/jlpt?practice=reading', 'replace #/jlpt?practice=reading']);
+});
+
+it('starts a clock only for a link that names a skill', () => {
+  expect(linkedSkill('#/jlpt?practice=listening')).toBe('listening');
+  for (const hash of ['#/jlpt', '#/jlpt?start=1', '#/jlpt?practice=words', '#/jlpt/questions?practice=reading']) expect(linkedSkill(hash)).toBeUndefined();
+});
+
+it('keeps the JLPT page behind the questions, once', () => {
+  let entries: string[] = [], at = 0;
+  const history = { state: null as unknown, replaceState(state: unknown) { this.state = state; } };
+  const push = (hash: string) => { entries = [...entries.slice(0, ++at), hash]; history.state = null; };
+  vi.stubGlobal('window', { history, location: { replace(hash: string) { entries[at] = hash; history.state = null; }, set hash(hash: string) { push(hash); } } });
+  // Started on Home, then on the JLPT page.
+  for (const [trail, from] of [[['#/decks', '#/study/1'], false], [['#/decks', '#/jlpt', '#/study/1'], true]] as const) {
+    entries = [...trail];
+    at = trail.length - 1;
+    history.state = null;
+    if (from) markFromPlan();
+    leaveFromPlan('#/jlpt/questions?set=daily');
+    expect(entries).toEqual(['#/decks', '#/jlpt', '#/jlpt/questions?set=daily']);
+  }
 });
 
 it('reads again only what had failed, each read once', () => {

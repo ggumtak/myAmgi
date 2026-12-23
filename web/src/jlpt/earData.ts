@@ -58,14 +58,16 @@ function entry({ id, started, fields }: Row) {
     meaning: noteText(fields.Meaning), audio: recording(fields.WordAudioFile) };
 }
 
-export async function prepareEar(level: Level, local: unknown, signal?: AbortSignal) {
+/** Words already `heard` since the app opened come last, so another round brings new ones. */
+export async function prepareEar(level: Level, local: unknown, signal?: AbortSignal, heard: ReadonlySet<string> = new Set()) {
   const levels = levelsThrough(level);
   const [rows, stamp, synced] = await Promise.all([
     wordRows(words, template, levels, 'recent', signal), collectionStamp(signal), getConfigJson(key, signal),
   ]);
   const copy = local as { stamp?: string; ids?: unknown } | undefined;
   const ring = combineRings(synced, copy?.stamp === stamp ? copy.ids : []);
-  const order = selectWords(rows, shuffle(ring), Date.now());
+  const chosen = selectWords(rows, shuffle(ring), Date.now());
+  const order = [...chosen.filter(id => !heard.has(id)), ...chosen.filter(id => heard.has(id))];
   const items: EarItem[] = [];
   for (let i = 0; i < order.length && items.length < 10; i += 12) {
     const ids = order.slice(i, i + 12);

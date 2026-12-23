@@ -11,10 +11,12 @@ type Props = {
   onClose: () => void;
   onExpanded?: () => Promise<void>;
   reviewerMode?: ReviewerMode;
+  /** How many new cards the plan still needs beyond the limit. */
+  newCards?: number;
 };
 
 /** The deck menu, overview and end of review share the same choices and launch logic. */
-export function CustomStudySheet({ deckId, onClose, onExpanded, reviewerMode }: Props) {
+export function CustomStudySheet({ deckId, onClose, onExpanded, reviewerMode, newCards }: Props) {
   const { navigate, markLocalActivity, bumpCollection } = useApp();
   const [options, setOptions] = useState<Awaited<ReturnType<typeof studyChoices>>>();
   const data = options?.choices;
@@ -41,7 +43,7 @@ export function CustomStudySheet({ deckId, onClose, onExpanded, reviewerMode }: 
       setValues(prev => ({
         ...prev,
         practice: String(Math.min(10, deck.totalIncludingChildren)),
-        newLimitDelta: String(Math.min(extra.newLimitDelta, Math.max(1, defaults.extendNew || 10))),
+        newLimitDelta: String(Math.min(extra.newLimitDelta, Math.max(1, newCards ?? (defaults.extendNew || 10)))),
         reviewLimitDelta: String(Math.min(extra.reviewLimitDelta, Math.max(1, defaults.extendReview || 20))),
       }));
       const tags = defaults.tags ?? [];
@@ -51,7 +53,7 @@ export function CustomStudySheet({ deckId, onClose, onExpanded, reviewerMode }: 
       if (!cancelled) setError(e.message || '맞춤 학습을 불러오지 못했어요.');
     });
     return () => { cancelled = true; };
-  }, [deckId]);
+  }, [deckId, newCards]);
 
   const byDays = mode === 'forgotDays' || mode === 'reviewAheadDays' || mode === 'previewDays';
   const extend = mode === 'newLimitDelta' || mode === 'reviewLimitDelta';

@@ -740,7 +740,8 @@ function AppShell() {
     }
   }, [game, isDecksRoot, isStudy, collectionVersion, extra]);
 
-  const toastLayout = isStudy ? 'study' : showNavChrome ? 'nav' : 'plain';
+  // A deck question set keeps its buttons at the bottom like the reviewer.
+  const toastLayout = isStudy || (route.kind === 'jlpt' && route.questions) ? 'study' : showNavChrome ? 'nav' : 'plain';
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.toastLayout = toastLayout;

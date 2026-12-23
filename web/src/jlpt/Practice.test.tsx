@@ -2,7 +2,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Book } from './companion';
-import { ArchivedBooks, FinishedBooks } from './Practice';
+import { ArchivedBooks, DiscardConfirm, FinishedBooks } from './Practice';
 
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ prefs: {}, setPrefs: vi.fn() }) }));
 vi.mock('../ui/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
@@ -82,6 +82,13 @@ describe('ArchivedBooks', () => {
     await press([old, { ...b, id: 'p', at: 7 }, { ...b, id: 'q', at: 8 }], blocked, vi.fn());
     expect(blocked).not.toHaveBeenCalled();
   });
+});
+
+it('asks before dropping a timed session, with going back as the main action', () => {
+  const html = renderToStaticMarkup(<DiscardConfirm minutes={37} keep={vi.fn()} discard={vi.fn()} />);
+  expect(html).toContain('37분');
+  expect(html).toMatch(/amgi-btn-danger"[^>]*>기록 없이 종료</);
+  expect(html).toMatch(/amgi-btn-primary"[^>]*>돌아가기</);
 });
 
 it('keeps finished books in view with their own edit and delete buttons, archived or not', () => {

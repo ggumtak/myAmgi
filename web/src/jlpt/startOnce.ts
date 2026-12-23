@@ -1,31 +1,47 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Skill } from './companion';
 
 export const PLAN_HASH = '#/jlpt';
 export const START_HASH = '#/jlpt?start=1';
 
+/** The skill a link such as `#/jlpt?practice=reading` asks to start. */
+export function linkedSkill(hash: string): Skill | undefined {
+  const skill = /^#\/jlpt\?practice=(\w+)$/.exec(hash)?.[1];
+  return skill === 'reading' || skill === 'listening' ? skill : undefined;
+}
+
 /**
- * The start button on Home asks the JLPT page to begin on its own. The wish is taken out of the address
- * at once and used once, so a refresh or a return much later never starts a session by itself.
+ * The start button on Home asks the JLPT page to begin on its own, and the end of a session asks it to start
+ * reading or listening. The wish is taken out of the address at once and used once, so a refresh or a return
+ * much later never starts anything by itself. Leaving the app drops it too.
  */
 export function useStartOnce(failed: boolean) {
-  const [on, setOn] = useState(() => typeof window !== 'undefined' && window.location.hash === START_HASH);
+  const [wish, setWish] = useState<'cards' | Skill | undefined>(() => typeof window === 'undefined' ? undefined
+    : window.location.hash === START_HASH ? 'cards' : linkedSkill(window.location.hash));
+  const on = wish === 'cards';
   // `there`: standing on the JLPT page that was behind this entry, so a session goes on top of it.
   const [behind, setBehind] = useState<'no' | 'going' | 'there'>(() => on && marked() ? 'going' : 'no');
   const looked = useRef(false);
-  const cancel = useCallback(() => setOn(false), []);
+  const cancel = useCallback(() => setWish(undefined), []);
   useEffect(() => {
-    if (window.location.hash === START_HASH) window.history.replaceState(window.history.state, '', PLAN_HASH);
+    if (wish) window.history.replaceState(window.history.state, '', PLAN_HASH);
   }, []);
   useEffect(() => {
     if (behind === 'going') return dropCopy(there => setBehind(there ? 'there' : 'no'));
   }, [behind]);
-  useEffect(() => { if (failed) setOn(false); }, [failed]);
+  useEffect(() => { if (failed) cancel(); }, [failed, cancel]);
+  useEffect(() => {
+    if (!wish) return;
+    const hide = () => { if (document.hidden) cancel(); };
+    document.addEventListener('visibilitychange', hide);
+    return () => document.removeEventListener('visibilitychange', hide);
+  }, [wish, cancel]);
   return {
-    on, cancel, settled: behind !== 'going',
+    on, skill: on ? undefined : wish, cancel, settled: behind !== 'going',
     /** True the first time only. What had failed by then was read for an earlier visit. */
     firstLook: () => !looked.current && (looked.current = true),
     go(hash: string) {
-      setOn(false);
+      cancel();
       if (behind !== 'there') return replaceEntry(hash);
       window.location.hash = hash;
       markFromPlan();
@@ -80,7 +96,17 @@ export function dropCopy(arrived: (there: boolean) => void) {
   };
 }
 
-export function leaveToPlan() {
-  if (marked()) window.history.back();
-  else window.location.replace(PLAN_HASH);
+/** Ends the session on the JLPT page behind it. `hash` can ask that page to start something. */
+export function leaveToPlan(hash = PLAN_HASH) {
+  if (!marked()) return window.location.replace(hash);
+  // The page reads its address after this event, so the wish is there when it opens.
+  if (hash !== PLAN_HASH) window.addEventListener('popstate', () => window.history.replaceState(window.history.state, '', hash), { once: true });
+  window.history.back();
+}
+
+/** Ends the session on a page that has the JLPT page behind it, so the back key leads there first. */
+export function leaveFromPlan(hash: string) {
+  if (marked()) return window.location.replace(hash);
+  window.location.replace(PLAN_HASH);
+  window.location.hash = hash;
 }

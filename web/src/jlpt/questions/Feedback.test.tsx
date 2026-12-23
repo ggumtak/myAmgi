@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import * as voice from '../../audio/voice';
-import { Feedback } from './Feedback';
+import { Feedback, Results } from './Feedback';
 import { recording, type Question } from './parser';
 import type { Attempt } from './types';
 
@@ -42,4 +42,23 @@ it('keeps practice feedback URLs and the missing-recording behavior through the 
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
+});
+
+it('leads on to the next set until the 15 minutes are met, then to the wrong answers or out', () => {
+  const answers = [{ mode: 'practice', correct: false, type: 'usage', ms: 30_000 }, { mode: 'practice', correct: true, type: 'usage', ms: 30_000 }] as Attempt[];
+  const items = [1, 2].map(noteId => ({ noteId, type: 'usage', choices: [] })) as unknown as Question[];
+  const blue = (ms: number, more: boolean, retryIds = new Set([1])) => {
+    const slot = { done: ms >= 900_000, available: true, count: 2, correct: 1, ms, percent: 50 };
+    const html = renderToStaticMarkup(<Results items={items} answers={answers} retry={vi.fn()} leave={vi.fn()} retryIds={retryIds}
+      slot={slot} more={more ? vi.fn() : undefined} />);
+    return { html, main: [...html.matchAll(/amgi-btn-blue"[^>]*>([^<]*)</g)].map(m => m[1]) };
+  };
+  const open = blue(252_000, true);
+  expect(open.main).toEqual(['10문제 더 풀기']);
+  expect(open.html).toContain('4:12 / 15:00');
+  expect(open.html).toContain('1문제 다시 풀기');
+  expect(blue(900_000, true).main).toEqual(['1문제 다시 풀기']);
+  expect(blue(900_000, true).html).toContain('10문제 더 풀기');
+  expect(blue(900_000, true, new Set()).main).toEqual(['JLPT로 돌아가기']);
+  expect(blue(252_000, false).html).not.toContain('10문제 더 풀기');
 });

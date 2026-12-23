@@ -13,7 +13,7 @@ import { rows } from '../anki/noteFields';
 import { dailyKanji } from './dailyExtras';
 import { words, grammar, questions as questionType } from './scope';
 import { levelSql } from './counts';
-import { readiness } from './companion';
+import { readiness, skillMinutes } from './companion';
 import { records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
 import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS, snapshotExpiry } from './optionalRead';
@@ -263,11 +263,12 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
   }, [log, journal, info, markLocalActivity]);
   const daily = useMemo(() => readDaily(prefs), [prefs]);
   const minutes = bookMinutes(prefs, day) + (practice?.sessions.reduce((n, s) => n + (s.day === day ? s.minutes : 0), 0) ?? 0);
+  const skills = useMemo(() => practice && skillMinutes(practice.sessions, day), [practice?.sessions, day]);
   const readinessData = useMemo(() => data && mock && readiness(mock.mocks, data.goal, day,
     timeline(day, data.goal.examDate, daily.weeks).deadline), [data, mock?.mocks, day, daily.weeks]);
   const computed = useMemo(() => data && checklist({ ...data.today, reviews, kanji: kanjiDay },
-    day, data.goal, daily, minutes, data.progress, slot, readinessData?.promote && !!practice, !!practice || minutes > 0, !!characters?.pending),
-    [data, reviews, characters, kanjiDay, day, daily, minutes, slot, readinessData, !!practice]);
+    day, data.goal, daily, minutes, data.progress, slot, readinessData?.promote && !!practice, !!practice || minutes > 0, !!characters?.pending, skills),
+    [data, reviews, characters, kanjiDay, day, daily, minutes, slot, readinessData, !!practice, skills]);
   const reload = () => {
     if (cache?.key === key) cache = undefined;
     setResult(undefined);

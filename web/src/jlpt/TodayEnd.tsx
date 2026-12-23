@@ -4,23 +4,21 @@ import { studyDayKey } from '../components/decks/deckListLogic';
 import { useApp } from '../context/AppContext';
 import { copy } from '../copy/remaining';
 import { EmptyState } from '../ui';
-import { nextSteps } from './nextSteps';
-import { replaceEntry, START_HASH } from './startOnce';
+import { readNextSteps, type NextStep } from './nextSteps';
+import { leaveFromPlan, leaveToPlan, replaceEntry, START_HASH } from './startOnce';
 import type { TodayStudy } from './TodayStudy';
-
-type Next = Awaited<ReturnType<typeof nextSteps>>;
 
 export default function TodayEnd({ flow, leave, summary }: { flow: TodayStudy; leave: () => void; summary?: ReactNode }) {
   const { navigate, prefs } = useApp();
   const [deck, setDeck] = useState<number>();
-  const [next, setNext] = useState<Next>();
+  const [next, setNext] = useState<NextStep[]>([]);
   const latestPrefs = useRef(prefs);
   latestPrefs.current = prefs;
   const rollover = flow.rollover;
   useEffect(() => {
     if (rollover || !flow.level) return;
     const controller = new AbortController();
-    void nextSteps(flow.level, studyDayKey(new Date(), new Date(flow.cutoff).getHours()), latestPrefs.current, controller.signal)
+    void readNextSteps(flow.level, studyDayKey(new Date(), new Date(flow.cutoff).getHours()), latestPrefs.current, controller.signal)
       .then(result => { if (!controller.signal.aborted) setNext(result); }, () => {});
     return () => controller.abort();
   }, [flow, rollover]);
@@ -28,7 +26,7 @@ export default function TodayEnd({ flow, leave, summary }: { flow: TodayStudy; l
   return <>
     <TodayEndView limits={flow.work.limits} blocked={flow.work.blocked} rollover={rollover} next={next} summary={summary}
       leave={leave} restart={restart} extend={setDeck}
-      options={id => navigate(`#/deck-options/${id}`)} open={hash => window.location.replace(hash)} />
+      options={id => navigate(`#/deck-options/${id}`)} open={({ skill, path }) => skill ? leaveToPlan(path) : leaveFromPlan(path)} />
     {deck && <CustomStudySheet deckId={deck} reviewerMode="jlpt" onClose={() => setDeck(undefined)}
       onExpanded={async () => restart()} />}
   </>;
@@ -48,8 +46,8 @@ function limitedDecks(limits: TodayStudy['work']['limits']) {
 
 export function TodayEndView({ limits, blocked, rollover, next, summary, leave, restart, extend, options, open }: {
   limits: TodayStudy['work']['limits']; blocked: TodayStudy['work']['blocked']; rollover: boolean;
-  next?: Next; summary?: ReactNode; leave: () => void; restart: () => void;
-  extend: (deck: number) => void; options: (deck: number) => void; open: (hash: string) => void;
+  next: NextStep[]; summary?: ReactNode; leave: () => void; restart: () => void;
+  extend: (deck: number) => void; options: (deck: number) => void; open: (step: NextStep) => void;
 }) {
   if (rollover) {
     return <EmptyState fill className="amgi-review-end" title={copy['jlpt.session.rolloverTitle']}
@@ -69,10 +67,8 @@ export function TodayEndView({ limits, blocked, rollover, next, summary, leave, 
       {!!limits.length && copy['jlpt.session.endLimits']}
     </>}
     actions={<>
-      {next?.practice && <button type="button" className="amgi-btn amgi-btn-secondary"
-        onClick={() => open('#/jlpt?to=practice')}>{copy['jlpt.session.nextPractice']}</button>}
-      {next?.questions && <button type="button" className="amgi-btn amgi-btn-secondary"
-        onClick={() => open('#/jlpt/questions?set=daily')}>{copy['jlpt.session.nextQuestions']}</button>}
+      {next.map(step => <button type="button" key={step.path} className="amgi-btn amgi-btn-secondary"
+        onClick={() => open(step)}>{copy['jlpt.today.next'](step.label)}</button>)}
       {!!blocked.size && <button type="button" className="amgi-btn amgi-btn-secondary"
         onClick={() => options([...blocked][0])}>{copy['loop.options']}</button>}
       {limitedDecks(limits).map(({ id, name }) => <button type="button" key={id} className="amgi-btn amgi-btn-secondary"

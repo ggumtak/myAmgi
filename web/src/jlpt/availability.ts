@@ -34,15 +34,19 @@ export function invalidatePlan() {
   planRevision++;
 }
 
-export function useMaterial(version: number, enabled: boolean) {
-  const [found, setFound] = useState<number>();
+/** Undefined until the decks have been checked. */
+export function useMaterialState(version: number, enabled: boolean): boolean | undefined {
+  const [state, setState] = useState<{ version: number; found: boolean }>();
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     const detect = () => {
       void hasMaterial(version, controller.signal).then(present => {
-        if (!controller.signal.aborted) setFound(present ? version : undefined);
-      }).catch(() => { /* A failed optional card must not block the deck list. */ });
+        if (!controller.signal.aborted) setState({ version, found: present });
+      }).catch(() => {
+        // A failed optional card must not block the deck list.
+        if (!controller.signal.aborted) setState({ version, found: false });
+      });
     };
     const idle = typeof window.requestIdleCallback === 'function';
     const id = idle ? window.requestIdleCallback(detect, { timeout: 1500 }) : window.setTimeout(detect, 0);
@@ -52,5 +56,7 @@ export function useMaterial(version: number, enabled: boolean) {
       else window.clearTimeout(id);
     };
   }, [enabled, version]);
-  return enabled && found === version;
+  return enabled && state?.version === version ? state.found : undefined;
 }
+
+export const useMaterial = (version: number, enabled: boolean) => !!useMaterialState(version, enabled);
