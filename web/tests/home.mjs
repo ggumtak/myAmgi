@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import root from '../src/anki/generated/anki-json.js';
 import { copy } from '../src/copy/remaining.ts';
+import { choiceNeeded, fullSyncText } from '../src/components/sync/fullSyncText.ts';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const origin = 'http://127.0.0.1:45678';
@@ -221,6 +222,83 @@ try {
       await strong.click();
       assert.equal(await page.evaluate(() => location.hash), '#/jlpt?start=1');
     }
+    await page.close();
+  }
+  // Sync button and back key. The host answers every sync with what `status` holds.
+  {
+    const page = await browser.newPage({ viewport: { width: 400, height: 900 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    let status = { loggedIn: true, needsFullSync: true }, exits = 0;
+    const runs = [];
+    await page.addInitScript(() => {
+      const Source = window.EventSource;
+      window.EventSource = class extends Source { constructor(...args) { super(...args); window.events = this; } };
+    });
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
+      if (path === '/') return route.fulfill({ path: dist + 'index.html' });
+      if (/^\/assets\/[\w.-]+$/.test(path)) return route.fulfill({ path: dist + path.slice(1) });
+      if (path === '/api/host/events') return route.fulfill({ contentType: 'text/event-stream', body: '' });
+      if (path === '/api/host/sync.status') return route.fulfill({ json: status });
+      if (path === '/api/host/sync.run') {
+        runs.push(route.request().postDataJSON().mode);
+        return route.fulfill({ status: 502, json: { error: 'offline' } });
+      }
+      if (path === '/api/host/platform.exit') exits++;
+      if (path.startsWith('/api/host/')) return route.fulfill({ json: {} });
+      return route.abort();
+    });
+    await page.goto(origin);
+    const sync = page.locator('.amgi-sync-btn'), dialog = page.getByRole('dialog');
+    const button = name => dialog.getByRole('button', { name, exact: true });
+    await sync.getByText(choiceNeeded).waitFor();
+    await page.waitForTimeout(350);
+    for (const [option, { title, action }, mode] of [['가져오기', fullSyncText.download, 'download'], ['보내기', fullSyncText.upload, 'upload']]) {
+      await sync.click();
+      // A second tap right behind the choice must not confirm it, and 취소 goes back to the choice.
+      const tap = name => [...document.querySelectorAll('[role=dialog] button')].find(el => el.textContent.includes(name))
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      await dialog.getByRole('button', { name: option }).waitFor();
+      await page.evaluate(`(async () => { const tap = ${tap}; tap(${JSON.stringify(option)});
+        await new Promise(done => setTimeout(done, 60)); tap(${JSON.stringify(action)}); })()`);
+      await dialog.getByText(title).waitFor();
+      assert.deepEqual(runs, []);
+      await button('취소').click();
+      await dialog.getByRole('button', { name: option }).click();
+      await page.waitForTimeout(350);
+      await button(action).click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(runs.splice(0), [mode]);
+      await sync.getByText(choiceNeeded).waitFor();
+      await page.waitForTimeout(350);
+    }
+    // After a failure one tap tries again, and the way to the details is in the message.
+    status = { loggedIn: true, lastError: 'offline' };
+    await page.reload();
+    await page.locator('.amgi-sync-badge-error').waitFor();
+    await page.waitForTimeout(350);
+    await sync.click();
+    await page.getByRole('button', { name: '동기화 열기' }).first().click();
+    await dialog.waitFor();
+    assert.deepEqual(runs, ['normal']);
+    // Back: the open sheet first, then 학습 from any tab, then out. Another page keeps the real way back.
+    const at = async hash => { await page.waitForFunction(hash => location.hash === hash, hash); };
+    const back = () => page.evaluate(() => { window.events.dispatchEvent(new MessageEvent('back', { data: '{}' })); });
+    await back();
+    await dialog.waitFor({ state: 'detached' });
+    for (const tab of ['통계', '설정']) await page.locator('.amgi-bottomnav').getByRole('button', { name: tab, exact: true }).click();
+    await page.evaluate(() => { location.hash = '#/notetypes'; });
+    await page.waitForTimeout(100);
+    await back();
+    await at('#/settings');
+    await back();
+    await at('#/decks');
+    assert.equal(exits, 0);
+    await back();
+    await page.waitForTimeout(100);
+    assert.equal(exits, 1);
     await page.close();
   }
   console.log('Home statistics passed');

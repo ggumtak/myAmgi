@@ -17,6 +17,7 @@ import {
   Switch,
   useToast,
 } from '../../ui';
+import { choiceNeeded, choiceText, fullSyncText } from './fullSyncText';
 import './sync.css';
 
 const ANKIWEB_SIGNUP_URL = 'https://ankiweb.net/account/signup';
@@ -484,7 +485,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
     : isMediaRunning
       ? '미디어 동기화 중'
       : syncStatus?.needsFullSync
-        ? '선택 필요'
+        ? choiceNeeded
         : syncStatus?.lastError
           ? '확인 필요'
           : isPending
@@ -604,7 +605,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
 
       {!isRunning && syncStatus?.needsFullSync && (
         <div className="amgi-sync-banner amgi-sync-banner--warn" role="alert">
-          <div>이 기기와 서버 기록 중 어느 쪽을 남길지 선택해 주세요.</div>
+          <div>{choiceText}</div>
           <button
             type="button"
             className="amgi-btn amgi-btn-secondary amgi-btn-sm"
@@ -731,11 +732,9 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
           if (!confirmBusy) setConfirmAction(null);
         }}
         title={
-          confirmAction === 'download'
-            ? '서버에서 전체 다시 가져올까요?'
-            : confirmAction === 'upload'
-              ? '서버로 전체 다시 보낼까요?'
-              : 'AnkiWeb 연결을 끊을까요?'
+          confirmAction && confirmAction !== 'logout'
+            ? fullSyncText[confirmAction].title
+            : 'AnkiWeb 연결을 끊을까요?'
         }
         footer={
           <>
@@ -757,20 +756,15 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
             >
               {confirmBusy
                 ? '처리 중...'
-                : confirmAction === 'download'
-                  ? '가져오기'
-                  : confirmAction === 'upload'
-                    ? '보내기'
-                    : '연결 끊기'}
+                : confirmAction && confirmAction !== 'logout'
+                  ? fullSyncText[confirmAction].action
+                  : '연결 끊기'}
             </button>
           </>
         }
       >
         <p className="amgi-prose amgi-sync-confirm-text">
-          {confirmAction === 'download' &&
-            '지금 기기의 상태를 먼저 안전 백업으로 저장한 뒤, AnkiWeb 서버의 최신 카드와 기록으로 이 기기를 덮어씁니다.'}
-          {confirmAction === 'upload' &&
-            '지금 이 기기에 저장된 카드와 학습 기록으로 AnkiWeb 서버 내용을 덮어씁니다. 다른 기기에만 있던 변경 사항은 사라집니다.'}
+          {confirmAction && confirmAction !== 'logout' && fullSyncText[confirmAction].text}
           {confirmAction === 'logout' &&
             'AnkiWeb 계정 연결만 해제합니다. 이 기기에 저장된 카드와 학습 기록은 그대로 유지됩니다.'}
         </p>

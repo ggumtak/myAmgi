@@ -43,6 +43,7 @@ import { parseSettingsSubPath, settingsPageTitle } from './components/settings/s
 import { SyncSheet } from './components/sync/SyncSheet';
 import { formatMediaProgressText, formatSyncProgressText } from './components/sync/SyncCard';
 import { FullSyncDialog } from './components/sync/FullSyncDialog';
+import { choiceNeeded, choiceText } from './components/sync/fullSyncText';
 import type { StudyViewProps } from './components/study/StudyView';
 import { reviewerMode, type ReviewerMode } from './components/study/studyPath';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
@@ -272,7 +273,8 @@ function useSyncPress() {
       openFullSyncDialog();
       return;
     }
-    if (syncStatusNow.lastError || syncStatusNow.mediaError) {
+    // After a failed sync the button does what it says: it tries again. The sheet explains a media error.
+    if (!syncStatusNow.lastError && syncStatusNow.mediaError) {
       openSyncSheet();
       return;
     }
@@ -299,11 +301,13 @@ function TopBarSyncButton() {
   const hasMediaError = Boolean(syncStatus?.mediaError);
   const isLoggedOut = syncStatus !== null && !syncStatus.loggedIn;
   const isPending = unsynced && !isMediaSyncing && !needsFullSync && !hasSyncError && !hasMediaError;
+  const needsChoice = needsFullSync && !isLoggedOut && !isCollectionSyncing && !isMediaSyncing;
+  const words = isPending ? copy['sync.pending.label'] : needsChoice ? choiceNeeded : '';
 
   // The words widen the button towards its neighbour. A finger already on its way there
   // meant the neighbour (useSteadyTaps leaves the top bar to itself).
   const resizedAt = useRef(-Infinity);
-  useLayoutEffect(() => { resizedAt.current = performance.now(); }, [isPending]);
+  useLayoutEffect(() => { resizedAt.current = performance.now(); }, [words]);
 
   const syncAriaLabel = isCollectionSyncing
     ? '동기화 중'
@@ -324,9 +328,9 @@ function TopBarSyncButton() {
       type="button"
       className={`amgi-sync-btn ${isCollectionSyncing ? 'is-syncing' : ''} ${
         isMediaOnlyBar ? 'is-media-syncing' : ''
-      } ${isPending ? 'is-pending' : ''}`.trim()}
-      aria-label={isPending ? undefined : syncAriaLabel}
-      title={isPending ? copy['sync.pending.title'] : syncAriaLabel}
+      } ${words ? 'is-pending' : ''}`.trim()}
+      aria-label={words ? undefined : syncAriaLabel}
+      title={isPending ? copy['sync.pending.title'] : needsChoice ? choiceText : syncAriaLabel}
       onClick={(event) => {
         if (event.detail > 0 && performance.now() - resizedAt.current < SETTLE_MS) return;
         void handleSyncPress();
@@ -334,11 +338,11 @@ function TopBarSyncButton() {
     >
       <IconSync size={24} />
       <span className="amgi-sync-chip">동기화 중</span>
-      {isPending && <span className="amgi-sync-pending">{copy['sync.pending.label']}</span>}
+      {words && <span className="amgi-sync-pending">{words}</span>}
       {!isCollectionSyncing && isMediaSyncing && (
         <span className="amgi-sync-dot is-media" aria-hidden="true" />
       )}
-      {!isCollectionSyncing && !isMediaSyncing && hasSyncError && (
+      {!isCollectionSyncing && !isMediaSyncing && !needsChoice && hasSyncError && (
         <span className="amgi-sync-badge-error" aria-hidden="true">
           !
         </span>
@@ -346,6 +350,7 @@ function TopBarSyncButton() {
       {!isCollectionSyncing &&
         !isMediaSyncing &&
         !hasSyncError &&
+        !needsChoice &&
         (needsFullSync || hasMediaError) && (
           <span className="amgi-sync-dot is-warn" aria-hidden="true" />
         )}

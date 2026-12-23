@@ -631,7 +631,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (mode !== 'upload') bumpCollection();
             showToast(
               err instanceof Error ? err.message : '동기화를 끝내지 못했습니다.',
-              'error'
+              'error',
+              { label: '동기화 열기', onClick: () => setSyncSheetOpen(true) }
             );
           }
         })
