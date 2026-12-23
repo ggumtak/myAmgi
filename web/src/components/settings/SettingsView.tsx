@@ -14,6 +14,7 @@ import {
   type BackupListResponse,
   type CollectionStatus,
   type UpdateStatusResponse,
+  type ReminderStatus,
 } from '../../host';
 import { busyUpdateMessage, readUpdateStatus, resolveUpdateAction, scheduleSettingsReload } from '../../updateNotice';
 import {
@@ -25,6 +26,7 @@ import {
   IconDownload,
   IconRefresh,
   IconSpark,
+  IconUpload,
   SectionCard,
   SettingRow,
   SheetOrDialog,
@@ -33,6 +35,8 @@ import {
 } from '../../ui';
 import { TagManagerSheet } from '../shared/TagManagerSheet';
 import { EmptyCardsSummary } from '../shared/EmptyCardsSummary';
+import { ConfirmDelete, ConfirmEmptyCards } from '../shared/ConfirmDelete';
+import { useCollectionExport } from '../shared/useCollectionExport';
 import {
   AUDIO_RATE_CHOICES,
   FONT_SCALE_MAX,
@@ -85,6 +89,7 @@ import {
   formatLearnAheadLabel,
   formatLineHeightLabel,
   formatSpeedFocusLabel,
+  mediaTrashCount,
   stepFontScale,
   studySummary,
   syncSummary,
@@ -97,7 +102,7 @@ const THEME_OPTIONS: Array<{ value: PrefTheme; label: string; desc: string }> = 
   { value: 'auto', label: '자동', desc: '기기 설정' },
   { value: 'light', label: '밝음', desc: '주간용' },
   { value: 'dark', label: '어둠', desc: '야간용' },
-  { value: 'eink', label: '흑백', desc: '전자잉크' },
+  { value: 'eink', label: '흑백', desc: '색상 없음' },
 ];
 
 function formatRolloverLabel(hour: number): string {
@@ -168,6 +173,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
   // Backups & Updates metadata
   const [backups, setBackups] = useState<BackupEntry[]>([]);
+  const [backupRead, setBackupRead] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [reminder, setReminder] = useState<ReminderStatus | null>(null);
   const [backupKeep, setBackupKeep] = useState<number>(20);
   const [autoBackup, setAutoBackup] = useState<{ keep?: number; failed: boolean }>({ failed: false });
   const [collectionStatus, setCollectionStatus] = useState<CollectionStatus | null>(null);
@@ -210,6 +217,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   const [emptyLoading, setEmptyLoading] = useState(false);
   const [emptyReport, setEmptyReport] = useState<anki.EmptyCardsReport | null>(null);
   const [emptyRemoving, setEmptyRemoving] = useState(false);
+  const [confirming, setConfirming] = useState<'trash' | 'empty' | null>(null);
+  const { exporting: exportingColpkg, exportCollection } = useCollectionExport();
 
   const [updateSheetOpen, setUpdateSheetOpen] = useState(false);
   const [updateChecking, setUpdateChecking] = useState(false);
@@ -263,17 +272,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
   const showBackups = useCallback((res: BackupListResponse) => {
     setBackups(res.backups ?? []);
+    setBackupRead('ready');
     // A `backup.keep` pref still wins at render time (effectiveBackupKeep).
     setBackupKeep(res.keep ?? 20);
     setAutoBackup({ keep: res.autoKeep, failed: Boolean(res.autoFailedAt) });
   }, []);
 
   const loadHostMeta = useCallback(async () => {
-    const [backupRes, colRes] = await Promise.all([
-      host.backupList().catch(() => ({ keep: 20, backups: [] })),
+    const [, colRes] = await Promise.all([
+      host.backupList().then(showBackups, () => setBackupRead('failed')),
       host.collectionStatus().catch(() => null),
     ]);
-    showBackups(backupRes);
     if (colRes) setCollectionStatus(colRes);
   }, [showBackups]);
 
@@ -293,6 +302,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     hostMetaLoadedRef.current = true;
     void loadHostMeta();
   }, [needsHostMeta, loadHostMeta]);
+
+  const remindersSupported = info?.studyReminders === true;
+  useEffect(() => {
+    if (page !== null || !remindersSupported) return;
+    let cancelled = false;
+    host.reminderStatus().then((next) => {
+      if (!cancelled) setReminder(next);
+    }).catch(() => undefined); // The study page shows the failure and a retry.
+    return () => {
+      cancelled = true;
+    };
+  }, [page, remindersSupported]);
 
   const needsUpdateStatus = page === null || page === 'about' || openUpdate;
   const updateStatusLoadedRef = useRef(false);
@@ -328,7 +349,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     try {
       showBackups(await host.backupList());
     } catch {
-      // Ignore background backup list error
+      setBackupRead('failed');
     }
   }, [showBackups]);
 
@@ -882,7 +903,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   const uiVersionLabel = info?.uiVersion || '내장 버전';
   const canCheckUpdate = info?.platform === 'android' && !updateUnsupported;
   const updateAvailable = canCheckUpdate && Boolean(updateStatus?.available);
-  const lastBackup = backupSummary(backups);
+  const lastBackup = backupSummary(
+    backupRead === 'ready' || backups.length > 0 ? backups : backupRead === 'failed' ? 'failed' : null
+  );
 
   const handleCopyErrorLog = async () => {
     if (copyingLog) return;
@@ -937,6 +960,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       swipeToGrade: isEinkTheme ? false : swipeToGrade,
       pomodoroEnabled: pomodoro.enabled,
       pomodoroFocusMin: pomodoro.focusMin,
+      reminder,
     }),
     keys: {
       text: `단축키 ${countBoundKeys(resolveBindings(prefs))}개${volumeKeys ? ' · 볼륨 키 켬' : ''}`,
@@ -945,7 +969,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       text: `${THEME_OPTIONS.find((o) => o.value === prefTheme)?.label ?? '자동'} · 글자 ${fontScalePct}%`,
     },
     backup: autoBackup.failed ? { text: '최근 자동 백업에 실패했어요', alert: true }
-      : info?.offlineTransfer ? { text: `오프라인 이전 · ${lastBackup.text}` } : lastBackup,
+      : info?.offlineTransfer ? { ...lastBackup, text: `${lastBackup.text} · 기기 옮기기` } : lastBackup,
     tools: { text: '노트 편집 · 태그 · 점검 · 정리' },
     about: aboutSummary(appVersionLabel, updateAvailable, updateStatus?.version),
   };
@@ -1063,6 +1087,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
   const missingMedia = mediaResult?.missing ?? [];
   const unusedMedia = mediaResult?.unused ?? [];
+  const trashCount = mediaTrashCount(mediaResult?.report);
 
   return (
     <div className="amgi-settings-page">
@@ -1127,7 +1152,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               isEinkTheme ? false : swipeToGrade,
               (next) => void setPref('study.swipeToGrade', next),
               isEinkTheme
-                ? '흑백(전자책) 테마에서는 자동으로 꺼져 있어요'
+                ? '흑백 테마에서는 자동으로 꺼져요'
                 : '정답 화면에서 오른쪽은 알맞음, 왼쪽은 다시로 채점해요',
               isEinkTheme
             )}
@@ -1313,66 +1338,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
                 } as React.CSSProperties
               }
             >
-              <div className="amgi-display-preview-front">candid</div>
+              <div className="amgi-display-preview-front" lang="ja">約束</div>
               <hr className="amgi-display-preview-divider" />
-              <div className="amgi-display-preview-back">솔직한 · 숨김없는</div>
+              <div className="amgi-display-preview-back"><span lang="ja">やくそく</span> · 약속</div>
               <p className="amgi-display-preview-example">
-                She gave a candid answer to the question.
+                <span lang="ja">友だちと約束した。</span>
                 <br />
-                그녀는 그 질문에 솔직하게 답했다.
+                친구와 약속했어요.
               </p>
             </div>
           </section>
 
           <SectionCard>
-            <div className="amgi-theme-picker-wrap">
-              <div className="amgi-theme-picker-head">
-                <span className="amgi-theme-picker-title" id="settings-theme-label">
-                  테마
-                </span>
-                <span className="amgi-theme-picker-subtitle">
-                  화면 색상과 전자잉크 모드를 바로 적용해요
-                </span>
-              </div>
-              <div
-                className="amgi-theme-cards"
-                role="radiogroup"
-                aria-labelledby="settings-theme-label"
-              >
-                {THEME_OPTIONS.map((opt) => {
-                  const selected = prefTheme === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`amgi-card amgi-card-flat amgi-theme-card ${selected ? 'active' : ''}`}
-                      onClick={() => void setPref('theme', opt.value)}
-                    >
-                      <span
-                        className={`amgi-theme-swatch amgi-theme-swatch--${opt.value}`}
-                        aria-hidden="true"
-                      >
-                        <span className="amgi-theme-swatch-line" />
-                        <span className="amgi-theme-swatch-line is-short" />
-                        <span className="amgi-theme-swatch-bar" />
-                      </span>
-                      <span className="amgi-theme-card-label">{opt.label}</span>
-                      <span className="amgi-theme-picker-desc">{opt.desc}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            {typeof window.AndroidShell?.openFocusSettings === 'function' && (
-              <SettingRow
-                label="집중 모드"
-                description="앱 사용 중 상태표시줄 숨기기 · 방해 금지"
-                onClick={() => window.AndroidShell?.openFocusSettings?.()}
-                control={chevron}
-              />
-            )}
             <div className="amgi-scale-row">
               <div className="amgi-scale-row-top">
                 <span className="amgi-setting-text">
@@ -1437,13 +1414,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               control={valueTrigger(lineHeightLabel)}
             />
           </SectionCard>
+
+          <SectionCard>
+            <div className="amgi-theme-picker-wrap">
+              <div className="amgi-theme-picker-head">
+                <span className="amgi-theme-picker-title" id="settings-theme-label">
+                  테마
+                </span>
+                <span className="amgi-theme-picker-subtitle">
+                  선택하면 화면이 바로 바뀌어요
+                </span>
+              </div>
+              <div
+                className="amgi-theme-cards"
+                role="radiogroup"
+                aria-labelledby="settings-theme-label"
+              >
+                {THEME_OPTIONS.map((opt) => {
+                  const selected = prefTheme === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`amgi-card amgi-card-flat amgi-theme-card ${selected ? 'active' : ''}`}
+                      onClick={() => void setPref('theme', opt.value)}
+                    >
+                      <span
+                        className={`amgi-theme-swatch amgi-theme-swatch--${opt.value}`}
+                        aria-hidden="true"
+                      >
+                        <span className="amgi-theme-swatch-line" />
+                        <span className="amgi-theme-swatch-line is-short" />
+                        <span className="amgi-theme-swatch-bar" />
+                      </span>
+                      <span className="amgi-theme-card-label">{opt.label}</span>
+                      <span className="amgi-theme-picker-desc">{opt.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {typeof window.AndroidShell?.openFocusSettings === 'function' && (
+              <SettingRow
+                label="집중 모드"
+                description="앱 사용 중 상태표시줄 숨기기 · 방해 금지"
+                onClick={() => window.AndroidShell?.openFocusSettings?.()}
+                control={chevron}
+              />
+            )}
+          </SectionCard>
         </>
       )}
 
       {page === 'backup' && (
         <>
           {info?.offlineTransfer && (
-            <Suspense fallback={<p role="status">오프라인 이전 준비 중…</p>}>
+            <Suspense fallback={<p role="status">불러오는 중…</p>}>
               <OfflineTransfer formatDate={formatBackupDate} formatSize={formatSize} />
             </Suspense>
           )}
@@ -1453,6 +1481,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             </p>
           )}
           <SectionCard title="이 기기의 Anki 백업">
+            {backupRead === 'failed' && (
+              <div className="amgi-settings-inline-banner is-error" role="alert">
+                <span className="amgi-settings-inline-banner-text">
+                  백업 목록을 불러오지 못했어요. 백업은 그대로 남아 있을 수 있어요.
+                </span>
+                <button
+                  type="button"
+                  className="amgi-btn amgi-btn-secondary amgi-btn-sm"
+                  onClick={() => void refreshBackups()}
+                >
+                  다시 시도
+                </button>
+              </div>
+            )}
             <input
               ref={colpkgInputRef}
               type="file"
@@ -1462,7 +1504,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             />
             <SettingRow
               label="지금 백업 만들기"
-              description={`${lastBackup.text} · 카드와 학습 기록만 저장`}
+              description={backupRead === 'failed' ? '카드와 학습 기록만 저장' : `${lastBackup.text} · 카드와 학습 기록만 저장`}
               onClick={() => void handleCreateBackup()}
               disabled={creatingBackup}
               control={
@@ -1482,7 +1524,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               onClick={() => void handleOpenBackupManager()}
               control={
                 <span className="amgi-setting-value-trigger">
-                  <span className="amgi-setting-pill">{backups.length}개</span>
+                  {backupRead === 'ready' && (
+                    <span className="amgi-setting-pill">{backups.length}개</span>
+                  )}
                   {chevron}
                 </span>
               }
@@ -1494,6 +1538,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
                 : '직접 만들 때와 복원, 전체 가져오기, 서버 전체 받기 전에만 저장돼요. 넘으면 오래된 것부터 지워져요.'}
               onClick={() => setBackupKeepMenuOpen(true)}
               control={valueTrigger(`${effectiveBackupKeep}개`)}
+            />
+            <SettingRow
+              label="전체 컬렉션 내보내기 (.colpkg)"
+              description="모든 덱, 학습 기록, 미디어를 하나로 백업"
+              onClick={() => void exportCollection()}
+              disabled={exportingColpkg}
+              control={
+                exportingColpkg ? (
+                  <span className="amgi-setting-pill">내보내는 중</span>
+                ) : (
+                  <IconUpload size={20} />
+                )
+              }
             />
             <SettingRow
               label=".colpkg 통째로 가져오기"
@@ -1511,7 +1568,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
           </SectionCard>
           <p className="amgi-settings-footnote">
             이 기기의 일반 백업에는 미디어와 myAmgi {game ? game.backupLabel : '설정'}이 포함되지 않아요.
-            홈의 ‘전체 컬렉션 내보내기’는 미디어까지 담은 Anki 파일(.colpkg)을 만들어요.
           </p>
         </>
       )}
@@ -1911,7 +1967,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
         }
       >
         <div className="amgi-stack">
-          {backups.length === 0 ? (
+          {backupRead === 'failed' ? (
+            <p className="amgi-sheet-note" role="alert">
+              백업 목록을 불러오지 못했어요. 백업은 그대로 남아 있을 수 있어요.
+            </p>
+          ) : backups.length === 0 ? (
             <p className="amgi-sheet-note">
               아직 저장된 백업이 없습니다. ‘지금 백업 만들기’를 눌러 첫 백업을 만들어 보세요.
             </p>
@@ -2084,7 +2144,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
                   type="button"
                   className="amgi-btn amgi-btn-secondary"
                   disabled={mediaActionBusy}
-                  onClick={() => void handleEmptyMediaTrash()}
+                  onClick={() => setConfirming('trash')}
                 >
                   휴지통 완전히 비우기
                 </button>
@@ -2129,7 +2189,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
                 type="button"
                 className="amgi-btn amgi-btn-danger"
                 disabled={emptyRemoving}
-                onClick={() => void handleDeleteEmptyCards()}
+                onClick={() => setConfirming('empty')}
               >
                 {emptyRemoving
                   ? '삭제하는 중...'
@@ -2139,6 +2199,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
           </div>
         ) : null}
       </SheetOrDialog>
+
+      <ConfirmDelete
+        open={confirming === 'trash'}
+        title={
+          trashCount === null
+            ? '파일을 완전히 삭제할까요?'
+            : `파일 ${trashCount.toLocaleString('ko-KR')}개를 완전히 삭제할까요?`
+        }
+        body="휴지통의 사진과 소리가 완전히 삭제돼요. 삭제하면 되돌릴 수 없어요."
+        action="완전 삭제"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          setConfirming(null);
+          void handleEmptyMediaTrash();
+        }}
+      />
+      <ConfirmEmptyCards
+        open={confirming === 'empty'}
+        count={emptyCardIds.length}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          setConfirming(null);
+          void handleDeleteEmptyCards();
+        }}
+      />
 
       {/* Update Sheet */}
       <SheetOrDialog

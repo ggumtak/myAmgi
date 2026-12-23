@@ -318,7 +318,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (transferReload && window.history.state?.myAmgiTransfer) {
       window.history.replaceState(null, '');
-      showToast('데이터 이전을 마쳤어요. 백업에서 이전 상태로 돌아갈 수 있어요.', 'success');
+      showToast('모두 옮겼어요. 필요하면 백업 화면에서 되돌릴 수 있어요.', 'success');
     }
   }, [showToast]);
   const ankiPageSubscribersRef = useRef<Set<(ev: AnkiPageEvent) => void>>(new Set());
