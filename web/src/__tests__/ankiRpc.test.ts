@@ -2812,15 +2812,14 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
       templates: [0, 1].map(i => ({ name: String(i), config: { qFormat: '{{Test}}' + i, aFormat: 'A' } })),
     });
     const { noteId } = await notes.addNote({ notetypeId: type.id, fields: ['S'], tags: [] }, a);
-    const [, sibling] = await notes.cardsOfNote(noteId);
+    const [own, sibling] = await notes.cardsOfNote(noteId);
     await search.setDeck([sibling], b);
+    // First in line, while both levels of the deck still have slots.
+    await search.updateCards([{ ...await search.getCard(own), due: 0 }]);
     const stock = { remaining: 4 };
     const flow = await make({ ...stage(a, 2), stock }, { ...stage(a, 2), label: 'Y', stock }, { ...stage(b, 2), stock: { remaining: 2 } });
-    let entry = await head(flow);
-    while (toNumber(entry.card!.noteId) !== toNumber(noteId)) {
-      await answer(flow, entry);
-      entry = await head(flow);
-    }
+    const entry = await head(flow);
+    expect(toNumber(entry.card!.id)).toBe(own);
     const before = plan(flow);
     await flow.edit('hide', entry.card!, () => flow.hide(entry.card!, true, SUSPEND));
     await head(flow);
@@ -2829,7 +2828,8 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
     const back = await head(flow);
     expect(plan(flow)).toEqual(before);
     const stocks = flow.work.stages.filter(s => s.deckId === a).map(s => s.stock);
-    expect(new Set(stocks).size).toBe(1);
+    expect(stocks).toHaveLength(2);
+    expect(stocks[0]).toBe(stocks[1]);
     await answer(flow, back);
     await finish(flow);
     expect(flow.counts.total).toBe(0);
