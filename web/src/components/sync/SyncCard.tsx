@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useId, useState } from 'react';
 import { useApp, useAppSync } from '../../context/AppContext';
+import { copy } from '../../copy/remaining';
 import { host, HostApiError, type ProgressEvent, type SyncStatus } from '../../host';
 import {
   ActionMenu,
@@ -203,7 +204,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
     abortMediaSync,
     openFullSyncDialog,
   } = useApp();
-  const { syncStatus, syncProgress, mediaSyncProgress } = useAppSync();
+  const { syncStatus, unsynced, syncProgress, mediaSyncProgress } = useAppSync();
   const { showToast } = useToast();
 
   // Unique per instance: SyncCard is mounted in Settings and in the sync sheet at once.
@@ -463,6 +464,9 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
     );
   }
 
+  const isPending = unsynced && !isMediaRunning && !syncStatus?.needsFullSync &&
+    !syncStatus?.lastError && !syncStatus?.mediaError;
+
   const pillClass = isRunning
     ? 'amgi-sync-pill amgi-sync-pill--running'
     : isMediaRunning
@@ -471,7 +475,9 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
         ? 'amgi-sync-pill amgi-sync-pill--warn'
         : syncStatus?.lastError
           ? 'amgi-sync-pill amgi-sync-pill--error'
-          : 'amgi-sync-pill';
+          : isPending
+            ? 'amgi-sync-pill amgi-sync-pill--pending'
+            : 'amgi-sync-pill';
 
   const pillLabel = isRunning
     ? '카드 동기화 중'
@@ -481,7 +487,9 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
         ? '선택 필요'
         : syncStatus?.lastError
           ? '확인 필요'
-          : '연결됨';
+          : isPending
+            ? copy['sync.pending.pill']
+            : '연결됨';
 
   const mediaCheckedCount = extractCount(mediaSyncProgress?.checked ?? syncStatus?.mediaChecked);
   const mediaAddedCount = extractCount(mediaSyncProgress?.added ?? syncStatus?.mediaAdded);
@@ -499,6 +507,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
           <div className="amgi-sync-last-time">
             마지막 동기화: {formatSyncTime(syncStatus?.lastSync)}
           </div>
+          {isPending && <div className="amgi-sync-pending-note">{copy['sync.pending.note']}</div>}
           {syncStatus?.mediaLastSync && (
             <div className="amgi-sync-last-sub">
               미디어 확인: {formatSyncTime(syncStatus.mediaLastSync)}

@@ -766,7 +766,8 @@
             // A synchronous answer lets one owner consume the physical press before a
             // deck's Hanja fallback or the browser's default scrolling also acts on it.
             var detail = { key: key, code: event.code || '', shift: event.shiftKey,
-              ctrl: event.ctrlKey, meta: event.metaKey, alt: event.altKey, repeat: event.repeat };
+              ctrl: event.ctrlKey, meta: event.metaKey, alt: event.altKey, repeat: event.repeat,
+              trusted: event.isTrusted };
             if (window.frameElement && !window.frameElement.dispatchEvent(
               new CustomEvent('amgi-card-key', { detail: detail, cancelable: true })
             )) {

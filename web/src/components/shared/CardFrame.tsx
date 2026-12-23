@@ -148,6 +148,8 @@ export interface CardFrameKeyEvent {
   meta: boolean;
   alt: boolean;
   repeat: boolean;
+  /** False when a script in the card made the key press. */
+  trusted?: boolean;
 }
 
 export interface CardFrameHandle {
@@ -158,6 +160,8 @@ export interface CardFrameHandle {
   scrollCard: (direction: 'up' | 'down', repeat: boolean) => void;
   hanjaKey: (action: 'open' | 'next' | 'prev') => void;
   getTypedAnswer: () => Promise<string>;
+  /** What the type-answer box holds right now, read before the frame is replaced. */
+  typedText: () => string;
 }
 
 type FrameOutboundMessage =
@@ -375,6 +379,7 @@ export const CardFrame = memo(
                 meta: data.meta === true,
                 alt: data.alt === true,
                 repeat: data.repeat === true,
+                trusted: data.trusted !== false,
               });
             }
             break;
@@ -534,6 +539,14 @@ export const CardFrame = memo(
         hanjaKey(action: 'open' | 'next' | 'prev') {
           if (defaultsRef.current.hanjaEnabled === false) return;
           postToFrame({ type: 'hanjaKey', action });
+        },
+        typedText() {
+          try {
+            const box = iframeRef.current?.contentDocument?.getElementById('typeans');
+            return box && 'value' in box ? String(box.value || '') : '';
+          } catch {
+            return ''; // An error page in the frame is another origin.
+          }
         },
         getTypedAnswer(): Promise<string> {
           return new Promise<string>((resolve) => {

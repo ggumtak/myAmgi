@@ -29,6 +29,7 @@ import { autoSyncRetryDelayMs, deckOptionsSync } from './autoSyncRetry';
 import { GameContext, mergeSettings, useGameState } from '../gameGate';
 import { createPrefsQueue } from './prefsQueue';
 import { decideHidden, shouldFlush } from './studySync';
+import { useUnsynced } from './unsynced';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -36,6 +37,8 @@ export type { HostKeyEvent };
 
 export interface AppSyncContextValue {
   syncStatus: SyncStatus | null;
+  /** Logged in, no sync running, and this device has changes AnkiWeb does not have. */
+  unsynced: boolean;
   syncProgress: ProgressEvent | null;
   mediaSyncProgress: ProgressEvent | null;
   /** Last `progress` event with `op: "update"` (APK download / UI bundle apply), or null. */
@@ -1219,14 +1222,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ]
   );
 
+  const unsynced = useUnsynced(syncStatus, collectionVersion);
+
   const syncValue = useMemo<AppSyncContextValue>(
     () => ({
       syncStatus,
+      unsynced,
       syncProgress,
       mediaSyncProgress,
       updateProgress,
     }),
-    [syncStatus, syncProgress, mediaSyncProgress, updateProgress]
+    [syncStatus, unsynced, syncProgress, mediaSyncProgress, updateProgress]
   );
 
   return (

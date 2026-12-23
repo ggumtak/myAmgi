@@ -61,6 +61,14 @@ const AUDITED_READS = new Set([
   'searchCards', 'searchNotes', 'getNotetypeNames', 'getNotetype', 'getDeckNames', 'getDeck',
 ]);
 
+const writeListeners = new Set<() => void>();
+
+/** Told after every call that is not a known read, whether it worked or not. */
+export function subscribeWrites(listener: () => void) {
+  writeListeners.add(listener);
+  return () => { writeListeners.delete(listener); };
+}
+
 export function callRaw(
   method: string,
   body: Uint8Array,
@@ -70,7 +78,8 @@ export function callRaw(
   return (method === 'runDbCommand' && read) || AUDITED_READS.has(method)
     ? withReadTimeout(signal, s => fetchRaw(method, body, s))
     : method === 'graphs' ? fetchRaw(method, body, signal)
-      : observeOperation(fetchRaw(method, body, signal));
+      : observeOperation(fetchRaw(method, body, signal)
+        .finally(() => writeListeners.forEach(listener => listener())));
 }
 
 async function fetchRaw(

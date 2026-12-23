@@ -1844,6 +1844,31 @@ button.amgi-chip {
   white-space: nowrap;
 }
 
+/* Changes AnkiWeb does not have yet: words, not only a colour. The tap area stays 48px. */
+.amgi-sync-btn.is-pending {
+  padding: 0 4px;
+  color: var(--blue-text);
+}
+
+.amgi-sync-btn.is-pending::before {
+  content: '';
+  position: absolute;
+  inset: 6px 0;
+  border: 2px solid var(--blue);
+  border-radius: var(--radius-pill);
+  background: var(--blue-soft);
+}
+
+.amgi-sync-btn.is-pending svg { width: 18px; height: 18px; margin-left: 6px; }
+.amgi-sync-btn.is-pending > * { position: relative; }
+.amgi-sync-pending { margin-right: 6px; line-height: 1; }
+
+/* The words need the room of the app name on a phone: its mark alone stays, never a cut name. */
+@media (max-width: 440px) {
+  .amgi-topbar-left:has(+ .amgi-topbar-right .is-pending) .amgi-wordmark { font-size: 0; gap: 0; }
+  .amgi-topbar-left:has(+ .amgi-topbar-right .is-pending) .amgi-wordmark svg { display: block; flex: none; }
+}
+
 .amgi-sync-dot {
   position: absolute;
   top: 10px;

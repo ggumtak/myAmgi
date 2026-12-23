@@ -1,6 +1,16 @@
 // Draft Korean copy for the remaining plan, keyed by stable ids for Neon polish
 // (docs/REMAINING_PLAN.md). Add new user-facing text here with an id first.
 export const copy = {
+  // Neon. Changes on this device that AnkiWeb does not have yet.
+  'sync.pending.label': '미동기화',
+  'sync.pending.title': '아직 올리지 않은 변경이 있어요. 눌러서 동기화해요.',
+  'sync.pending.pill': '올릴 변경 있음',
+  'sync.pending.note': '이 기기에서 바뀐 내용이 아직 AnkiWeb에 올라가지 않았어요.',
+  // Neon. Redraws the card area only: never grades, keeps the side, time and typed answer.
+  'study.redraw.label': '카드 다시 표시',
+  'study.redraw.title': '카드 화면만 다시 표시해요. 채점되지 않고 지금 상태가 유지돼요.',
+  'study.redraw.done': '카드를 다시 표시했어요.',
+  'study.redraw.failed': "카드를 표시하지 못했어요. '카드 다시 표시'를 한 번 더 누르거나, 계속 비어 있으면 메뉴에서 노트를 확인해 주세요.",
   // Neon section 5. Today's core session and the study-day boundary.
   'jlpt.today.start': '오늘 공부',
   'jlpt.today.resume': '오늘 공부 이어하기',
