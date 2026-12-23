@@ -2,6 +2,7 @@ import type { Plan } from '../usePlan';
 import { levelsThrough } from '../scope';
 import { accuracy, ordered, practicePlan } from './selection';
 import { typeLabels } from './types';
+import { copy } from '../../copy/remaining';
 
 export function RetryEntry({ plan, start }: { plan: Plan; start: () => void }) {
   const pool = plan.questions!;
@@ -17,7 +18,9 @@ export function RetryEntry({ plan, start }: { plan: Plan; start: () => void }) {
 }
 
 export function QuestionAccuracy({ plan }: { plan: Plan }) {
-  const rows = accuracy(plan.attempts, levelsThrough(plan.goal.level));
+  const all = accuracy(plan.attempts, levelsThrough(plan.goal.level));
+  const rows = all.filter(row => row.count >= practicePlan.min);
+  const few = all.filter(row => row.count < practicePlan.min);
   return (
     <section className="amgi-card jlpt-card jlpt-q-accuracy">
       <h2 className="jlpt-title">{plan.goal.level}까지 유형별 연습</h2>
@@ -25,10 +28,14 @@ export function QuestionAccuracy({ plan }: { plan: Plan }) {
       {rows.map(row => (
         <div className="jlpt-line" key={row.type}>
           <span>{typeLabels[row.type]}</span>
-          {row.count < practicePlan.min ? <span className="jlpt-muted">기록 부족</span>
-            : <span><small className="jlpt-muted">{row.percent}% · </small>{row.weak ? '연습 중' : '안정'}</span>}
+          <span><small className="jlpt-muted">{row.percent}% · </small>{row.weak ? '연습 중' : '안정'}</span>
         </div>
       ))}
+      {few.length > 0 && <div>
+        <strong>{copy['questions.few'](few.length)}</strong>
+        <div className="jlpt-muted">{few.map(row => typeLabels[row.type]).join(' · ')}</div>
+        <div className="jlpt-muted">{copy['questions.fewHelp'](practicePlan.min)}</div>
+      </div>}
     </section>
   );
 }

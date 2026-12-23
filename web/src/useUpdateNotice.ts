@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, useAppSync } from './context/AppContext';
 import { host, type UpdateStatusResponse } from './host';
 import { hasOpenModal, useToast } from './ui';
+import { copy } from './copy/edits';
+import { isStoring, storingDone } from './pendingOperations';
 import { consumeTransferPicker, transferReload } from './transferSession';
 import { checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, readUpdateStatus, uiApplyResult, type UpdateNotice } from './updateNotice';
 
@@ -74,13 +76,16 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
   prefsRef.current = prefs;
   const android = info?.platform === 'android';
 
-  const canReload = useCallback(() => {
+  // A search text or a focused box only holds back a reload that the owner did not ask for.
+  const isPageFree = useCallback((asked = false) => {
     // The location changes before React receives hashchange. Check both the live and rendered route.
     if (!mounted.current || route.current !== (window.location.hash || '#/decks') || hasOpenModal()) return false;
     return !Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
       'input:not([type]),input[type=text],input[type=search],input[type=email],input[type=password],textarea'
-    )).some(field => field === document.activeElement || field.value.length > 0);
+    )).some(field => asked ? field.type !== 'search' && field.value.length > 0
+      : field === document.activeElement || field.value.length > 0);
   }, []);
+  const canReload = useCallback((asked = false) => !isStoring() && isPageFree(asked), [isPageFree]);
 
   const reloadUi = useCallback((version: string, safe = canReload()) => {
     if (!mounted.current) return;
@@ -103,9 +108,10 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
         }
         return false;
       }
+      if (applied?.applied && isStoring()) await storingDone();
       // A download can outlive the root tab. Never discard a newly opened editor or sheet.
       if (!mounted.current) return false;
-      const result = uiApplyResult(applied, canReload());
+      const result = uiApplyResult(applied, canReload(!silent));
       if (result === 'dismiss') {
         setNotice(null);
         return 'dismiss';
@@ -148,6 +154,7 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
             const ready: UpdateNotice = { kind: 'ui', version, reloadReady: true };
             if (trigger === 'resume' && checkSucceeded(res)) void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
             if (prefsRef.current[UPDATE_DISMISSED_PREF] === noticeKey(ready)) return;
+            if (trigger === 'launch') await storingDone();
             reloadUi(version, trigger === 'launch' && canReload());
             return;
           }
@@ -169,7 +176,7 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
           found.kind === 'ui' &&
           trigger === 'launch' &&
           !justApplied &&
-          canReload()
+          isPageFree()
         ) {
           if (await applyUi(found.version, true) || !mounted.current) return;
         }
@@ -179,7 +186,7 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
         checkingRef.current = false;
       }
     },
-    [applyUi, busy, canReload, reloadUi, setPref]
+    [applyUi, busy, canReload, isPageFree, reloadUi, setPref]
   );
 
   // Launch: `info` and `prefs` arrive together from the initial load.
@@ -237,13 +244,25 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
 
   const apply = useCallback(() => {
     if (!notice || busy) return;
-    if (notice.reloadReady) {
-      reloadUi(notice.version);
+    if (notice.kind === 'ui' && !isPageFree(true)) {
+      showToast(copy['update.blocked']);
+      return;
+    }
+    if (notice.reloadReady && !isStoring()) {
+      reloadUi(notice.version, true);
       return;
     }
     setBusy(true);
     if (notice.kind === 'ui') {
       setStatus('화면 업데이트를 적용하는 중…');
+      if (notice.reloadReady) {
+        void storingDone().then(() => {
+          setBusy(false);
+          setStatus(null);
+          reloadUi(notice.version, canReload(true));
+        });
+        return;
+      }
       void applyUi(notice.version, false).then((reloading) => {
         if (mounted.current && reloading !== true) {
           setBusy(false);
@@ -265,7 +284,7 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
         setStatus(null);
         if (res?.inProgress || (res?.applied && res.reloadRequired)) {
           setNotice(null);
-          if (!res.inProgress) reloadUi(res.version || '');
+          if (!res.inProgress) reloadUi(res.version || '', canReload(true));
         } else if (res?.needsPermission) {
           showToast(
             res.message || "'출처를 알 수 없는 앱 설치' 권한을 허용한 뒤 다시 눌러 주세요.",
@@ -287,7 +306,7 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
         setStatus(null);
         showToast(err instanceof Error ? err.message : '업데이트를 시작하지 못했습니다.', 'error');
       });
-  }, [notice, busy, applyUi, reloadUi, showToast]);
+  }, [notice, busy, applyUi, canReload, isPageFree, reloadUi, showToast]);
 
   const dismiss = useCallback(() => {
     if (!notice || busy) return;

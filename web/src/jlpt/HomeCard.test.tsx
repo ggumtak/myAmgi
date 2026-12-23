@@ -94,7 +94,7 @@ describe('JLPT home entry', () => {
     expect(withKanji(idle, kanji(0)).end).toBeUndefined();
     expect(withKanji(idle, kanji(30))).toMatchObject({ kanji: 'optional', end: 'done' });
     expect(withKanji(idle, null)).toMatchObject({ kanji: 'none', end: 'done' });
-    expect(withKanji(idle, kanji(0, 0))).toMatchObject({ kanji: left, end: 'limit', next: '기초' });
+    expect(withKanji(idle, kanji(0, 0))).toMatchObject({ kanji: 0, end: 'limit', next: '기초' });
     const blocked = targetPlan('N3', undefined, undefined, undefined,
       { words: { due: 0, steps: [{ label: 'N5 어휘', deckId: 1, due: 0, blocked: 4 }] } });
     expect(withKanji(blocked, null).end).toBe('order');
@@ -131,6 +131,28 @@ describe('JLPT home entry', () => {
       expect(html).not.toContain('오늘의 JLPT 시작하기');
       expect(html).toContain(copy['home.jlptPage']);
     } finally { app.prefs = {}; }
+  });
+
+  it('counts what a session gives when a deck limit is below the target, with the minutes for it', () => {
+    const target = (deckId: number, label: string, newCount: number, available: number) => ({ deckId, label, newCount, uncapped: available, available });
+    const words = [target(1, 'N5', 5, 5), target(2, 'N4', 3, 40)];
+    const kanji = {
+      stats: { total: 60, started: 0, remaining: 60, missing: 0, recent: 0, bookRemaining: 30, basic: 30, basicStarted: 0, allStarted: 0, next: undefined },
+      history: { counts: [0, 0, 0, 0, 0, 0, 0], oldest: 0, carried: 0 }, introduced: 0, related: [], upcoming: 0, query: '',
+      target: { deckId: 5, label: '기초', newCount: 9, uncapped: 30 },
+    } as KanjiDay;
+    const full = targetPlan('N3', undefined, kanji);
+    const limited = { ...full, ...checklist({ ...today, kanji, words: { introduced: 0, target: words[0], targets: words },
+      grammar: { introduced: 0, target: target(3, 'N5', 1, 9) } }, day, full.goal, full.daily, 0,
+    { ...full.progress, rows: [...full.progress.rows, { ...full.progress.rows[0], course: 'grammar' as const }] }) };
+    expect([limited.kanji!.remaining, limited.words.remaining > 8, limited.grammar.remaining > 1]).toEqual([30, true, true]);
+    const item = withKanji(limited, kanji);
+    expect(item).toMatchObject({ kanji: 9, words: 8, grammar: 1 });
+    // The count without kanji is the one before their read, so it must not differ.
+    expect(summary(limited)).toMatchObject({ words: 8, grammar: 1 });
+    const page = renderToStaticMarkup(<Today plan={limited} />);
+    for (const [name, count] of [['새 한자', 9], ['새 단어', 8], ['문법', 1]]) expect(page).toContain(`${name}</dt><dd>${count}<`);
+    expect(page).toContain(`남은 학습 약 ${Math.ceil(38 * 15 / 60 + 9 * 2 + 8 * 2 + 10)}분`);
   });
 
   it('is absent while loading, without material, or when explicitly hidden', () => {
@@ -359,7 +381,9 @@ describe('JLPT home entry', () => {
       expect(html).toContain(text);
     }
     expect(html).not.toContain('핵심 복습 · 완료');
-    expect(html.match(/다시 시도/g)).toHaveLength(1);
+    // One in the failed row, one where the start button belongs.
+    expect(html.match(/다시 시도/g)).toHaveLength(2);
+    expect(html).toContain('오늘 분량 일부를 불러오지 못했어요.');
   });
 
   it('offers a red from Today on either side of its timer without a per-deck launch', () => {
@@ -405,8 +429,9 @@ describe('JLPT home entry', () => {
         return renderToStaticMarkup(<Today plan={{ ...base, kanjiPending: pending, kanjiError: failed ? 'retry' : undefined,
           words: { ...base.words, target: { deckId: 9, label: 'W', newCount: 1, uncapped: 1 } } }} />);
       };
-      expect(show()).not.toContain('amgi-btn-blue');
+      expect(show()).toMatch(/amgi-btn-blue" disabled="">오늘 분량 불러오는 중</);
       await read.load();
+      expect(show()).not.toContain('불러오는 중');
       expect(show()).toContain('오늘 공부');
       expect(show()).toContain('amgi-btn-blue');
       expect(show()).not.toContain('data-course="새 한자"');
@@ -465,7 +490,8 @@ describe('JLPT home entry', () => {
     };
     for (const slot of [undefined, questionSlot([], day)]) {
       const withKanji = targetPlan('N3', DEFAULT_GOAL.examDate, kanji, slot);
-      const html = renderToStaticMarkup(<PaceSummary plan={withKanji}>{null}</PaceSummary>);
+      const html = renderToStaticMarkup(<PaceSummary plan={withKanji} amounts={{ kanji: 27, words: 5, grammar: 1 }}>{null}</PaceSummary>);
+      expect(html).toContain('<dd>27<span>자');
       expect(html).toContain(slot ? '잡은 시간에 남은 덱 문제 시간을 더했어요.' : '잡은 시간이에요.');
     }
   });

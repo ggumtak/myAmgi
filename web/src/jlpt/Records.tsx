@@ -55,7 +55,7 @@ export function DeleteSheet({ title, name, body, remove, close }: {
 }
 
 export function SessionFields({ skill, minutes, correct, total, selected, select }: {
-  skill: Skill; minutes: number; correct?: number; total?: number; selected: number[]; select: (next: number[]) => void;
+  skill: Skill; minutes?: number; correct?: number; total?: number; selected: number[]; select: (next: number[]) => void;
 }) {
   return (
     <>
@@ -89,8 +89,9 @@ export function readScore(data: FormData) {
 
 export const sessionName = (s: Session) => `${s.day} · ${skills[s.skill]} · ${s.minutes}분`;
 
-export function SessionEdit({ session, books, day, save, close }: {
-  session: Session; books: Book[]; day: string; save: Practice['save']; close: () => void;
+/** Corrects a session, or adds one that was not timed (`adding`). */
+export function SessionEdit({ session, books, day, save, close, adding }: {
+  adding?: boolean; session: Session; books: Book[]; day: string; save: Practice['save']; close: () => void;
 }) {
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -110,13 +111,13 @@ export function SessionEdit({ session, books, day, save, close }: {
     try {
       await save({ session: { ...session, ...score, skill, reasons: selected, day: String(data.get('day')),
         minutes: Number(data.get('minutes')), book: String(data.get('book') ?? '') || undefined } });
-      showToast(copy['record.edited'], 'success');
+      showToast(copy[adding ? 'session.added' : 'record.edited'], 'success');
       close();
     } catch { setError('저장하지 못했어요. 다시 시도해 주세요.'); }
     finally { setBusy(false); }
   }
   return (
-    <SheetOrDialog open title={copy['session.editTitle']} onClose={close} dismissible={!busy}
+    <SheetOrDialog open title={copy[adding ? 'session.addTitle' : 'session.editTitle']} onClose={close} dismissible={!busy}
       footer={<button className="amgi-btn amgi-btn-primary" type="submit" form="jlpt-session" disabled={busy}>저장</button>}>
       <form id="jlpt-session" className="jlpt-section jlpt-form jlpt-companion" onSubmit={submit}>
         <div className="jlpt-fields">
@@ -136,7 +137,7 @@ export function SessionEdit({ session, books, day, save, close }: {
           {used && !options.some(b => b.id === used) && <option value={used}>{copy['session.goneBook']}</option>}
           {options.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
         </select></label>}
-        <SessionFields skill={skill} minutes={session.minutes} correct={session.correct} total={session.total}
+        <SessionFields skill={skill} minutes={session.minutes || undefined} correct={session.correct} total={session.total}
           selected={selected} select={select} />
         {error && <div role="status">{error}</div>}
       </form>

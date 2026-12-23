@@ -1,7 +1,7 @@
 import { configByPrefix, setConfigJson } from '../anki/config';
 import { collectionStamp } from '../anki/noteFields';
 import type { HostPrefs } from '../host';
-import { inRange, live, safeLink, validMock, validPair, type Book, type Mock, type Session, type Timer } from './companion';
+import { inRange, live, safeLink, timerSession, validMock, validPair, type Book, type Mock, type Session, type Timer } from './companion';
 import { writerId } from './questions/storage';
 import { validDate } from './settings';
 
@@ -135,7 +135,8 @@ export function repair(store: Store, device: Device, signal?: AbortSignal) {
 export function saveRecord(store: Store, change: Change, device: Device) {
   return enqueue(async () => {
     const { domain, stamp } = store;
-    const journal = local(store, await device.read()) ?? { writer: writerId(), stamp, records: union([]) };
+    const prefs = await device.read();
+    const journal = local(store, prefs) ?? { writer: writerId(), stamp, records: union([]) };
     const before = everything(store, journal);
     // A correction must beat every copy of its row, whichever device wrote it. The smallest
     // step keeps two mocks from one day in the order they were taken.
@@ -145,8 +146,10 @@ export function saveRecord(store: Store, change: Change, device: Device) {
     };
     const added = { books: stamped(before.books, change.book), sessions: stamped(before.sessions, change.session),
       mocks: stamped(before.mocks, change.mock) };
-    // Only a new session ends the timer. Correcting an old one must not discard a running clock.
-    const finished = change.session && !before.sessions.some(s => s.id === change.session!.id);
+    // Only its own session ends the timer. Correcting an old one, or adding one by hand, must not
+    // discard a running clock.
+    const running = activeTimer(stamp, prefs);
+    const finished = running && change.session?.id === timerSession(running);
     const next = clean(union([own(store, journal), added]), domain);
     for (const key of ['books', 'sessions', 'mocks'] as const) {
       if (added[key].length && !next[key].some(r => r.id === added[key][0].id)) throw new Error('Invalid record');

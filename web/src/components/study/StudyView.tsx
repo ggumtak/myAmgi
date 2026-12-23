@@ -17,6 +17,7 @@ import { aimedAtGrade, reviewerActions } from './reviewerActions';
 import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
+import { SETTLE_MS } from '../../ui/useSteadyTaps';
 import { useApp } from '../../context/AppContext';
 import { useStudyGame } from '../../gameGate';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
@@ -2129,7 +2130,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const leaveStudy = useCallback(() => {
     stopAudio();
     if (flow) {
-      leaveToPlan();
+      // Back to the screen the session was started on, like the back key.
+      goBack('#/decks', { force: true });
       return;
     }
     if (!activeCard) {
@@ -2141,6 +2143,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     }
     goBack(reviewerMode === 'regular' ? '#/decks' : '#/jlpt', { force: true });
   }, [stopAudio, activeCard, deckId, goBack, reviewerMode]);
+  const endToday = useCallback(() => {
+    stopAudio();
+    leaveToPlan();
+  }, [stopAudio]);
 
   // Android back: open sheets/dialogs (flag picker, menu, shortcuts, forms, card info)
   // are closed by SheetOrDialog itself before this runs. The whiteboard is an overlay,
@@ -2414,7 +2420,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (reviewerMode !== 'regular' && !activeCard && (e.key === 'Enter' || e.key === 'Escape')) {
         if (e.key === 'Enter' && e.target instanceof HTMLElement && e.target.closest('button')) return;
         e.preventDefault();
-        leaveStudy();
+        if (flow && e.key === 'Enter') endToday();
+        else leaveStudy();
         return;
       }
       if (!loading && !error && (!activeCard || !prepared) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -2468,6 +2475,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     reviewerMode,
     waitingAtNew,
     leaveStudy,
+    endToday,
+    flow,
     deckId,
     navigate,
   ]);
@@ -2621,8 +2630,17 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     syncTimer();
   }, [syncTimer, endRedraw, showToast, timer, revealAnswerNow]);
 
+  // The second half of a double tap on a start button must not turn the first card.
+  const firstCardAtRef = useRef(0);
+  const earlyPressRef = useRef(false);
+  const hasCard = !!activeCard && !!prepared;
+  useLayoutEffect(() => {
+    if (hasCard) firstCardAtRef.current ||= performance.now();
+  }, [hasCard]);
+  const justOpened = () => performance.now() - firstCardAtRef.current < SETTLE_MS;
+
   const handleCardTap = useCallback(() => {
-    if (!showAnswerRef.current && tapToFlip) {
+    if (!showAnswerRef.current && tapToFlip && !justOpened()) {
       handleShowAnswer();
     }
   }, [tapToFlip, handleShowAnswer]);
@@ -2949,7 +2967,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         </div>
       ) : flow && !activeCard ? (
         <React.Suspense fallback={null}>
-          <TodayEnd flow={flow} leave={leaveStudy} summary={summary} />
+          <TodayEnd flow={flow} leave={endToday} summary={summary} />
         </React.Suspense>
       ) : loop && !activeCard ? (
         <React.Suspense fallback={null}>
@@ -3401,7 +3419,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 <button
                   type="button"
                   className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-show-answer-btn"
-                  onClick={() => void handleShowAnswer()}
+                  onPointerDown={() => { earlyPressRef.current = justOpened(); }}
+                  onClick={() => {
+                    const early = earlyPressRef.current;
+                    earlyPressRef.current = false;
+                    if (!early) void handleShowAnswer();
+                  }}
                 >
                   <span>정답 보기</span>
                   {keyHint('showOrGood') && (

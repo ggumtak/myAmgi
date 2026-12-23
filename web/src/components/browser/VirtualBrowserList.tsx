@@ -22,10 +22,11 @@ let rowQueue = Promise.resolve();
 
 // Called only inside rowQueue. A failed setup is shared state, so scrolling
 // must not resubmit it. Reuse a successful setup even if its viewport left.
+// The engine forgets the columns when the collection is reopened, so start over then.
 export function columnSetup() {
   let ready = '', failed = '';
   return {
-    retry() { failed = ''; },
+    retry() { ready = failed = ''; },
     async ensure(signature: string, columns: string[]) {
       if (ready === signature) return true;
       if (failed === signature) return false;
@@ -235,6 +236,7 @@ export function VirtualBrowserList({
   }
   if (cacheGenRef.current !== cacheGeneration) {
     cacheGenRef.current = cacheGeneration;
+    columns.retry();
     fetchTokenRef.current += 1;
   }
   const isFresh = (id: number) => cacheRef.current.get(id)?.gen === cacheGenRef.current;

@@ -63,5 +63,5 @@ export function backAction(s: { active: boolean; total: number; saved: number; e
 export function leaveMessage(saved: number, remaining: number) {
   return saved > 0
     ? `지금까지 제출한 ${saved}문제의 답은 이미 저장됐어요. 지금 나가면 남은 ${remaining}문제는 이어서 풀 수 없어요.`
-    : '아직 제출한 답이 없어요. 지금 나가면 이 실전 세트가 끝나요.';
+    : '아직 제출한 답이 없어요. 지금 나가면 이 시험 세트가 끝나요.';
 }

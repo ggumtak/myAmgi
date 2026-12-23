@@ -18,7 +18,9 @@
 .jlpt-link-row small { color: var(--text-2); }
 .jlpt-link-row span:last-child { flex-basis: 100%; }
 .jlpt-ear-start { align-self: flex-start; }
-.jlpt-ear label { padding: 10px 0; }
+.jlpt-tasks + .jlpt-ear-start { width: 100%; margin-bottom: 16px; white-space: normal; }
+.jlpt-ear label { display: flex; align-items: center; gap: 8px; min-height: 48px; }
+.jlpt-ear input { width: 20px; height: 20px; flex: none; }
 .jlpt-ear .amgi-btn { flex: 1 1 auto; min-height: 48px; white-space: normal; }
 .jlpt-heard { padding: 16px; border-radius: 14px; background: var(--blue-soft); }
 .jlpt-heard [lang=ja] { font-size: 1.25rem; line-height: 2.1; }
@@ -112,7 +114,6 @@
 .jlpt-stop strong { font-size: 1rem; color: var(--blue-text); }
 .jlpt-step { padding-block: 3px; color: var(--text-2); font-size: .875rem; }
 .jlpt-step strong { display: inline-block; margin-right: 6px; }
-.jlpt-breakdown { font-size: min(.875rem, 3.7vw); text-wrap: balance; }
 .jlpt-reviews .jlpt-step { padding-inline-start: 36px; }
 .jlpt-step strong { font-variant-numeric: tabular-nums; }
 .jlpt-step .amgi-btn { margin-left: auto; }
@@ -164,6 +165,8 @@
 .jlpt-related dd { min-width: 0; margin: 0; }
 .jlpt-related dd > div { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
 .jlpt-related dd span { color: var(--text-2); }
+.jlpt-amounts.is-long dd { font-size: min(1.35rem, 7vw); }
+.jlpt-amounts.is-long dd span { font-size: min(.875rem, 4.5vw); }
 @media (max-width: 360px) {
   .jlpt-related { margin-left: 0; }
   .jlpt-amounts.has-kanji dd { font-size: 1.35rem; }
@@ -192,6 +195,7 @@
   flex: 1 0 auto;
   background: var(--surface-2);
 }
+.jlpt-goal { text-align: center; font-weight: 700; }
 .jlpt-bar {
   height: auto;
   min-height: calc(var(--topbar-h) + var(--safe-top));
@@ -256,6 +260,8 @@
 }
 .jlpt-limit.is-optional { color: var(--text-2); }
 .jlpt-form input, .jlpt-form select { min-width: 0; font-size: inherit; }
+/* A date and its picker icon need more room than a number. */
+.jlpt-fields label:has(input[type="date"]) { flex-basis: 11.5rem; }
 .jlpt-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .jlpt-fields label {
   display: grid;

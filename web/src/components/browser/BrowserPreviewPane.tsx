@@ -61,6 +61,8 @@ export function BrowserPreviewContent({
   const [side, setSide] = useState<PreviewFace>(chosenSide);
   const { play: playSound, stop: stopSound } = usePreviewSound(resolveAudioRate(prefs));
   const [loading, setLoading] = useState(true);
+  /** The item on screen. The next one is chosen before it has loaded. */
+  const [shownKey, setShownKey] = useState('');
   const [card, setCard] = useState<anki.Card | null>(null);
   const [note, setNote] = useState<anki.Note | null>(null);
   const [noteCardIds, setNoteCardIds] = useState<number[]>([]);
@@ -88,8 +90,12 @@ export function BrowserPreviewContent({
     return fetched;
   }, []);
 
+  const itemIdRef = useRef(itemId);
+  itemIdRef.current = itemId;
   const loadItem = useCallback(
     async (preferredNoteCardIdx?: number) => {
+      // An action on the previous item can finish after the next one was chosen.
+      if (itemIdRef.current !== itemId) return;
       const gen = ++loadGenRef.current;
       setLoading(true);
       try {
@@ -98,6 +104,7 @@ export function BrowserPreviewContent({
         let renderedRes: anki.RenderCardResponse | null = null;
         let nt: anki.Notetype | null = null;
         let decks: anki.DeckNameId[] = decksCacheRef.current;
+        let shownIdx = 0;
 
         if (isNotesMode) {
           const [noteRes, cids] = await Promise.all([
@@ -112,6 +119,7 @@ export function BrowserPreviewContent({
               ? Math.max(0, Math.min(preferredNoteCardIdx ?? noteCardIdx, cids.length - 1))
               : 0;
           setNoteCardIdx(clampedIdx);
+          shownIdx = clampedIdx;
 
           if (cids.length > 0) {
             const targetCardId = cids[clampedIdx];
@@ -154,7 +162,7 @@ export function BrowserPreviewContent({
           previewSide(renderedRes?.answerNodes, false),
         ]);
         if (gen !== loadGenRef.current) return;
-
+        setShownKey(`${itemId}:${shownIdx}`);
         setCard(loadedCard);
         setNote(loadedNote);
         setNotetypeName(nt?.name ?? '');
@@ -254,9 +262,11 @@ export function BrowserPreviewContent({
     }
   }, [rendered, side, resolvedTheme, fontScale, lineHeight]);
 
-  const cardIdNum = card ? anki.toNumber(card.id) : 0;
+  // Until the chosen item is on screen there is nothing to act on.
+  const ready = shownKey === `${itemId}:${noteCardIdx}`;
+  const cardIdNum = ready && card ? anki.toNumber(card.id) : 0;
   const currentDeckIdNum = card ? anki.toNumber(card.deckId) : 0;
-  const noteIdNum = note ? anki.toNumber(note.id) : 0;
+  const noteIdNum = ready && note ? anki.toNumber(note.id) : 0;
   const isSuspended = card ? card.queue === -1 : false;
   const isBuried = card ? card.queue === -2 || card.queue === -3 : false;
   const isMarked = note ? (note.tags ?? []).includes('marked') : false;
@@ -498,10 +508,11 @@ export function BrowserPreviewContent({
         </div>
 
         <div className="amgi-preview-toolbar-actions">
-          {noteIdNum > 0 && (
+          {note && (
             <button
               type="button"
               className="amgi-btn amgi-btn-secondary amgi-btn-sm"
+              disabled={!ready}
               onClick={() => {
                 onCloseSheet?.();
                 navigate(`#/note/${noteIdNum}`);
@@ -515,6 +526,7 @@ export function BrowserPreviewContent({
             type="button"
             className="amgi-btn amgi-btn-ghost amgi-btn-icon"
             aria-label="카드 작업 더 보기"
+            disabled={!ready}
             onClick={() => setActionsOpen(true)}
           >
             <IconMore size={18} />

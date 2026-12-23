@@ -45,6 +45,7 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     const first = await add('card 1');
     await open('#/study/' + deck);
     await shown('card 1');
+    await page.waitForTimeout(350); // A tap right after the first card appears is dropped.
     await grade('1');
     await page.locator('.amgi-study-count--learn.is-current').waitFor();
     await lose('/_anki/answerCard', 1);
@@ -61,6 +62,7 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await open('#/study/' + deck);
     for (const n of [2, 3]) {
       await shown('card ' + n);
+      await page.waitForTimeout(350);
       await grade('4');
     }
     await shown('card 1');
@@ -166,6 +168,8 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await page.getByRole('button', { name: '연습 시작하기' }).click();
     const unknown = page.getByRole('button', { name: '모르겠어요', exact: true });
     await unknown.waitFor();
+    // A tap on a button that has only just appeared does not count.
+    await page.waitForTimeout(350);
     await lose('/api/host/prefs.set', 1, body => body.includes('jlpt.attempts.v1'));
     await unknown.click();
     await page.getByText('풀이 기록을 저장하지 못했어요.').waitFor();
@@ -176,9 +180,13 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await page.unroute(baseUrl + '/api/host/prefs.set');
 
     // A session that ended yesterday belongs to yesterday, whenever its form is filled in.
+    // A press this soon after the sheet or its form opens is dropped as the rest of a double tap.
+    const settled = () => page.waitForTimeout(650);
     await jlpt();
     await page.locator('.jlpt-launch', { hasText: '독해' }).click();
+    await settled();
     await page.getByRole('button', { name: '마치고 시간 입력', exact: true }).click();
+    await settled();
     await save.waitFor();
     // The form opens before the end of the timer is stored.
     let timer;
@@ -187,6 +195,7 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await host.prefsSet({ 'jlpt.timer.v1': { ...timer, start: timer.start - day, end: timer.end - day } });
     await jlpt();
     await page.locator('.jlpt-launch', { hasText: '기록 이어 쓰기' }).click();
+    await settled();
     // Stored without an answer, and the app cannot look either: the form comes back and is sent again.
     await lose('/api/host/prefs.set', 1, body => body.includes('jlpt.practice.v1'));
     let blind = true;
@@ -198,11 +207,40 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await host.prefsSet({ 'jlpt.timer.v1': { ...timer, start: timer.start - day, end: timer.end - day } });
     await jlpt();
     await page.locator('.jlpt-launch', { hasText: '기록 이어 쓰기' }).click();
+    await settled();
     await save.click();
     await save.waitFor({ state: 'detached' });
     assert.equal((await journal('jlpt.practice.v1', 'sessions')).length, 1);
     const [session] = await journal('jlpt.practice.v1', 'sessions');
     const [mock] = await journal('jlpt.mock.v1', 'mocks');
     assert.equal(Date.parse(mock.day) - Date.parse(session.day), day);
+
+    // A refused save leaves the open form as it was filled in.
+    await jlpt();
+    await page.getByRole('button', { name: '청해 교재 추가', exact: true }).click();
+    await page.locator('[name=title]').fill('A');
+    await page.locator('[name=total]').fill('10');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    await page.locator('.jlpt-launch', { hasText: '청해 시작A' }).click();
+    await settled();
+    await page.getByRole('button', { name: '마치고 시간 입력', exact: true }).click();
+    await settled();
+    const yes = page.getByRole('button', { name: '다 끝냈어요', exact: true });
+    const reason = page.getByRole('dialog').getByRole('button', { name: '어휘', exact: true });
+    await yes.click();
+    await reason.click();
+    for (const [name, value] of [['minutes', '33'], ['correct', '4'], ['total', '5']]) await page.locator(`[name=${name}]`).fill(value);
+    const refuse = r => r.request().postData()?.includes('jlpt.practice.v1') ? r.fulfill({ status: 500, body: '' }) : r.fallback();
+    await page.route(baseUrl + '/api/host/prefs.set', refuse);
+    await save.click();
+    await page.getByText('잠시 문제가 생겼어요. 다시 시도해 주세요.').waitFor();
+    for (const [name, value] of [['minutes', '33'], ['correct', '4'], ['total', '5']]) assert.equal(await page.locator(`[name=${name}]`).inputValue(), value);
+    for (const button of [yes, reason]) assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    await page.unroute(baseUrl + '/api/host/prefs.set', refuse);
+    await save.click();
+    await save.waitFor({ state: 'detached' });
+    const [heard] = (await journal('jlpt.practice.v1', 'sessions')).filter(s => s.skill === 'listening');
+    assert.deepEqual([heard.minutes, heard.correct, heard.total], [33, 4, 5]);
+    assert.equal((await journal('jlpt.practice.v1', 'books'))[0].current, 2);
   } finally { await browser.close(); }
 }

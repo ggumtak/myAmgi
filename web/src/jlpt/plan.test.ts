@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checklist, countRows, forecast, reviewPlan, stoppingPoint, timeline, totals, type ProgressRow, type Today } from './plan';
+import { checklist, countRows, forecast, reviewPlan, stoppingPoint, studyTime, timeline, totals, type ProgressRow, type Today } from './plan';
 import { groupsFor } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from './settings';
 import { plannedNew, plannedPath } from './continuation';
@@ -13,6 +13,8 @@ const sample: Today = {
   grammar: { introduced: 2, target },
 };
 const day = '2026-12-19';
+const warning = (plan: ReturnType<typeof checklist>, minutes = DEFAULT_DAILY.minutes) => studyTime(plan,
+  { kanji: 0, words: plan.words.remaining, grammar: plan.grammar.remaining }, minutes).warning;
 function history(words = 1600, grammar = 200, days = 7) {
   const row = (course: ProgressRow['course'], remaining: number): ProgressRow => ({
     course, label: 'N4', remaining, started: 14, introduced: 14,
@@ -73,9 +75,9 @@ describe('JLPT review order', () => {
     const core = plan({ words: review(8) });
     const grammar = plan({ grammar: review(8) });
     expect(grammar.done).toBe(core.done + 1);
-    expect(grammar.warning).toEqual(core.warning);
+    expect(warning(grammar, 20)).toEqual(warning(core, 20));
     const extra = plan({ grammar: review(8), audio: review(9000) });
-    expect(extra.warning).toEqual(grammar.warning);
+    expect(warning(extra, 20)).toEqual(warning(grammar, 20));
     expect(extra.pace).toEqual(core.pace);
     expect(extra.stop).toBeUndefined();
     expect(plan({ words: { due: 0, retry: () => {} }, grammar: review(8) }))
@@ -105,7 +107,7 @@ describe('JLPT daily plan', () => {
       expect(plan.words.target).toBeUndefined();
       expect(plan.words.remaining).toBe(0);
       expect(plan.grammar.limit).toBe(0);
-      expect(plan.warning).toBeNull();
+      expect(warning(plan)).toBeNull();
       expect(plan.grammar.active).toBe(false);
       expect(plan.time.studyDays).toBe(0);
       expect(plan.done).toBe(plan.total);
@@ -118,13 +120,10 @@ describe('JLPT daily plan', () => {
   it('excludes the placeholder, prioritizes reviews and compares remaining quota with the real cap', () => {
     const plan = checklist(sample, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, history());
     expect(plan).toMatchObject({ total: 4, done: 2, next: '새 단어' });
-    expect(plan.words).toMatchObject({ remaining: 11, limited: true, done: false });
-    expect(plan.grammar).toMatchObject({ remaining: 0, limited: false, done: true });
+    expect(plan.words).toMatchObject({ remaining: 11, done: false });
+    expect(plan.grammar).toMatchObject({ remaining: 0, done: true });
     const due = checklist({ ...sample, reviews: { words: review(3) } }, day, DEFAULT_GOAL, DEFAULT_DAILY, 10, history());
     expect(due).toMatchObject({ next: '오늘 복습', done: 2 });
-    const last = { ...sample, words: { introduced: 5, target: { ...target, uncapped: 10 } } };
-    expect(checklist(last, day, DEFAULT_GOAL, DEFAULT_DAILY, 0, history()).words.limited).toBe(false);
-    expect(checklist(sample, day, DEFAULT_GOAL, { ...DEFAULT_DAILY, words: 15 }, 0, history()).words.limited).toBe(false);
   });
 
   it('keeps a zero baseline adaptive and avoids fictitious starts after finishing', () => {
@@ -167,13 +166,11 @@ describe('JLPT daily plan', () => {
     const fresh = { introduced: 0, target };
     const plan = (due: number, minutes: number) => checklist({ reviews: { words: review(due) }, words: fresh, grammar: fresh },
       '2027-01-01', goal, { ...DEFAULT_DAILY, minutes }, 0, history(500, 20));
-    expect(plan(0, 100).warning).toBeNull();
-    expect(plan(80, 100)).toMatchObject({
-      words: { limit: 50, recommended: 10 }, grammar: { limit: 2 },
-      warning: { needed: 140, gap: 174 },
-    });
-    expect(plan(80, 150).warning).toBeNull();
-    expect(plan(80, 10).warning?.gap).toBe(520);
+    expect(warning(plan(0, 100), 100)).toBeNull();
+    expect(plan(80, 100)).toMatchObject({ words: { limit: 50 }, grammar: { limit: 2 } });
+    expect(warning(plan(80, 100), 100)).toEqual({ needed: 140, gap: 174 });
+    expect(warning(plan(80, 150), 150)).toBeNull();
+    expect(warning(plan(80, 10), 10)?.gap).toBe(520);
   });
 });
 

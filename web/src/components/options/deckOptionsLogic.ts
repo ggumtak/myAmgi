@@ -1,4 +1,7 @@
 import type { AnkiTypes } from '../../anki/generated';
+import { toNumber } from '../../anki/rpc';
+
+type DeckConfigsForUpdate = AnkiTypes.deck_config.DeckConfigsForUpdate.$Properties;
 
 export type DeckConfigInner = AnkiTypes.deck_config.DeckConfig.Config.$Properties;
 
@@ -34,6 +37,28 @@ export function orderConfigsForSave<T>(configs: readonly T[], isSelected: (c: T)
   const idx = configs.findIndex(isSelected);
   if (idx < 0) return [...configs];
   return [...configs.slice(0, idx), ...configs.slice(idx + 1), configs[idx]];
+}
+
+/**
+ * The presets to send on save, taken from what is stored now: a sync or a restore can
+ * change them while this screen is open, and the engine writes every preset it is given.
+ * Null when the edited preset is gone or this deck was given another one meanwhile.
+ */
+export function configsForSave(
+  opened: DeckConfigsForUpdate,
+  stored: DeckConfigsForUpdate,
+  selectedId: number,
+  edit: (inner: DeckConfigInner) => DeckConfigInner
+) {
+  const presetOf = (v: DeckConfigsForUpdate) => toNumber(v.currentDeck?.configId, 1);
+  const isSelected = (c: { id?: unknown }) => toNumber(c.id as number) === selectedId;
+  const configs = (stored.allConfig ?? []).flatMap((entry) => entry.config ?? []);
+  if (!configs.some(isSelected)) return null;
+  if (presetOf(opened) !== presetOf(stored) && selectedId === presetOf(opened)) return null;
+  return orderConfigsForSave(
+    configs.map((c) => (isSelected(c) ? { ...c, config: edit(c.config ?? {}) } : c)),
+    isSelected
+  );
 }
 
 /**

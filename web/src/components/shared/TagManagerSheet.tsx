@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
+import { copy } from '../../copy/edits';
+import { childTags, tagUndo } from './tagDelete';
 import {
   IconEdit,
   IconSearch,
@@ -64,6 +66,7 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
     return tags.filter((t) => t.toLowerCase().includes(q));
   }, [tags, query]);
 
+  const deleteChildren = deleteTarget ? childTags(tags, deleteTarget).length : 0;
   const visibleTags = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
 
   const handleClearUnused = async () => {
@@ -119,12 +122,27 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
     if (!deleteTarget || busy) return;
     setBusy(true);
     try {
-      await anki.removeTags(deleteTarget);
+      const undo = await tagUndo(await anki.removeTags(deleteTarget));
       const removed = deleteTarget;
       setDeleteTarget(null);
       bumpCollection();
       await loadTags();
-      showToast(`'${removed}' 태그를 삭제했습니다.`, 'success');
+      showToast(`'${removed}' 태그를 삭제했습니다.`, 'success', undo && {
+        label: '되돌리기',
+        onClick: async () => {
+          try {
+            if (!await undo()) {
+              showToast(copy['undo.tooLate']);
+              return;
+            }
+            bumpCollection();
+            await loadTags();
+            showToast(copy['tag.undone'], 'success');
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : '작업을 되돌리지 못했습니다.', 'error');
+          }
+        },
+      });
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '태그를 삭제하지 못했습니다.',
@@ -192,7 +210,7 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
                   className="amgi-tag-row-main"
                   onClick={() => {
                     onClose();
-                    navigate(`#/browse?q=${encodeURIComponent(`tag:"${tag}"`)}`);
+                    navigate(`#/browse?q=${encodeURIComponent(anki.buildSearchTerm('tag', tag))}`);
                   }}
                 >
                   <span className="amgi-cmd-row-icon">
@@ -320,8 +338,12 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
         }
       >
         <p className="amgi-prose amgi-sheet-text">
-          모든 노트에서 <strong>{deleteTarget}</strong> 태그를 제거합니다. 노트와 카드는
-          삭제되지 않습니다.
+          {deleteChildren > 0 ? copy['tag.deleteMany'](deleteTarget ?? '', deleteChildren) : (
+            <>
+              모든 노트에서 <strong>{deleteTarget}</strong> 태그를 제거합니다. 노트와 카드는
+              삭제되지 않습니다.
+            </>
+          )}
         </p>
       </SheetOrDialog>
     </>

@@ -41,6 +41,12 @@
   overflow: hidden;
 }
 
+/* Tight enough that the label still fits at 360px with large text. */
+.amgi-btn.amgi-topbar-shrink {
+  gap: 4px;
+  padding-inline: 6px;
+}
+
 /* Keeps the icon in the middle whether or not the label fits beside it. */
 .amgi-topbar-shrink > svg {
   margin-block: 11px;
@@ -140,7 +146,7 @@
   font-size: 15px;
 }
 
-/* Phone: the row shrinks to fit, and 더보기 stays in view when it still has to scroll. */
+/* Phone: the row shrinks to fit, so 더보기 never covers the picture button on a 360px screen. */
 @media (max-width: 839px) {
   .amgi-rich-toolbar {
     gap: 4px;
@@ -148,7 +154,7 @@
 
   .amgi-rich-toolbar > .amgi-rich-tool-btn {
     flex: 1 1 auto;
-    min-width: 38px;
+    min-width: 30px;
     padding: 0 4px;
   }
 
@@ -421,6 +427,12 @@
   color: var(--orange-text);
   font-size: 13px;
   font-weight: 800;
+}
+
+.amgi-draft-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
 }
 
 :root[data-theme="eink"] .amgi-field-check-banner {

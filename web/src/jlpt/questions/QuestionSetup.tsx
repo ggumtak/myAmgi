@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LoadingState } from '../../ui';
+import { copy } from '../../copy/remaining';
 import { InlineRetry, retryLabel } from '../InlineRetry';
 import { dailyCount, type Path } from './selection';
 import { exams } from '../Exam';
@@ -63,7 +64,7 @@ export function SetupAction({ state, mode, begin, children }: {
     <>
       {message && <div role="status">{message.text}</div>}
       <button type="button" className="amgi-btn amgi-btn-blue" onClick={begin} disabled={busy}>
-        {busy ? '문제 준비 중…' : message?.failed ? retryLabel : (mode === 'exam' ? '실전' : '연습') + ' 시작하기'}
+        {busy ? '문제 준비 중…' : message?.failed ? retryLabel : (mode === 'exam' ? copy['questions.timed'] : '연습') + ' 시작하기'}
       </button>
       {/* A timed-out set can still hold the engine lock. Leave it free for retry. */}
       {!busy && !message?.failed && children}
@@ -118,7 +119,7 @@ export function QuestionSetup({ target, attempts, data, start, children }: {
       <h2 className="jlpt-title">어떻게 풀까요?</h2>
       <div className="amgi-seg amgi-seg-block" role="group" aria-label="풀이 방식">
         <button type="button" aria-pressed={mode === 'practice'} disabled={busy} onClick={() => setMode('practice')}>연습</button>
-        <button type="button" aria-pressed={mode === 'exam'} disabled={busy} onClick={() => setMode('exam')}>실전</button>
+        <button type="button" aria-pressed={mode === 'exam'} disabled={busy} onClick={() => setMode('exam')}>{copy['questions.timed']}</button>
       </div>
       <div className="jlpt-muted">
         {mode === 'practice' ? '한 문제씩 채점하고 읽는 법과 해설을 확인해요.'

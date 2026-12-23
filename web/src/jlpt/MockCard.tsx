@@ -8,6 +8,7 @@ import { InlineRetry } from './InlineRetry';
 import { DeleteSheet, RecordActions } from './Records';
 import { writerId } from './questions/storage';
 import { LEVELS, type Level } from './settings';
+import { monthDay } from './PaceSummary';
 import type { Plan } from './usePlan';
 
 const pct = (n: number) => Math.floor(n * 10) / 10 + '%';
@@ -102,13 +103,13 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
   return (
     <section className={compact ? 'jlpt-mock-brief' : 'amgi-card jlpt-card'}>
       <div className="jlpt-line">
-        <strong className={compact ? '' : 'jlpt-title'}>실전 준비도 · {goal.level}</strong>
-        {last ? <span>원점수 평균 {pct(last.mean)} · {weak} {last.weak ? '보완' : '최저'}</span> : <span>아직 반영할 기록 없음</span>}
+        <strong className={compact ? '' : 'jlpt-title'}>{copy['mock.title']} · {goal.level}</strong>
+        {last ? <span>원점수 평균 {pct(last.mean)} · {weak} {last.weak ? '보완' : '최저'}</span> : <span>{copy['mock.none']}</span>}
       </div>
       {compact && !plan.reviews.incomplete && (
         <div className="jlpt-muted">
           {focus === 'mock' && '이번 주엔 새 모의고사 한 회를 시간 재고 풀어 봐요.'}
-          {focus === 'section' && `오늘은 ${weakest(plan)}부터 15분 해 봐요.`}
+          {focus === 'section' && copy['advice.today'](weakest(plan)!)}
         </div>
       )}
       {!compact && (
@@ -126,10 +127,10 @@ export function MockCard({ plan, compact = false }: { plan: Plan; compact?: bool
               <Score mock={latest} />
             </div>
           )}
-          <strong>시험 전 점검</strong>
+          <strong>{copy['mock.checks']}</strong>
           {r.checks.map(c => (
             <div key={c.due} className="jlpt-line">
-              <span>{c.due.slice(5)} · {c.target} {c.percent}% 이상{c.triple && ' 3회 연속 · 영역별 70% 이상 · 독해 시간 준수'}</span>
+              <span>{copy['mock.check'](monthDay(c.due), c.target, c.percent)}{c.triple && <small className="jlpt-muted"> · {copy['mock.checkTriple']}</small>}</span>
               {r.checks.length === 4 && c === r.checks[0] && <small>첫 모의고사 뒤에 공부 계획을 다시 살펴봐요.</small>}
               <strong>{c.met ? '달성' : c.unknown ? '독해 시간 미기록' : c.missed ? '기한 내 미달성' : '예정'}</strong>
             </div>

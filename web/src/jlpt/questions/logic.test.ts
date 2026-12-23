@@ -57,6 +57,6 @@ describe('leaving a set', () => {
 
   it('states the saved and remaining counts, or that nothing was submitted', () => {
     expect(leaveMessage(3, 7)).toBe('지금까지 제출한 3문제의 답은 이미 저장됐어요. 지금 나가면 남은 7문제는 이어서 풀 수 없어요.');
-    expect(leaveMessage(0, 10)).toBe('아직 제출한 답이 없어요. 지금 나가면 이 실전 세트가 끝나요.');
+    expect(leaveMessage(0, 10)).toBe('아직 제출한 답이 없어요. 지금 나가면 이 시험 세트가 끝나요.');
   });
 });

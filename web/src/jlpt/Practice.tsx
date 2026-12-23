@@ -1,19 +1,18 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { host } from '../host';
 import { SheetOrDialog, useToast } from '../ui';
-import { activeBooks, archivedBooks, bookPace, elapsed, finishedBooks, removedBook, safeLink, skills, timerDay, units, nextAt, restoredBook, type Book, type Skill, type Timer } from './companion';
+import { activeBooks, archivedBooks, bookPace, elapsed, finishedBooks, removedBook, safeLink, skills, skillTarget as target, timerDay, timerSession, units, nextAt, restoredBook, type Book, type Session, type Skill, type Timer } from './companion';
 import { displayTicks } from './displayTicks';
 import { activeTimer, timerPatch } from './companionStorage';
 import { InlineRetry, retryLabel } from './InlineRetry';
-import { DeleteSheet, readScore, RecordActions, SessionFields, SessionRecords } from './Records';
+import { DeleteSheet, readScore, RecordActions, SessionEdit, SessionFields, SessionRecords } from './Records';
 import { copy } from '../copy/remaining';
 import { writerId } from './questions/storage';
 import type { Plan } from './usePlan';
 
 type Practice = NonNullable<Plan['practice']>;
 const audioKey = 'jlpt.audioLink.v1';
-const target = 12;
 const unitName = (b: Book) => b.current + units[b.unit];
 
 function BookSetup({ book, skill, deadline, practice, close }: {
@@ -161,17 +160,26 @@ export function FinishedBooks({ skill, books, edit, remove }: {
   );
 }
 
-function Clock({ timer }: { timer: Timer }) {
+function useClock(timer: Timer) {
   const { prefs } = useApp();
   const [now, setNow] = useState(Date.now);
   const mono = prefs.theme === 'eink';
   useEffect(() => displayTicks(() => setNow(Date.now()), mono ? 60000 : 1000), [mono]);
   const { seconds } = elapsed(timer, now);
+  return { seconds, time: Math.floor(seconds / 60) + (mono ? '분' : ':' + String(seconds % 60).padStart(2, '0')) };
+}
+
+function Elapsed({ timer }: { timer: Timer }) {
+  return <span role="timer" className="tabular">{useClock(timer).time}</span>;
+}
+
+function Clock({ timer }: { timer: Timer }) {
+  const { seconds, time } = useClock(timer);
   const overtime = seconds >= target * 60;
   return (
     <div className="jlpt-clock">
       <div className="jlpt-line">
-        <strong role="timer">{Math.floor(seconds / 60)}{mono ? '분' : ':' + String(seconds % 60).padStart(2, '0')}</strong>
+        <strong role="timer">{time}</strong>
         <span>{overtime ? '목표보다 더 공부 중이에요' : `목표 ${target}분`}</span>
       </div>
       <div className="amgi-progress amgi-progress-sm" aria-hidden="true">
@@ -179,6 +187,38 @@ function Clock({ timer }: { timer: Timer }) {
       </div>
     </div>
   );
+}
+
+const alert = (e: HTMLElement | null) => e?.scrollIntoView({ block: 'nearest' });
+
+export function DiscardConfirm({ minutes, keep, discard }: { minutes: number; keep: () => void; discard: () => void }) {
+  return (
+    <SheetOrDialog open title={copy['session.discardTitle'](minutes)} onClose={keep}
+      footer={<>
+        <button type="button" className="amgi-btn amgi-btn-danger" onClick={discard}>{copy['session.discard']}</button>
+        <button type="button" className="amgi-btn amgi-btn-primary" onClick={keep}>{copy['session.discardKeep']}</button>
+      </>}>
+      <div>{copy['session.discardBody']}</div>
+    </SheetOrDialog>
+  );
+}
+
+/** The sheet opens where a button was just tapped. The rest of a double tap must not end the clock it started. */
+const SECOND_PRESS_MS = 600;
+function useSettledPress(step: unknown) {
+  const since = useRef(0);
+  const pressed = useRef<number>(undefined);
+  useLayoutEffect(() => { since.current = performance.now(); }, [step]);
+  return (act?: () => void) => ({
+    onPointerDown: () => { pressed.current = performance.now(); },
+    onClick: (e: MouseEvent) => {
+      const at = pressed.current ?? performance.now();
+      pressed.current = undefined;
+      // The keyboard aims at what is there, so only presses count.
+      if (e.detail > 0 && at - since.current < SECOND_PRESS_MS) return e.preventDefault();
+      act?.();
+    },
+  });
 }
 
 function SessionSheet({ plan, practice, timer, book, close }: {
@@ -190,7 +230,11 @@ function SessionSheet({ plan, practice, timer, book, close }: {
   const [selected, select] = useState<number[]>([]);
   const [link, setLink] = useState(book?.link || String(prefs[audioKey] ?? ''));
   const [edit, setEdit] = useState(!link);
+  const [discard, setDiscard] = useState<number>();
+  const [moved, setMoved] = useState<boolean>();
+  const [unanswered, setUnanswered] = useState(false);
   const listening = timer.skill === 'listening';
+  const settled = useSettledPress(!!timer.end);
   const { minutes, capped } = elapsed(timer, Date.now());
   const advance = book && book.current === timer.unit && book.current <= book.total;
   async function perform(action: () => Promise<void>) {
@@ -216,14 +260,16 @@ function SessionSheet({ plan, practice, timer, book, close }: {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const score = readScore(data);
+    // The book must neither stay behind nor move on without her saying so.
+    setUnanswered(!!advance && moved === undefined);
+    if (advance && moved === undefined) return;
     if (!score) return setError('정답 수와 전체 문제 수를 함께 확인해 주세요.');
     void perform(async () => {
       const at = Date.now();
       await practice.save({
-        // One timer is one session, also when it is saved again after a lost reply.
-        session: { id: timer.start.toString(16).padStart(24, '0'), at, day: timerDay(timer, plan), minutes: Number(data.get('minutes')),
+        session: { id: timerSession(timer), at, day: timerDay(timer, plan), minutes: Number(data.get('minutes')),
           skill: timer.skill, book: book?.id, ...score, reasons: selected },
-        book: advance && data.has('advance') ? { ...book, current: book.current + 1, at: nextAt(book, at) } : undefined,
+        book: advance && moved ? { ...book, current: book.current + 1, at: nextAt(book, at) } : undefined,
       });
       close();
     });
@@ -231,9 +277,9 @@ function SessionSheet({ plan, practice, timer, book, close }: {
   return (
     <SheetOrDialog open title={skills[timer.skill] + (timer.end ? ' 기록' : ' 연습')} onClose={close} dismissible={!busy}
       footer={timer.end
-        ? <button className="amgi-btn amgi-btn-primary" form="jlpt-finish" type="submit" disabled={busy}>기록 저장</button>
+        ? <button className="amgi-btn amgi-btn-primary" form="jlpt-finish" type="submit" disabled={busy} {...settled()}>기록 저장</button>
         : <button className="amgi-btn amgi-btn-primary" type="button" disabled={busy}
-          onClick={() => perform(() => update({ ...timer, end: Date.now() }))}>마치고 시간 입력</button>}>
+          {...settled(() => void perform(() => update({ ...timer, end: Date.now() })))}>마치고 시간 입력</button>}>
       <div className="jlpt-section jlpt-companion">
         {book && <strong>{book.title} · {timer.unit}{units[book.unit]}</strong>}
         {!timer.end ? (
@@ -254,43 +300,48 @@ function SessionSheet({ plan, practice, timer, book, close }: {
         ) : (
           <form id="jlpt-finish" className="jlpt-section jlpt-form" onSubmit={save}>
             {capped && <strong>90분이 지나 우선 90분으로 맞춰 두었어요. 실제 공부한 시간을 확인해 주세요.</strong>}
+            {advance && <div className="jlpt-section jlpt-unit" role="group" aria-label={copy['session.unitDone'](timer.unit + units[book.unit])}>
+              <strong>{copy['session.unitDone'](timer.unit + units[book.unit])}</strong>
+              <div className="jlpt-chips">
+                {[true, false].map(value => (
+                  <button key={String(value)} type="button" aria-pressed={moved === value}
+                    className={'amgi-btn ' + (moved === value ? 'amgi-btn-blue' : 'amgi-btn-secondary')}
+                    onClick={() => { setMoved(value); setUnanswered(false); }}>{copy[value ? 'session.unitYes' : 'session.unitNo']}</button>
+                ))}
+              </div>
+              {unanswered && <div role="alert" ref={alert}>{copy['session.unitMissing']}</div>}
+            </div>}
             <SessionFields skill={timer.skill} minutes={minutes} selected={selected} select={select} />
-            {advance && <label><input name="advance" type="checkbox" /> +1{units[book.unit]} 완료</label>}
           </form>
         )}
-        <button className="amgi-btn amgi-btn-secondary" type="button" disabled={busy}
-          onClick={() => perform(() => update())}>기록 없이 종료</button>
+        <button className="amgi-btn amgi-btn-secondary" type="button" disabled={busy} {...settled(() => {
+          // A clock opened by mistake goes at once. Real minutes are asked about first.
+          const spent = elapsed(timer, Date.now());
+          if (spent.seconds < 60) void perform(() => update());
+          else setDiscard(Math.floor(spent.seconds / 60));
+        })}>{copy['session.discard']}</button>
         {error && <div role="status">{error}</div>}
+        {discard !== undefined && <DiscardConfirm minutes={discard} keep={() => setDiscard(undefined)}
+          discard={() => { setDiscard(undefined); void perform(() => update()); }} />}
       </div>
     </SheetOrDialog>
   );
 }
 
-export function Practice({ plan }: { plan: Plan }) {
+/** One clock at a time. The notice at the top of Today and the list below share it. */
+export function useSession(practice?: Practice) {
   const { prefs, setPrefs } = useApp();
-  const { practice } = plan;
-  const [editing, setEditing] = useState<{ skill: Skill; book?: Book }>();
-  const [removing, setRemoving] = useState<Book>();
   const [show, setShow] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState<Timer>();
   const [choice, choose] = useState<Partial<Record<Skill, string>>>({});
-  const row = useRef<HTMLLIElement>(null);
-  // The end of Today's cards links here. The rows above keep growing while their reads
-  // arrive, so follow them until the page has settled or is touched.
-  const following = useRef(true);
-  useEffect(() => {
-    if (location.hash !== '#/jlpt?to=practice') return;
-    const stop = () => { following.current = false; };
-    const timer = setTimeout(stop, 3000);
-    window.addEventListener('pointerdown', stop, true);
-    return () => { clearTimeout(timer); window.removeEventListener('pointerdown', stop, true); };
-  }, []);
-  useEffect(() => {
-    if (following.current && location.hash === '#/jlpt?to=practice') row.current?.scrollIntoView();
-  }, [plan]);
   const timer = practice && activeTimer(practice.stamp, prefs);
-  async function start(t: Timer) {
+  // Saving clears the clock at once and puts it back when it fails. The open sheet must outlast that,
+  // or the answers typed into it are gone.
+  const held = useRef<{ stamp: string; timer: Timer }>(undefined);
+  if (timer) held.current = { stamp: practice.stamp, timer };
+  const open = show ? timer ?? (held.current?.stamp === practice?.stamp ? held.current?.timer : undefined) : undefined;
+  async function begin(t: Timer) {
     if (!practice || pending) return;
     setPending(true);
     const ok = await setPrefs(timerPatch(practice.stamp, t));
@@ -298,24 +349,59 @@ export function Practice({ plan }: { plan: Plan }) {
     setFailed(ok ? undefined : t);
     setShow(ok);
   }
+  function book(skill: Skill) {
+    const books = practice ? activeBooks(practice.books, skill) : [];
+    return books.find(b => b.id === choice[skill]) ?? books[0];
+  }
+  function start(skill: Skill) {
+    if (timer) return setShow(true);
+    const reading = book(skill);
+    void begin({ skill, start: Date.now(), book: reading?.id, unit: reading?.current });
+  }
+  return { timer, open, setShow, pending, failed, begin, book, choice, choose, start };
+}
+type SessionControl = ReturnType<typeof useSession>;
+
+export function RunningSession({ timer, setShow }: SessionControl) {
+  if (!timer) return null;
+  return (
+    <button type="button" className="amgi-btn jlpt-launch" onClick={() => setShow(true)}>
+      <strong>{timer.end ? copy['session.unsaved'] : copy['session.running'](skills[timer.skill])}</strong>
+      <Elapsed timer={timer} />
+    </button>
+  );
+}
+
+export function Practice({ plan, session }: { plan: Plan; session: SessionControl }) {
+  const { practice } = plan;
+  const { timer, open, setShow, pending, failed, begin, choice, choose, start } = session;
+  const [editing, setEditing] = useState<{ skill: Skill; book?: Book }>();
+  const [removing, setRemoving] = useState<Book>();
+  const [adding, setAdding] = useState<Session>();
+  const spent = plan.skills;
   if (plan.retryJournals && !practice && !plan.minutes) return null;
   return (
-    <li ref={row} id="jlpt-practice" className="jlpt-task jlpt-section" tabIndex={-1}>
-      <div className="jlpt-line"><h3>독해·청해</h3>{plan.minutes > 0 && <strong className="jlpt-done">오늘 {plan.minutes}분 · 완료</strong>}</div>
+    <li id="jlpt-practice" className="jlpt-task jlpt-section" tabIndex={-1}>
+      <div className="jlpt-line"><h3>독해·청해</h3>{!spent ? plan.minutes > 0 && <strong>오늘 {plan.minutes}분</strong>
+        : Object.values(spent).every(n => n >= target) && <strong className="jlpt-done">완료</strong>}</div>
       {practice && <>
         {practice.unsynced && <InlineRetry message="이 기기에 저장했어요. 동기화를 다시 시도해 주세요." retry={practice.retry} />}
-        {failed && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => start(failed)}>{retryLabel}</button>}
+        {failed && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => begin(failed)}>{retryLabel}</button>}
         {(Object.keys(skills) as Skill[]).map(skill => {
           const books = activeBooks(practice.books, skill);
-          const book = books.find(b => b.id === choice[skill]) ?? books[0];
+          const book = session.book(skill);
+          const minutes = spent?.[skill] ?? 0;
           const running = timer?.skill === skill;
           return (
             <div className="jlpt-section" key={skill}>
               <button className="amgi-btn jlpt-launch" disabled={pending || (!!timer && !running)} type="button"
-                onClick={() => running ? setShow(true) : start({ skill, start: Date.now(), book: book?.id, unit: book?.current })}>
+                onClick={() => start(skill)}>
                 <strong>{skills[skill]} {running ? (timer.end ? '기록 이어 쓰기' : '계속하기') : '시작'}</strong>
-                {!running && <span>{book && `${book.title} ${unitName(book)} · `}{target}분</span>}
+                {running ? <Elapsed timer={timer} /> : <span>{book && `${book.title} ${unitName(book)} · `}{target}분</span>}
               </button>
+              {timer && !running && <div className="jlpt-muted">{copy['session.otherRunning'](skills[timer.skill])}</div>}
+              <div className="jlpt-line"><span>오늘 {minutes} / {target}분</span>
+                {minutes >= target && <strong className="jlpt-done">완료</strong>}</div>
               {book && <div className="jlpt-muted">오늘 {bookPace(book, plan.day)}{units[book.unit]} · {book.deadline}까지</div>}
               <div className="jlpt-chips">
                 {books.length === 2 && <select className="amgi-select" value={book.id} aria-label={skills[skill] + ' 교재'}
@@ -324,10 +410,10 @@ export function Practice({ plan }: { plan: Plan }) {
                 </select>}
                 {book && <button type="button" className="amgi-btn amgi-btn-secondary"
                   aria-label={book.title + ' 교재 수정'} onClick={() => setEditing({ skill, book })}>교재 수정</button>}
-                {book && <button type="button" className="amgi-btn amgi-btn-secondary jlpt-delete"
-                  aria-label={`${book.title} ${copy['book.delete']}`} onClick={() => setRemoving(book)}>{copy['book.delete']}</button>}
                 {books.length < 2 && <button type="button" className="amgi-btn amgi-btn-secondary"
                   onClick={() => setEditing({ skill })}>{skills[skill]} 교재 추가</button>}
+                {book && <button type="button" className="amgi-btn amgi-btn-secondary jlpt-delete"
+                  aria-label={`${book.title} ${copy['book.delete']}`} onClick={() => setRemoving(book)}>{copy['book.delete']}</button>}
               </div>
               <ArchivedBooks skill={skill} books={practice.books} save={practice.save}
                 restored={id => choose(old => ({ ...old, [skill]: id }))}
@@ -336,12 +422,18 @@ export function Practice({ plan }: { plan: Plan }) {
             </div>
           );
         })}
+        <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => {
+          const skill = spent && spent.reading >= target && spent.listening < target ? 'listening' : 'reading';
+          setAdding({ id: writerId(), at: Date.now(), day: plan.day, skill, minutes: 0, book: session.book(skill)?.id, reasons: [] });
+        }}>{copy['session.add']}</button>
         <SessionRecords practice={practice} day={plan.day} />
+        {adding && <SessionEdit adding session={adding} books={practice.books} day={plan.day} save={practice.save}
+          close={() => setAdding(undefined)} />}
         {removing && <DeleteSheet title={copy['book.deleteTitle']} name={removing.title} body={copy['book.deleteBody']}
           remove={() => practice.save({ book: removedBook(removing) })} close={() => setRemoving(undefined)} />}
         {editing && <BookSetup {...editing} deadline={plan.time.deadline} practice={practice} close={() => setEditing(undefined)} />}
-        {timer && show && <SessionSheet plan={plan} practice={practice} timer={timer}
-          book={practice.books.find(b => b.id === timer.book)} close={() => setShow(false)} />}
+        {open && <SessionSheet plan={plan} practice={practice} timer={open}
+          book={practice.books.find(b => b.id === open.book)} close={() => setShow(false)} />}
       </>}
     </li>
   );

@@ -23,10 +23,13 @@ export function shifted<T>(before: ReadonlyMap<T, number>, after: ReadonlyMap<T,
   return [...after].filter(([item, top]) => !(Math.abs(top - (before.get(item) ?? NaN)) <= 3)).map(([item]) => item);
 }
 
-/** Position within the page. Scrolling does not change it. */
+/** A sticky row that keeps its place on screen while the page scrolls under it. */
+const PINNED = '[data-pinned]';
+
+/** Position within the page, or within its pinned row. Scrolling does not change it. */
 function topIn(root: HTMLElement, item: HTMLElement) {
   let top = 0;
-  for (let e: HTMLElement | null = item; e && e !== root && root.contains(e); e = e.offsetParent as HTMLElement | null) top += e.offsetTop;
+  for (let e: HTMLElement | null = item; e && e !== root && root.contains(e) && !e.matches(PINNED); e = e.offsetParent as HTMLElement | null) top += e.offsetTop;
   return top;
 }
 
@@ -63,7 +66,8 @@ export function useSteadyTaps(page: RefObject<HTMLElement | null>, state: 'wait'
       const slid = !!main && height > main.clientHeight && main.scrollHeight < height
         && main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
       const now = performance.now();
-      for (const item of slid ? next.keys() : shifted(last!, next)) moves.set(item, now);
+      const moved = shifted(last!, next);
+      for (const item of slid ? [...next.keys()].filter(e => !e.closest(PINNED)).concat(moved) : moved) moves.set(item, now);
       last = next;
       height = main?.scrollHeight ?? 0;
     };

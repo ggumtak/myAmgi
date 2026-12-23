@@ -3,6 +3,8 @@ import { LEVELS, validDate, type Goal, type Level } from './settings';
 
 export const skills = { reading: '독해', listening: '청해' };
 export type Skill = keyof typeof skills;
+/** Minutes a day for each skill. */
+export const skillTarget = 12;
 export const units = ['과', '쪽', '회'];
 export const reasons = ['시간 부족', '어휘', '문법', '내용 이해', '속도·발음'];
 export interface Book {
@@ -68,6 +70,14 @@ export function bookPace(book: Book, day: string) {
 export function elapsed(timer: Timer, now: number) {
   const seconds = Math.max(0, Math.floor(((timer.end ?? now) - timer.start) / 1000));
   return { seconds, minutes: Math.min(90, Math.max(1, Math.ceil(seconds / 60))), capped: seconds > 5400 };
+}
+
+/** One timer is one session, also when it is saved again after a lost reply. */
+export const timerSession = (timer: Timer) => timer.start.toString(16).padStart(24, '0');
+
+export function skillMinutes(sessions: Session[], day: string): Record<Skill, number> {
+  const sum = (skill: Skill) => sessions.reduce((n, s) => s.day === day && s.skill === skill ? n + s.minutes : n, 0);
+  return { reading: sum('reading'), listening: sum('listening') };
 }
 
 // The study day a timer stopped on. The form may be filled in after the next day started.

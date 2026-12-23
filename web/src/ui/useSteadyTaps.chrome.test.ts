@@ -127,6 +127,25 @@ describe.runIf(import.meta.env.TODAY_CHROME)('tap guard in Chrome', () => {
     expect(await taps(1)).toHaveLength(1);
   });
 
+  it('keeps a pinned row live while the page scrolls under it', async () => {
+    await run(`rows(...'abcdefghijklmnop'); foot.innerHTML = '<button id="next">next</button>';
+      foot.dataset.pinned = ''; foot.style.cssText = 'position:sticky;bottom:0'`);
+    await page.waitForTimeout(400);
+    // The scroll moves the row within the page. The clock then has everything measured again.
+    await run(`document.querySelector('.amgi-main').scrollTop = 120; document.querySelector('#top').textContent = '0:01'`);
+    await page.waitForTimeout(80);
+    await tap(9);
+    expect(await taps(1)).toEqual(['next']);
+    // A button that takes the place of another one in the row is still new.
+    await run(`foot.innerHTML = '<button id="check">check</button>'`);
+    await page.waitForTimeout(50);
+    await tap(9);
+    expect(await taps()).toEqual(['next']);
+    await page.waitForTimeout(350);
+    await tap(9);
+    expect(await taps(2)).toEqual(['next', 'check']);
+  });
+
   it('lets keyboard clicks through', async () => {
     await run(`rows('new', 'a'); a.click()`);
     expect(await taps(1)).toEqual(['a']);
