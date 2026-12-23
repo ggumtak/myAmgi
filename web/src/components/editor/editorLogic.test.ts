@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatRecordingDuration, resolveInitialAddDeckId } from './NoteEditorView';
+import * as anki from '../../anki';
+import { fieldWarning, formatRecordingDuration, resolveInitialAddDeckId } from './NoteEditorView';
 import { applyEdits, sameNote } from './noteEdits';
 import { isFieldHtmlEmpty, stripColorFromHtml } from './RichFieldInput';
 
@@ -127,5 +128,13 @@ describe('applyEdits', () => {
     expect(applyEdits(opened, opened, note(['a2', 'PC', 'c'], ['x', 'Typo', 'theirs']), [first])).toMatchObject(back);
     // The attempt to take it back may have failed as well.
     expect(applyEdits(opened, opened, stored, [first, opened])).toMatchObject(back);
+  });
+});
+
+describe('first field notice', () => {
+  it('does not call a blank form a mistake until it was cleared or saved', () => {
+    expect(fieldWarning(anki.NoteFieldsState.EMPTY, false)).toBeNull();
+    expect(fieldWarning(anki.NoteFieldsState.EMPTY, true)).not.toBeNull();
+    expect(fieldWarning(anki.NoteFieldsState.DUPLICATE, false)?.canSearchDupes).toBe(true);
   });
 });

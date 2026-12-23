@@ -22,6 +22,30 @@
   gap: 8px;
 }
 
+/* Narrow screen with large text: the title keeps its words and this button drops to its icon
+   (its label wraps out of sight). */
+.amgi-topbar-right.amgi-topbar-actions:has(> .amgi-topbar-shrink) {
+  flex-shrink: 1;
+}
+
+.amgi-topbar-left:has(+ .amgi-topbar-right > .amgi-topbar-shrink) {
+  flex: 1 0 auto;
+}
+
+.amgi-topbar-shrink {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  min-width: 44px;
+  height: var(--btn-h);
+  overflow: hidden;
+}
+
+/* Keeps the icon in the middle whether or not the label fits beside it. */
+.amgi-topbar-shrink > svg {
+  margin-block: 11px;
+}
+
 .amgi-editor-workspace {
   flex: 1;
   min-height: 0;
@@ -114,6 +138,26 @@
   min-width: 44px;
   padding: 0 12px;
   font-size: 15px;
+}
+
+/* Phone: the row shrinks to fit, and 더보기 stays in view when it still has to scroll. */
+@media (max-width: 839px) {
+  .amgi-rich-toolbar {
+    gap: 4px;
+  }
+
+  .amgi-rich-toolbar > .amgi-rich-tool-btn {
+    flex: 1 1 auto;
+    min-width: 38px;
+    padding: 0 4px;
+  }
+
+  .amgi-rich-toolbar > .amgi-rich-tool-more {
+    flex: 0 0 auto;
+    padding: 0 6px;
+    position: sticky;
+    right: 0;
+  }
 }
 
 .amgi-rich-tool-btn svg {
@@ -264,6 +308,13 @@
   white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Touch area reaches the edges of the 44px header without growing the button. */
+.amgi-field-toggle::after {
+  content: "";
+  position: absolute;
+  inset: -6px -3px;
 }
 
 .amgi-field-toggle:hover {
