@@ -245,13 +245,13 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
           )}
           <Practice plan={plan} session={session} />
         </ul>
+        {(words.introduced > 0 || reviews.rows.words?.reviewed) && <Ear level={plan.goal.level} bonus />}
         <MockCard plan={plan} compact />
       </section>
       <details className="amgi-card jlpt-reviews">
         <summary>시간 날 때 (선택){!optionalIncomplete && ` ${reviews.optional.toLocaleString()}장`}</summary>
         <div className="jlpt-muted">음성과 한국어→일본어 카드는 선택이에요. 진도에는 포함되지 않아요.</div>
         <Reviews reviews={reviews} optional />
-        {(words.introduced > 0 || reviews.rows.words?.reviewed) && <Ear level={plan.goal.level} bonus />}
         {extra && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() =>
           navigate(plannedPath({ course: 'kanji', cap: extra.newCount, deckId: extra.deckId, cutoff: plan.cutoff }, collectionVersion))}>
           {copy['jlpt.today.extraKanji'](extra.newCount)}

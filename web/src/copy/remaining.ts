@@ -136,6 +136,13 @@ export const copy = {
   'kanji.noStock': '더 공부할 새 한자가 없어요.',
   'advice.today': (name: string) => `오늘은 ${name}부터 시작해 보세요.`,
   'advice.week': (name: string) => `이번 주는 ${name} 먼저 공부해 보세요.`,
+  // Neon. The listening round.
+  'ear.count': (at: number, total: number) => `${at} / ${total}`,
+  'ear.done': (count: number) => `${count}문장을 다 들었어요.`,
+  'ear.more': '더 듣기',
+  'ear.finish': '끝내기',
+  'ear.note': "'다시'를 누르면 나중에 한 번 더 들려줘요. 카드 복습 일정은 그대로예요.",
+  'ear.continuous': '이어 듣기 · 듣는 동안 화면 켜 두기',
   'jlpt.settingsSaved': '설정을 저장했어요.',
   'jlpt.settingsDevice': '분량은 이 기기에만 적용돼요. 다른 기기에서도 따로 설정해 주세요.',
   'jlpt.readyLoading': '준비 현황 불러오는 중',

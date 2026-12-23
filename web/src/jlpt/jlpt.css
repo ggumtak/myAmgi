@@ -18,7 +18,9 @@
 .jlpt-link-row small { color: var(--text-2); }
 .jlpt-link-row span:last-child { flex-basis: 100%; }
 .jlpt-ear-start { align-self: flex-start; }
-.jlpt-ear label { padding: 10px 0; }
+.jlpt-tasks + .jlpt-ear-start { width: 100%; margin-bottom: 16px; white-space: normal; }
+.jlpt-ear label { display: flex; align-items: center; gap: 8px; min-height: 48px; }
+.jlpt-ear input { width: 20px; height: 20px; flex: none; }
 .jlpt-ear .amgi-btn { flex: 1 1 auto; min-height: 48px; white-space: normal; }
 .jlpt-heard { padding: 16px; border-radius: 14px; background: var(--blue-soft); }
 .jlpt-heard [lang=ja] { font-size: 1.25rem; line-height: 2.1; }

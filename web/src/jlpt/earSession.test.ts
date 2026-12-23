@@ -10,6 +10,7 @@ const read = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
 vi.mock('../context/AppContext', () => ({ useApp: () => app }));
 vi.mock('../ui', () => ({ SheetOrDialog: 'dialog', useToast: () => ({ showToast }) }));
 vi.mock('./KanjiSheet', () => ({ KanjiText: 'span', useKanjiOpen: () => false }));
+vi.mock('../ui/useKeepAwake', () => ({ useKeepAwake: vi.fn() }));
 vi.mock('./usePlan', () => ({ useOptional: () => read.state }));
 
 class Track {
@@ -96,9 +97,26 @@ it('says why when no recording is on the device, once', () => {
   expect(showToast).toHaveBeenCalledExactlyOnceWith('음성을 재생할 수 없어요. 덱 미디어를 확인해 주세요.', 'error');
 });
 
+it('counts the sentences, says when the round is over and offers another one', () => {
+  press('귀로 익히기');
+  expect(text(render())).toContain('1 / 3');
+  press('문장과 뜻 보기');
+  expect(text(press('다시'))).toContain('1 / 3'); // heard again later, so nothing is done yet
+  for (let i = 0; i < items.length; i++) { press('문장과 뜻 보기'); press('다음'); }
+  expect(open(render())).toBe(true);
+  expect(text(render())).toContain('3문장을 다 들었어요.');
+  read.state = ready({ items: items.slice(1) });
+  const footer = elements(render()).find(e => e.type === 'dialog')!.props.footer;
+  elements(footer).find(e => text(e) === '더 듣기' && e.type === 'button')!.props.onClick();
+  expect(text(render())).toContain('1 / 2');
+  expect(showToast).not.toHaveBeenCalled();
+});
+
 it('says nothing when the queue is finished normally', () => {
   press('귀로 익히기');
   for (let i = 0; i < items.length; i++) { press('문장과 뜻 보기'); press('다음'); }
+  const footer = elements(render()).find(e => e.type === 'dialog')!.props.footer;
+  elements(footer).find(e => text(e) === '끝내기' && e.type === 'button')!.props.onClick();
   expect(open(render())).toBe(false);
   expect(showToast).not.toHaveBeenCalled();
 });
