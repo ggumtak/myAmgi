@@ -7,6 +7,9 @@ import { basicContent, type Question } from './parser';
 import { grammar } from '../scope';
 import { questionReader } from '../../anki/noteFields';
 import { InlineRetry } from '../InlineRetry';
+import type { Plan } from '../usePlan';
+import { copy } from '../../copy/remaining';
+import { dailyCount } from './selection';
 import { reasons, typeLabels, type Attempt, type Reason } from './types';
 
 function Recording({ file }: { file: string }) {
@@ -113,13 +116,16 @@ export function Feedback({ item, answer, onReason, busy }: {
   );
 }
 
-export function Results({ items, answers, retry, leave, retryIds }: {
-  items: Question[]; answers: Attempt[]; retryIds: Set<number>; retry: (wrong: Question[]) => void; leave: () => void;
+export function Results({ items, answers, retry, leave, retryIds, slot, more }: {
+  slot?: Plan['slot']; more?: () => void; items: Question[]; answers: Attempt[]; retryIds: Set<number>; retry: (wrong: Question[]) => void; leave: () => void;
 }) {
   const stats = summarize(answers);
   const wrong = items.filter((q, i) => !answers[i].correct && retryIds.has(q.noteId));
   const passages = new Set(wrong.map(q => q.passage).filter(Boolean));
   const replay = items.filter(q => wrong.includes(q) || (q.passage && passages.has(q.passage)));
+  // One way on at a time: the rest of today's 15 minutes, then the wrong answers or leaving.
+  const go = more && !slot?.done ? 'more' : wrong.length ? 'retry' : 'leave';
+  const tone = (action: string) => 'amgi-btn ' + (go === action ? 'amgi-btn-blue' : 'amgi-btn-secondary');
   const rows = answers.map((answer, index) => ({ answer, index, item: items[index] }))
     .sort((a, b) => Number(a.answer.correct) - Number(b.answer.correct));
   return (
@@ -135,12 +141,17 @@ export function Results({ items, answers, retry, leave, retryIds }: {
             <span>{typeLabels[row.type]}</span><strong>{row.correct} / {row.count} · {row.percent}%</strong>
           </div>
         ))}
+        {slot && slot.count > 0 && <div className="jlpt-q-today">
+          <strong className={slot.done ? 'jlpt-done' : undefined}>{slot.done ? copy['questions.todayDone'] : copy['questions.today'](clock(slot.ms))}</strong>
+          {!slot.done && <span className="jlpt-muted">{copy['questions.todayHelp']}</span>}
+        </div>}
+        {more && <button type="button" className={tone('more')} onClick={more}>{copy['questions.more'](dailyCount)}</button>}
         {wrong.length > 0 && (
-          <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => retry(replay)}>
+          <button type="button" className={tone('retry')} onClick={() => retry(replay)}>
             {replay.length}문제 다시 풀기
           </button>
         )}
-        <button type="button" className="amgi-btn amgi-btn-secondary" onClick={leave}>JLPT로 돌아가기</button>
+        <button type="button" className={tone('leave')} onClick={leave}>JLPT로 돌아가기</button>
       </section>
       <section className="amgi-card jlpt-card">
         <h2 className="jlpt-title">문제별 확인</h2>

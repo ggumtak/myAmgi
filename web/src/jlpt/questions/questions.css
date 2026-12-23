@@ -1,5 +1,30 @@
 .jlpt-q-run { scroll-margin-top: calc(var(--topbar-h) + var(--safe-top) + 12px); outline: none; }
 .jlpt-q-run .amgi-btn, .jlpt-q-setup .amgi-btn { min-height: 48px; }
+/* The buttons keep one place at the bottom, also under a short question. */
+.jlpt-page:has(.jlpt-q-actions), .jlpt-content:has(.jlpt-q-actions), .jlpt-q-run:has(.jlpt-q-actions) {
+  display: flex;
+  flex-direction: column;
+}
+.jlpt-content:has(.jlpt-q-actions) { flex: 1 0 auto; padding-bottom: 0; }
+.jlpt-q-run:has(.jlpt-q-actions) { flex: 1 0 auto; }
+.jlpt-q-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline: calc(-1 * var(--gutter));
+  padding: 10px var(--gutter) calc(12px + var(--safe-bottom));
+  background: var(--surface-2);
+  border-top: var(--outline) solid var(--line);
+}
+.jlpt-q-actions .amgi-btn { flex: 1 1 auto; white-space: normal; }
+.jlpt-q-actions .amgi-btn-blue { flex-grow: 3; }
+/* Keyboard focus must not end up behind the pinned buttons. */
+.jlpt-q-run .amgi-card :focus-visible { scroll-margin-bottom: 7rem; }
+.jlpt-q-today { display: grid; gap: 2px; text-align: center; }
 .jlpt-q-selects {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));

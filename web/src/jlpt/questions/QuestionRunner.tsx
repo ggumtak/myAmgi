@@ -11,6 +11,7 @@ import type { Plan } from '../usePlan';
 import { Feedback, Results } from './Feedback';
 import { QuickSet, QuestionSetup, type QuestionSet } from './QuestionSetup';
 import { ordered } from './selection';
+import { useSteadyTaps } from '../../ui/useSteadyTaps';
 import { backAction, clock, grade, leaveMessage, shuffle, summarize } from './logic';
 import { storeAttempt } from './storage';
 import { typeLabels, type Attempt, type QuestionType } from './types';
@@ -89,6 +90,8 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
   const sessionData = useRef(plan?.questions);
   const data = plan?.questions ?? (set ? sessionData.current : undefined);
   const visible = !!data && !!plan && (!set || origin.current === data.log.collection);
+  // 정답 확인, 다음 문제 and 결과 보기 take turns in one place. A quick second tap must not press the next one.
+  useSteadyTaps(anchor, set && visible ? 'on' : 'off', true);
   const asks = backAction({ active: !!set && visible, total: set?.items.length ?? 0, saved: answers.length, exam: set?.mode === 'exam' }) === 'ask';
   const back = useRef<() => boolean>(() => false);
   back.current = () => {
@@ -223,7 +226,8 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
       style={{ '--jlpt-scale': resolveFontScale(prefs) } as CSSProperties}>
       {!item ? (
         <>
-          <Results items={set.items} answers={answers} leave={leave}
+          <Results items={set.items} answers={answers} leave={leave} slot={plan.slot}
+            more={path === 'daily' && plan.slot?.available ? () => setSession(undefined) : undefined}
             retryIds={new Set(ordered(data.blocks.filter(b => !b.ids.some(id => data.excluded.has(id))),
               [...plan.attempts, ...answers], 'replay', plan.day).flatMap(b => b.ids))}
             retry={wrong => start({ ...set, mode: 'practice', requested: wrong.length, excluded: 0,
@@ -248,9 +252,6 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
             <section className="amgi-card jlpt-card">
               <Feedback item={item} answer={answer} busy={busy}
                 onReason={reason => void save({ ...answer, reason })} />
-              <button className="amgi-btn amgi-btn-blue" type="button" disabled={busy} onClick={advance}>
-                {last ? '결과 보기' : '다음 문제'}
-              </button>
             </section>
           ) : (
             <section className="amgi-card jlpt-card">
@@ -277,12 +278,21 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
                   </button>
                 ))}
               </div>
-              <button className="amgi-btn amgi-btn-blue" type="button" onClick={() => choice && submit(choice)}
-                disabled={busy || !choice}>{practice ? '정답 확인' : last ? '제출하고 결과 보기' : '제출하고 다음 문제'}</button>
-              <button className="amgi-btn amgi-btn-secondary" type="button" disabled={busy}
-                onClick={() => submit(null)}>모르겠어요</button>
             </section>
           )}
+          {/* Always on screen below the text, so neither choosing nor going on needs a scroll. */}
+          <div className="jlpt-q-actions">
+            {answer ? (
+              <button key={'next' + index} className="amgi-btn amgi-btn-blue" type="button" disabled={busy} onClick={advance}>
+                {last ? '결과 보기' : '다음 문제'}
+              </button>
+            ) : <>
+              <button key={'unknown' + index} className="amgi-btn amgi-btn-secondary" type="button" disabled={busy}
+                onClick={() => submit(null)}>모르겠어요</button>
+              <button key={'check' + index} className="amgi-btn amgi-btn-blue" type="button" onClick={() => choice && submit(choice)}
+                disabled={busy || !choice}>{practice ? '정답 확인' : last ? '제출하고 결과 보기' : '제출하고 다음 문제'}</button>
+            </>}
+          </div>
         </>
       )}
       {confirm && asks && <LeaveConfirm saved={answers.length} remaining={set.items.length - answers.length}
