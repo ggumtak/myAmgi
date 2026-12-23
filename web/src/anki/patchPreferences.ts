@@ -3,8 +3,13 @@ import { getPreferences, setPreferences, type Preferences } from './tools';
 
 type Group = 'scheduling' | 'reviewing' | 'editing';
 
+// The decoder leaves values such as false and 0 on the prototype. A spread would lose them.
+function merged<T extends object>(old: T, patch: Partial<T>): T {
+  return Object.assign(Object.create(Object.getPrototypeOf(old)), old, patch);
+}
+
 export function withPatch<K extends Group>(prefs: Preferences, group: K, patch: Partial<NonNullable<Preferences[K]>>): Preferences {
-  return { ...prefs, [group]: { ...(prefs[group] ?? {}), ...patch } };
+  return merged(prefs, { [group]: merged<object>(prefs[group] ?? {}, patch) } as Partial<Preferences>);
 }
 
 /**

@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { host } from '../host';
-import { patchPreferences } from './patchPreferences';
+import anki from './generated';
+import { patchPreferences, withPatch } from './patchPreferences';
 
 const engine = vi.hoisted(() => ({ prefs: {} as Record<string, any>, fail: false }));
 vi.mock('./tools', () => ({
@@ -11,6 +12,23 @@ vi.mock('./tools', () => ({
     engine.prefs = structuredClone(next);
   },
 }));
+
+it('still reads what is off as off after another setting was changed', () => {
+  const { Preferences } = anki.config;
+  const stored = Preferences.decode(Preferences.encode({
+    scheduling: { rollover: 0, learnAheadSecs: 0 },
+    reviewing: { showIntervalsOnButtons: false, showRemainingDueCounts: false, interruptAudioWhenAnswering: true },
+    editing: { addingDefaultsToCurrentDeck: false },
+  }).finish());
+  const next = withPatch(withPatch(stored, 'reviewing', { interruptAudioWhenAnswering: false }), 'scheduling', { learnAheadSecs: 600 });
+  for (const prefs of [next, Preferences.decode(Preferences.encode(next).finish())]) {
+    const { scheduling, reviewing, editing } = prefs;
+    expect([scheduling?.rollover, scheduling?.learnAheadSecs, scheduling?.dayLearnFirst]).toEqual([0, 600, false]);
+    expect([reviewing?.showIntervalsOnButtons, reviewing?.showRemainingDueCounts, reviewing?.interruptAudioWhenAnswering]).toEqual([false, false, false]);
+    expect(editing?.addingDefaultsToCurrentDeck).toBe(false);
+  }
+  expect(stored.reviewing?.interruptAudioWhenAnswering).toBe(true);
+});
 
 it('keeps everything stored since the screen was read, and every quick change', async () => {
   engine.prefs = { scheduling: { rollover: 4, learnAheadSecs: 1200 }, reviewing: { showIntervalsOnButtons: true } };
