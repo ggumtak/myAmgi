@@ -119,6 +119,12 @@ export function afterGrade(stage: Stage, id: number, queue: number, due?: number
     greens: Math.max(0, stage.greens - Number(queue === 2 || queue === 3)) };
 }
 
+/** The step of a card just hidden outside Today, unless something else wrote in between. */
+export async function hideStep(result: AnkiTypes.collection.OpChangesWithCount) {
+  const s = result.count ? await status().catch(() => null) : null;
+  return s && EDITS.hide.includes(s.undo ?? '') ? s.lastStep : undefined;
+}
+
 // A deck selection is an undoable operation. Only follow selections made
 // by this controller, and never walk past the recorded answer into history.
 export class TodayStudy {
@@ -250,6 +256,15 @@ export class TodayStudy {
     return fresh.due > (await timing()).today;
   }
 
+  // A NEW card or a step was moved to today. A card of a child deck is
+  // counted when the engine offers it.
+  private becomeReview(card: Card) {
+    for (const s of this.work.stages) s.reds.delete(anki.toNumber(card.id));
+    if (anki.toNumber(card.deckId) !== this.stage.deckId) return;
+    this.stage.greens++;
+    if (card.queue === 0) this.goal++;
+  }
+
   private save(): Saved {
     const stages = this.work.stages.map(s => ({ ...s, reds: new Map(s.reds) }));
     const stocks = new Map(stages.flatMap(s => s.stock ? [[s.stock, s.stock.remaining] as const] : []));
@@ -277,7 +292,9 @@ export class TodayStudy {
     }
     // Also when nothing changed: the response to an earlier try may have been lost.
     if (cards) {
-      if (await this.leaves(card).catch(() => true)) this.hidden = { card, cards };
+      const leaves = await this.leaves(card).catch(() => true);
+      if (leaves || card.queue === 0) this.hidden = { card, cards };
+      if (!leaves && (card.queue === 0 || card.queue === 1)) this.becomeReview(card);
       this.invalidateSnapshot();
     }
     const s = await status().catch(() => null);

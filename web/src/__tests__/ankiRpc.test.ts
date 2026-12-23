@@ -1992,6 +1992,29 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
     return { deckId, ids, review };
   }
 
+  it.runIf(import.meta.env.TODAY_CHROME)('takes back only what its toast names in ordinary study', { timeout: 60000 }, async ctx => {
+    if (!proc || !engineOrder) return ctx.skip();
+    const deck = await decks.createSimpleDeck('UndoToast');
+    ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
+    const ntid = (await notetypes.getNotetypeNames())[0].id!;
+    let made: number[] = [];
+    const { undoToasts } = await nodeImport('../../tests/undo-toast.mjs');
+    await undoToasts({ ...getAnkiRpcConfig(), deck: toNumber(deck),
+      add: async (names: string[]) => {
+        if (made.length) await notes.removeNotes(made);
+        const added = [];
+        for (const name of names) added.push(await notes.addNote({ notetypeId: ntid, fields: [name, 'A'], tags: [] }, deck));
+        made = added.map(n => toNumber(n.noteId));
+        return Promise.all(made.map(async id => toNumber((await notes.cardsOfNote(id))[0])));
+      },
+      state: async (id: number) => {
+        const [card] = await rows<unknown[]>('select queue,reps,due,flags from cards where id=?', [id]);
+        return { queue: card?.[0], reps: card?.[1], due: card?.[2], flags: card?.[3] };
+      },
+      status: async () => { const { undo, redo, lastStep } = await scheduler.undoStatus(); return { undo, redo, lastStep }; },
+    });
+  });
+
   it.runIf(import.meta.env.TODAY_CHROME)('never stores a record twice, on the wrong day or over newer text after a lost reply', { timeout: 60000 }, async ctx => {
     if (!proc || !engineOrder) return ctx.skip();
     const make = (name: string, fields: string[]) => notetypes.addNotetype({
@@ -3033,6 +3056,44 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
     });
   }
 
+  it('counts a step or a NEW card moved to today as one review', async ctx => {
+    if (!proc || !engineOrder) return ctx.skip();
+    const a = await coreDeck('MovedToday', 6, 3);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a.deckId]); });
+    const flow = await make(a.review, { ...stage(a.deckId, 3), course: 'kanji' });
+    const today = (card: Shown) => flow.edit('due', card, () => scheduler.setDueDate([card.id!], '0'));
+    // A red, with other reviews left.
+    const { card: red } = await head(flow);
+    await answer(flow, await head(flow), scheduler.Rating.AGAIN);
+    await head(flow);
+    await search.updateCards([{ ...await search.getCard(red!.id!), due: Math.floor(Date.now() / 1000) - 5 }]);
+    flow.observeStatus(await scheduler.undoStatus());
+    const due = (await search.getCard(red!.id!));
+    expect(due.queue).toBe(1);
+    expect(flow.counts).toMatchObject({ reviews: 2, learning: 1, fresh: 3 });
+    expect(await today(due)).toBeDefined();
+    expect(flow.counts).toMatchObject({ reviews: 3, learning: 0, fresh: 3 });
+    await head(flow);
+    expect(flow.counts).toMatchObject({ reviews: 3, learning: 0, fresh: 3 });
+    let entry = await head(flow);
+    while (entry.card!.queue === 2) { await answer(flow, entry); entry = await head(flow); }
+    // A NEW card.
+    expect(flow.counts).toMatchObject({ reviews: 0, learning: 0, fresh: 3 });
+    const before = plan(flow);
+    expect(await today(entry.card!)).toBeDefined();
+    const moved = await head(flow);
+    expect(moved.card!.id).toEqual(entry.card!.id);
+    expect(moved.card!.queue).toBe(2);
+    expect(flow.counts).toMatchObject({ reviews: 1, learning: 0, fresh: 2 });
+    expect(await undo(flow)).toBeTruthy();
+    await head(flow);
+    expect(plan(flow)).toEqual(before);
+    await today(entry.card!);
+    await head(flow);
+    expect(await finish(flow)).toHaveLength(3);
+    expect(flow.counts.total).toBe(0);
+  });
+
   // Grades, edits, taps that change nothing, Undo, Redo, sync and other
   // writers in any order, against a plain list of what Undo has to restore.
   for (const seed of [6004, 6010, 6022, 6037, 6043, 6074, 6101, 6118, 6120, 6133]) {
@@ -3088,7 +3149,10 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
             if (!keeps) {
               await show();
               expect(toNumber(entry.card!.id)).toBe(top!.id);
-              if (top!.epoch === epoch()) expect(plan(flow)).toEqual(top!.plan);
+              // A finished stage may be gone already.
+              const open = ({ stages, ...rest }: State['plan']) =>
+                ({ ...rest, stages: stages.filter(s => s.slots + s.greens + s.reds.size) });
+              if (top!.epoch === epoch()) expect(open(plan(flow))).toEqual(open(top!.plan));
             }
           } else if (roll < 35) {
             const before = flow.canRedo(await scheduler.undoStatus()) && await state(entry.card!);
@@ -3099,15 +3163,16 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
             await show();
           } else if (roll < 60) {
             const { card } = entry;
-            // Resetting a NEW card, or moving it back into today, has its own rules.
-            const names = Object.keys(edits).filter(n => n !== 'forget');
+            // Resetting a NEW card changes nothing that is compared here.
+            const names = [...Object.keys(edits).filter(n => n !== 'forget'), 'today'];
             const name = names[random(names.length)], value = random(3);
             const before = await state(card!, !annotation(name));
             trace.push(name);
             const step = name === 'flag' ? await flow.edit('flag', card!, () => scheduler.setFlag([card!.id!], value))
+              : name === 'today' ? await flow.edit('due', card!, () => scheduler.setDueDate([card!.id!], '0'))
               : name === 'star' && value ? await flow.edit('star', card!, () => search.removeNoteTags([card!.noteId!], 'marked'))
               : await edits[name](flow, card!);
-            const same = JSON.stringify(await everything()) === JSON.stringify(before.db);
+            const same = name !== 'today' && JSON.stringify(await everything()) === JSON.stringify(before.db);
             expect(step === undefined).toBe(same);
             if (!same) { done.push(before); shift(); }
             if (!annotation(name)) await show();

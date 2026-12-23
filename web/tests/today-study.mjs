@@ -183,6 +183,11 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     const star = page.getByRole('button', { name: '별표 표시', exact: true });
     await star.click();
     await page.getByText('노트에 별표를 표시했습니다.').waitFor();
+    // A connection that breaks says so in words, and nothing is taken back twice.
+    await page.route(baseUrl + '/_anki/undo', r => r.abort(), { times: 1 });
+    await undo.click();
+    await page.getByText('앱 안에서 잠시 응답이 없었어요.').waitFor();
+    assert.equal(await page.getByText('Failed to fetch').count(), 0);
     await undo.click();
     await page.getByText('되돌림: 태그 업데이트').waitFor();
     assert.equal(await star.getAttribute('aria-pressed'), 'false');
@@ -219,6 +224,12 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
       await word('W02');
       await progress(4, 29);
     } else assert.equal(await page.locator('.amgi-toast-action').count(), 0);
+    // The dialog promises only what this engine can do.
+    await page.getByRole('button', { name: '학습 메뉴' }).click();
+    await page.getByRole('dialog').getByText('노트 삭제', { exact: true }).click();
+    await page.getByText(reviewsFirst ? '실수로 삭제해도 위쪽 되돌리기로 되살릴 수 있어요.'
+      : '오늘 공부에서는 삭제하면 되돌리기로 되살릴 수 없어요.').waitFor();
+    await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click();
     let done = 4, total = 29, left = 25;
     if (reviewsFirst) {
       // The grade is stored, its response is lost and nothing can be read either.
