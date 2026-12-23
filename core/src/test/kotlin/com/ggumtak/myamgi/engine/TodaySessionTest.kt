@@ -152,6 +152,8 @@ class TodaySessionTest {
             """{"kind":"query","sql":"update col set crt = crt - 2592000","args":[],"first_row_only":false}""")) }
         AnkiEngine.closeCollection()
         val hour = hourBeforeDayStart()
+        // Opening already started the day this moved back from, so let the engine meet it again.
+        AnkiEngine.withBackend { it.setConfigJson("lastUnburied", ByteString.copyFromUtf8("0"), false) }
         config(mix, bury = true)
         AnkiEngine.setCurrentDeck(1)
         val (review, sibling) = note(1, "word", true)
