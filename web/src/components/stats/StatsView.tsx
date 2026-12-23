@@ -269,7 +269,7 @@ const StatsHeatmapCard = memo(function StatsHeatmapCard({
           <span className="amgi-chip amgi-heat-chip">
             <span className="amgi-heat-chip-label">오늘</span>
             <span className="amgi-heat-chip-val tabular">
-              {heatmapInfo.todayTotal.toLocaleString('ko-KR')}장
+              {heatmapInfo.todayTotal.toLocaleString('ko-KR')}회
             </span>
           </span>
           <span
@@ -345,7 +345,7 @@ const StatsHeatmapCard = memo(function StatsHeatmapCard({
                         }`.trim()}
                         aria-label={`${formatKoFullDate(cell.date)}${
                           cell.offset === 0 ? ' (오늘)' : ''
-                        } ${cell.count}장 학습`}
+                        } ${cell.count}회 학습`}
                         onClick={() => setSelectedHeatCell(cell)}
                         onKeyDown={(e) => handleHeatKeyDown(e, cell)}
                       />
@@ -363,7 +363,7 @@ const StatsHeatmapCard = memo(function StatsHeatmapCard({
           {selectedHeatCell
             ? `${formatKoFullDate(selectedHeatCell.date)}${
                 selectedHeatCell.offset === 0 ? ' (오늘)' : ''
-              } · ${selectedHeatCell.count.toLocaleString('ko-KR')}장 학습`
+              } · ${selectedHeatCell.count.toLocaleString('ko-KR')}회 학습`
             : '날짜 칸을 누르면 상세 기록을 볼 수 있어요'}
         </span>
         <span className="amgi-heat-legend" aria-hidden="true">
@@ -1302,12 +1302,12 @@ export const StatsView: React.FC = () => {
 
               <div className="amgi-stats-metric-grid">
                 <div className="amgi-stats-metric-cell">
-                  <span className="amgi-stats-metric-label">학습 카드</span>
+                  <span className="amgi-stats-metric-label">오늘 학습 횟수</span>
                   <span className="amgi-stats-metric-val">
-                    {answerCount.toLocaleString('ko-KR')}장
+                    {answerCount.toLocaleString('ko-KR')}회
                   </span>
                   <span className="amgi-stats-metric-sub">
-                    {answerCount === 0 ? '아직 학습 전' : '오늘 전체 응답'}
+                    {answerCount === 0 ? '아직 학습 전' : '같은 카드 반복 포함'}
                   </span>
                 </div>
                 <div className="amgi-stats-metric-cell">
@@ -1325,7 +1325,7 @@ export const StatsView: React.FC = () => {
                   <span className="amgi-stats-metric-label">학습 시간</span>
                   <span className="amgi-stats-metric-val">{formatDurationShort(answerMillis)}</span>
                   <span className="amgi-stats-metric-sub">
-                    {answerCount > 0 ? `카드당 ${avgSec}초` : '—'}
+                    {answerCount > 0 ? `1회당 평균 ${avgSec}초` : '—'}
                   </span>
                 </div>
                 <div className="amgi-stats-metric-cell">
@@ -1349,17 +1349,17 @@ export const StatsView: React.FC = () => {
                   <span className="amgi-stats-metric-sub">{rememberedSummary.sub}</span>
                 </div>
                 <div className="amgi-stats-metric-cell">
-                  <span className="amgi-stats-metric-label">이번 주 학습량</span>
+                  <span className="amgi-stats-metric-label">최근 7일 학습량</span>
                   <span className="amgi-stats-metric-val">
                     {weeklyDelta.thisWeek.toLocaleString('ko-KR')}회
                   </span>
                   <span className="amgi-stats-metric-sub">
                     {weeklyDelta.prevWeek > 0
-                      ? `지난 주 대비 ${weeklyDelta.diff >= 0 ? '+' : ''}${weeklyDelta.diff.toLocaleString('ko-KR')}회 (${
+                      ? `그전 7일 대비 ${weeklyDelta.diff >= 0 ? '+' : ''}${weeklyDelta.diff.toLocaleString('ko-KR')}회 (${
                           weeklyDelta.pctDelta !== null && weeklyDelta.pctDelta >= 0 ? '+' : ''
                         }${weeklyDelta.pctDelta}%)`
                       : weeklyDelta.thisWeek > 0
-                        ? '지난 주 기록 없음'
+                        ? '그전 7일 기록이 없어요'
                         : '최근 2주 기록 없음'}
                   </span>
                 </div>
