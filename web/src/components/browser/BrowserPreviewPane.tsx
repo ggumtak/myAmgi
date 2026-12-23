@@ -351,7 +351,7 @@ export function BrowserPreviewContent({
     try {
       if (isSuspended) {
         await anki.restoreBuriedAndSuspendedCards([cardIdNum]);
-        showToast('일시중단를 해제했습니다.', 'info', undoAction);
+        showToast('일시중단을 해제했습니다.', 'info', undoAction);
       } else {
         await anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.SUSPEND);
         showToast('카드를 일시중단했습니다.', 'info', undoAction);

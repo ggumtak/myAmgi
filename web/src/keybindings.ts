@@ -105,7 +105,7 @@ export const STUDY_ACTION_LABELS: Record<StudyActionId, string> = {
   replayAudio: '소리 다시 듣기',
   stopAudio: '소리 멈추기',
   editNote: '노트 편집',
-  mark: '표시',
+  mark: '별표',
   buryCard: '카드 내일로 미루기',
   buryNote: '노트 내일로 미루기',
   suspendCard: '카드 일시중단',

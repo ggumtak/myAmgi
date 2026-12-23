@@ -68,7 +68,7 @@ function ReminderControls() {
       <SettingRow
         label="매일 알림 받기"
         htmlFor="daily-reminder"
-        description="아직 학습하지 않았고 복습할 카드가 있는 날에만 하루 한 번 알려 드려요."
+        description="아직 학습하지 않았고 학습할 카드가 있는 날에만 하루 한 번 알려 드려요."
         control={
           <Switch
             id="daily-reminder"

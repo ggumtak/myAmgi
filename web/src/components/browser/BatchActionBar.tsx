@@ -305,7 +305,7 @@ export function BatchActionBar({
         finishSuccess(`카드 ${cardIds.length}장을 일시중단했습니다.`);
       } else {
         await anki.restoreBuriedAndSuspendedCards(cardIds);
-        finishSuccess(`카드 ${cardIds.length}장의 일시중단를 해제했습니다.`);
+        finishSuccess(`카드 ${cardIds.length}장의 일시중단을 해제했습니다.`);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '상태 변경에 실패했습니다.', 'error');

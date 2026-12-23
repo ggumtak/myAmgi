@@ -1,4 +1,8 @@
+import { useLayoutEffect, useRef } from 'react';
 import { SheetOrDialog } from '../../ui';
+
+/** A double tap on the button that opened the question must not also answer it. */
+const SECOND_TAP_MS = 400;
 
 /** One more tap before something is deleted, naming what and how many. */
 export function ConfirmDelete({
@@ -16,6 +20,10 @@ export function ConfirmDelete({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const openedAt = useRef(0);
+  useLayoutEffect(() => {
+    if (open) openedAt.current = performance.now();
+  }, [open]);
   return (
     <SheetOrDialog
       open={open}
@@ -26,7 +34,8 @@ export function ConfirmDelete({
           <button type="button" className="amgi-btn amgi-btn-secondary" onClick={onCancel}>
             취소
           </button>
-          <button type="button" className="amgi-btn amgi-btn-danger" onClick={onConfirm}>
+          <button type="button" className="amgi-btn amgi-btn-danger"
+            onClick={() => { if (performance.now() - openedAt.current >= SECOND_TAP_MS) onConfirm(); }}>
             {action}
           </button>
         </>
