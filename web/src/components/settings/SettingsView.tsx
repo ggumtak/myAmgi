@@ -240,13 +240,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
 
   // Loads Anki preferences independently without blocking non-Anki settings pages.
   const hasLoadedAnkiRef = useRef(false);
+  /** Counts the changes made here, so that an older read or write never covers a newer one. */
+  const ankiPrefsChangeRef = useRef(0);
   const loadAnkiPrefs = useCallback(async () => {
+    const change = ankiPrefsChangeRef.current;
     const firstLoad = !hasLoadedAnkiRef.current;
     if (firstLoad) setAnkiPrefsLoading(true);
     setAnkiPrefsError(null);
     try {
       const loadedAnkiPrefs = await anki.getPreferences();
-      setAnkiPrefs(loadedAnkiPrefs);
+      if (change === ankiPrefsChangeRef.current) setAnkiPrefs(loadedAnkiPrefs);
       hasLoadedAnkiRef.current = true;
     } catch (err) {
       const msg =
@@ -281,9 +284,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     await Promise.all([loadAnkiPrefs(), loadHostMeta()]);
   }, [loadAnkiPrefs, loadHostMeta]);
 
+  // A restore, an import or a sync can replace the stored preferences while this is open.
   useEffect(() => {
     void loadAnkiPrefs();
-  }, [loadAnkiPrefs]);
+  }, [loadAnkiPrefs, collectionVersion]);
 
   const needsHostMeta =
     page === null || page === 'backup' || page === 'tools' || page === 'about';
@@ -332,34 +336,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     }
   }, [showBackups]);
 
-  const updateAnkiReviewingPref = async (
+  const patchAnkiPrefs = async (
+    group: 'reviewing' | 'scheduling' | 'editing',
+    patch: Parameters<typeof anki.patchPreferences>[1],
+    onSaved?: () => void
+  ) => {
+    if (!ankiPrefs) return;
+    const change = ++ankiPrefsChangeRef.current;
+    setAnkiPrefs((prev) => prev && anki.withPatch(prev, group, patch));
+    try {
+      const saved = await anki.patchPreferences(group, patch);
+      if (change === ankiPrefsChangeRef.current) setAnkiPrefs(saved);
+      onSaved?.();
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : '설정을 저장하지 못했습니다.',
+        'error'
+      );
+      void loadAnkiPrefs();
+    }
+  };
+
+  const updateAnkiReviewingPref = (
     patch: Partial<{
       showIntervalsOnButtons: boolean;
       showRemainingDueCounts: boolean;
       interruptAudioWhenAnswering: boolean;
     }>
-  ) => {
-    if (!ankiPrefs) return;
-    const nextPrefs: anki.Preferences = {
-      ...ankiPrefs,
-      reviewing: {
-        ...(ankiPrefs.reviewing ?? {}),
-        ...patch,
-      },
-    };
-    setAnkiPrefs(nextPrefs);
-    try {
-      await anki.setPreferences(nextPrefs);
-    } catch (err) {
-      setAnkiPrefs(ankiPrefs);
-      showToast(
-        err instanceof Error ? err.message : '설정을 저장하지 못했습니다.',
-        'error'
-      );
-    }
-  };
+  ) => patchAnkiPrefs('reviewing', patch);
 
-  const updateAnkiSchedulingPref = async (
+  const updateAnkiSchedulingPref = (
     patch: Partial<{
       rollover: number;
       learnAheadSecs: number;
@@ -367,54 +373,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       dayLearnFirst: boolean;
     }>,
     successMsg?: string
-  ) => {
-    if (!ankiPrefs) return;
-    const nextPrefs: anki.Preferences = {
-      ...ankiPrefs,
-      scheduling: {
-        ...(ankiPrefs.scheduling ?? {}),
-        ...patch,
-      },
-    };
-    setAnkiPrefs(nextPrefs);
-    try {
-      await anki.setPreferences(nextPrefs);
+  ) =>
+    patchAnkiPrefs('scheduling', patch, () => {
       bumpCollection();
       if (successMsg) showToast(successMsg, 'success');
-    } catch (err) {
-      setAnkiPrefs(ankiPrefs);
-      showToast(
-        err instanceof Error ? err.message : '설정을 저장하지 못했습니다.',
-        'error'
-      );
-    }
-  };
+    });
 
-  const updateAnkiEditingPref = async (
+  const updateAnkiEditingPref = (
     patch: Partial<{
       pasteStripsFormatting: boolean;
       addingDefaultsToCurrentDeck: boolean;
     }>
-  ) => {
-    if (!ankiPrefs) return;
-    const nextPrefs: anki.Preferences = {
-      ...ankiPrefs,
-      editing: {
-        ...(ankiPrefs.editing ?? {}),
-        ...patch,
-      },
-    };
-    setAnkiPrefs(nextPrefs);
-    try {
-      await anki.setPreferences(nextPrefs);
-    } catch (err) {
-      setAnkiPrefs(ankiPrefs);
-      showToast(
-        err instanceof Error ? err.message : '설정을 저장하지 못했습니다.',
-        'error'
-      );
-    }
-  };
+  ) => patchAnkiPrefs('editing', patch);
 
   const updateRolloverHour = async (hour: number) => {
     const clamped = ((Math.round(hour) % 24) + 24) % 24;

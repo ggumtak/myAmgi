@@ -23,6 +23,7 @@ import {
   RELEARN_STEP_PRESETS,
   applyTouchedDraft,
   clampIntDraft,
+  configsForSave,
   countSubdecks,
   formatIntervalDaysHint,
   formatStepsToText,
@@ -30,12 +31,13 @@ import {
   getReviewOrderOptions,
   hasInterdaySteps,
   matchingQuickPresetId,
-  orderConfigsForSave,
   parseStepsText,
   stepMaxInterval,
   type DraftKey,
   type QuickPreset,
 } from './deckOptionsLogic';
+import { inTurn } from '../../collectionTurn';
+import { copy } from '../../copy/edits';
 import { Disclosure } from './Disclosure';
 import './options.css';
 
@@ -56,6 +58,8 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
   const [loadErrorLog, setLoadErrorLog] = useState<string | undefined>(undefined);
 
   const [selectedConfigId, setSelectedConfigId] = useState<number>(1);
+  const selectedConfigIdRef = useRef(selectedConfigId);
+  selectedConfigIdRef.current = selectedConfigId;
   const [pendingPresetId, setPendingPresetId] = useState<number | null>(null);
   const [applyToSubdecks, setApplyToSubdecks] = useState(false);
 
@@ -311,6 +315,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
   const handleOptimizeFsrs = async () => {
     if (!activeConfig?.config || optimizing) return;
+    const configId = selectedConfigId;
     if (!relearnStepsParsed.valid) {
       showToast('다시 외우는 간격을 먼저 올바르게 입력해 주세요. (예: 10m)', 'error');
       return;
@@ -337,6 +342,8 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
         healthCheck: Boolean(data?.fsrsHealthCheck),
       });
 
+      // The result belongs to the preset it was computed for.
+      if (selectedConfigIdRef.current !== configId) return;
       const count = res.fsrsItems ?? 0;
       if (res.params && res.params.length > 0) {
         setOptimizedParams(res.params);
@@ -367,6 +374,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
 
   const handleComputeOptimalRetention = async () => {
     if (!activeConfig?.config || computingRetention) return;
+    const configId = selectedConfigId;
     setComputingRetention(true);
     setOptimizeStatusMsg(null);
     try {
@@ -398,6 +406,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
         learningStepCount: learnStepsParsed.steps.length,
         relearningStepCount: relearnStepsParsed.steps.length,
       });
+      if (selectedConfigIdRef.current !== configId) return;
       const pct = Math.min(97, Math.max(70, Math.round(optimal * 100)));
       setDesiredRetentionPct(pct);
       touch('desiredRetention');
@@ -449,75 +458,70 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
       const retentionDecimal = Number((desiredRetentionPct / 100).toFixed(2));
       const effectiveApplySubdecks = subdeckCount === 0 ? false : applyToSubdecks;
 
-      const updatedList = (data.allConfig ?? []).map((entry) => {
-        const cfg = entry.config;
-        if (!cfg) return {};
-        if (toNumber(cfg.id) !== targetConfigId) {
-          return cfg;
-        }
-        const inner = cfg.config ?? {};
-        const nextInner = applyTouchedDraft(
-          inner,
-          {
-            newPerDay: finalNewPerDay,
-            reviewsPerDay: finalReviewsPerDay,
-            learnSteps: learnStepsParsed.steps,
-            relearnSteps: relearnStepsParsed.steps,
-            desiredRetention: retentionDecimal,
-            maximumReviewInterval: finalMaxInterval,
-            newCardGatherPriority: newGatherPriority,
-            newCardSortOrder: newSortOrder,
-            newMix,
-            reviewOrder,
-            leechThreshold: finalLeechThreshold,
-            leechAction,
-            buryNew,
-            buryReviews,
-            buryInterdayLearning,
-            disableAutoplay,
-            skipQuestionWhenReplayingAnswer: skipQuestionAudio,
-            showTimer,
-            stopTimerOnAnswer,
-            capAnswerTimeToSecs: finalCapAnswerSecs,
-          },
-          touchedRef.current
-        );
+      const saved = await inTurn(async () => {
+        const stored = await anki.getDeckConfigsForUpdate(deckId);
+        const configs = configsForSave(data, stored, targetConfigId, (inner) => {
+          const nextInner = applyTouchedDraft(
+            inner,
+            {
+              newPerDay: finalNewPerDay,
+              reviewsPerDay: finalReviewsPerDay,
+              learnSteps: learnStepsParsed.steps,
+              relearnSteps: relearnStepsParsed.steps,
+              desiredRetention: retentionDecimal,
+              maximumReviewInterval: finalMaxInterval,
+              newCardGatherPriority: newGatherPriority,
+              newCardSortOrder: newSortOrder,
+              newMix,
+              reviewOrder,
+              leechThreshold: finalLeechThreshold,
+              leechAction,
+              buryNew,
+              buryReviews,
+              buryInterdayLearning,
+              disableAutoplay,
+              skipQuestionWhenReplayingAnswer: skipQuestionAudio,
+              showTimer,
+              stopTimerOnAnswer,
+              capAnswerTimeToSecs: finalCapAnswerSecs,
+            },
+            touchedRef.current
+          );
 
-        if (optimizedParams && optimizedParams.length > 0) {
-          if (optimizedParams.length >= 21 || (inner.fsrsParams_6?.length ?? 0) > 0) {
-            nextInner.fsrsParams_6 = optimizedParams;
-          } else {
-            nextInner.fsrsParams_5 = optimizedParams;
+          if (optimizedParams && optimizedParams.length > 0) {
+            if (optimizedParams.length >= 21 || (inner.fsrsParams_6?.length ?? 0) > 0) {
+              nextInner.fsrsParams_6 = optimizedParams;
+            } else {
+              nextInner.fsrsParams_5 = optimizedParams;
+            }
           }
-        }
 
-        return {
-          ...cfg,
-          config: nextInner,
-        };
+          return nextInner;
+        });
+        if (!configs) return false;
+
+        await anki.updateDeckConfigs({
+          targetDeckId: deckId,
+          // Anki assigns the LAST config to targetDeckId (and children when APPLY_TO_CHILDREN).
+          configs,
+          removedConfigIds: [],
+          mode: effectiveApplySubdecks
+            ? UpdateDeckConfigsMode.UPDATE_DECK_CONFIGS_MODE_APPLY_TO_CHILDREN
+            : UpdateDeckConfigsMode.UPDATE_DECK_CONFIGS_MODE_NORMAL,
+          cardStateCustomizer: stored.cardStateCustomizer ?? '',
+          limits: stored.currentDeck?.limits ?? undefined,
+          newCardsIgnoreReviewLimit: Boolean(stored.newCardsIgnoreReviewLimit),
+          fsrs: fsrsEnabled === initialFsrsEnabled ? Boolean(stored.fsrs) : fsrsEnabled,
+          applyAllParentLimits: Boolean(stored.applyAllParentLimits),
+          fsrsReschedule: false,
+          fsrsHealthCheck: Boolean(stored.fsrsHealthCheck),
+        });
+        return true;
       });
-
-      // Anki assigns the LAST config to targetDeckId (and children when APPLY_TO_CHILDREN).
-      const orderedConfigs = orderConfigsForSave(
-        updatedList,
-        (c) => toNumber((c as anki.DeckConfig).id) === targetConfigId
-      );
-
-      await anki.updateDeckConfigs({
-        targetDeckId: deckId,
-        configs: orderedConfigs,
-        removedConfigIds: [],
-        mode: effectiveApplySubdecks
-          ? UpdateDeckConfigsMode.UPDATE_DECK_CONFIGS_MODE_APPLY_TO_CHILDREN
-          : UpdateDeckConfigsMode.UPDATE_DECK_CONFIGS_MODE_NORMAL,
-        cardStateCustomizer: data.cardStateCustomizer ?? '',
-        limits: data.currentDeck?.limits ?? undefined,
-        newCardsIgnoreReviewLimit: Boolean(data.newCardsIgnoreReviewLimit),
-        fsrs: fsrsEnabled,
-        applyAllParentLimits: Boolean(data.applyAllParentLimits),
-        fsrsReschedule: false,
-        fsrsHealthCheck: Boolean(data.fsrsHealthCheck),
-      });
+      if (!saved) {
+        showToast(copy['options.changed'], 'error');
+        return;
+      }
 
       bumpCollection();
       showToast(
@@ -570,6 +574,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
     optimizedParams,
     deckId,
     fsrsEnabled,
+    initialFsrsEnabled,
     bumpCollection,
     showToast,
     goBack,
@@ -685,6 +690,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     id="opt-preset-select"
                     className="amgi-select"
                     value={selectedConfigId}
+                    disabled={optimizing || computingRetention}
                     onChange={(e) => handleSelectPreset(Number(e.target.value))}
                   >
                     {(data?.allConfig ?? []).map((entry) => {

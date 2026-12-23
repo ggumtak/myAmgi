@@ -1,3 +1,4 @@
+import { inTurn } from './collectionTurn';
 import { observeOperation } from './pendingOperations';
 import { withReadTimeout } from './anki/readDeadline';
 
@@ -481,11 +482,11 @@ export const host = {
     signal?: AbortSignal,
     opts?: { forceMedia?: boolean }
   ) =>
-    postHost<{ mode: string; forceMedia?: boolean }, SyncRunResult>(
+    inTurn(() => postHost<{ mode: string; forceMedia?: boolean }, SyncRunResult>(
       'sync.run',
       opts?.forceMedia !== undefined ? { mode, forceMedia: opts.forceMedia } : { mode },
       signal
-    ),
+    )),
 
   syncAbort: (signal?: AbortSignal) =>
     postHost<Record<string, never>, SyncStatus>('sync.abort', {}, signal),
@@ -503,7 +504,7 @@ export const host = {
     postHost<Record<string, never>, BackupListResponse>('backup.list', {}, signal),
 
   backupRestore: (name: string, signal?: AbortSignal) =>
-    postHost<{ name: string }, BackupRestoreResponse>('backup.restore', { name }, signal),
+    inTurn(() => postHost<{ name: string }, BackupRestoreResponse>('backup.restore', { name }, signal)),
 
   transferExport: () => postHost<Record<string, never>, ExportResult>('transfer.export'),
 
@@ -516,12 +517,12 @@ export const host = {
     postHost<{ id: string }, { ok: boolean }>('transfer.cancel', { id }),
 
   transferApply: (args: { id: string; replace: true }) =>
-    postHost<typeof args, BackupRestoreResponse>('transfer.apply', args),
+    inTurn(() => postHost<typeof args, BackupRestoreResponse>('transfer.apply', args)),
 
   importFile: (
     args: { path: string; name?: string; replace?: boolean },
     signal?: AbortSignal
-  ) => postHost<typeof args, ImportFileResult>('import.file', args, signal),
+  ) => inTurn(() => postHost<typeof args, ImportFileResult>('import.file', args, signal)),
 
   exportPackage: (
     args: {
