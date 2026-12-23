@@ -136,12 +136,13 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
               showToast(copy['undo.tooLate']);
               return;
             }
-            bumpCollection();
-            await loadTags();
             showToast(copy['tag.undone'], 'success');
           } catch (err) {
             showToast(err instanceof Error ? err.message : '작업을 되돌리지 못했습니다.', 'error');
           }
+          // Also after an error: the undo may have been stored although its reply was lost.
+          bumpCollection();
+          await loadTags();
         },
       });
     } catch (err) {

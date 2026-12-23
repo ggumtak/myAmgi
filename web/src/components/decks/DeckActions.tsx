@@ -251,11 +251,12 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
               showToast(copy['undo.tooLate'], 'info');
               return;
             }
-            bumpCollection();
             showToast('덱 삭제를 되돌렸습니다.', 'info');
           } catch {
             showToast('되돌리지 못했습니다.', 'error');
           }
+          // Also after an error: the undo may have been stored although its reply was lost.
+          bumpCollection();
         },
       });
     } catch (err) {
