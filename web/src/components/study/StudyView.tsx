@@ -4,7 +4,9 @@ import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
 import { resolveVoice } from '../../audio/voice';
 import { checkedStates, currentToday } from '../../jlpt/TodayStudy';
+import { jlptDeckPatch } from '../../home/jlptLead';
 import { todayProgress } from '../../jlpt/studyPlan';
+import { leaveToPlan, replaceEntry, START_HASH } from '../../jlpt/startOnce';
 import { invalidatePlan } from '../../jlpt/availability';
 import * as host from '../../host';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
@@ -280,6 +282,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const {
     prefs,
     setPref,
+    patchPrefsFromLatest,
     resolvedTheme,
     collectionVersion,
     bumpCollection,
@@ -1197,7 +1200,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const loadedVersionRef = useRef(collectionVersion);
   useEffect(() => {
     if (today && !flow) {
-      window.location.replace('#/jlpt?start=1');
+      replaceEntry(START_HASH);
       return;
     }
     if (loadedDeckIdRef.current !== deckId) {
@@ -2046,10 +2049,16 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     showToast,
   ]);
 
+  // Home offers the deck selected last. It must know when a JLPT session, not the owner, chose it.
+  const selectedDeck = !queued ? 0 : flow ? anki.toNumber(flow.deck?.id) : deckId;
+  useEffect(() => {
+    if (selectedDeck) void patchPrefsFromLatest(latest => jlptDeckPatch(latest, selectedDeck, loop));
+  }, [selectedDeck, loop, patchPrefsFromLatest]);
+
   const leaveStudy = useCallback(() => {
     stopAudio();
     if (flow) {
-      window.location.replace('#/jlpt');
+      leaveToPlan();
       return;
     }
     if (!activeCard) {

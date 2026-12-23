@@ -1,12 +1,16 @@
 import type { HostPrefs } from '../host';
 import { DEFAULT_DAILY, LEVELS, readDaily, validDate, type DailySettings, type Goal, type Level } from './settings';
-import { paceStatus, timeline } from './plan';
+import { checklist, paceStatus, timeline } from './plan';
+import { studyPlan } from './studyPlan';
+import type { KanjiDay } from './kanji';
+import type { ReadState } from './optionalRead';
 import type { Plan } from './usePlan';
+import { JLPT_SUMMARY } from '../home/jlptLead';
 
 // Host-backed copies of display state that used to live only in origin-bound localStorage.
 // A changed loopback port is a new origin, so these survive it. Both are validated on read.
 export const CLOCK_PREF = 'jlpt.goalClock.v1';
-export const SUMMARY_PREF = 'jlpt.home.summary.v1';
+export const SUMMARY_PREF = JLPT_SUMMARY;
 export const MAX_CLOCKS = 32;
 const MAX_LABEL = 64;
 
@@ -96,11 +100,35 @@ export function summary(plan: Plan) {
     next: reviews.label || '',
   };
 }
-export type Summary = ReturnType<typeof summary>;
+/** `kanji` and `end` need their own read after the first paint. Both are absent until it is done. */
+export type Summary = ReturnType<typeof summary> & {
+  /** Left today, "optional" once today's sitting is done, "none" without kanji decks. */
+  kanji?: number | 'optional' | 'none';
+  /** Nothing is left to start. For "limit", `next` names the deck. */
+  end?: 'done' | 'order' | 'limit';
+};
+const ends = ['done', 'order', 'limit'];
+
+/** Adds the new kanji and the end of the day. Until they are read (undefined), `last` from the same day stands in. */
+export function withKanji(plan: Plan, day: KanjiDay | null | undefined, last?: Summary): Summary {
+  const base = summary(plan);
+  const none = { introduced: 0 };
+  const kanji = day ? checklist({ reviews: {}, kanji: day, words: none, grammar: none }, plan.day, plan.goal,
+    plan.daily, 0, plan.progress).kanji : undefined;
+  const { stages, blocked, limits } = studyPlan({ ...plan, kanji });
+  const known = day === undefined ? last?.kanji : !kanji ? 'none' : kanji.done && kanji.target ? 'optional' : kanji.remaining;
+  const end = stages.length ? undefined : day === undefined ? last?.end : blocked.size ? 'order' : limits.length ? 'limit' : 'done';
+  return { ...base, ...(known !== undefined && { kanji: known }), ...(end && { end }),
+    ...(end === 'limit' && { next: (day === undefined ? last!.next : limits[0].label).slice(0, MAX_LABEL) }) };
+}
 const summaryKeys: (keyof Summary)[] = ['level', 'date', 'countdown', 'status', 'due', 'words', 'grammar', 'started', 'count', 'next'];
 
 export function validSummary(value: unknown, id: string): value is Summary {
-  if (!isObject(value) || !exactKeys(value, summaryKeys)) return false;
+  if (!isObject(value)) return false;
+  const { kanji, end, ...amounts } = value;
+  if (!exactKeys(amounts, summaryKeys)) return false;
+  if ('kanji' in value && kanji !== 'optional' && kanji !== 'none' && !(Number.isSafeInteger(kanji) && Number(kanji) >= 0)) return false;
+  if ('end' in value && !ends.includes(end as string)) return false;
   const s = value as Summary;
   const [, day, , level, date] = id.split('/');
   return LEVELS.includes(s.level) && typeof s.date === 'string' && validDate(s.date)
@@ -128,6 +156,19 @@ export function lastSummary(prefs: HostPrefs): Summary | undefined {
   return last && { ...last, due: 0, words: 0, grammar: 0, started: 0 };
 }
 
+/** The last count stands in only while the read is on its way. After a failure the amount is unknown. */
+export function kanjiCount(read: ReadState<{ day: KanjiDay | null }> | undefined, last?: Summary): { day?: KanjiDay | null; last?: Summary } {
+  return !read || read.failed ? {} : read.pending ? { last } : { day: read.value?.day };
+}
+
+/** The stored summary of the same day, goal and quotas. Only the collection may have changed since. */
+export function sameDaySummary(prefs: HostPrefs, id: string): Summary | undefined {
+  const stored = prefs[SUMMARY_PREF];
+  if (!isObject(stored) || typeof stored.id !== 'string') return;
+  const [was, now] = [stored.id, id].map(value => value.split('/session/'));
+  return heldBase(was[0]) === heldBase(now[0]) && was[1] === now[1] ? readSummary(prefs, stored.id) : undefined;
+}
+
 /** Daily quotas change the remaining amounts, so they belong to the cache identity. */
 export function dailyKey(daily: DailySettings) {
   return [daily.kanjiWeekly, daily.words, daily.grammar, daily.minutes, daily.weeks].join('/');
@@ -143,7 +184,7 @@ export function summaryWrite(latest: HostPrefs, id: string, value: Summary): Hos
   const daily = readDaily(latest);
   if (!daily.showHome || !id.endsWith('/' + dailyKey(daily)) || !validSummary(value, id)) return {};
   const stored = readSummary(latest, id);
-  return stored && summaryKeys.every(k => stored[k] === value[k]) ? {} : summaryPatch(id, value);
+  return stored && [...summaryKeys, 'kanji' as const, 'end' as const].every(k => stored[k] === value[k]) ? {} : summaryPatch(id, value);
 }
 
 /** The last summary this Home card showed, kept so a reload after study does not unmount it. */

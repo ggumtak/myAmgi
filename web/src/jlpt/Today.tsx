@@ -3,7 +3,7 @@ import { CustomStudySheet } from '../components/decks/CustomStudySheet';
 import { Ear } from './Ear';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
-import { IconCheck, IconPlay } from '../ui';
+import { hasOpenModal, IconCheck, IconPlay } from '../ui';
 import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
 import { InlineRetry } from './InlineRetry';
@@ -19,6 +19,7 @@ import type { Plan } from './usePlan';
 import { plannedPath } from './continuation';
 import { copy } from '../copy/remaining';
 import { offer, studyPlan, type Course } from './studyPlan';
+import { markFromPlan, replaceEntry, startStep, type useStartOnce } from './startOnce';
 import { startToday } from './TodayStudy';
 
 function Check({ done }: { done: boolean }) {
@@ -95,7 +96,7 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
   );
 }
 
-export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetry?: ReactNode; stale?: () => void }) {
+export function Today({ plan, questionRetry, stale, start }: { plan: Plan; questionRetry?: ReactNode; stale?: () => void; start?: ReturnType<typeof useStartOnce> }) {
   const { navigate, collectionVersion, info } = useApp();
   const first = info?.todayReviewsFirstV1 === true;
   const [customDeck, setCustomDeck] = useState<{ deckId: number; newCards: number }>();
@@ -106,19 +107,21 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
     !reviewOrder.some(k => reviews.rows[k]?.pending || reviews.rows[k]?.retry);
   const waiting = [stale, plan.kanjiError && plan.retryKanji, plan.failedCourses && plan.retryCourses,
     ...reviewOrder.map(k => reviews.rows[k]?.retry)].filter(f => !!f);
+  const failed = !!plan.kanjiError || !!plan.failedCourses || reviewOrder.some(k => reviews.rows[k]?.retry);
   const session = useSession(plan.practice);
-  const step = nextStep(plan);
-  const finished = !step && !!plan.practice && !plan.questionsPending && !questionRetry;
+  const after = nextStep(plan);
+  const finished = !after && !!plan.practice && !plan.questionsPending && !questionRetry;
   const offers = useMemo(() => ({ kanji: offer(plan, work, 'kanji'), words: offer(plan, work, 'words'), grammar: offer(plan, work, 'grammar') }), [plan, work]);
   const amounts = { kanji: offers.kanji.given, words: plan.failedCourses?.has('words') ? words.remaining : offers.words.given,
     grammar: plan.failedCourses?.has('grammar') ? grammar.remaining : offers.grammar.given };
   const extra = kanji?.done && kanji.target?.newCount ? kanji.target : undefined;
   const optionalIncomplete = optionalKinds.some(kind => reviews.rows[kind]?.retry || reviews.rows[kind]?.pending);
   useEffect(() => {
-    if (ready && location.hash === '#/jlpt?start=1' && work.stages.length && Date.now() < plan.cutoff) {
-      location.replace(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
-    }
-  }, [ready, work, plan.cutoff, collectionVersion, plan.goal.level, first]);
+    if (!start?.on) return;
+    const step = startStep({ ready: !!ready, failed, work: !!work.stages.length, open: hasOpenModal(), late: Date.now() >= plan.cutoff });
+    if (step !== 'wait') start.cancel();
+    if (step === 'start') replaceEntry(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+  }, [start, ready, failed, work, plan.cutoff, collectionVersion, plan.goal.level, first]);
   // A link from another screen starts the clock once. Reloading or coming back must not start another.
   const linked = !!plan.practice && !session.pending;
   useEffect(() => {
@@ -170,7 +173,9 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
           : <button type="button" className="amgi-btn amgi-btn-blue" disabled>{copy['jlpt.today.loading']}</button>)}
         {!!ready && (work.stages.length ? <>
           <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => {
-            if (Date.now() < plan.cutoff) navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+            if (Date.now() >= plan.cutoff) return;
+            navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+            markFromPlan();
           }}>
             <IconPlay size={18} />
             {work.started ? copy['jlpt.today.resume'] : copy['jlpt.today.start']}
@@ -179,9 +184,9 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
           <strong className="jlpt-done">{work.blocked.size ? copy['loop.order'] :
             work.limits.length ? copy['jlpt.session.endLimit'](work.limits[0].label)
               : finished ? copy['jlpt.today.everything'] : copy['jlpt.today.allDone']}</strong>
-          {step && !(step.skill && session.timer) && (
+          {after && !(after.skill && session.timer) && (
             <button type="button" className="amgi-btn amgi-btn-blue" disabled={session.pending}
-              onClick={() => step.skill ? session.start(step.skill) : navigate(step.path)}>{copy['jlpt.today.next'](step.label)}</button>
+              onClick={() => after.skill ? session.start(after.skill) : navigate(after.path)}>{copy['jlpt.today.next'](after.label)}</button>
           )}
         </>)}
       </PaceSummary>

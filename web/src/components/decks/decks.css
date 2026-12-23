@@ -94,6 +94,17 @@
   font-weight: 800;
 }
 
+.amgi-goal-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 8px;
+  width: 100%;
+}
+
+.amgi-goal-scope { font-size: 13px; font-weight: 700; }
+
 .amgi-goal-copy strong {
   font-size: clamp(22px, 6vw, 29px);
   font-weight: 900;
@@ -274,6 +285,16 @@
 
 .amgi-home-start-deck, .amgi-home-start-count { font-size: 15px; }
 
+/* Leaves room for the count, so a long name takes two lines with it and not three. */
+.amgi-home-start-deck { max-width: calc(100% - 5em); }
+
+/* The parent gives way first: the deck itself is what the button starts. */
+.amgi-home-start-deck.has-parent { display: inline-flex; }
+.amgi-home-start-parent { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.amgi-home-start-parent + span { flex: none; white-space: pre; }
+.amgi-home-start.amgi-btn-secondary { gap: 7px; }
+.amgi-home-start.amgi-btn-secondary .amgi-home-start-deck { border-color: var(--line-strong); }
+
 .amgi-deck-heading {
   display: flex;
   align-items: center;
@@ -374,6 +395,15 @@
   color: var(--text);
 }
 
+:is(.amgi-deck-name, .amgi-deck-row--child .amgi-deck-row-name) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 .amgi-deck-name {
   font-size: 17px;
   font-weight: 900;
@@ -428,6 +458,10 @@
   color: var(--text-2);
   --btn-h: 44px;
 }
+
+/* The icons are far smaller than their 44 px targets. The empty margin goes to the name. */
+.amgi-deck-chevron.amgi-btn-icon { margin-inline: -8px -6px; }
+.amgi-deck-more-btn.amgi-btn-icon { margin-inline: -4px; }
 
 .amgi-deck-chevron svg {
   transform: rotate(-90deg);

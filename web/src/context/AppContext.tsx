@@ -26,6 +26,7 @@ import {
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs, deckOptionsSync } from './autoSyncRetry';
+import { backStep } from './backStep';
 import { GameContext, mergeSettings, useGameState } from '../gameGate';
 import { createPrefsQueue } from './prefsQueue';
 import { decideHidden, shouldFlush } from './studySync';
@@ -484,12 +485,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    if (isRootHash(window.location.hash || '#/decks')) {
+    const step = backStep(isRootHash(window.location.hash || '#/decks'), window.history);
+    if (step === 'exit') {
       void host.platformExit().catch(() => undefined);
       return;
     }
-
-    if (window.history.length > 1) {
+    if (step === 'home') {
+      window.location.replace('#/decks');
+      return;
+    }
+    if (step === 'history') {
       window.history.back();
       return;
     }
@@ -627,7 +632,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (mode !== 'upload') bumpCollection();
             showToast(
               err instanceof Error ? err.message : '동기화를 끝내지 못했습니다.',
-              'error'
+              'error',
+              { label: '동기화 열기', onClick: () => setSyncSheetOpen(true) }
             );
           }
         })
