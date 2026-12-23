@@ -59,8 +59,8 @@ export function useSteadyTaps(page: RefObject<HTMLElement | null>, state: 'wait'
       cancelAnimationFrame(frame);
       frame = 0;
       const next = measure();
-      // A page that gets shorter while scrolled to its end slides down as a whole.
-      const slid = !!main && main.scrollHeight < height && main.scrollTop > 0
+      // A page that gets shorter while scrolled to its end slides down as a whole, even if it now fits.
+      const slid = !!main && height > main.clientHeight && main.scrollHeight < height
         && main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
       const now = performance.now();
       for (const item of slid ? next.keys() : shifted(last!, next)) moves.set(item, now);

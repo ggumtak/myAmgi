@@ -110,8 +110,9 @@ describe.runIf(import.meta.env.TODAY_CHROME)('tap guard in Chrome', () => {
     expect(await taps()).toEqual([]);
   });
 
-  it('sees the page slide when it gets shorter at its end', async () => {
-    await run(`rows(...'abcdefghijklmnop'); foot.style.height = '60px'; document.querySelector('.amgi-main').scrollTop = 9999`);
+  // Ten controls fill the screen exactly, so without its footer that page no longer scrolls.
+  it.each(['abcdefghijklmnop', 'abcdefghi'])('sees the page slide when it gets shorter at its end: %s', async ids => {
+    await run(`rows(...'${ids}'); foot.style.height = '60px'; document.querySelector('.amgi-main').scrollTop = 9999`);
     await page.waitForTimeout(400);
     await run(`foot.style.height = 0`);
     await page.waitForTimeout(50);
