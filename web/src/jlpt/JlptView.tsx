@@ -32,7 +32,7 @@ function RunnerCelebration({ plan }: { plan: Plan }) {
 }
 
 export default function JlptView({ questions = false, practice, progress }: { progress?: boolean; questions?: boolean; practice?: 'daily' | 'retry' }) {
-  const { collectionVersion, goBack, navigate } = useApp();
+  const { collectionVersion, goBack, navigate, registerBackHandler } = useApp();
   const [section, setSection] = useState<typeof sections[number]>(progress ? sections[1] : sections[0]);
   const [settings, setSettings] = useState(false);
   const [hour, setHour] = useState(() => getHomeStreak()?.rolloverHour);
@@ -65,6 +65,16 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   useSteadyTaps(page, guard);
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
     !refreshing && !questions && section === '진도' && !!plan && completeHistory(plan));
+  // Back from a tab opened here goes to 오늘 first. A link straight to 진도 goes back to where it came from.
+  const nested = !questions && !progress && section !== '오늘';
+  useEffect(() => {
+    if (!nested) return;
+    return registerBackHandler(() => {
+      setSection('오늘');
+      page.current?.closest('.amgi-main')?.scrollTo(0, 0);
+      return true;
+    });
+  }, [nested, registerBackHandler]);
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
   const questionRetry = plan && !plan.retryJournals && !plan.questionsPending && ((!plan.questions && !plan.previewReady) || plan.questions?.partial)
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
@@ -107,7 +117,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
               )}
               {section === '오늘' && <button type="button" className="amgi-btn amgi-btn-ghost jlpt-edit-goal"
                 onClick={() => setSettings(true)}>목표 {plan.goal.level} · {plan.goal.examDate} <IconSettings size={16} /></button>}
-              {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} />}
+              {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} stale={stale ? retry : undefined} />}
               {section === '진도' && <Readiness plan={plan} open={exam => setSection(exam ? sections[2] : sections[0])} />}
               {section === '진도' && <Progress plan={plan} />}
               {section === '진도' && questionRetry}

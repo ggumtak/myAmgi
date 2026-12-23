@@ -12,7 +12,8 @@ import { focusTypes } from './questions/selection';
 import { typeLabels } from './questions/types';
 import { levelsThrough } from './scope';
 import { clock } from './questions/logic';
-import { Practice } from './Practice';
+import { Practice, RunningSession, useSession } from './Practice';
+import { linkedSkill, nextStep } from './nextStep';
 import { MockCard } from './MockCard';
 import type { Plan } from './usePlan';
 import { plannedPath } from './continuation';
@@ -94,7 +95,7 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
   );
 }
 
-export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: ReactNode }) {
+export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetry?: ReactNode; stale?: () => void }) {
   const { navigate, collectionVersion, info } = useApp();
   const first = info?.todayReviewsFirstV1 === true;
   const [customDeck, setCustomDeck] = useState<number>();
@@ -103,6 +104,11 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
   const work = useMemo(() => studyPlan(plan), [plan]);
   const ready = plan.cutoff && !plan.kanjiError && !plan.kanjiPending && !plan.failedCourses &&
     !reviewOrder.some(k => reviews.rows[k]?.pending || reviews.rows[k]?.retry);
+  const waiting = [stale, plan.kanjiError && plan.retryKanji, plan.failedCourses && plan.retryCourses,
+    ...reviewOrder.map(k => reviews.rows[k]?.retry)].filter(f => !!f);
+  const session = useSession(plan.practice);
+  const step = nextStep(plan);
+  const finished = !step && !!plan.practice && !plan.questionsPending && !questionRetry;
   const counts = courses.map(c => work.stages.reduce((n, s) => s.course === c ? n + s.slots : n, 0));
   const extra = kanji?.done && kanji.target?.newCount ? kanji.target : undefined;
   const optionalIncomplete = optionalKinds.some(kind => reviews.rows[kind]?.retry || reviews.rows[kind]?.pending);
@@ -111,6 +117,14 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
       location.replace(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
     }
   }, [ready, work, plan.cutoff, collectionVersion, plan.goal.level, first]);
+  // A link from another screen starts the clock once. Reloading or coming back must not start another.
+  const linked = !!plan.practice && !session.pending;
+  useEffect(() => {
+    const skill = linkedSkill(location.hash);
+    if (!linked || !skill) return;
+    history.replaceState(history.state, '', '#/jlpt');
+    session.start(skill);
+  }, [linked]);
 
   function newTask(title: string, quota: Plan['words']) {
     if (plan.failedCourses?.has(quota === words ? 'words' : 'grammar') && plan.retryCourses) {
@@ -140,7 +154,10 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
 
   return (
     <>
+      <RunningSession {...session} />
       <PaceSummary plan={plan}>
+        {!ready && (waiting.length ? <InlineRetry message={copy['jlpt.today.failed']} retry={() => new Set(waiting).forEach(retry => retry())} />
+          : <button type="button" className="amgi-btn amgi-btn-blue" disabled>{copy['jlpt.today.loading']}</button>)}
         {!!ready && (work.stages.length ? <>
           <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => {
             if (Date.now() < plan.cutoff) navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
@@ -149,8 +166,15 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
             {work.started ? copy['jlpt.today.resume'] : copy['jlpt.today.start']}
           </button>
           <div className="jlpt-muted jlpt-breakdown">{copy['jlpt.today.breakdown'](reviews.total, counts[0], counts[1], counts[2])}</div>
-        </> : <strong className="jlpt-done">{work.blocked.size ? copy['loop.order'] :
-          work.limits.length ? copy['jlpt.session.endLimit'](work.limits[0].label) : copy['jlpt.today.allDone']}</strong>)}
+        </> : <>
+          <strong className="jlpt-done">{work.blocked.size ? copy['loop.order'] :
+            work.limits.length ? copy['jlpt.session.endLimit'](work.limits[0].label)
+              : finished ? copy['jlpt.today.everything'] : copy['jlpt.today.allDone']}</strong>
+          {step && !(step.skill && session.timer) && (
+            <button type="button" className="amgi-btn amgi-btn-blue" disabled={session.pending}
+              onClick={() => step.skill ? session.start(step.skill) : navigate(step.path)}>{copy['jlpt.today.next'](step.label)}</button>
+          )}
+        </>)}
       </PaceSummary>
       <section className="amgi-card">
         <h2 className="jlpt-title">{copy['jlpt.today.cardsTitle']}</h2>
@@ -212,7 +236,7 @@ export function Today({ plan, questionRetry }: { plan: Plan; questionRetry?: Rea
               ) : <span className="jlpt-muted">남은 문제가 없어요.</span>}
             </li>
           )}
-          <Practice plan={plan} />
+          <Practice plan={plan} session={session} />
         </ul>
         <MockCard plan={plan} compact />
       </section>

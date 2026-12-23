@@ -297,7 +297,9 @@ describe('JLPT home entry', () => {
       expect(html).toContain(text);
     }
     expect(html).not.toContain('핵심 복습 · 완료');
-    expect(html.match(/다시 시도/g)).toHaveLength(1);
+    // One in the failed row, one where the start button belongs.
+    expect(html.match(/다시 시도/g)).toHaveLength(2);
+    expect(html).toContain('오늘 분량 일부를 불러오지 못했어요.');
   });
 
   it('offers a red from Today on either side of its timer without a per-deck launch', () => {
@@ -343,8 +345,9 @@ describe('JLPT home entry', () => {
         return renderToStaticMarkup(<Today plan={{ ...base, kanjiPending: pending, kanjiError: failed ? 'retry' : undefined,
           words: { ...base.words, target: { deckId: 9, label: 'W', newCount: 1, uncapped: 1 } } }} />);
       };
-      expect(show()).not.toContain('amgi-btn-blue');
+      expect(show()).toMatch(/amgi-btn-blue" disabled="">오늘 분량 불러오는 중</);
       await read.load();
+      expect(show()).not.toContain('불러오는 중');
       expect(show()).toContain('오늘 공부');
       expect(show()).toContain('amgi-btn-blue');
       expect(show()).not.toContain('data-course="새 한자"');

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostPrefs } from '../host';
 import { activeTimer, readRecords, records, repair, saveRecord, timerPatch } from './companionStorage';
 import { setConfigJson } from '../anki/config';
-import { eligible, removedBook, removedMock, removedSession, type Book, type Mock, type Session } from './companion';
+import { eligible, removedBook, removedMock, removedSession, timerSession, type Book, type Mock, type Session } from './companion';
 
 const shared = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('../anki/noteFields', () => ({ collectionStamp: async () => 'test' }));
@@ -24,7 +24,7 @@ it('commits locally with timer removal, restores only this writer and unions sim
   const b = device();
   const session = { at: 1000, day: '2027-01-01', skill: 'reading' as const, minutes: 10, reasons: [] };
   const store = await readRecords('practice');
-  const first = { session: { ...session, id: 'a'.repeat(24) } };
+  const first = { session: { ...session, id: timerSession({ skill: 'reading', start: 1 }) } };
   await expect(saveRecord(store, first, { ...a, write: async () => false })).rejects.toThrow();
   expect(activeTimer('test', await a.read())).toBeDefined();
   expect(shared.size).toBe(0);
@@ -98,14 +98,16 @@ describe('corrections and deletions', () => {
     for (const d of [phone, tablet]) expect((await seen('practice', d)).sessions).toEqual([]);
   });
 
-  it('keeps the running timer when an old session changes and ends it only for a new one', async () => {
+  it('keeps the running timer when a session is corrected or added by hand and ends it only for its own', async () => {
     const d = device();
     await saveRecord(await readRecords('practice'), { session }, d);
-    await d.write(timerPatch('test', { skill: 'listening', start: 5 }));
+    const timer = { skill: 'listening' as const, start: 5 };
+    await d.write(timerPatch('test', timer));
     await saveRecord(await readRecords('practice'), { session: { ...session, minutes: 5 } }, d);
     await saveRecord(await readRecords('practice'), { session: removedSession(session) }, d);
-    expect(activeTimer('test', await d.read())).toBeDefined();
     await saveRecord(await readRecords('practice'), { session: { ...session, id: 'c'.repeat(24) } }, d);
+    expect(activeTimer('test', await d.read())).toBeDefined();
+    await saveRecord(await readRecords('practice'), { session: { ...session, id: timerSession(timer) } }, d);
     expect(activeTimer('test', await d.read())).toBeUndefined();
   });
 

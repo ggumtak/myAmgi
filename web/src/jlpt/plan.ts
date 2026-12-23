@@ -1,6 +1,7 @@
 import type { Course, Group } from './scope';
 import { copy } from '../copy/remaining';
 import type { KanjiDay } from './kanji';
+import { skillTarget, type Skill } from './companion';
 import type { questionSlot } from './questions/logic';
 import type { DailySettings, Goal } from './settings';
 
@@ -190,7 +191,7 @@ function studyTime(due: number, words: number, grammar: number, kanji: ReturnTyp
 
 export function checklist(day: Today, date: string, goal: Goal, daily: DailySettings, minutes: number,
   progress: { rows: ProgressRow[]; days: number; elapsed?: number }, slot?: ReturnType<typeof questionSlot>,
-  prioritizePractice = false, hasPractice = true, kanjiPending = false) {
+  prioritizePractice = false, hasPractice = true, kanjiPending = false, skills?: Record<Skill, number>) {
   const time = timeline(date, goal.examDate, daily.weeks);
   const pace = forecast(progress.rows, date, time.studyDays, progress.days, progress.elapsed);
   const words = quota(day.words, daily.words, pace.words.remaining, time);
@@ -204,12 +205,15 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const estimate = studyTime(reviews.total, words.remaining, grammar.remaining, kanji, pace, time.studyDays, daily.minutes, slot);
   const total = Number(hasPractice) + Number(!reviews.incomplete) + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)
     + Number(!!(slot?.available || slot?.done));
-  const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, minutes > 0].filter(Boolean).length;
+  // Listening is not done because reading is. Without records per skill any minutes count.
+  const practiced = skills ? Object.values(skills).every(n => n >= skillTarget) : minutes > 0;
+  const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, practiced].filter(Boolean).length;
+  // What is left once the cards are done or their limits are reached.
+  const nextPractice = slot?.available && !slot.done && !(prioritizePractice && hasPractice && !minutes) ? '덱 문제'
+    : practiced || !hasPractice ? null : '독해·청해';
   const next = reviews.current ? (reviews.target ? '오늘 복습' : null)
-    : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법'
-    : slot?.available && !slot.done && !(prioritizePractice && hasPractice && !minutes) ? '덱 문제'
-    : minutes || !hasPractice ? null : '독해·청해';
-  return { time, reviews, stop, kanji, words, grammar, total, done, next, pace, ...estimate, slot };
+    : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법' : nextPractice;
+  return { time, reviews, stop, kanji, words, grammar, total, done, next, nextPractice, skills, pace, ...estimate, slot };
 }
 
 export const breakdown = {
