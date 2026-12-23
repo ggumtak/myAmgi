@@ -1,5 +1,5 @@
 import { CustomStudySheet } from '../decks/CustomStudySheet';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { studyRead } from '../../anki/readScheduler';
 import { resolveVoice } from '../../audio/voice';
@@ -11,7 +11,7 @@ import { computeHomeStreakMetrics } from '../decks/deckListLogic';
 import { useStudyRollover } from '../stats/useStudyRollover';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
 import { queueEndReads } from './queueEnd';
-import { reviewerActions } from './reviewerActions';
+import { aimedAtGrade, reviewerActions } from './reviewerActions';
 import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
@@ -481,6 +481,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     showAnswerRef.current = value;
     setShowAnswer(value);
   }, []);
+
+  // When the grade buttons came up, and when a finger last went down on the answer bar.
+  const answerShownAtRef = useRef(0);
+  const pressedAtRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!showAnswer) return;
+    answerShownAtRef.current = performance.now();
+    pressedAtRef.current = null;
+  }, [showAnswer]);
 
   // Keep clock updates local to the badge so they don't re-render the reviewer.
   const updateTimerDisplay = useCallback((ms: number) => {
@@ -2628,6 +2637,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     return first ? tokenLabel(first) : '';
   };
 
+  // The second half of a double tap lands where 정답 보기 just was. It is dropped before
+  // anything else runs, so it is neither queued nor timed.
+  const rateTap = (event: React.MouseEvent, rating: anki.Rating) => {
+    const pressed = pressedAtRef.current;
+    pressedAtRef.current = null;
+    if (event.detail > 0 && !aimedAtGrade(pressed, answerShownAtRef.current)) return;
+    void handleRate(rating);
+  };
+
   const renderRateButton = (
     rating: anki.Rating,
     tone: 'again' | 'hard' | 'good' | 'easy',
@@ -2639,7 +2657,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       type="button"
       className={`amgi-rate-btn amgi-rate-${tone}`}
       disabled={answering}
-      onClick={() => void handleRate(rating)}
+      onClick={(event) => rateTap(event, rating)}
     >
       <span className="amgi-rate-label">{label}</span>
       {showIntervals && interval && <span className="amgi-rate-ivl tabular">{interval}</span>}
@@ -3290,7 +3308,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           </main>
 
           {/* Bottom answer bar */}
-          <footer className="amgi-answer-bar">
+          <footer className="amgi-answer-bar"
+            onPointerDownCapture={(event) => { pressedAtRef.current = event.timeStamp; }}>
             <div className="amgi-answer-bar-inner">
               {!showAnswer ? (
                 <button

@@ -66,6 +66,8 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await start.click();
     async function grade(rating = 'easy') {
       await page.locator('.amgi-show-answer-btn').click();
+      // A tap within 300 ms of the grades appearing is the rest of a double tap (aimedAtGrade).
+      await page.waitForTimeout(320);
       await page.locator('.amgi-rate-' + rating).click();
     }
     const word = name => page.frameLocator('iframe').first().locator('body').filter({ hasText: name }).waitFor();
@@ -89,7 +91,20 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
       await counts.filter({ hasText: '학습1' }).waitFor();
       await progress(before + 1, total + 1);
     }
-    await grade('again');
+    // A double tap on 정답 보기 opens the answer and grades nothing, and it leaves no lock behind.
+    let grades = 0;
+    const counted = r => { if (/\/(myamgiTodayAnswer|answerCard)$/.test(r.url())) grades++; };
+    page.on('request', counted);
+    await page.locator('.amgi-show-answer-btn').click();
+    await page.locator('.amgi-rate-again').evaluate(button => {
+      button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    await page.waitForTimeout(500);
+    assert.equal(grades, 0);
+    assert.equal(await page.locator('.amgi-rate-again:enabled').count(), 1);
+    await page.locator('.amgi-rate-again').click();
+    page.off('request', counted);
     await page.locator('.amgi-study-count--review.is-current').filter({ hasText: '복습2' }).waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습2']);
     await checkAgain(0, 28);
@@ -115,6 +130,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
         return down && method !== 'getConfigJson' ? r.abort() : r.fallback();
       });
       await page.locator('.amgi-show-answer-btn').click();
+      await page.waitForTimeout(320);
       await page.locator('.amgi-rate-easy').click();
       const retry = page.getByRole('button', { name: '다시 시도', exact: true });
       await retry.waitFor();
