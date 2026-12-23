@@ -160,15 +160,13 @@ export function pickHeroDeck(
       }
     }
   }
-  const firstVisible = visibleRows.find((r) => rowDueCount(r) > 0);
-  if (firstVisible) {
-    return { deck: firstVisible, due: rowDueCount(firstVisible), isResume: false };
-  }
-  const firstAny = allRows.find((r) => rowDueCount(r) > 0);
-  if (firstAny) {
-    return { deck: firstAny, due: rowDueCount(firstAny), isResume: false };
-  }
-  return null;
+  // A parent that is due only because of the JLPT deck is that deck under another name.
+  const jlpt = allRows.find((r) => r.deckId === jlptDeckId);
+  const other = (r: FlatDeckRow) => rowDueCount(r) > 0 && r.deckId !== jlptDeckId
+    && !(jlpt && jlpt.fullName.startsWith(r.fullName + '::') && rowDueCount(r) === rowDueCount(jlpt));
+  const due = (r: FlatDeckRow) => rowDueCount(r) > 0;
+  const deck = visibleRows.find(other) ?? allRows.find(other) ?? visibleRows.find(due) ?? allRows.find(due);
+  return deck ? { deck, due: rowDueCount(deck), isResume: false } : null;
 }
 
 /** The deck on the start button. A short name such as "N5" says little without its parent. */

@@ -140,6 +140,14 @@ describe('pickHeroDeck', () => {
   it('never offers the deck a JLPT session left selected as something to continue', () => {
     expect(pickHeroDeck([eng, kor], [kor, eng], 1, 1)).toMatchObject({ deck: kor, isResume: false });
     expect(pickHeroDeck([eng, kor], [kor, eng], 1, 3)).toMatchObject({ deck: eng, isResume: true });
+    // Not as the first deck of the list either, nor through a parent that is due only because of it.
+    expect(pickHeroDeck([eng, kor], [eng, kor], 1, 1)).toMatchObject({ deck: kor, isResume: false });
+    expect(pickHeroDeck([eng, kor], [eng], 1, 1)).toMatchObject({ deck: kor });
+    expect(pickHeroDeck([eng], [eng], 1, 1)).toMatchObject({ deck: eng, isResume: false });
+    const parent = { ...makeRow(4, '일본어', { r: 8 }), fullName: '일본어' };
+    const child = { ...makeRow(5, 'N3', { r: 8 }), fullName: '일본어::N3' };
+    expect(pickHeroDeck([parent, child, eng], [parent, eng], 5, 5)).toMatchObject({ deck: eng });
+    expect(pickHeroDeck([{ ...parent, reviewCount: 9 }, child, eng], [{ ...parent, reviewCount: 9 }, eng], 5, 5)).toMatchObject({ deck: { deckId: 4 } });
   });
 
   it('names the parent of a deck whose own name is too short to recognise', () => {
