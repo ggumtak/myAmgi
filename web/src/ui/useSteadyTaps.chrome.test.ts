@@ -50,6 +50,8 @@ describe.runIf(import.meta.env.TODAY_CHROME)('tap guard in Chrome', () => {
       document.querySelector('#page')!.innerHTML = '<button id="top">top</button><div id="list"></div><div id="foot"></div>';
       (window as any).rows('a', 'b', 'c');
     });
+    // The guard counts from the first paint, which a busy machine can delay.
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.waitForTimeout(400);
     return () => page.close();
   });
@@ -58,7 +60,9 @@ describe.runIf(import.meta.env.TODAY_CHROME)('tap guard in Chrome', () => {
   const down = (row: number) => touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: (row + 0.5) * ROW }] });
   const up = () => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   const tap = async (row: number) => { await down(row); await up(); };
-  const taps = async () => {
+  const taps = async (count = 0) => {
+    // An accepted click can arrive late on a busy machine. A dropped one never does.
+    if (count) await page.waitForFunction(n => (window as any).taps.length >= n, count, { timeout: 2000 }).catch(() => {});
     await page.waitForTimeout(60);
     expect(await run('errors')).toEqual([]);
     return run('taps');
@@ -68,10 +72,10 @@ describe.runIf(import.meta.env.TODAY_CHROME)('tap guard in Chrome', () => {
     await run(`rows('new', 'a', 'b', 'c')`);
     await tap(2);
     await tap(0);
-    expect(await taps()).toEqual(['top']);
+    expect(await taps(1)).toEqual(['top']);
     await page.waitForTimeout(350);
     await tap(2);
-    expect(await taps()).toEqual(['top', 'a']);
+    expect(await taps(2)).toEqual(['top', 'a']);
   });
 
   it('protects a second try after a tap on the locked list', async () => {
@@ -92,7 +96,7 @@ describe.runIf(import.meta.env.TODAY_CHROME)('tap guard in Chrome', () => {
     expect(await taps()).toEqual([]);
     await page.waitForTimeout(350);
     await tap(1);
-    expect(await taps()).toEqual(['a']);
+    expect(await taps(1)).toEqual(['a']);
   });
 
   it('judges a press by when it began, and drops one that ends elsewhere', async () => {
@@ -120,11 +124,11 @@ describe.runIf(import.meta.env.TODAY_CHROME)('tap guard in Chrome', () => {
     expect(await taps()).toEqual([]);
     await page.waitForTimeout(350);
     await tap(5);
-    expect(await taps()).toHaveLength(1);
+    expect(await taps(1)).toHaveLength(1);
   });
 
   it('lets keyboard clicks through', async () => {
     await run(`rows('new', 'a'); a.click()`);
-    expect(await taps()).toEqual(['a']);
+    expect(await taps(1)).toEqual(['a']);
   });
 });
