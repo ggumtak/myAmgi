@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { host } from '../host';
 import { SheetOrDialog, useToast } from '../ui';
@@ -203,6 +203,24 @@ export function DiscardConfirm({ minutes, keep, discard }: { minutes: number; ke
   );
 }
 
+/** The sheet opens where a button was just tapped. The rest of a double tap must not end the clock it started. */
+const SECOND_PRESS_MS = 600;
+function useSettledPress(step: unknown) {
+  const since = useRef(0);
+  const pressed = useRef<number>(undefined);
+  useLayoutEffect(() => { since.current = performance.now(); }, [step]);
+  return (act?: () => void) => ({
+    onPointerDown: () => { pressed.current = performance.now(); },
+    onClick: (e: MouseEvent) => {
+      const at = pressed.current ?? performance.now();
+      pressed.current = undefined;
+      // The keyboard aims at what is there, so only presses count.
+      if (e.detail > 0 && at - since.current < SECOND_PRESS_MS) return e.preventDefault();
+      act?.();
+    },
+  });
+}
+
 function SessionSheet({ plan, practice, timer, book, close }: {
   plan: Plan; practice: Practice; timer: Timer; book?: Book; close: () => void;
 }) {
@@ -216,6 +234,7 @@ function SessionSheet({ plan, practice, timer, book, close }: {
   const [moved, setMoved] = useState<boolean>();
   const [unanswered, setUnanswered] = useState(false);
   const listening = timer.skill === 'listening';
+  const settled = useSettledPress(!!timer.end);
   const { minutes, capped } = elapsed(timer, Date.now());
   const advance = book && book.current === timer.unit && book.current <= book.total;
   async function perform(action: () => Promise<void>) {
@@ -258,9 +277,9 @@ function SessionSheet({ plan, practice, timer, book, close }: {
   return (
     <SheetOrDialog open title={skills[timer.skill] + (timer.end ? ' 기록' : ' 연습')} onClose={close} dismissible={!busy}
       footer={timer.end
-        ? <button className="amgi-btn amgi-btn-primary" form="jlpt-finish" type="submit" disabled={busy}>기록 저장</button>
+        ? <button className="amgi-btn amgi-btn-primary" form="jlpt-finish" type="submit" disabled={busy} {...settled()}>기록 저장</button>
         : <button className="amgi-btn amgi-btn-primary" type="button" disabled={busy}
-          onClick={() => perform(() => update({ ...timer, end: Date.now() }))}>마치고 시간 입력</button>}>
+          {...settled(() => void perform(() => update({ ...timer, end: Date.now() })))}>마치고 시간 입력</button>}>
       <div className="jlpt-section jlpt-companion">
         {book && <strong>{book.title} · {timer.unit}{units[book.unit]}</strong>}
         {!timer.end ? (
@@ -295,12 +314,12 @@ function SessionSheet({ plan, practice, timer, book, close }: {
             <SessionFields skill={timer.skill} minutes={minutes} selected={selected} select={select} />
           </form>
         )}
-        <button className="amgi-btn amgi-btn-secondary" type="button" disabled={busy} onClick={() => {
+        <button className="amgi-btn amgi-btn-secondary" type="button" disabled={busy} {...settled(() => {
           // A clock opened by mistake goes at once. Real minutes are asked about first.
           const spent = elapsed(timer, Date.now());
           if (spent.seconds < 60) void perform(() => update());
           else setDiscard(Math.floor(spent.seconds / 60));
-        }}>{copy['session.discard']}</button>
+        })}>{copy['session.discard']}</button>
         {error && <div role="status">{error}</div>}
         {discard !== undefined && <DiscardConfirm minutes={discard} keep={() => setDiscard(undefined)}
           discard={() => { setDiscard(undefined); void perform(() => update()); }} />}

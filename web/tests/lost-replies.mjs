@@ -180,9 +180,13 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await page.unroute(baseUrl + '/api/host/prefs.set');
 
     // A session that ended yesterday belongs to yesterday, whenever its form is filled in.
+    // A press this soon after the sheet or its form opens is dropped as the rest of a double tap.
+    const settled = () => page.waitForTimeout(650);
     await jlpt();
     await page.locator('.jlpt-launch', { hasText: '독해' }).click();
+    await settled();
     await page.getByRole('button', { name: '마치고 시간 입력', exact: true }).click();
+    await settled();
     await save.waitFor();
     // The form opens before the end of the timer is stored.
     let timer;
@@ -191,6 +195,7 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await host.prefsSet({ 'jlpt.timer.v1': { ...timer, start: timer.start - day, end: timer.end - day } });
     await jlpt();
     await page.locator('.jlpt-launch', { hasText: '기록 이어 쓰기' }).click();
+    await settled();
     // Stored without an answer, and the app cannot look either: the form comes back and is sent again.
     await lose('/api/host/prefs.set', 1, body => body.includes('jlpt.practice.v1'));
     let blind = true;
@@ -202,6 +207,7 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await host.prefsSet({ 'jlpt.timer.v1': { ...timer, start: timer.start - day, end: timer.end - day } });
     await jlpt();
     await page.locator('.jlpt-launch', { hasText: '기록 이어 쓰기' }).click();
+    await settled();
     await save.click();
     await save.waitFor({ state: 'detached' });
     assert.equal((await journal('jlpt.practice.v1', 'sessions')).length, 1);
@@ -216,7 +222,9 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await page.locator('[name=total]').fill('10');
     await page.getByRole('button', { name: '저장', exact: true }).click();
     await page.locator('.jlpt-launch', { hasText: '청해 시작A' }).click();
+    await settled();
     await page.getByRole('button', { name: '마치고 시간 입력', exact: true }).click();
+    await settled();
     const yes = page.getByRole('button', { name: '다 끝냈어요', exact: true });
     const reason = page.getByRole('dialog').getByRole('button', { name: '어휘', exact: true });
     await yes.click();
