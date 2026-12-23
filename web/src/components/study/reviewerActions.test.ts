@@ -38,12 +38,8 @@ it('locks out flag and mark until grade status is captured and excludes grades d
   actions.end();
 });
 
-it('omits bury and suspend undo actions only in daily study', async () => {
-  const undo = vi.fn(async () => {});
-  expect(reviewerActions(true, false, { current: false }, vi.fn()).hideUndo(undo)).toBeUndefined();
+it('leaves history and edits to Anki in regular study', async () => {
   const regular = reviewerActions(false, true, { current: false }, vi.fn());
-  await regular.hideUndo(undo)!.onClick();
-  expect(undo).toHaveBeenCalledOnce();
   expect(regular.beginHistory(false)).toBe(true);
   const flag = vi.fn(async () => {});
   await regular.edit(flag);

@@ -13,6 +13,7 @@ export const copy = {
   'study.redraw.failed': "카드를 표시하지 못했어요. '카드 다시 표시'를 한 번 더 누르거나, 계속 비어 있으면 메뉴에서 노트를 확인해 주세요.",
   // Neon, 12-24. Study screen: deletion, a lost engine, and the due date dialog.
   'study.delete.today': '오늘 공부에서는 삭제하면 되돌리기로 되살릴 수 없어요.',
+  'study.delete.synced': '방금 동기화돼서 지금 삭제하면 되돌릴 수 없어요.',
   'study.delete.undo': '실수로 삭제해도 위쪽 되돌리기로 되살릴 수 있어요.',
   'study.loadFailed': '앱 안에서 잠시 응답이 없었어요. 공부한 기록은 남아 있으니 다시 시도해 주세요.',
   'study.due.custom': '직접 입력',

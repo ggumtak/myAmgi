@@ -26,6 +26,8 @@ import {
   useToast,
   keyHint,
 } from '../../ui';
+import { withOwnUndo } from '../shared/ownUndo';
+import { copy } from '../../copy/edits';
 import { findDeckParentId } from './deckListLogic';
 import { type DeckMenuTarget, type FlatDeckRow, flattenDeckTree } from './deckTree';
 
@@ -235,22 +237,26 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
     if (!deleteTarget) return;
     setBusy(true);
     try {
-      await anki.removeDecks([deleteTarget.deckId]);
+      const { undo } = await withOwnUndo(() => anki.removeDecks([deleteTarget.deckId]));
       const deletedName = deleteTarget.shortName;
       const deletedId = deleteTarget.deckId;
       setDeleteTarget(null);
       onDeleted?.(deletedId);
       bumpCollection();
-      showToast(`'${deletedName}' 덱을 삭제했습니다.`, 'success', {
+      showToast(`'${deletedName}' 덱을 삭제했습니다.`, 'success', undo && {
         label: '되돌리기',
         onClick: async () => {
           try {
-            await anki.undo();
-            bumpCollection();
+            if (!await undo()) {
+              showToast(copy['undo.tooLate'], 'info');
+              return;
+            }
             showToast('덱 삭제를 되돌렸습니다.', 'info');
           } catch {
             showToast('되돌리지 못했습니다.', 'error');
           }
+          // Also after an error: the undo may have been stored although its reply was lost.
+          bumpCollection();
         },
       });
     } catch (err) {

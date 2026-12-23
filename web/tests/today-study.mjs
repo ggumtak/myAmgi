@@ -104,6 +104,8 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     }
     const word = name => page.frameLocator('iframe').first().locator('body').filter({ hasText: name }).waitFor();
     const counts = page.locator('.amgi-study-count');
+    // Not the one a toast offers.
+    const undo = page.locator('.amgi-study-top-btn[aria-label="되돌리기"]');
     async function progress(answered, total) {
       assert.equal(await page.locator('.amgi-study-goal-count').textContent(), `${answered}/${total}`);
       const bar = page.getByRole('progressbar', { name: '오늘 공부' });
@@ -115,7 +117,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     }
     async function checkAgain(before, total) {
       await progress(before + 1, total + 1);
-      await page.getByRole('button', { name: '되돌리기', exact: true }).click();
+      await undo.click();
       await counts.filter({ hasText: '학습0' }).waitFor();
       await progress(before, total);
       await page.getByRole('button', { name: '학습 메뉴' }).click();
@@ -165,11 +167,69 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await grade();
     await page.locator('.amgi-study-count--learn.is-current').waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습0']);
+    if (reviewsFirst) {
+      // Hiding the last review ends the reviews. Its toast says both and still takes it back.
+      await page.keyboard.press('-');
+      await word('W01');
+      await page.locator('.amgi-toast').filter({ hasText: '복습 끝 · 새 카드로 넘어가요' }).filter({ hasText: '내일' }).waitFor();
+      await page.locator('.amgi-toast-action').click();
+      await page.locator('.amgi-study-count--learn.is-current').waitFor();
+      assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습0']);
+    }
     await grade();
     await word('W01');
+    // Undo takes back the star first, with the answer still open, and then the grade before it.
+    await page.locator('.amgi-show-answer-btn').click();
+    const star = page.getByRole('button', { name: '별표 표시', exact: true });
+    await star.click();
+    await page.getByText('노트에 별표를 표시했습니다.').waitFor();
+    // A connection that breaks says so in words, and nothing is taken back twice.
+    await page.route(baseUrl + '/_anki/undo', r => r.abort(), { times: 1 });
+    await undo.click();
+    await page.getByText('앱 안에서 잠시 응답이 없었어요.').waitFor();
+    assert.equal(await page.getByText('Failed to fetch').count(), 0);
+    await undo.click();
+    await page.getByText('되돌림: 태그 업데이트').waitFor();
+    assert.equal(await star.getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('.amgi-rate-easy').count(), 1);
+    await progress(4, 29);
+    await undo.click();
+    await page.locator('.amgi-study-count--learn.is-current').waitFor();
+    await progress(3, 29);
+    await page.keyboard.press('Control+Shift+z');
+    await word('W01');
+    await progress(4, 29);
+    // An engine without that order leaves such an edit final.
+    if (reviewsFirst) {
+      // The toast of a buried card brings back that card, and never a grade.
+      await page.keyboard.press('-');
+      await word('W02');
+      await page.locator('.amgi-toast-action').click();
+      await word('W01');
+      assert.deepEqual(await counts.allTextContents(), ['새25', '학습0', '복습0']);
+      await progress(4, 29);
+    }
     await page.keyboard.press('-');
     await word('W02');
     await progress(4, 29);
+    if (reviewsFirst) {
+      // Something else wrote meanwhile, so the same button says why it does nothing.
+      const type = root.lookupType('anki.config.SetConfigJsonRequest');
+      const write = await fetch(baseUrl + '/_anki/setConfigJson', { method: 'POST', headers,
+        body: type.encode({ key: 'elsewhere', valueJson: Buffer.from('1'), undoable: true }).finish() });
+      assert.equal(write.status, 200);
+      await page.locator('.amgi-toast-action').click();
+      await page.getByText('되돌릴 수 있는 작업이 없습니다.').waitFor();
+      assert.equal(await undo.isDisabled(), true);
+      await word('W02');
+      await progress(4, 29);
+    } else assert.equal(await page.locator('.amgi-toast-action').count(), 0);
+    // The dialog promises only what this engine can do.
+    await page.getByRole('button', { name: '학습 메뉴' }).click();
+    await page.getByRole('dialog').getByText('노트 삭제', { exact: true }).click();
+    await page.getByText(reviewsFirst ? '실수로 삭제해도 위쪽 되돌리기로 되살릴 수 있어요.'
+      : '오늘 공부에서는 삭제하면 되돌리기로 되살릴 수 없어요.').waitFor();
+    await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click();
     let done = 4, total = 29, left = 25;
     if (reviewsFirst) {
       // The grade is stored, its response is lost and nothing can be read either.

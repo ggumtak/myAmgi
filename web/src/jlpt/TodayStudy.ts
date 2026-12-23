@@ -1,7 +1,7 @@
 import { copy } from '../copy/remaining';
 import * as anki from '../anki';
 import * as today from '../anki/today';
-import proto from '../anki/generated';
+import proto, { type AnkiTypes } from '../anki/generated';
 import { rows } from '../anki/noteFields';
 import { singleRead, studyRead } from '../anki/readScheduler';
 import { SessionProgress } from '../components/study/sessionProgress';
@@ -22,6 +22,28 @@ type Change = {
   stage: Stage; card: Card; due?: number; step: number; label: string; switches: Selection[];
   introduced: number;
   offer?: { stage: Stage; card: Card; goalDelta: number };
+};
+// The counters as they stood with the edited card on screen. They only hold
+// until a refresh replaces the plan, which `epoch` tells. Older entries share
+// the stock objects, so those stay the same and only their numbers are kept.
+type Saved = Pick<Work, 'stages' | 'blocked'> & {
+  goal: number; lastCard?: number; sources: Map<number, number>; epoch: number;
+  stocks: Map<NonNullable<Stage['stock']>, number>;
+};
+// A flag or a star moves no card, so it saves nothing.
+type Edited = { edited: Card; step: number; label: string; switches: Selection[]; saved?: Saved };
+type Entry = Change | Edited;
+
+const isGrade = (entry: Entry): entry is Change => !('edited' in entry);
+
+type Changes = AnkiTypes.collection.OpChanges;
+export type EditResult = Changes | AnkiTypes.collection.OpChangesWithCount;
+
+// Undo names of the edits the study screen makes. Any other name means
+// something else wrote in between, and then nothing is offered.
+export const EDITS = {
+  flag: ['플래그 설정'], star: ['태그 업데이트', '태그 삭제'],
+  hide: ['미루기', '일시중단'], due: ['만기 설정'], forget: ['초기화'], remove: ['노트 삭제'],
 };
 
 // A course may return to the same deck at a later level. Review rows are
@@ -97,12 +119,18 @@ export function afterGrade(stage: Stage, id: number, queue: number, due?: number
     greens: Math.max(0, stage.greens - Number(queue === 2 || queue === 3)) };
 }
 
+/** The step of a card just hidden outside Today, unless something else wrote in between. */
+export async function hideStep(result: AnkiTypes.collection.OpChangesWithCount) {
+  const s = result.count ? await status().catch(() => null) : null;
+  return s && EDITS.hide.includes(s.undo ?? '') ? s.lastStep : undefined;
+}
+
 // A deck selection is an undoable operation. Only follow selections made
 // by this controller, and never walk past the recorded answer into history.
 export class TodayStudy {
   readonly progress = new SessionProgress();
   goal: number;
-  private history: Change[] = [];
+  private history: Entry[] = [];
   private undone: Change[] = [];
   deck?: anki.Deck;
   selectionStatus?: anki.UndoStatus;
@@ -116,6 +144,7 @@ export class TodayStudy {
   private pending?: ReturnType<typeof pendingSnapshot>;
   private hidden?: Hidden;
   private discardQueue = false;
+  private epoch = 0;
   settled = false;
   notice = false;
   rollover = false;
@@ -201,16 +230,119 @@ export class TodayStudy {
     if (!pending.retry) this.pending = pendingSnapshot(pending.level, this.cutoff, pending.version, this.first, true);
   }
 
-  async hide(card: Card, note: boolean, mode: anki.BuryOrSuspendMode) {
-    // After the edit Anki's negative queues no longer identify which
-    // siblings were available NEW. A sync may also have changed the head.
+  // After the edit Anki's negative queues no longer identify which
+  // siblings were available NEW. A sync may also have changed the head.
+  private async affected(card: Card, note: boolean): Promise<HiddenCard[]> {
     const id = note ? card.noteId! : card.id!;
-    const cards: HiddenCard[] = note || this.pending
-      ? await rows<HiddenCard>(`select id,did,queue from cards where ${note ? 'nid' : 'id'}=?`, [String(id)])
+    return note || this.pending
+      ? rows<HiddenCard>(`select id,did,queue from cards where ${note ? 'nid' : 'id'}=?`, [String(id)])
       : [[anki.toNumber(id), anki.toNumber(card.deckId), card.queue!]];
-    await anki.buryOrSuspendCards(note ? [] : [id], note ? [id] : [], mode);
+  }
+
+  async hide(card: Card, note: boolean, mode: anki.BuryOrSuspendMode) {
+    const cards = await this.affected(card, note);
+    const result = await anki.buryOrSuspendCards(note ? [] : [card.id!], note ? [card.noteId!] : [], mode);
     this.hidden = { card, cards };
     this.invalidateSnapshot();
+    return result;
+  }
+
+  // A deleted, reset or moved card leaves today's work like a hidden one,
+  // unless it is still an ordinary review of today.
+  private async leaves(card: Card) {
+    const fresh = await existingCard(anki.toNumber(card.id));
+    if (fresh?.queue !== 2) return true;
+    const { timing } = await import('./reviewQueue');
+    return fresh.due > (await timing()).today;
+  }
+
+  // A NEW card or a step was moved to today. A card of a child deck is
+  // counted when the engine offers it.
+  private becomeReview(card: Card) {
+    for (const s of this.work.stages) s.reds.delete(anki.toNumber(card.id));
+    if (anki.toNumber(card.deckId) !== this.stage.deckId) return;
+    this.stage.greens++;
+    if (card.queue === 0) this.goal++;
+  }
+
+  private save(): Saved {
+    const stages = this.work.stages.map(s => ({ ...s, reds: new Map(s.reds) }));
+    const stocks = new Map(stages.flatMap(s => s.stock ? [[s.stock, s.stock.remaining] as const] : []));
+    return { stages, stocks, blocked: new Set(this.work.blocked), goal: this.goal, lastCard: this.lastCard,
+      sources: new Map(this.sources), epoch: this.epoch };
+  }
+
+  // Runs one edit of the shown card and links it to Undo when it is certain
+  // that nothing else was written meanwhile. Returns its step, if undoable.
+  async edit(kind: keyof typeof EDITS, card: Card, run: () => Promise<EditResult>) {
+    this.observeStatus(await status().catch(() => null));
+    const base = this.lastStep;
+    const moves = kind !== 'flag' && kind !== 'star';
+    // Without `first` an undone edit leaves the ordinary queue dropped. A grade
+    // given then and taken back can jam that queue, so such edits stay final.
+    const certain = !moves || this.first;
+    const saved = moves && certain ? this.save() : undefined;
+    const cards = moves && kind !== 'hide' ? await this.affected(card, kind === 'remove') : undefined;
+    let result;
+    try { result = await run(); }
+    catch (error) {
+      // It may have been stored although its response was lost.
+      this.observeStatus(await status().catch(() => null));
+      throw error;
+    }
+    // Also when nothing changed: the response to an earlier try may have been lost.
+    if (cards) {
+      const leaves = await this.leaves(card).catch(() => true);
+      if (leaves || card.queue === 0) this.hidden = { card, cards };
+      if (!leaves && (card.queue === 0 || card.queue === 1)) this.becomeReview(card);
+      this.invalidateSnapshot();
+    }
+    const s = await status().catch(() => null);
+    // Anki counts a step even when nothing changed, but keeps no history
+    // for it: Undo still means whatever it meant before.
+    const changes = 'changes' in result ? result.changes : result as Changes;
+    if (!changes?.card && !changes?.note && base !== undefined && s?.lastStep === base + 1) {
+      this.undone = [];
+      this.replay = [];
+      this.redoOffer = undefined;
+      this.lastStep = s.lastStep;
+      return;
+    }
+    if (!certain || base === undefined || s?.lastStep !== base + 1 || !EDITS[kind].includes(s.undo ?? '')) {
+      this.observeStatus(s);
+      return;
+    }
+    this.undone = [];
+    this.replay = [];
+    this.redoOffer = undefined;
+    this.push({ edited: card, step: s.lastStep, label: s.undo!, switches: [], saved });
+    return this.lastStep = s.lastStep;
+  }
+
+  private push(entry: Entry) {
+    this.history.push(entry);
+    if (this.history.length > 30) this.history.shift();
+  }
+
+  private get stale() {
+    const entry = this.history.at(-1);
+    return !!entry && !isGrade(entry) && !!entry.saved && entry.saved.epoch !== this.epoch;
+  }
+  /** The step Undo would take back next. */
+  get undoStep() { return this.stale ? undefined : this.history.at(-1)?.step; }
+  /** Undoing a flag or a star leaves the card on screen as it is. */
+  get undoKeepsCard() {
+    const entry = this.history.at(-1);
+    return !!entry && !isGrade(entry) && !entry.saved && !entry.switches.length;
+  }
+  /** A sync waits to be merged. The saved counters of an edit would not survive it. */
+  get merging() { return !!this.pending; }
+
+  private lastGrade() {
+    for (let i = this.history.length; i--;) {
+      const entry = this.history[i];
+      if (isGrade(entry)) return entry;
+    }
   }
 
   // A note can have siblings in several decks, including local learning
@@ -300,6 +432,7 @@ export class TodayStudy {
     }
     this.work.stages = stages.filter(s => s === current || s.standby || s.slots || s.reds.size || s.greens);
     this.work.blocked = blocked;
+    this.epoch++;
     this.version = pending.version;
     this.uncounted = false;
     this.discardQueue = true;
@@ -316,7 +449,7 @@ export class TodayStudy {
 
   canUndo(s: Status) {
     const change = this.history.at(-1);
-    return !!s?.undo && s.lastStep === this.lastStep && s.undo === (change?.switches.at(-1)?.label ?? change?.label);
+    return !this.stale && !!s?.undo && s.lastStep === this.lastStep && s.undo === (change?.switches.at(-1)?.label ?? change?.label);
   }
   canRedo(s: Status) {
     return !!s?.redo && s.lastStep === this.lastStep && s.redo === this.undone.at(-1)?.label;
@@ -338,7 +471,8 @@ export class TodayStudy {
   }
 
   async undo(s: Status) {
-    if (!this.canUndo(s) || (this.first && this.expired())) return;
+    const edited = this.history.length > 0 && !isGrade(this.history.at(-1)!);
+    if (!this.canUndo(s) || ((this.first || edited) && this.expired())) return;
     s = await status();
     if (!this.canUndo(s)) return;
     const change = this.history.at(-1)!;
@@ -353,10 +487,17 @@ export class TodayStudy {
     if (result.counter !== change.step) throw Error(copy['loop.unknown']);
     this.history.pop();
     this.lastStep = result.newStatus?.lastStep ?? undefined;
-    this.undone.push(change);
     this.redoOffer = undefined;
-    this.lastCard = anki.toNumber(this.history.at(-1)?.card.id);
     this.replay = [];
+    if (!isGrade(change)) {
+      // Only grades can be redone.
+      this.undone = [];
+      if (change.saved) this.restore(change.saved, change.edited);
+      else if (change.switches.length) this.deck = undefined;
+      return result;
+    }
+    this.undone.push(change);
+    this.lastCard = anki.toNumber(this.lastGrade()?.card.id);
 
     // Invert only this grade. A pre-sync array would discard unrelated
     // work discovered since the answer, even after a deck switch.
@@ -383,6 +524,20 @@ export class TodayStudy {
     this.restored = card;
     this.deck = undefined;
     return result;
+  }
+
+  // Later grades were taken back first, so the counters of that moment hold.
+  private restore({ stages, stocks, blocked, goal, lastCard, sources }: Saved, card: Card) {
+    for (const [stock, left] of stocks) stock.remaining = left;
+    this.work.stages = stages;
+    this.work.blocked = blocked;
+    this.goal = goal;
+    this.lastCard = lastCard;
+    this.sources = sources;
+    this.hidden = undefined;
+    this.restored = card;
+    this.deck = undefined;
+    this.invalidateSnapshot();
   }
 
   async redo() {
@@ -419,9 +574,8 @@ export class TodayStudy {
     const verified = this.lastStep !== undefined && s?.lastStep === this.lastStep + 1 &&
       (s.undo === '카드 학습' || s.undo === 'Answer Card');
     if (verified) {
-      this.history.push({ stage: this.stage, card, introduced: Number(card.queue === 0),
+      this.push({ stage: this.stage, card, introduced: Number(card.queue === 0),
         due, step: s.lastStep, label: s.undo, switches: [] });
-      if (this.history.length > 30) this.history.shift();
     } else this.history = [];
     this.lastStep = s?.lastStep;
     this.applyGrade(card, due);
@@ -527,7 +681,10 @@ export class TodayStudy {
     }
     // Only the first offer belongs to this answer. An independent snapshot
     // can raise the floor below, but that work must survive Undo.
-    const change = this.history.at(-1);
+    // After an edit that moved a card there is nothing to keep: undoing the
+    // edit brings back its saved counters.
+    const last = this.history.at(-1);
+    const change = last && !isGrade(last) && last.saved ? undefined : this.lastGrade();
     if (change && !change.offer) change.offer = { stage, card, goalDelta: this.goal - previousGoal };
     this.redoOffer = undefined;
     this.goal = Math.max(this.goal, this.counts.total);

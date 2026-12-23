@@ -27,6 +27,8 @@ import {
   type PreviewSide,
 } from '../shared/cardPreview';
 import { resolvePreviewFace } from './browserLogic';
+import { type OwnUndo, withOwnUndo } from '../shared/ownUndo';
+import { copy } from '../../copy/edits';
 
 export interface BrowserPreviewContentProps {
   itemId: number;
@@ -278,40 +280,38 @@ export function BrowserPreviewContent({
     void setPref('browser.previewSide', next).catch(() => undefined);
   };
 
-  const handleUndoToast = useCallback(async () => {
+  // The pane may show another card by the time the toast is tapped.
+  const reloadShown = useRef(() => {});
+  reloadShown.current = () => void loadItem(noteCardIdx);
+
+  const undoAction = (undo?: OwnUndo) => undo && { label: '되돌리기', onClick: async () => {
     try {
-      const status = await anki.undoStatus();
-      if (!status.undo) {
-        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+      if (!await undo()) {
+        showToast(copy['undo.tooLate'], 'info');
         return;
       }
-      await anki.undo();
-      bumpCollection();
-      onMutated();
-      void loadItem(noteCardIdx);
-      showToast(`되돌림: ${status.undo}`, 'info');
+      showToast('되돌렸습니다.', 'info');
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '작업을 되돌리지 못했습니다.',
         'error'
       );
     }
-  }, [bumpCollection, onMutated, loadItem, noteCardIdx, showToast]);
-
-  const undoAction = useMemo(
-    () => ({ label: '되돌리기', onClick: handleUndoToast }),
-    [handleUndoToast]
-  );
+    // Also after an error: the undo may have been stored although its reply was lost.
+    bumpCollection();
+    onMutated();
+    reloadShown.current();
+  } };
 
   const handleToggleMark = async () => {
     if (!noteIdNum) return;
     try {
       if (isMarked) {
-        await anki.removeNoteTags([noteIdNum], 'marked');
-        showToast('별표 표시를 해제했습니다.', 'info', undoAction);
+        const { undo } = await withOwnUndo(() => anki.removeNoteTags([noteIdNum], 'marked'));
+        showToast('별표 표시를 해제했습니다.', 'info', undoAction(undo));
       } else {
-        await anki.addNoteTags([noteIdNum], 'marked');
-        showToast('별표로 표시했습니다.', 'info', undoAction);
+        const { undo } = await withOwnUndo(() => anki.addNoteTags([noteIdNum], 'marked'));
+        showToast('별표로 표시했습니다.', 'info', undoAction(undo));
       }
       bumpCollection();
       onMutated();
@@ -324,12 +324,12 @@ export function BrowserPreviewContent({
   const handleSetFlag = async (flag: number) => {
     if (!cardIdNum) return;
     try {
-      await anki.setFlag([cardIdNum], flag);
+      const { undo } = await withOwnUndo(() => anki.setFlag([cardIdNum], flag));
       setFlagOpen(false);
       showToast(
         flag === 0 ? '깃발을 해제했습니다.' : `깃발 ${flag}번을 지정했습니다.`,
         'info',
-        undoAction
+        undoAction(undo)
       );
       bumpCollection();
       onMutated();
@@ -343,9 +343,9 @@ export function BrowserPreviewContent({
     if (!cardIdNum || movingDeck) return;
     setMovingDeck(true);
     try {
-      await anki.setDeck([cardIdNum], targetDeckId);
+      const { undo } = await withOwnUndo(() => anki.setDeck([cardIdNum], targetDeckId));
       setMoveDeckOpen(false);
-      showToast(`카드를 "${targetDeckName}" 덱으로 이동했습니다.`, 'success', undoAction);
+      showToast(`카드를 "${targetDeckName}" 덱으로 이동했습니다.`, 'success', undoAction(undo));
       bumpCollection();
       onMutated();
       void loadItem(noteCardIdx);
@@ -360,11 +360,11 @@ export function BrowserPreviewContent({
     if (!cardIdNum) return;
     try {
       if (isSuspended) {
-        await anki.restoreBuriedAndSuspendedCards([cardIdNum]);
-        showToast('일시중단을 해제했습니다.', 'info', undoAction);
+        const { undo } = await withOwnUndo(() => anki.restoreBuriedAndSuspendedCards([cardIdNum]));
+        showToast('일시중단을 해제했습니다.', 'info', undoAction(undo));
       } else {
-        await anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.SUSPEND);
-        showToast('카드를 일시중단했습니다.', 'info', undoAction);
+        const { undo } = await withOwnUndo(() => anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.SUSPEND));
+        showToast('카드를 일시중단했습니다.', 'info', undoAction(undo));
       }
       bumpCollection();
       onMutated();
@@ -378,11 +378,11 @@ export function BrowserPreviewContent({
     if (!cardIdNum) return;
     try {
       if (isBuried) {
-        await anki.restoreBuriedAndSuspendedCards([cardIdNum]);
-        showToast('미룸을 해제했습니다.', 'info', undoAction);
+        const { undo } = await withOwnUndo(() => anki.restoreBuriedAndSuspendedCards([cardIdNum]));
+        showToast('미룸을 해제했습니다.', 'info', undoAction(undo));
       } else {
-        await anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.BURY_USER);
-        showToast('카드를 내일로 미뤘습니다.', 'info', undoAction);
+        const { undo } = await withOwnUndo(() => anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.BURY_USER));
+        showToast('카드를 내일로 미뤘습니다.', 'info', undoAction(undo));
       }
       bumpCollection();
       onMutated();
@@ -395,10 +395,10 @@ export function BrowserPreviewContent({
   const handleDeleteNote = async () => {
     if (!noteIdNum) return;
     try {
-      await anki.removeNotes([noteIdNum], []);
+      const { undo } = await withOwnUndo(() => anki.removeNotes([noteIdNum], []));
       setConfirmDeleteOpen(false);
       onCloseSheet?.();
-      showToast('노트를 삭제했습니다.', 'success', undoAction);
+      showToast('노트를 삭제했습니다.', 'success', undoAction(undo));
       bumpCollection();
       onMutated();
     } catch (err) {
