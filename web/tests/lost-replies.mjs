@@ -166,6 +166,8 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await page.getByRole('button', { name: '연습 시작하기' }).click();
     const unknown = page.getByRole('button', { name: '모르겠어요', exact: true });
     await unknown.waitFor();
+    // A tap on a button that has only just appeared does not count.
+    await page.waitForTimeout(350);
     await lose('/api/host/prefs.set', 1, body => body.includes('jlpt.attempts.v1'));
     await unknown.click();
     await page.getByText('풀이 기록을 저장하지 못했어요.').waitFor();
