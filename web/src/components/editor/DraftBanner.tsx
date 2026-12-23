@@ -3,10 +3,12 @@ import { copy } from '../../copy/edits';
 import { useToast } from '../../ui';
 import { draftText, draftWhen, type NoteDraft } from './noteDraft';
 
-export function DraftBanner({ draft, changed, onResume, onDrop }: {
+export function DraftBanner({ draft, changed, busy, onResume, onDrop }: {
   draft: NoteDraft;
   /** The note is no longer the one that was edited. */
   changed: boolean;
+  /** A picture or sound is on its way into the note that is open now. */
+  busy: boolean;
   onResume: () => void;
   onDrop: () => void;
 }) {
@@ -25,6 +27,7 @@ export function DraftBanner({ draft, changed, onResume, onDrop }: {
         <button
           type="button"
           className="amgi-btn amgi-btn-primary amgi-btn-sm"
+          disabled={busy && !changed}
           onClick={changed ? () => void copyText(draftText(draft)).then(
             () => showToast(copy['draft.copied'], 'success'),
             (err) => showToast(err instanceof Error ? err.message : String(err), 'error')

@@ -310,6 +310,10 @@ export const NoteEditorView: React.FC<{
       if (isAddMode && anki.notetypeKey(type.id) !== kept.notetypeId) {
         const id = anki.notetypeLong(kept.notetypeId);
         [type, target] = await Promise.all([anki.getNotetype(id), anki.newNote(id)]);
+      }
+      // A picture or sound on its way belongs to the note that is open now.
+      if (media.busy) return;
+      if (type !== base.notetype) {
         applyStickyFromNotetype(type);
         setPreviewOrd(0);
       }
@@ -819,18 +823,19 @@ export const NoteEditorView: React.FC<{
       }
 
       if (isAddMode) {
+        // Asked for first: once the note is added, nothing may fail and leave its text in the form.
+        const blank = opts?.exitAfterSave ? null : await anki.newNote(notetype.id);
         const createdCount = await addOnce(payload);
         clearDraft(draftId);
+        setDirty(false);
         bumpCollection();
         showToast(`노트가 추가되었습니다 (카드 ${createdCount}장).`, 'success');
 
-        if (opts?.exitAfterSave) {
-          setDirty(false);
+        if (!blank) {
           goBack('#/decks', { force: true });
           return;
         }
 
-        const blank = await anki.newNote(notetype.id);
         setNote(blank);
         setEmptyWarn(false);
         setFields((prev) =>
@@ -839,7 +844,6 @@ export const NoteEditorView: React.FC<{
           )
         );
         keptFieldsRef.current = [];
-        setDirty(false);
         setFocusedFieldIdx(0);
         window.setTimeout(() => fieldRefs.current[0]?.focus(), 30);
       } else {
@@ -1063,6 +1067,7 @@ export const NoteEditorView: React.FC<{
             <DraftBanner
               draft={offers[0]}
               changed={!offers[0].notetypeId || draftState(offers[0], note, initialDeckId) === 'changed'}
+              busy={mediaBusy}
               onResume={() => void resumeDraft(offers[0], { note, notetype })}
               onDrop={() => {
                 clearDraft(offers[0].id);

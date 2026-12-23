@@ -56,7 +56,7 @@ function fakeEngine() {
   w.engine = {
     getDeckNames: () => [{ id: 1, name: 'D' }], getNotetypeNames: () => [{ id: 1, name: 'T1' }, { id: 2, name: 'T2' }],
     getPreferences: () => structuredClone(w.prefs), setPreferences: (next: unknown) => { w.prefs = next; },
-    getAllTags: () => ['책', '책::1과', '책::2과', '책장', '단어_1'], removeTags: () => ({}), undoStatus: () => ({ undo: 'Remove Tag', lastStep: 3 }), undo: () => ({}), defaultsForAdding: () => ({ deckId: 1, notetypeId: 1 }),
+    getAllTags: () => ['책', '책::1과', '책::2과', '책장', '단어_1'], removeTags: () => ({ count: 1, changes: { tag: true } }), undoStatus: () => ({ undo: 'Remove Tag', lastStep: 3 }), undo: () => ({}), defaultsForAdding: () => ({ deckId: 1, notetypeId: 1 }),
     getNotetype: (id: unknown) => types[Number(id)], newNote: (id: unknown) => ({ id: 0, notetypeId: Number(id), fields: Number(id) === 1 ? ['', '', ''] : [''], tags: [] }),
     getNote: note, cardsOfNote: (id: number) => [id], getCard: (id: number) => ({ id, noteId: id, deckId: 1, queue: 0 }),
     noteFieldsCheck: () => ({ state: 0 }), addNote: () => ({ noteId: 9, changes: { count: 1 } }), updateNotes: () => ({}),
@@ -124,6 +124,60 @@ describe.runIf(import.meta.env.TODAY_CHROME)('screens in Chrome', () => {
     await expect.poll(drafts).toBe(0);
   }, 20000);
 
+  it('adds a note once when the next blank note or the page fails', async () => {
+    await open('#/note/new');
+    await field(0).fill('word');
+    await page.waitForTimeout(600);
+    await page.evaluate(() => { const w = window as any; w.blank = w.engine.newNote; w.engine.newNote = () => Promise.reject(Error('busy')); });
+    await button('추가').click();
+    await page.getByText('busy').waitFor();
+    // Not added, so the text and its copy stay.
+    expect(await calls('addNote')).toEqual([]);
+    expect([await field(0).textContent(), await drafts()]).toEqual(['word', 1]);
+    await page.evaluate(() => { const w = window as any; w.engine.newNote = w.blank;
+      w.engine.addNote = () => { setTimeout(() => { w.engine.newNote = () => new Promise(() => {}); }); return { changes: { count: 1 } }; }; });
+    await button('추가').click();
+    await expect.poll(() => field(0).textContent()).toBe('');
+    await page.evaluate(() => dispatchEvent(new Event('pagehide')));
+    expect([(await calls('addNote')).length, await drafts()]).toEqual([1, 0]);
+  }, 20000);
+
+  it('leaves an earlier draft alone while a picture is on its way', async () => {
+    await open('#/note/new');
+    await field(1).fill('earlier');
+    await page.waitForTimeout(600);
+    await page.reload();
+    await button('이어 쓰기').waitFor();
+    await page.locator('input[type=file][accept^=image]').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer: (globalThis as any).Buffer.from('x') });
+    await expect.poll(() => button('이어 쓰기').isEnabled()).toBe(false);
+    await page.evaluate(() => (window as any).finishMedia());
+    await expect.poll(() => button('이어 쓰기').isEnabled()).toBe(true);
+    await expect.poll(() => field(0).innerHTML()).toContain('p.png');
+    await button('이어 쓰기').click();
+    await expect.poll(() => field(1).textContent()).toBe('earlier');
+    expect(await field(0).innerHTML()).not.toContain('p.png');
+  }, 20000);
+
+  it('does not resume by itself under a picture on its way', async () => {
+    await open('#/note/new');
+    await page.locator('#note-type-select').selectOption('2');
+    await field(0).fill('earlier');
+    await go('#/left');
+    // The note type of the draft arrives late.
+    await page.evaluate(() => { const w = window as any, get = w.engine.getNotetype;
+      w.engine.getNotetype = (id: unknown) => Number(id) === 2 ? new Promise(r => { w.arrive = () => r(get(id)); }) : get(id); });
+    await button('이어 쓰기').click();
+    await page.waitForFunction(() => (window as any).arrive);
+    await page.locator('input[type=file][accept^=image]').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer: (globalThis as any).Buffer.from('x') });
+    await expect.poll(() => calls('addMediaFile')).toHaveLength(1);
+    await page.evaluate(() => { (window as any).arrive(); });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => (window as any).finishMedia());
+    await expect.poll(() => field(0).innerHTML()).toContain('p.png');
+    expect(await field(0).textContent()).not.toContain('earlier');
+    expect(await button('이어 쓰기').isEnabled()).toBe(true);
+  }, 20000);
+
   it('does not put edits over a note that changed since', async () => {
     await open('#/note/5');
     await field(1).fill('mine');
@@ -145,7 +199,7 @@ describe.runIf(import.meta.env.TODAY_CHROME)('screens in Chrome', () => {
     await field(0).click();
     await page.keyboard.type('front');
     await button('추가').click();
-    await button('파일 넣는 중…').waitFor();
+    await button('넣는 중').waitFor();
     expect(await calls('addNote')).toEqual([]);
     await page.evaluate(() => (window as any).finishMedia());
     await expect.poll(() => calls('addNote')).toHaveLength(1);
@@ -200,6 +254,15 @@ describe.runIf(import.meta.env.TODAY_CHROME)('screens in Chrome', () => {
     expect(await calls('undo')).toHaveLength(1);
     await page.getByText('단어_1', { exact: true }).click();
     expect(decodeURIComponent(new URL(page.url()).hash)).toBe('#/browse?q=tag:단어\\_1');
+  }, 20000);
+
+  it('does not offer to undo when the tag was already gone', async () => {
+    await open('#/tags');
+    await page.evaluate(() => { (window as any).engine.removeTags = () => ({ count: 0, changes: {} }); });
+    await page.locator('.amgi-tag-row', { has: page.getByText('책장', { exact: true }) }).getByRole('button', { name: /삭제/ }).click();
+    await page.getByRole('dialog', { name: '태그 삭제' }).getByRole('button', { name: '삭제', exact: true }).click();
+    await page.getByText(/태그를 삭제했습니다/).waitFor();
+    expect(await button('되돌리기').count()).toBe(0);
   }, 20000);
 
   it('keeps the preset while its values are computed', async () => {

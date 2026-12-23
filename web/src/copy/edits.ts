@@ -9,7 +9,7 @@ export const copy = {
   'draft.copy': '복사하기',
   'draft.copied': '내용을 복사했어요.',
   'draft.kept': '쓰던 노트가 이 기기에 남아 있어요.',
-  'media.busy': '파일 넣는 중…',
+  'media.busy': '넣는 중',
   'type.hidden': '이 노트 유형에 없는 필드 내용도 사라지지 않아요. 이전 유형으로 바꾸면 다시 돌아와요.',
   'tag.deleteMany': (tag: string, count: number) =>
     `모든 노트에서 '${tag}' 태그와 하위 태그 ${count.toLocaleString('ko-KR')}개를 지워요. 노트와 카드는 지워지지 않아요.`,
