@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
+import { waitingSave } from '../context/waitingSaves';
 import { host, type HostPrefs } from '../host';
 import { heldBase } from './homePrefs';
 import { invalidatePlan, planRevision } from './availability';
@@ -123,7 +124,7 @@ function useJournal(store?: Store) {
   if (!store || !all) return;
   return { ...all, stamp: store.stamp, unsynced: unsynced === store, restored: restored === store || store.restored, retry,
     save: async (change: Parameters<typeof saveRecord>[1]) => {
-      const ok = await saveRecord(store, change, device);
+      const ok = await waitingSave(saveRecord(store, change, device));
       setUnsynced(ok ? undefined : store);
     } };
 }

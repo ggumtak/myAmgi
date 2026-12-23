@@ -3,6 +3,7 @@ import { displayTicks } from '../displayTicks';
 import { studyDayKey } from '../../components/decks/deckListLogic';
 import { host } from '../../host';
 import { useApp } from '../../context/AppContext';
+import { waitingSave } from '../../context/waitingSaves';
 import { resolveFontScale } from '../../studyPrefs';
 import { EmptyState, LoadingState, SheetOrDialog } from '../../ui';
 import { InlineRetry } from '../InlineRetry';
@@ -156,7 +157,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
     lock.current = true;
     setBusy(true);
     try {
-      const synced = await storeAttempt(data.log, host.prefsGet, attempt, setPrefs, markLocalActivity);
+      const synced = await waitingSave(storeAttempt(data.log, host.prefsGet, attempt, setPrefs, markLocalActivity));
       if (!synced) showToast('이 기기에 먼저 저장했어요. 다음에 기록을 불러올 때 동기화를 다시 준비해요.', 'error');
       submitted.current = undefined;
       setAnswers([...answers.slice(0, index), attempt]);
