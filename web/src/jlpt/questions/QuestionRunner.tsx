@@ -283,7 +283,7 @@ export function QuestionRunner({ path, plan, hour, error, retry, leave, celebrat
             </section>
           )}
           {/* Always on screen below the text, so neither choosing nor going on needs a scroll. */}
-          <div className="jlpt-q-actions">
+          <div className="jlpt-q-actions" data-pinned>
             {answer ? (
               <button key={'next' + index} className="amgi-btn amgi-btn-blue" type="button" disabled={busy} onClick={advance}>
                 {last ? '결과 보기' : '다음 문제'}
