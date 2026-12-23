@@ -1417,8 +1417,8 @@
 }
 
 .amgi-wb-btn {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: min-content;
   height: 44px;
   min-height: 44px;
   padding: 0 4px;
@@ -1472,7 +1472,7 @@
   .amgi-wb-row { display: contents; }
   .amgi-wb-colors { flex: none; gap: 2px; }
   .amgi-wb-swatch { flex: none; width: 44px; }
-  .amgi-wb-btn { min-width: 44px; padding: 0 10px; }
+  .amgi-wb-btn { flex: none; min-width: 44px; padding: 0 10px; }
   .amgi-wb-close { order: 1; }
 }
 

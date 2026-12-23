@@ -614,6 +614,24 @@ export const WhiteboardOverlay = React.memo(
 
             <button
               type="button"
+              className={`amgi-wb-btn ${!eraserMode && !hideStrokes ? 'active' : ''}`}
+              aria-label={`펜 굵기 변경 (${WIDTH_PRESETS[widthIdx].label})`}
+              title={`펜 굵기: ${WIDTH_PRESETS[widthIdx].label}`}
+              onClick={() => {
+                if (eraserMode || hideStrokes) {
+                  setEraserMode(false);
+                  setHideStrokes(false);
+                } else {
+                  setWidthIdx((i) => (i + 1) % WIDTH_PRESETS.length);
+                }
+              }}
+            >
+              <IconPen size={18} />
+              <span className="amgi-wb-size-tag">{WIDTH_PRESETS[widthIdx].label}</span>
+            </button>
+
+            <button
+              type="button"
               className={`amgi-wb-btn ${eraserMode && !hideStrokes ? 'active' : ''}`}
               aria-label="지우개"
               aria-pressed={eraserMode && !hideStrokes}
@@ -638,24 +656,6 @@ export const WhiteboardOverlay = React.memo(
           </div>
 
           <div className="amgi-wb-row">
-            <button
-              type="button"
-              className={`amgi-wb-btn ${!eraserMode && !hideStrokes ? 'active' : ''}`}
-              aria-label={`펜 굵기 변경 (${WIDTH_PRESETS[widthIdx].label})`}
-              title={`펜 굵기: ${WIDTH_PRESETS[widthIdx].label}`}
-              onClick={() => {
-                if (eraserMode || hideStrokes) {
-                  setEraserMode(false);
-                  setHideStrokes(false);
-                } else {
-                  setWidthIdx((i) => (i + 1) % WIDTH_PRESETS.length);
-                }
-              }}
-            >
-              <IconPen size={18} />
-              <span className="amgi-wb-size-tag">{WIDTH_PRESETS[widthIdx].label}</span>
-            </button>
-
             <button
               type="button"
               className={`amgi-wb-btn ${penOnly ? 'active' : ''}`}
