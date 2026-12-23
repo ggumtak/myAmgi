@@ -1,4 +1,5 @@
 import { graphs } from '../../anki';
+import { hasCards } from '../../anki/hasCards';
 import { HostApiError, sendHost, type HistoryAction, type HostPrefs } from '../../host';
 import { companionFor, homeCompanion, lookPatch, readAlbum, readDraws } from './hatching';
 import type { Friend, Look } from './friends';
@@ -26,6 +27,16 @@ export const profileClient: ProfileClient = {
 
 const interrupted = () => new Error('기록을 확인할 수 없어요. 잠시 뒤에 다시 해 주세요.');
 const sessionKey = 'myamgi.review.checkpoint';
+/** Longest a normal sync waits for the game's record check, before and after it. */
+export const SYNC_CHECK_MS = 3_000;
+/** Resolves when the work has ended, however it ended, or when the time is up. */
+export function within(work: Promise<unknown>, ms = SYNC_CHECK_MS) {
+  return new Promise<void>(done => {
+    const timer = setTimeout(done, ms);
+    const end = () => { clearTimeout(timer); done(); };
+    work.then(end, end);
+  });
+}
 const receipt = (s: Mill) => ({ work: s.work, gross: s.gross, spent: s.spent });
 
 export function createStudyGame(
@@ -34,7 +45,7 @@ export function createStudyGame(
 ) {
   let tail = Promise.resolve();
   const inFlight = new Set<string>();
-  let epoch: string | undefined, retired = false, reviewing = false, lastToken = '';
+  let epoch: string | undefined, retired = false, reviewing = false, lastToken = '', replacing = 0;
   let currentTime = 0;
   const publish = (unavailable: boolean) => notify({ pending: 0, unavailable });
   function serial<T>(task: () => Promise<T>) {
@@ -138,9 +149,47 @@ export function createStudyGame(
     });
   }
 
+  /*
+   * Study records come before the game. A normal sync goes out even if the check in front of
+   * it fails or is slow. Rewards follow the highest rating total ever settled, and the host
+   * accepts a settlement only if it pays exactly the increase, so the next one catches up.
+   * It never overtakes a replacement in the queue. Without cards on the device it stays
+   * blocked: Anki would turn it into a full download.
+   */
+  async function sync<T>(action: () => Promise<T>): Promise<T> {
+    let sent: Promise<T> | undefined;
+    const send = () => sent ??= action();
+    const pass = () => {
+      // The sync may bring reviews from another device, which are never backdated.
+      try { localStorage.removeItem(sessionKey); } catch { /* optional evidence */ }
+      return send();
+    };
+    const job = serial(async () => {
+      try {
+        await checkpoint();
+      } catch {
+        publish(true);
+        if (!sent && (retired || !await hasCards().catch(() => false))) throw interrupted();
+        if (!sent) void pass();
+      }
+      try {
+        return await send();
+      } finally {
+        await checkpoint().catch(() => publish(true));
+      }
+    });
+    await within(job);
+    const free = () => !sent && !retired && !replacing;
+    if (free() && await hasCards().catch(() => false) && free()) void pass();
+    if (!sent) return job;
+    // A settlement that hangs must not leave the finished sync looking unfinished.
+    try { return await sent; } finally { await within(job); }
+  }
+
   function collection<T>(kind: HistoryAction, action: () => Promise<T>): Promise<T> {
     // The native host guards replacements in both editions, including implicit full downloads.
-    if (reviewing && kind === 'sync') return action();
+    if (kind === 'sync') return reviewing ? action() : sync(action);
+    replacing++;
     return serial(async () => {
       if (kind === 'transfer') {
         try {
@@ -161,7 +210,7 @@ export function createStudyGame(
         // The replacement itself is never retried if its response is lost.
         await checkpoint().catch(() => publish(true));
       }
-    });
+    }).finally(() => { replacing--; });
   }
 
   return {
