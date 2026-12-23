@@ -654,17 +654,20 @@ object AnkiEngine {
      * Copies the collection for a backup and leaves the slow part, compressing it into [folder], to the
      * backend's own thread. Unlike [exportColpkg] it keeps the collection open, so undo and a Today session go on.
      */
-    internal fun startBackup(folder: File): Boolean = withBackend("startBackup") {
-        it.createBackup(folder.absolutePath, true, false)
+    internal fun startBackup(folder: File): Backend = withBackend("startBackup") {
+        // After a failed backup the engine makes no other until the collection changes.
+        check(it.createBackup(folder.absolutePath, true, false)) { "no change since the last attempt" }
+        it
     }
 
     /** Waits for [startBackup] and throws if it failed. Never under the engine lock: grading goes on meanwhile. */
-    internal fun finishBackup() {
-        checkNotNull(backend) { "closed" }.awaitBackupCompletion()
-    }
+    internal fun finishBackup(started: Backend) = started.awaitBackupCompletion()
 
     /** End of the learning day, in seconds. */
-    internal fun dayEnd(): Long = withBackend("schedTimingToday") { it.schedTimingToday().nextDayAt }
+    internal fun dayEnd(): Long = withBackend("schedTimingToday") {
+        startDay(it)
+        it.schedTimingToday().nextDayAt
+    }
 
     /** When the collection last changed, in milliseconds. */
     internal fun changedAt(): Long = withBackend(DB_READ) {

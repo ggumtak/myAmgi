@@ -58,6 +58,24 @@ class DayStartTest {
         assertEquals("not durable", 0, buried())
     }
 
+    /** The app stayed open overnight and the daily backup is the first to ask for the time. */
+    @Test
+    fun the_backup_check_starts_the_day_in_one_commit_too() {
+        buryYesterday(400)
+        AnkiEngine.ensureOpen()
+        AnkiEngine.withBackend { b ->
+            b.buryOrSuspendCards(AnkiEngine.searchCards(""), emptyList(), BuryOrSuspendCardsRequest.Mode.BURY_USER)
+            b.setConfigJson("lastUnburied", ByteString.copyFromUtf8("100"), false)
+            b.runDbCommand(ByteString.copyFromUtf8(
+                """{"kind":"query","sql":"pragma wal_checkpoint(truncate)","args":[],"first_row_only":false}"""))
+        }
+        AnkiEngine.javaClass.getDeclaredField("dayEnds").apply { isAccessible = true }.setLong(AnkiEngine, 0)
+        assertEquals(0L, wal.length())
+        AnkiEngine.dayEnd()
+        assertTrue("wal ${wal.length()}", wal.length() in 1 until 300_000)
+        assertEquals(0, buried())
+    }
+
     @Test
     fun cards_buried_today_stay_buried() {
         buryYesterday(3)

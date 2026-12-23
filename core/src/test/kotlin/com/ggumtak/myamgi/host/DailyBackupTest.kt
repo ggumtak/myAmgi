@@ -46,7 +46,7 @@ class DailyBackupTest {
     private fun names() = service.list().map { it.name }
 
     /** A day that ends at [end], with a change made at [changed]. */
-    private fun fake(end: Long, changed: Long) = service.daily(end, changed) { File(it, "x.colpkg").writeText("auto") }
+    private fun fake(end: Long, changed: Long) = service.daily(end, changed, {}) { File(it, "x.colpkg").writeText("auto") }
 
     @Test
     fun keepsTheCollectionOpenAndCanBeRestored() {
@@ -118,11 +118,27 @@ class DailyBackupTest {
         val kept = names()
         now += 86_400_000L
         for (write in listOf<(File) -> Unit>({ File(it, "x.colpkg").writeText("half"); error("disk full") }, { }, { File(it, "x").createNewFile() })) {
-            assertThrows(Exception::class.java) { service.daily(now + 1000, now - 1000, write) }
+            assertThrows(Exception::class.java) { service.daily(now + 1000, now - 1000, {}, write) }
             assertEquals(kept, names())
             assertFalse(File(dir, ".daily").exists())
         }
+        assertThrows("full", Exception::class.java) {
+            service.daily(now + 1000, now - 1000, { TransferSpace().requireFree(dir, Long.MAX_VALUE / 2) }) { error("must not write") }
+        }
+        assertEquals(kept, names())
         assertNotNull(fake(now + 1000, now - 1000))
+    }
+
+    @Test
+    fun aBackupThatFailedInTheEngineIsMadeAfterTheNextChange() {
+        add("card")
+        val gone = File(tmp.root, "gone")
+        assertThrows(Exception::class.java) { AnkiEngine.finishBackup(AnkiEngine.startBackup(gone)) }
+        assertThrows(IllegalStateException::class.java) { service.daily() }
+        assertEquals(emptyList<String>(), names())
+        add("another")
+        now = System.currentTimeMillis()
+        assertNotNull(service.daily())
     }
 
     @Test

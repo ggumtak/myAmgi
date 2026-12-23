@@ -51,7 +51,7 @@ internal class DailyBackup(
             AGAIN_MS
         } catch (t: Throwable) {
             failedAt = System.currentTimeMillis()
-            log.warn("daily backup failed: ${t.javaClass.simpleName}")
+            log.warn("daily backup failed: ${t.javaClass.simpleName} ${t.message}")
             RETRY_MS
         }
         waiting.set(false)

@@ -97,7 +97,8 @@ class BackupService(
     internal fun daily(
         dayEnd: Long = AnkiEngine.dayEnd() * 1000,
         changedAt: Long = AnkiEngine.changedAt(),
-        write: (File) -> Unit = { AnkiEngine.startBackup(it); AnkiEngine.finishBackup() }
+        room: () -> Unit = { TransferSpace().requireFree(dir, AnkiEngine.getCollectionFile().length()) },
+        write: (File) -> Unit = { AnkiEngine.finishBackup(AnkiEngine.startBackup(it)) }
     ): Entry? = synchronized(lock) {
         val now = clock()
         val made = list().filter { it.auto && it.time <= now }
@@ -106,6 +107,8 @@ class BackupService(
         try {
             work.deleteRecursively()
             check(work.mkdirs()) { "no folder" }
+            // Nobody asked for this file, so it must never take the space a grade needs.
+            room()
             write(work)
             val file = work.listFiles().orEmpty().single { it.length() > 0 }
             // Dated when it began: a card graded while it was written is a change it does not hold.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { formatRecordingDuration, resolveInitialAddDeckId } from './NoteEditorView';
-import { applyEdits } from './noteEdits';
+import { applyEdits, sameNote } from './noteEdits';
 import { isFieldHtmlEmpty, stripColorFromHtml } from './RichFieldInput';
 
 describe('RichFieldInput helpers', () => {
@@ -94,6 +94,15 @@ describe('NoteEditorView helpers', () => {
   });
 });
 
+describe('sameNote', () => {
+  it('knows a note the engine has stored', () => {
+    const sent = { notetypeId: 1, fields: ['\u1100\u1161', 'b'], tags: ['Verb', 'a'] };
+    expect(sameNote(sent, { id: 5, notetypeId: 1, fields: ['가', 'b'], tags: ['a', 'verb'] })).toBe(true);
+    expect(sameNote(sent, { ...sent, fields: ['가', 'c'] })).toBe(false);
+    expect(sameNote(sent, { ...sent, tags: ['a'] })).toBe(false);
+  });
+});
+
 describe('applyEdits', () => {
   const note = (fields: string[], tags: string[], notetypeId = 1) => ({ id: 1, notetypeId, fields, tags });
   const opened = note(['a', 'b', 'c'], ['x', 'y']);
@@ -114,6 +123,8 @@ describe('applyEdits', () => {
     const stored = note(['a2', 'PC', 'c'], ['x', 'typo', 'theirs']);
     const back = { fields: ['a', 'PC', 'c'], tags: ['x', 'theirs', 'y'] };
     expect(applyEdits(opened, opened, stored, [first])).toMatchObject(back);
+    // The engine stored the tag in the letter case it knew.
+    expect(applyEdits(opened, opened, note(['a2', 'PC', 'c'], ['x', 'Typo', 'theirs']), [first])).toMatchObject(back);
     // The attempt to take it back may have failed as well.
     expect(applyEdits(opened, opened, stored, [first, opened])).toMatchObject(back);
   });
