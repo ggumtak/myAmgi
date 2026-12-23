@@ -11,6 +11,13 @@ export const copy = {
   'study.redraw.title': '카드 화면만 다시 표시해요. 채점되지 않고 지금 상태가 유지돼요.',
   'study.redraw.done': '카드를 다시 표시했어요.',
   'study.redraw.failed': "카드를 표시하지 못했어요. '카드 다시 표시'를 한 번 더 누르거나, 계속 비어 있으면 메뉴에서 노트를 확인해 주세요.",
+  // Neon, 12-24. Study screen: deletion, a lost engine, and the due date dialog.
+  'study.delete.today': '오늘 공부에서는 삭제하면 되돌리기로 되살릴 수 없어요.',
+  'study.delete.undo': '실수로 삭제해도 위쪽 되돌리기로 되살릴 수 있어요.',
+  'study.loadFailed': '앱 안에서 잠시 응답이 없었어요. 공부한 기록은 남아 있으니 다시 시도해 주세요.',
+  'study.due.custom': '직접 입력',
+  'study.due.hint': '3은 3일 뒤로, 1-7은 1~7일 사이 무작위로 정해져요. 7!처럼 쓰면 복습 간격도 7일로 바뀌어요.',
+  'study.unbury': '숨긴 카드 꺼내기',
   // Neon section 5. Today's core session and the study-day boundary.
   'jlpt.today.start': '오늘 공부',
   'jlpt.today.resume': '오늘 공부 이어하기',

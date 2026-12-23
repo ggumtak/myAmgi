@@ -31,6 +31,7 @@ import {
   IconFlag,
   IconKeyboard,
   IconMore,
+  IconPause,
   IconPen,
   IconPlus,
   IconRedo,
@@ -102,6 +103,7 @@ import {
   formatCountdownKo,
   formatEstimatedRemainingKo,
   stripSoundTags,
+  studyErrorText,
   studyAudio,
   type NextDueDeck,
 } from './studyHelpers';
@@ -156,6 +158,8 @@ const FLAG_OPTIONS = [
 
 // `[[type:Field]]`, `[[type:cloze:Field]]`, `[[type:nc:Field]]` (and both prefixes).
 // Group 1 = prefixes ("cloze:", "nc:"), group 2 = field name.
+const DUE_CHOICES = [['0', '오늘'], ['1', '내일'], ['3', '3일 뒤'], ['7', '7일 뒤']] as const;
+
 const TYPEANS_REGEX = /\[\[type:((?:(?:cloze|nc):)*)([^\]]+)\]\]/gi;
 const HAS_TYPEANS_TAG = /\[\[type:[^\]]+\]\]/i;
 const HAS_TYPEANS_INPUT = /\bid\s*=\s*["']?typeans\b/i;
@@ -1184,12 +1188,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       } catch (err) {
         if (isStale()) return;
         const message =
-          err instanceof Error ? err.message : '학습 카드를 불러오지 못했습니다.';
+          studyErrorText(err, copy['study.loadFailed']);
         if (mode === 'quiet' && currentCardIdRef.current !== null) {
           // Keep the card on screen; a background refresh failing is not fatal.
           showToast(message, 'error');
           return;
         }
+        console.error(err);
         setError(message);
         setLoading(false);
       }
@@ -1808,7 +1813,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         return await reloadLostHistory();
       }
       showToast(
-        err instanceof Error ? err.message : '다시 실행할 작업이 없습니다.',
+        studyErrorText(err, '다시 실행할 작업이 없습니다.'),
         'error'
       );
     } finally {
@@ -1840,7 +1845,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         );
       } catch (err) {
         showToast(
-          err instanceof Error ? err.message : '깃발을 바꾸지 못했습니다.',
+          studyErrorText(err, '깃발을 바꾸지 못했습니다.'),
           'error'
         );
       }
@@ -1867,7 +1872,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       await afterAnnotation();
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : '별표를 변경하지 못했습니다.',
+        studyErrorText(err, '별표를 변경하지 못했습니다.'),
         'error'
       );
     }
@@ -1905,7 +1910,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       showToast(success, 'info', actions.hideUndo(handleUndo));
       await loadQueueAndActiveCard(false, 'reset');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : failure, 'error');
+      showToast(studyErrorText(err, failure), 'error');
     } finally {
       actions.end();
     }
@@ -1937,7 +1942,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       await loadQueueAndActiveCard(false, 'reset');
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : '카드를 초기화하지 못했습니다.',
+        studyErrorText(err, '카드를 초기화하지 못했습니다.'),
         'error'
       );
     } finally {
@@ -1974,7 +1979,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       await loadQueueAndActiveCard(false, 'reset');
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : '복습 날짜를 바꾸지 못했습니다.',
+        studyErrorText(err, '복습 날짜를 바꾸지 못했습니다.'),
         'error'
       );
     } finally {
@@ -2008,7 +2013,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       await loadQueueAndActiveCard(false, 'reset');
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : '노트를 삭제하지 못했습니다.',
+        studyErrorText(err, '노트를 삭제하지 못했습니다.'),
         'error'
       );
     } finally {
@@ -2028,7 +2033,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       bumpCollection();
       if (!result.count) showToast('이 덱의 조건에 맞는 카드가 없어요. 원래 덱에서 다른 조건을 골라 보세요.', 'info');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '맞춤 학습을 다시 시작하지 못했어요.', 'error');
+      showToast(studyErrorText(err, '맞춤 학습을 다시 시작하지 못했어요.'), 'error');
     } finally {
       setBusyModal(false);
     }
@@ -2052,7 +2057,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       }
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : '틀린 카드 복습을 시작하지 못했습니다.',
+        studyErrorText(err, '틀린 카드 복습을 시작하지 못했습니다.'),
         'error'
       );
     } finally {
@@ -2677,11 +2682,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   const completedToday = todayStats.answerCount > 0 || sessionStats.answered > 0;
   const congratsStreak = homeStreak?.studiedToday ? homeStreak : null;
-
-  return (
-    <div className="amgi-study-screen">
-      <header className="amgi-study-topbar">
-        <button
   const summary = sessionStats.answered > 0 && (
     <div className="amgi-card amgi-study-summary-card" aria-label="이번 세션 요약">
       <div className="amgi-study-summary-grid">
@@ -2725,6 +2725,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       )}
     </div>
   );
+
+  return (
+    <div className="amgi-study-screen">
+      <header className="amgi-study-topbar">
+        <button
           type="button"
           className="amgi-btn amgi-btn-ghost amgi-btn-icon amgi-study-top-btn"
           aria-label="학습 끝내기"
@@ -3016,13 +3021,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                     })
                     .catch((err) =>
                       showToast(
-                        err instanceof Error ? err.message : '숨긴 카드를 불러오지 못했습니다.',
+                        studyErrorText(err, '숨긴 카드를 불러오지 못했습니다.'),
                         'error'
                       )
                     );
                 }}
               >
-                미룬 카드 다시 보기
+                {copy['study.unbury']}
               </button>
             )}
 
@@ -3609,7 +3614,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 </span>
                 <span className="amgi-action-item-text">
                   <span>다시 실행</span>
-                  <span className="amgi-action-item-desc">방금 되돌린 작업을 다시 적용합니다 (Ctrl+Shift+Z)</span>
+                  <span className="amgi-action-item-desc">방금 되돌린 작업을 다시 적용합니다<span className="amgi-key-hint"> (Ctrl+Shift+Z)</span></span>
                 </span>
               </button>
             )}
@@ -3627,7 +3632,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               </span>
               <span className="amgi-action-item-text">
                 <span>오디오 다시 재생</span>
-                <span className="amgi-action-item-desc">지금 보이는 면의 소리를 다시 들려줍니다 (R)</span>
+                <span className="amgi-action-item-desc">지금 보이는 면의 소리를 다시 들려줍니다<span className="amgi-key-hint"> (R)</span></span>
               </span>
             </button>
 
@@ -3644,7 +3649,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               </span>
               <span className="amgi-action-item-text">
                 <span>카드 숨기기</span>
-                <span className="amgi-action-item-desc">내일까지 이 카드를 건너뜁니다 (-)</span>
+                <span className="amgi-action-item-desc">내일까지 이 카드를 건너뜁니다<span className="amgi-key-hint"> (-)</span></span>
               </span>
             </button>
 
@@ -3661,7 +3666,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               </span>
               <span className="amgi-action-item-text">
                 <span>노트 숨기기</span>
-                <span className="amgi-action-item-desc">같은 노트의 다른 카드도 내일까지 숨깁니다 (=)</span>
+                <span className="amgi-action-item-desc">같은 노트의 다른 카드도 내일까지 숨깁니다<span className="amgi-key-hint"> (=)</span></span>
               </span>
             </button>
 
@@ -3674,11 +3679,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               }}
             >
               <span className="amgi-action-item-icon" aria-hidden="true">
-                <IconRefresh size={20} />
+                <IconPause size={20} />
               </span>
               <span className="amgi-action-item-text">
                 <span>카드 일시 중지</span>
-                <span className="amgi-action-item-desc">직접 풀기 전까지 이 카드가 나오지 않습니다 (@)</span>
+                <span className="amgi-action-item-desc">직접 풀기 전까지 이 카드가 나오지 않습니다<span className="amgi-key-hint"> (@)</span></span>
               </span>
             </button>
 
@@ -3691,11 +3696,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               }}
             >
               <span className="amgi-action-item-icon" aria-hidden="true">
-                <IconRefresh size={20} />
+                <IconPause size={20} />
               </span>
               <span className="amgi-action-item-text">
                 <span>노트 전체 일시 중지</span>
-                <span className="amgi-action-item-desc">이 노트에 속한 모든 카드를 일시 중지합니다 (!)</span>
+                <span className="amgi-action-item-desc">이 노트에 속한 모든 카드를 일시 중지합니다<span className="amgi-key-hint"> (!)</span></span>
               </span>
             </button>
 
@@ -4000,22 +4005,24 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           onSubmit={(e) => { e.preventDefault(); void handleConfirmSetDue(); }}
         >
           <div className="amgi-field-group">
-            <label className="amgi-field-label" htmlFor="set-due-days-input">
-              며칠 뒤로 지정할까요?
-            </label>
+            <span className="amgi-field-label" id="set-due-days-label">며칠 뒤로 지정할까요?</span>
+            <div className="amgi-due-choices" role="group" aria-labelledby="set-due-days-label">
+              {DUE_CHOICES.map(([days, label]) => (
+                <button key={days} type="button" className="amgi-chip" aria-pressed={dueDaysInput.trim() === days}
+                  onClick={() => setDueDaysInput(days)}>{label}</button>
+              ))}
+            </div>
+            <label className="amgi-field-label" htmlFor="set-due-days-input">{copy['study.due.custom']}</label>
             <input
               id="set-due-days-input"
               type="text"
               className="amgi-input tabular"
-              autoFocus
+              // A phone keyboard would cover the choices.
+              autoFocus={!window.matchMedia('(pointer: coarse)').matches}
               value={dueDaysInput}
               onChange={(e) => setDueDaysInput(e.target.value)}
-              placeholder="예: 0 (오늘), 3 (3일 뒤), 1-7 (무작위), 7! (간격 재설정)"
             />
-            <span className="amgi-field-hint">
-              <code>0</code>=오늘, <code>3</code>=3일 뒤, <code>1-7</code>=1~7일 사이 무작위,{' '}
-              <code>7!</code>=간격도 7일로 재설정
-            </span>
+            <span className="amgi-field-hint">{copy['study.due.hint']}</span>
           </div>
         </form>
       </SheetOrDialog>
@@ -4052,7 +4059,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       >
         <p className="amgi-prose amgi-sheet-text">
           이 노트(카드 <strong className="tabular">{deleteCardCount}장</strong>)를 삭제할까요?
-          되돌리기(Ctrl+Z)로 복구할 수 있습니다.
+          {' '}{copy[flow ? 'study.delete.today' : 'study.delete.undo']}
         </p>
       </SheetOrDialog>
       )}

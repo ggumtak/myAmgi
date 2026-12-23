@@ -244,3 +244,7 @@ export function completionTitle(empty: boolean, studied: boolean, waiting: boole
   if (!studied) return '지금 복습할 카드가 없어요';
   return moreDecks ? '이 덱 학습 완료!' : '오늘 학습 완료!';
 }
+
+/** The engine's own messages are Korean. A lost connection throws the browser's English TypeError. */
+export const studyErrorText = (err: unknown, fallback: string) =>
+  err instanceof Error && !(err instanceof TypeError) && err.message ? err.message : fallback;

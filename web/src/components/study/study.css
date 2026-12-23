@@ -567,6 +567,8 @@
   gap: 10px;
 }
 
+.amgi-key-hint,
+.amgi-flag-shortcut,
 .amgi-show-answer-key,
 .amgi-rate-key {
   display: none;
@@ -574,6 +576,11 @@
 
 /* Keyboard hints only where a keyboard is likely */
 @media (hover: hover) and (pointer: fine) {
+  .amgi-key-hint,
+  .amgi-flag-shortcut {
+    display: inline;
+  }
+
   .amgi-show-answer-key {
     display: inline-block;
     padding: 2px 7px;
@@ -1186,6 +1193,18 @@
 
 .amgi-overflow-danger-group.amgi-card {
   margin-top: 12px;
+}
+
+.amgi-due-choices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.amgi-due-choices .amgi-chip {
+  min-height: 44px;
+  padding: 0 4px;
 }
 
 /* --- Sheets used by the reviewer ------------------------------------------- */
