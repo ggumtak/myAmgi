@@ -153,7 +153,9 @@ export function keepHtml(stored: string, shown: string, edited: string, clean: (
   // Too irregular to follow. Take the edit as shown and keep the hidden elements around it.
   const first = old.findIndex(t => !t.hidden);
   const hidden = (list: Token[]) => list.filter(t => t.hidden).map(t => t.text).join('');
-  return first < 0 ? hidden(old) + edited : hidden(old.slice(0, first)) + edited + hidden(old.slice(first));
+  const around = hidden(old.slice(0, Math.max(first, 0))) + edited + hidden(old.slice(Math.max(first, 0)));
+  // An element without an end would swallow the text typed after it.
+  return first >= 0 && clean(around) === clean(edited) ? around : edited + hidden(old);
 }
 
 const REMEMBERED = 50;
@@ -179,7 +181,8 @@ export function fieldSource(clean: (html: string) => string, isEmpty: (html: str
         }
       }
       // Clearing a field clears it. The hidden parts return if something is typed again.
-      return displayed !== first && isEmpty(displayed) ? displayed : stored;
+      // A field that held only hidden parts looked empty from the start and keeps them.
+      return displayed !== first && !isEmpty(first) && isEmpty(displayed) ? displayed : stored;
     },
   };
 }

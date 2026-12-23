@@ -20,6 +20,7 @@ const entry = `
   let key = 0;
   window.show = value => root.render(<Field key={++key} value={value} />);
   window.format = cmd => field.current.execFormat(cmd);
+  window.shown = displayedFieldHtml;
   window.keep = (stored, find, replace) => {
     const shown = displayedFieldHtml(stored);
     return keepHtml(stored, shown, shown.replace(find, replace), displayedFieldHtml);
@@ -101,6 +102,25 @@ describe.runIf(import.meta.env.TODAY_CHROME)('stored field text in Chrome', () =
     // Not followed: the code stays, next to the edited text.
     const odd = await keep('<style>p{}</style><p title="a>글', '글', '말');
     expect(odd).toContain('<style>p{}</style>');
+  });
+
+  it('keeps the code of a field that holds nothing else', async () => {
+    const frame = '<iframe src="https://a.test/v"></iframe>';
+    await show(frame);
+    await page.keyboard.type('a');
+    await page.keyboard.press('Backspace');
+    expect(await stored()).toContain(frame);
+  });
+
+  it('shows text typed next to code without an end', async () => {
+    for (const open of ['<style>.a{color:red}', '<form><b>f', '<noscript>x', '가<style>.a{}', '<template><i>x']) {
+      const box = await show(open);
+      await page.keyboard.type('나다');
+      const text = await stored();
+      expect(text, open).toContain(open.replace('가', ''));
+      expect(await box.textContent(), open).toContain('나다');
+      expect(await page.evaluate(html => (window as any).shown(html) as string, text), open).toContain('나다');
+    }
   });
 
   it('is quick enough for every key in a long field', async () => {
