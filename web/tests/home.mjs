@@ -88,6 +88,8 @@ try {
       assert.deepEqual(row, columns[0]);
     }
     if (!showHome) {
+      // The week that came back with the retry has just moved the rows below it.
+      await page.waitForTimeout(350);
       for (const trigger of ['.amgi-home-goal', '.amgi-deck-more-btn']) {
         const button = page.locator(trigger).first();
         await button.click();
@@ -130,6 +132,7 @@ try {
       await page.waitForTimeout(350);
       await page.locator('.amgi-search-clear').click();
       await child.waitFor({ state: 'detached' });
+      await page.waitForTimeout(350); // The rows have just come back.
       await page.locator('.amgi-deck-chevron').click();
       await child.waitFor();
       assert.deepEqual(await measureColumns().then(rows => rows[0]), first);

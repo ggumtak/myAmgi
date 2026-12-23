@@ -2,8 +2,6 @@ import { useEffect, useRef, type RefObject } from 'react';
 
 /** People aim at what was on screen about this long ago. */
 export const SETTLE_MS = 300;
-/** A layout change this soon after an accepted tap is that tap's own result. */
-const OWN_CHANGE_MS = 500;
 const CONTROLS = 'button, a, summary, [role="button"], [role="listitem"]';
 
 const control = (target: EventTarget | null) => target instanceof Element ? target.closest(CONTROLS) : null;
@@ -12,16 +10,17 @@ const control = (target: EventTarget | null) => target instanceof Element ? targ
 const fixed = (target: EventTarget | null) =>
   target instanceof Element && !!target.closest('[role="dialog"], .amgi-topbar');
 
-export type Press = { at: number; on: unknown };
+/** Where the finger went down, and when that control last moved there. */
+export type Press = { at: number; on: unknown; moved: number };
 
 /** A tap counts when it ends on the control it began on, and that control had not just moved there. */
-export function steadyTap(press: Press, on: unknown, moved: number) {
-  return !on || (on === press.on && (moved >= press.at || press.at - moved >= SETTLE_MS));
+export function steadyTap(press: Press, on: unknown) {
+  return !on || (on === press.on && press.at - press.moved >= SETTLE_MS);
 }
 
-/** Controls that are now somewhere else, or new. */
+/** Controls that are now somewhere else, or new. A pixel or two is not a move. */
 export function shifted<T>(before: ReadonlyMap<T, number>, after: ReadonlyMap<T, number>) {
-  return [...after].filter(([item, top]) => before.get(item) !== top).map(([item]) => item);
+  return [...after].filter(([item, top]) => !(Math.abs(top - (before.get(item) ?? NaN)) <= 3)).map(([item]) => item);
 }
 
 /** Position within the page. Scrolling does not change it. */
@@ -34,6 +33,7 @@ function topIn(root: HTMLElement, item: HTMLElement) {
 /**
  * Drops a tap that lands on something other than what the finger was aimed at because the screen
  * had just appeared or shifted. Only controls that moved are at risk, so the rest keep working.
+ * An inert control is not on offer: once live again it counts as new, whatever it now stands for.
  * `wait`: the page is not shown yet. `track`: also follow later shifts, not just the first showing.
  * Keyboard and accessibility clicks have no press and always pass.
  */
@@ -47,20 +47,25 @@ export function useSteadyTaps(page: RefObject<HTMLElement | null>, state: 'wait'
     const main = root.closest<HTMLElement>('.amgi-main');
     const measure = () => {
       const base = main?.getBoundingClientRect().top ?? 0;
-      return new Map([...root.querySelectorAll<HTMLElement>(CONTROLS)].map(e => [e as Element, base + topIn(root, e)]));
+      return new Map([...root.querySelectorAll<HTMLElement>(CONTROLS)].filter(e => !e.closest('[inert]'))
+        .map(e => [e as Element, base + topIn(root, e)]));
     };
     const following = track && state === 'on';
     const moves = new WeakMap<Element, number>();
-    let accepted = -Infinity;
     let last = following ? measure() : undefined;
+    let height = main?.scrollHeight ?? 0;
     let frame = 0;
     const update = () => {
       cancelAnimationFrame(frame);
       frame = 0;
       const next = measure();
+      // A page that gets shorter while scrolled to its end slides down as a whole.
+      const slid = !!main && main.scrollHeight < height && main.scrollTop > 0
+        && main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
       const now = performance.now();
-      if (now - accepted >= OWN_CHANGE_MS) for (const item of shifted(last!, next)) moves.set(item, now);
+      for (const item of slid ? next.keys() : shifted(last!, next)) moves.set(item, now);
       last = next;
+      height = main?.scrollHeight ?? 0;
     };
     // Measured once per frame, never inside an observer callback.
     const later = () => { frame ||= requestAnimationFrame(update); };
@@ -68,21 +73,20 @@ export function useSteadyTaps(page: RefObject<HTMLElement | null>, state: 'wait'
     const nodes = following ? new MutationObserver(later) : undefined;
     sizes?.observe(root);
     if (main) sizes?.observe(main);
-    nodes?.observe(root, { childList: true, subtree: true, characterData: true });
+    nodes?.observe(root, { childList: true, subtree: true, characterData: true, attributeFilter: ['inert'] });
 
     const down = (e: PointerEvent) => {
       if (frame) update();
-      press.current = { at: performance.now(), on: control(e.target) };
+      const on = control(e.target);
+      press.current = { at: performance.now(), on, moved: Math.max(opened, on && moves.get(on) || -Infinity) };
     };
     const click = (e: MouseEvent) => {
-      if (frame) update();
       const held = press.current;
       press.current = undefined;
-      const on = control(e.target);
-      if (held && e.detail > 0 && !fixed(e.target) && !steadyTap(held, on, Math.max(opened, on && moves.get(on) || -Infinity))) {
+      if (held && e.detail > 0 && !fixed(e.target) && !steadyTap(held, control(e.target))) {
         e.preventDefault();
         e.stopPropagation();
-      } else accepted = performance.now();
+      }
     };
     root.addEventListener('pointerdown', down, { capture: true, passive: true });
     root.addEventListener('click', click, true);

@@ -452,8 +452,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const renderStart = () => {
     if (!rows.length || onlyEmptyDefault) return null;
     // Counts being confirmed keep the button in place but not usable, like the rows below.
+    // Another target is another button: a tap aimed at the old one must not start the new one.
     return heroTarget ? (
       <button
+        key={String(heroTarget.deck.deckId)}
         type="button"
         inert={displayOnly}
         className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-home-start"
@@ -466,6 +468,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       </button>
     ) : (
       <button
+        key={streak?.studiedToday ? 'stats' : 'note'}
         type="button"
         inert={displayOnly}
         className="amgi-btn amgi-btn-secondary amgi-btn-lg amgi-btn-block amgi-home-start"
