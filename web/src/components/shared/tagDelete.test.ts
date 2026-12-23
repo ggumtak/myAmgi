@@ -14,11 +14,16 @@ it('undoes only its own deletion', async () => {
   const at = (lastStep: number) => ({ undo: 'Remove Tag', redo: '', lastStep });
   const { undo, undoStatus: status } = engine;
   status.mockResolvedValue(at(7));
-  const run = (await tagUndo())!;
+  const run = (await tagUndo({ count: 0, changes: { tag: true } } as never))!;
   status.mockResolvedValue(at(8));
   expect(await run()).toBe(false);
   expect(undo).not.toHaveBeenCalled();
   status.mockResolvedValue(at(7));
   expect(await run()).toBe(true);
   expect(undo).toHaveBeenCalledOnce();
+});
+
+it('offers nothing when the tag was already gone', async () => {
+  engine.undoStatus.mockResolvedValue({ undo: 'Answer Card', redo: '', lastStep: 7 });
+  expect(await tagUndo({ count: 0, changes: {} } as never)).toBeUndefined();
 });

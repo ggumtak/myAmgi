@@ -122,12 +122,11 @@ export const TagManagerSheet: React.FC<TagManagerSheetProps> = ({ open, onClose 
     if (!deleteTarget || busy) return;
     setBusy(true);
     try {
-      await anki.removeTags(deleteTarget);
+      const undo = await tagUndo(await anki.removeTags(deleteTarget));
       const removed = deleteTarget;
       setDeleteTarget(null);
       bumpCollection();
       await loadTags();
-      const undo = await tagUndo();
       showToast(`'${removed}' 태그를 삭제했습니다.`, 'success', undo && {
         label: '되돌리기',
         onClick: async () => {

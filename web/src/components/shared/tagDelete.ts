@@ -1,4 +1,4 @@
-import { undo, undoStatus } from '../../anki';
+import { undo, undoStatus, type removeTags } from '../../anki';
 
 /** Tags below `parent`. The engine removes them together with it, ignoring letter case. */
 export function childTags(tags: readonly string[], parent: string) {
@@ -7,10 +7,12 @@ export function childTags(tags: readonly string[], parent: string) {
 }
 
 /**
- * Call right after a tag deletion. Null when the engine keeps no undo step for it. The result
- * undoes the deletion, or returns false when something else was changed since.
+ * Call right after a tag deletion with its reply. Nothing when there was no such tag any more,
+ * as the last undo step is then an earlier action. The result undoes the deletion, or returns
+ * false when something else was changed since.
  */
-export async function tagUndo() {
+export async function tagUndo({ count, changes }: Awaited<ReturnType<typeof removeTags>>) {
+  if (!count && !changes?.tag && !changes?.note) return;
   const after = await undoStatus().catch(() => null);
   if (!after?.undo) return;
   return async () => {
