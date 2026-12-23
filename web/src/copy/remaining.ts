@@ -11,6 +11,17 @@ export const copy = {
   'study.redraw.title': '카드 화면만 다시 표시해요. 채점되지 않고 지금 상태가 유지돼요.',
   'study.redraw.done': '카드를 다시 표시했어요.',
   'study.redraw.failed': "카드를 표시하지 못했어요. '카드 다시 표시'를 한 번 더 누르거나, 계속 비어 있으면 메뉴에서 노트를 확인해 주세요.",
+  // Neon, 12-24. Study screen: deletion, a lost engine, and the due date dialog.
+  'study.delete.today': '오늘 공부에서는 삭제하면 되돌리기로 되살릴 수 없어요.',
+  'study.delete.undo': '실수로 삭제해도 위쪽 되돌리기로 되살릴 수 있어요.',
+  'study.loadFailed': '앱 안에서 잠시 응답이 없었어요. 공부한 기록은 남아 있으니 다시 시도해 주세요.',
+  'study.due.custom': '직접 입력',
+  'study.due.hint': '3은 3일 뒤로, 1-7은 1~7일 사이 무작위로 정해져요. 7!처럼 쓰면 복습 간격도 7일로 바뀌어요.',
+  'study.unbury': '미룬 카드 다시 보기',
+  // Neon. The search text has an unclosed quote or bracket.
+  'browser.unclosed.title': '아직 검색할 수 없어요',
+  'browser.unclosed.body': '닫히지 않은 따옴표나 괄호를 닫거나 지워 주세요.',
+  'browser.unclosed.clear': '검색어 지우기',
   // Neon section 5. Today's core session and the study-day boundary.
   'jlpt.today.start': '오늘 공부',
   'jlpt.today.resume': '오늘 공부 이어하기',
@@ -25,7 +36,10 @@ export const copy = {
   'jlpt.session.endTitle': '오늘 끝',
   'jlpt.session.endDone': '오늘 예정된 카드를 모두 마쳤어요.',
   'jlpt.session.endLimit': (deck: string) => `${deck}의 오늘 새 카드 한도에 도달했어요. 더 보려면 한도를 늘려 주세요.`,
-  'jlpt.session.endLimitBtn': '오늘 새 카드 늘리기',
+  'jlpt.session.endLimits': '새 카드가 남았지만 하루 한도를 채웠어요. 아래에서 오늘만 늘릴 수 있어요.',
+  'jlpt.session.endLimitDeck': (deck: string) => `${deck} 새 카드 늘리기`,
+  'jlpt.session.nextQuestions': '덱 문제 15분 하러 가기',
+  'jlpt.session.nextPractice': '독해·청해 하러 가기',
   'jlpt.session.endLeave': '오늘의 JLPT로',
   'jlpt.session.rolloverTitle': '하루가 바뀌었어요.',
   'jlpt.session.rolloverBody': '지금까지 공부한 기록은 저장했어요. 새 하루 분량으로 이어서 공부할 수 있어요.',
@@ -62,6 +76,10 @@ export const copy = {
   'read.stale': '이전에 불러온 내용이에요.',
   'home.scheduled': (count: number) => `예정된 카드 ${count.toLocaleString()}장`,
   'home.answers': (count: number, duration: string) => `오늘 ${count.toLocaleString()}번 답했어요 · ${duration}`,
+  // Neon. The goal card counts every deck, so its number is not added to the one on the JLPT card.
+  'home.allDecks': 'JLPT 포함 전체 덱',
+  // Neon. Opens the JLPT page (today's checklist, progress, practice) without starting cards.
+  'home.jlptPage': '계획·진도',
   'home.new': '새 카드',
   'home.learning': '학습 중',
   'home.review': '복습',

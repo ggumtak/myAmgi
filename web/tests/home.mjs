@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import root from '../src/anki/generated/anki-json.js';
 import { copy } from '../src/copy/remaining.ts';
+import { choiceNeeded, fullSyncText } from '../src/components/sync/fullSyncText.ts';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const origin = 'http://127.0.0.1:45678';
@@ -165,6 +166,146 @@ try {
       assert.match(await selected.getAttribute('aria-label'), /^A,/);
     }
     assert.deepEqual(errors, []);
+    await page.close();
+  }
+  // The JLPT card stands first only while its stored summary has work left, from the first frame on,
+  // and its button opens the session page at once even though the plan is still being read.
+  for (const end of [undefined, 'done']) {
+    const page = await browser.newPage({ viewport: { width: 400, height: 900 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    const now = new Date(Date.now() - 4 * 3600e3);
+    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    const days = (Date.parse('2099-07-04') - Date.parse(day)) / 864e5;
+    const summary = { level: 'N2', date: '2099-07-04', countdown: 'D-' + days, status: '측정 중', due: 1, words: 1, grammar: 1,
+      started: 1, count: 2, next: 'N5 어휘', kanji: 3, ...(end && { end }) };
+    const prefs = { 'jlpt.home.summary.v1': { id: `1/${day}/1/N2/2099-07-04/1/-1/session/105/16/2/210/4`, summary }, 'home.jlptDeck.v1': 3 };
+    await page.addInitScript(() => {
+      window.places = new Set();
+      const look = () => {
+        const boxes = ['.jlpt-home', '.amgi-daily', '.amgi-home-start', '.amgi-deck-heading'].map(q => document.querySelector(q)?.getBoundingClientRect().top);
+        if (boxes.some(top => top !== undefined)) window.places.add(boxes.join());
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
+      if (path === '/') return route.fulfill({ path: dist + 'index.html' });
+      if (/^\/assets\/[\w.-]+$/.test(path)) return route.fulfill({ path: dist + path.slice(1) });
+      if (path === '/api/host/events') return route.fulfill({ contentType: 'text/event-stream', body: '' });
+      if (path.startsWith('/api/host/')) return route.fulfill({ json: path.endsWith('prefs.get') ? prefs : {} });
+      const respond = (type, data) =>
+        route.fulfill({ body: Buffer.from(root.lookupType('anki.' + type).encode(data).finish()) });
+      if (path === '/_anki/deckTree') return respond('decks.DeckTreeNode', { children: ['A', 'B'].map((name, i) =>
+        ({ deckId: i + 2, level: 1, name, reviewCount: 1, totalIncludingChildren: 1 })) });
+      if (path === '/_anki/getCurrentDeck') {
+        await new Promise(done => setTimeout(done, 300));
+        return respond('decks.Deck', { id: 3 });
+      }
+      // The plan and the statistics never answer.
+    });
+    await page.goto(origin);
+    await page.locator('.jlpt-home[data-waiting]').waitFor();
+    await page.waitForTimeout(700);
+    const places = (await page.evaluate(() => [...window.places])).map(place => place.split(',').map(Number));
+    assert.equal(places.length, 1, 'Home moved: ' + JSON.stringify(places));
+    assert.equal(places[0][0] < places[0][1], !end);
+    // B was selected by a JLPT session, so it is not offered as something to continue.
+    assert.equal(await page.locator('.amgi-home-start-deck').textContent(), 'A');
+    assert.equal(await page.locator('.amgi-home-start-verb').textContent(), '학습 시작');
+    const strong = page.locator('.amgi-btn-primary, .jlpt-home .amgi-btn-blue');
+    assert.equal(await strong.count(), 1);
+    assert.equal(await strong.evaluate(el => !!el.closest('.jlpt-home')), !end);
+    if (!end) {
+      await strong.click();
+      // The wish to start is used once and never stays in the address.
+      await page.locator('.jlpt-page').waitFor();
+      await page.waitForFunction(() => location.hash === '#/jlpt');
+    }
+    await page.close();
+  }
+  // Sync button and back key. The host answers every sync with what `status` holds.
+  {
+    const page = await browser.newPage({ viewport: { width: 400, height: 900 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    let status = { loggedIn: true, needsFullSync: true }, exits = 0;
+    const runs = [];
+    await page.addInitScript(() => {
+      const Source = window.EventSource;
+      window.EventSource = class extends Source { constructor(...args) { super(...args); window.events = this; } };
+    });
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
+      if (path === '/') return route.fulfill({ path: dist + 'index.html' });
+      if (/^\/assets\/[\w.-]+$/.test(path)) return route.fulfill({ path: dist + path.slice(1) });
+      if (path === '/api/host/events') return route.fulfill({ contentType: 'text/event-stream', body: '' });
+      if (path === '/api/host/sync.status') return route.fulfill({ json: status });
+      if (path === '/api/host/sync.run') {
+        runs.push(route.request().postDataJSON().mode);
+        return route.fulfill({ status: 502, json: { error: 'offline' } });
+      }
+      if (path === '/api/host/platform.exit') exits++;
+      if (path.startsWith('/api/host/')) return route.fulfill({ json: {} });
+      return route.abort();
+    });
+    await page.goto(origin);
+    const sync = page.locator('.amgi-sync-btn'), dialog = page.getByRole('dialog');
+    const button = name => dialog.getByRole('button', { name, exact: true });
+    await sync.getByText(choiceNeeded).waitFor();
+    await page.waitForTimeout(350);
+    for (const [option, { title, action }, mode] of [['가져오기', fullSyncText.download, 'download'], ['보내기', fullSyncText.upload, 'upload']]) {
+      await sync.click();
+      // A second tap right behind the choice must not confirm it, and 취소 goes back to the choice.
+      const tap = name => [...document.querySelectorAll('[role=dialog] button')].find(el => el.textContent.includes(name))
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      await dialog.getByRole('button', { name: option }).waitFor();
+      await page.evaluate(`(async () => { const tap = ${tap}; tap(${JSON.stringify(option)});
+        await new Promise(done => setTimeout(done, 60)); tap(${JSON.stringify(action)}); })()`);
+      await dialog.getByText(title).waitFor();
+      assert.deepEqual(runs, []);
+      await button('취소').click();
+      await dialog.getByRole('button', { name: option }).click();
+      await page.waitForTimeout(350);
+      await button(action).click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(runs.splice(0), [mode]);
+      // The failure message would lie over the next sheet.
+      const message = page.locator('.amgi-toast-action');
+      await message.waitFor();
+      await page.locator('.amgi-toast-region').getByRole('button', { name: '닫기' }).last().click();
+      await message.waitFor({ state: 'detached' });
+      await sync.getByText(choiceNeeded).waitFor();
+      await page.waitForTimeout(350);
+    }
+    // After a failure one tap tries again, and the way to the details is in the message.
+    status = { loggedIn: true, lastError: 'offline' };
+    await page.reload();
+    await page.locator('.amgi-sync-badge-error').waitFor();
+    await page.waitForTimeout(350);
+    await sync.click();
+    await page.getByRole('button', { name: '동기화 열기' }).first().click();
+    await dialog.waitFor();
+    assert.deepEqual(runs, ['normal']);
+    // Back: the open sheet first, then 학습 from any tab, then out. Another page keeps the real way back.
+    const at = async hash => { await page.waitForFunction(hash => location.hash === hash, hash); };
+    const back = () => page.evaluate(() => { window.events.dispatchEvent(new MessageEvent('back', { data: '{}' })); });
+    await back();
+    await dialog.waitFor({ state: 'detached' });
+    for (const tab of ['통계', '설정']) await page.locator('.amgi-bottomnav').getByRole('button', { name: tab, exact: true }).click();
+    await page.evaluate(() => { location.hash = '#/notetypes'; });
+    await page.waitForTimeout(100);
+    await back();
+    await at('#/settings');
+    await back();
+    await at('#/decks');
+    assert.equal(exits, 0);
+    await back();
+    await page.waitForTimeout(100);
+    assert.equal(exits, 1);
     await page.close();
   }
   console.log('Home statistics passed');

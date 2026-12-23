@@ -1,0 +1,27 @@
+/* Amounts are hidden, not removed, until they are read, so nothing below the card moves. */
+.jlpt-home[data-waiting] :is(.jlpt-summary-goal > :not(h2), .jlpt-status, .jlpt-upcoming, .jlpt-amounts dd, .jlpt-vocab > *) {
+  visibility: hidden;
+}
+/* A long label takes a line of its own. */
+.jlpt-home .jlpt-upcoming { overflow-wrap: anywhere; }
+/* Four equal columns: one size and one baseline, words included, with room for three digits at large text. */
+.jlpt-home .jlpt-amounts.has-kanji { container-type: inline-size; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.jlpt-home .jlpt-amounts.has-kanji div:nth-child(n) dd,
+.jlpt-home .jlpt-amounts.has-kanji dd.jlpt-optional::before { font-size: min(1.45rem, 6.5cqi); white-space: nowrap; }
+.jlpt-home .jlpt-amounts.has-kanji div:nth-child(n) dd.jlpt-optional { font-size: min(1.125rem, 5vw); }
+.jlpt-home .jlpt-amounts.has-kanji dd.jlpt-optional::before { content: '\200b'; }
+.jlpt-home .jlpt-home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+.jlpt-home .jlpt-home-actions > .amgi-btn { flex: 1 0 auto; padding-inline: 12px; }
+.jlpt-home .jlpt-home-actions > :first-child { flex-grow: 4; }
+.jlpt-home .jlpt-home-actions > .jlpt-done {
+  flex: 4 1 9em;
+  min-height: 50px;
+  display: grid;
+  place-content: center;
+  word-break: keep-all;
+}

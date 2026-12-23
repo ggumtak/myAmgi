@@ -79,7 +79,7 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
       title="화면 및 학습 설정"
       subtitle="카드를 보면서 바로 바꿀 수 있어요"
     >
-      <div className="amgi-qs-body">
+      <div className="amgi-qs-body amgi-qs-tuning">
         {/* Display & Typography */}
         <div className="amgi-section-label">글자 및 화면</div>
         <div className="amgi-card amgi-qs-card">
@@ -209,7 +209,7 @@ export const StudyQuickSettingsSheet: React.FC<StudyQuickSettingsSheetProps> = (
               <span className="amgi-qs-label">좌우 밀어서 채점</span>
               <span className="amgi-qs-desc">
                 {isEink
-                  ? '흑백(전자책) 테마에서는 잔상을 막기 위해 꺼져 있어요'
+                  ? '흑백 테마에서는 잔상을 막기 위해 꺼져 있어요'
                   : '정답 화면에서 왼쪽은 다시, 오른쪽은 알맞음'}
               </span>
             </div>

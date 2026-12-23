@@ -72,7 +72,7 @@ export function studyPlan(plan: Plan) {
           slots, stock, spare: available - slots, standby: !slots });
       }
       left -= slots;
-      if (left && available > newCount) limits.push(target);
+      if (left && available > newCount) limits.push({ ...target, course });
     }
   }
   return { stages, started, limits, blocked };

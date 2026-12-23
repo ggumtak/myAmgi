@@ -3,7 +3,7 @@ import { microphone } from './microphone';
 import * as anki from '../../anki';
 import type { AnkiTypes } from '../../anki/generated';
 import { useApp } from '../../context/AppContext';
-import { resolveFontScale, resolveLineHeight } from '../../studyPrefs';
+import { resolveAudioRate, resolveFontScale, resolveLineHeight } from '../../studyPrefs';
 import {
   BP_SPLIT,
   ErrorState,
@@ -29,7 +29,13 @@ import { pendingMedia } from './pendingMedia';
 import { isAsked, useNoteDraft } from './useNoteDraft';
 import { ChangeNotetypeDialog } from '../notetypes/ChangeNotetypeDialog';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
-import { RichFieldInput, isFieldHtmlEmpty, type RichFieldInputHandle } from './RichFieldInput';
+import {
+  previewSide as loadPreviewSide,
+  previewSoundUrl,
+  usePreviewSound,
+  type PreviewSide,
+} from '../shared/cardPreview';
+import { isFieldHtmlEmpty, RichFieldInput, type RichFieldInputHandle } from './RichFieldInput';
 import { TagChipInput, type TagChipInputHandle } from './TagChipInput';
 import './editor.css';
 
@@ -80,13 +86,42 @@ export function resolveInitialAddDeckId(opts: {
   return opts.defaultDeckId || opts.availableDeckIds[0] || 1;
 }
 
-function renderNodesToHtml(
-  nodes: anki.RenderCardResponse['questionNodes'] | undefined
-): string {
-  if (!nodes || nodes.length === 0) return '';
-  return nodes
-    .map((n) => n.text ?? n.replacement?.currentText ?? '')
-    .join('');
+/**
+ * The notice under the first field. A blank form is no mistake yet: emptiness counts only once
+ * the owner cleared the field or tried to save it.
+ */
+export function fieldWarning(
+  state: number,
+  warnEmpty: boolean
+): { text: string; canSearchDupes: boolean } | null {
+  switch (state) {
+    case anki.NoteFieldsState.DUPLICATE:
+      return {
+        text: '이미 같은 첫 번째 필드를 가진 노트가 있습니다.',
+        canSearchDupes: true,
+      };
+    case anki.NoteFieldsState.EMPTY:
+      return warnEmpty
+        ? { text: '첫 번째 필드가 비어 있습니다.', canSearchDupes: false }
+        : null;
+    case anki.NoteFieldsState.MISSING_CLOZE:
+      return {
+        text: '빈칸(Cloze) 문법 {{c1::...}}이 없습니다. 카드가 생성되지 않습니다.',
+        canSearchDupes: false,
+      };
+    case anki.NoteFieldsState.NOTETYPE_NOT_CLOZE:
+      return {
+        text: '일반 노트 유형에서는 빈칸 문법({{c1::...}})이 동작하지 않습니다.',
+        canSearchDupes: false,
+      };
+    case anki.NoteFieldsState.FIELD_NOT_CLOZE:
+      return {
+        text: '빈칸 문법은 빈칸용 필드에서만 카드를 생성합니다.',
+        canSearchDupes: false,
+      };
+    default:
+      return null;
+  }
 }
 
 function extractClozeNumsFallback(fields: string[]): number[] {
@@ -165,6 +200,7 @@ export const NoteEditorView: React.FC<{
   const pendingExitAfterSaveRef = useRef(false);
   const [pasteStrips, setPasteStrips] = useState(false);
 
+  const [emptyWarn, setEmptyWarn] = useState(false);
   const [fieldCheckState, setFieldCheckState] = useState<number>(
     anki.NoteFieldsState.NORMAL
   );
@@ -225,9 +261,12 @@ export const NoteEditorView: React.FC<{
   );
   const [previewSide, setPreviewSide] = useState<'question' | 'answer'>('question');
   const [previewOrd, setPreviewOrd] = useState<number>(0);
-  const [renderedPreview, setRenderedPreview] = useState<anki.RenderCardResponse | null>(
-    null
-  );
+  const [renderedPreview, setRenderedPreview] = useState<{
+    front: PreviewSide;
+    back: PreviewSide;
+    css: string;
+  } | null>(null);
+  const { play: playSound } = usePreviewSound(resolveAudioRate(prefs));
   const frameRef = useRef<CardFrameHandle | null>(null);
 
   // Change notetype dialog in Edit Mode
@@ -301,6 +340,7 @@ export const NoteEditorView: React.FC<{
   const loadInitial = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
+    setEmptyWarn(false);
     try {
       const [deckList, ntNames, ankiPrefs] = await Promise.all([
         anki.getDeckNames(false, true),
@@ -488,9 +528,11 @@ export const NoteEditorView: React.FC<{
           true,
           false
         );
-        if (!cancelled) {
-          setRenderedPreview(res);
-        }
+        const [front, back] = await Promise.all([
+          loadPreviewSide(res.questionNodes, true),
+          loadPreviewSide(res.answerNodes, false),
+        ]);
+        if (!cancelled) setRenderedPreview({ front, back, css: res.css ?? '' });
       } catch {
         // Ignore transient render error while editing
       }
@@ -510,13 +552,13 @@ export const NoteEditorView: React.FC<{
 
   useEffect(() => {
     if (!showPreview || !renderedPreview || !frameRef.current) return;
-    const qHtml = renderNodesToHtml(renderedPreview.questionNodes);
-    const aHtml = renderNodesToHtml(renderedPreview.answerNodes);
+    const qHtml = renderedPreview.front.html;
+    const aHtml = renderedPreview.back.html;
     frameRef.current.render({
       side: previewSide,
       html: previewSide === 'question' ? qHtml : aHtml,
       preloadAnswerHtml: qHtml ? aHtml : undefined,
-      css: (notetype?.config?.css ?? renderedPreview.css ?? '') as string,
+      css: (notetype?.config?.css ?? renderedPreview.css) as string,
       theme: resolvedTheme,
       fontScale,
       lineHeight,
@@ -598,6 +640,7 @@ export const NoteEditorView: React.FC<{
   const handleFieldChange = useCallback(
     (idx: number, nextVal: string) => {
       // RichFieldInput only reports real content changes.
+      if (idx === 0 && isFieldHtmlEmpty(nextVal)) setEmptyWarn(true);
       setFields((prev) => {
         if (prev[idx] === nextVal) return prev;
         const copy = [...prev];
@@ -756,6 +799,8 @@ export const NoteEditorView: React.FC<{
             : '첫 번째 필드가 비어 있어 저장할 수 없습니다.',
           'error'
         );
+        setFieldCheckState(check.state);
+        setEmptyWarn(true);
         focusAfterSaveRef.current = fieldRefs.current[0];
         return;
       }
@@ -787,6 +832,7 @@ export const NoteEditorView: React.FC<{
 
         const blank = await anki.newNote(notetype.id);
         setNote(blank);
+        setEmptyWarn(false);
         setFields((prev) =>
           (notetype.fields ?? []).map((_, idx) =>
             pinnedFields[idx] ? prev[idx] ?? '' : ''
@@ -870,37 +916,7 @@ export const NoteEditorView: React.FC<{
     }
   };
 
-  const fieldCheckBanner = useMemo(() => {
-    switch (fieldCheckState) {
-      case anki.NoteFieldsState.DUPLICATE:
-        return {
-          text: '이미 같은 첫 번째 필드를 가진 노트가 있습니다.',
-          canSearchDupes: true,
-        };
-      case anki.NoteFieldsState.EMPTY:
-        return {
-          text: '첫 번째 필드가 비어 있습니다.',
-          canSearchDupes: false,
-        };
-      case anki.NoteFieldsState.MISSING_CLOZE:
-        return {
-          text: '빈칸(Cloze) 문법 {{c1::...}}이 없습니다. 카드가 생성되지 않습니다.',
-          canSearchDupes: false,
-        };
-      case anki.NoteFieldsState.NOTETYPE_NOT_CLOZE:
-        return {
-          text: '일반 노트 유형에서는 빈칸 문법({{c1::...}})이 동작하지 않습니다.',
-          canSearchDupes: false,
-        };
-      case anki.NoteFieldsState.FIELD_NOT_CLOZE:
-        return {
-          text: '빈칸 문법은 빈칸용 필드에서만 카드를 생성합니다.',
-          canSearchDupes: false,
-        };
-      default:
-        return null;
-    }
-  }, [fieldCheckState]);
+  const fieldCheckBanner = fieldWarning(fieldCheckState, emptyWarn);
 
   const previewTabs = useMemo(() => {
     if (!notetype) return [];
@@ -985,6 +1001,13 @@ export const NoteEditorView: React.FC<{
           onCardTap={() =>
             setPreviewSide((s) => (s === 'question' ? 'answer' : 'question'))
           }
+          onPlaySound={(tag) =>
+            playSound(
+              renderedPreview
+                ? previewSoundUrl(tag, renderedPreview.front, renderedPreview.back)
+                : null
+            )
+          }
         />
       </div>
     </div>
@@ -1010,7 +1033,7 @@ export const NoteEditorView: React.FC<{
         <div className="amgi-topbar-right amgi-topbar-actions">
           <button
             type="button"
-            className={`amgi-btn amgi-btn-secondary amgi-btn-sm ${
+            className={`amgi-btn amgi-btn-secondary amgi-btn-sm amgi-topbar-shrink ${
               showPreview ? 'active' : ''
             }`}
             onClick={() => setShowPreview((v) => !v)}
@@ -1212,7 +1235,7 @@ export const NoteEditorView: React.FC<{
 
               <button
                 type="button"
-                className={`amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn ${moreToolsOpen || colorPaletteOpen || recording ? 'active' : ''}`}
+                className={`amgi-btn amgi-btn-secondary amgi-btn-sm amgi-rich-tool-btn amgi-rich-tool-more ${moreToolsOpen || colorPaletteOpen || recording ? 'active' : ''}`}
                 aria-label="서식 도구 더보기"
                 aria-expanded={moreToolsOpen}
                 title="색상 · 수식 · 오디오 · 추가 서식"

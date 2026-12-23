@@ -1388,7 +1388,7 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                       }}
                     >
                       <option value={1}>태그만 붙이고 계속 학습</option>
-                      <option value={0}>자동으로 일시 중지</option>
+                      <option value={0}>자동으로 일시중단</option>
                     </select>
                   </div>
                 </SectionCard>

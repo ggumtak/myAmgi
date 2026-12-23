@@ -123,7 +123,7 @@ export class TodayStudy {
   private shown?: today.Session;
   private uncounted = false;
   // With `first` the engine serves every due review before NEW, in a session of its own.
-  constructor(public work: Work, public cutoff: number, public version: number, private level?: Level,
+  constructor(public work: Work, public cutoff: number, public version: number, readonly level?: Level,
     readonly first = false) {
     this.goal = this.counts.total;
   }

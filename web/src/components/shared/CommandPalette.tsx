@@ -1,10 +1,14 @@
 import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
+import { useMaterial } from '../../jlpt/availability';
 import { useStudyGame } from '../../gameGate';
 import { flattenDeckTree } from '../decks/deckTree';
 import {
   IconBook,
+  IconCheck,
+  IconClock,
+  IconDownload,
   IconDeck,
   IconEdit,
   IconKeyboard,
@@ -17,6 +21,8 @@ import {
   IconSun,
   IconSync,
   IconTag,
+  IconUndo,
+  IconUpload,
   SheetOrDialog,
 } from '../../ui';
 
@@ -53,7 +59,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenTags,
   onRunSync,
 }) => {
-  const { navigate, prefTheme, setPref } = useApp();
+  const { navigate, prefTheme, setPref, info, collectionVersion } = useApp();
+  const hasJlpt = useMaterial(collectionVersion, open);
+  const canMove = info?.offlineTransfer === true;
+  const canRemind = info?.studyReminders === true;
   const game = useStudyGame();
   const [query, setQuery] = useState('');
   const [decks, setDecks] = useState<PaletteDeck[]>([]);
@@ -106,7 +115,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             id: 'act-theme',
             label:
               prefTheme === 'eink'
-                ? '테마 설정 (현재: 전자잉크)'
+                ? '테마 설정 (현재: 흑백)'
                 : '테마 설정 (현재: 자동)',
             hint: '화면 설정',
             keywords: '화면 테마 다크 라이트 전자잉크 모드 변경',
@@ -127,6 +136,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           };
 
     const actions: PaletteEntry[] = [
+      ...(hasJlpt
+        ? [
+            {
+              id: 'act-jlpt',
+              label: '오늘의 JLPT',
+              hint: '오늘 학습',
+              keywords: 'jlpt 일본어 능력시험 n1 n2 n3 한자 단어 문법 계획',
+              group: '빠른 실행' as const,
+              icon: <IconBook size={18} />,
+              run: () => navigate('#/jlpt'),
+            },
+            {
+              id: 'act-questions',
+              label: '문제 풀기',
+              hint: 'JLPT 연습',
+              keywords: 'jlpt 문제 풀이 연습 오답 독해 청해',
+              group: '빠른 실행' as const,
+              icon: <IconCheck size={18} />,
+              run: () => navigate('#/jlpt/questions?set=daily'),
+            },
+          ]
+        : []),
       {
         id: 'act-add-note',
         label: '새 노트 추가',
@@ -203,6 +234,50 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     const settingsEntries: PaletteEntry[] = [
       {
+        id: 'set-backup',
+        label: '백업 만들기',
+        hint: '백업 화면',
+        keywords: '백업 저장 내보내기 colpkg 파일 보관',
+        group: '설정 바로가기',
+        icon: <IconDownload size={18} />,
+        run: () => navigate('#/settings/backup'),
+      },
+      {
+        id: 'set-restore',
+        label: '예전 백업으로 되돌리기',
+        hint: '백업 화면',
+        keywords: '백업 복원 복구 되돌리기 가져오기',
+        group: '설정 바로가기',
+        icon: <IconUndo size={18} />,
+        run: () => navigate('#/settings/backup'),
+      },
+      ...(canMove
+        ? [
+            {
+              id: 'set-move',
+              label: '다른 기기로 옮기기',
+              hint: '백업 화면',
+              keywords: '이전 이동 옮기기 새 폰 휴대폰 태블릿 기기 변경 파일 가져오기 내보내기 백업',
+              group: '설정 바로가기' as const,
+              icon: <IconUpload size={18} />,
+              run: () => navigate('#/settings/backup'),
+            },
+          ]
+        : []),
+      ...(canRemind
+        ? [
+            {
+              id: 'set-reminder',
+              label: '학습 알림 시간',
+              hint: '매일 알림',
+              keywords: '알림 알람 푸시 리마인더 시간 매일',
+              group: '설정 바로가기' as const,
+              icon: <IconClock size={18} />,
+              run: () => navigate('#/settings/study'),
+            },
+          ]
+        : []),
+      {
         id: 'set-display',
         label: '화면 설정',
         hint: '테마 · 글자',
@@ -224,7 +299,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'set-keys',
         label: '키보드·리모컨 설정',
         hint: '단축키 · 키',
-        keywords: '키보드 리모컨 단축키 블루투스 게임패드 버튼 매핑',
+        keywords: '키보드 리모컨 단축키 블루투스 게임패드 버튼 매핑 볼륨',
         group: '설정 바로가기',
         icon: <IconKeyboard size={18} />,
         run: () => navigate('#/settings/keys'),
@@ -233,16 +308,34 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'set-sync',
         label: '동기화 설정',
         hint: '계정 · 서버',
-        keywords: '동기화 계정 로그인 자동 동기화 서버 AnkiWeb 백업',
+        keywords: '동기화 계정 로그인 자동 동기화 서버 AnkiWeb',
         group: '설정 바로가기',
         icon: <IconSync size={18} />,
         run: () => navigate('#/settings/sync'),
       },
       {
+        id: 'set-tools',
+        label: '관리 도구',
+        hint: '태그·데이터 정리',
+        keywords: '도구 태그 정리 점검 빈 카드 미디어 사진 음성 휴지통 데이터',
+        group: '설정 바로가기',
+        icon: <IconTag size={18} />,
+        run: () => navigate('#/settings/tools'),
+      },
+      {
+        id: 'set-info',
+        label: '앱 정보',
+        hint: '버전·업데이트',
+        keywords: '정보 버전 업데이트 오류 기록 진단 라이선스',
+        group: '설정 바로가기',
+        icon: <IconSettings size={18} />,
+        run: () => navigate('#/settings/about'),
+      },
+      {
         id: 'set-root',
         label: '전체 설정 열기',
-        hint: '백업 · 도구',
-        keywords: '설정 백업 도구 정보 업데이트',
+        hint: '설정 목록',
+        keywords: '설정 전체 목록',
         group: '설정 바로가기',
         icon: <IconSettings size={18} />,
         run: () => navigate('#/settings'),
@@ -271,7 +364,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       ...actions.filter(matches),
       ...settingsEntries.filter(matches),
     ];
-  }, [decks, query, navigate, onOpenTags, onRunSync, prefTheme, setPref, game]);
+  }, [decks, query, navigate, onOpenTags, onRunSync, prefTheme, setPref, game, hasJlpt, canMove, canRemind]);
 
   useEffect(() => {
     setActiveIdx(0);

@@ -16,13 +16,15 @@ interface DailyGoalProps {
   due: number;
   pace: number | null;
   startAction?: ReactNode;
+  /** Which decks the number covers, beside a card that counts a part of them. */
+  scope?: string;
   onEdit: () => void;
   onStreak: () => void;
 }
 
 const blankWeek = [...'월화수목금토일'].map(label => ({ label, count: 0, isToday: false }));
 
-export function DailyGoal({ goal, streak, pending = false, held = false, due, pace, startAction, onEdit, onStreak }: DailyGoalProps) {
+export function DailyGoal({ goal, streak, pending = false, held = false, due, pace, startAction, scope, onEdit, onStreak }: DailyGoalProps) {
   const game = useStudyGame();
   const count = streak?.todayCount ?? 0;
   const progress = computeDailyGoalProgress(count, due, goal);
@@ -43,14 +45,17 @@ export function DailyGoal({ goal, streak, pending = false, held = false, due, pa
         type="button"
         className="amgi-home-goal"
         onClick={onEdit}
-        aria-label={[title, !waiting && detail, '목표 설정'].filter(Boolean).join('. ')}
+        aria-label={[scope, title, !waiting && detail, '목표 설정'].filter(Boolean).join('. ')}
       >
         {game && <game.GoalArt celebrate={progress.done || allClear} />}
         <span className="amgi-goal-copy tabular">
-          <span className="amgi-goal-edit"><IconTarget size={17} />오늘의 목표<IconEdit size={14} /></span>
+          <span className="amgi-goal-top">
+            <span className="amgi-goal-edit"><IconTarget size={17} />오늘의 목표<IconEdit size={14} /></span>
+            {scope && <span className="amgi-goal-scope">{scope}</span>}
+          </span>
           <strong>{title}</strong>
           {detail && <span className="amgi-goal-detail" data-waiting={waiting || undefined}>{detail}</span>}
-          {(streak || waiting) && !progress.restDay && (
+          {(waiting || (streak && !progress.restDay)) && (
             <span className="amgi-progress" aria-hidden="true">
               <span className="amgi-progress-fill" style={{ width: (progress.value * 100) + '%' }} />
             </span>

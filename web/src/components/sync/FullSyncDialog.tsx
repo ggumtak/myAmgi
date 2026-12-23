@@ -1,18 +1,53 @@
-import type React from 'react';
+import { useEffect, useRef, useState, type FC, type MouseEvent } from 'react';
 import { useApp } from '../../context/AppContext';
 import { IconDownload, IconUpload, SheetOrDialog } from '../../ui';
+import { SETTLE_MS } from '../../ui/useSteadyTaps';
+import { fullSyncText } from './fullSyncText';
 import './sync.css';
 
-export const FullSyncDialog: React.FC<{ open: boolean; onClose: () => void }> = ({
+export const FullSyncDialog: FC<{ open: boolean; onClose: () => void }> = ({
   open,
   onClose,
 }) => {
   const { startBackgroundSync } = useApp();
 
-  const handleChoose = (mode: 'download' | 'upload') => {
+  const [mode, setMode] = useState<'download' | 'upload' | null>(null);
+  const askedAt = useRef(-Infinity);
+  useEffect(() => { if (!open) setMode(null); }, [open]);
+
+  const handleChoose = (next: 'download' | 'upload') => {
+    askedAt.current = performance.now();
+    setMode(next);
+  };
+
+  // One side is replaced for good, so a stray second tap on the choice must not also confirm it.
+  const handleStart = (event: MouseEvent) => {
+    if (!mode || (event.detail > 0 && performance.now() - askedAt.current < SETTLE_MS)) return;
     onClose();
     startBackgroundSync(mode);
   };
+
+  if (open && mode) {
+    return (
+      <SheetOrDialog
+        open
+        onClose={() => setMode(null)}
+        title={fullSyncText[mode].title}
+        footer={
+          <>
+            <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => setMode(null)}>
+              취소
+            </button>
+            <button type="button" className="amgi-btn amgi-btn-primary" onClick={handleStart}>
+              {fullSyncText[mode].action}
+            </button>
+          </>
+        }
+      >
+        <p className="amgi-prose amgi-sync-confirm-text">{fullSyncText[mode].text}</p>
+      </SheetOrDialog>
+    );
+  }
 
   return (
     <SheetOrDialog

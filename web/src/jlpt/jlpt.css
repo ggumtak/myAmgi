@@ -312,6 +312,3 @@
   font-size: .875rem;
 }
 .jlpt-detail dd { margin: 0; font-weight: 800; }
-
-/* Holds the card's place until its first plan arrives. */
-.jlpt-home[data-waiting] > * { visibility: hidden; }

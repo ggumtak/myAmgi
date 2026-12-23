@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
-import { resolveFontScale, resolveLineHeight } from '../../studyPrefs';
+import { resolveAudioRate, resolveFontScale, resolveLineHeight } from '../../studyPrefs';
 import {
   ActionMenu,
   IconCheck,
@@ -17,25 +17,22 @@ import {
   useToast,
 } from '../../ui';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
-
-function renderNodesToHtml(
-  nodes: anki.RenderCardResponse['questionNodes'] | undefined
-): string {
-  if (!nodes || nodes.length === 0) return '';
-  return nodes
-    .map((n) => n.text ?? n.replacement?.currentText ?? '')
-    .join('');
-}
+import {
+  backShowsFront,
+  bothSidesHtml,
+  previewSide,
+  previewSoundUrl,
+  usePreviewSound,
+  type PreviewFace,
+  type PreviewSide,
+} from '../shared/cardPreview';
+import { resolvePreviewFace } from './browserLogic';
 
 export interface BrowserPreviewContentProps {
   itemId: number;
   isNotesMode: boolean;
   cachedDecks?: anki.DeckNameId[];
   onMutated: () => void;
-  onPrev?: () => void;
-  onNext?: () => void;
-  hasPrev?: boolean;
-  hasNext?: boolean;
   onCloseSheet?: () => void;
 }
 
@@ -44,13 +41,9 @@ export function BrowserPreviewContent({
   isNotesMode,
   cachedDecks,
   onMutated,
-  onPrev,
-  onNext,
-  hasPrev,
-  hasNext,
   onCloseSheet,
 }: BrowserPreviewContentProps) {
-  const { prefs, resolvedTheme, navigate, bumpCollection } = useApp();
+  const { prefs, setPref, resolvedTheme, navigate, bumpCollection } = useApp();
   const { showToast } = useToast();
   const frameRef = useRef<CardFrameHandle | null>(null);
   const loadGenRef = useRef(0);
@@ -62,7 +55,11 @@ export function BrowserPreviewContent({
   const fontScale = resolveFontScale(prefs);
   const lineHeight = resolveLineHeight(prefs);
 
-  const [side, setSide] = useState<'question' | 'answer' | 'both'>('question');
+  // The tabs choose the side every card opens on. Tapping the card only flips this one.
+  const chosenSide = resolvePreviewFace(prefs['browser.previewSide']);
+  const chosenSideRef = useRef(chosenSide);
+  const [side, setSide] = useState<PreviewFace>(chosenSide);
+  const { play: playSound, stop: stopSound } = usePreviewSound(resolveAudioRate(prefs));
   const [loading, setLoading] = useState(true);
   /** The item on screen. The next one is chosen before it has loaded. */
   const [shownKey, setShownKey] = useState('');
@@ -72,7 +69,12 @@ export function BrowserPreviewContent({
   const [noteCardIdx, setNoteCardIdx] = useState(0);
   const [notetypeName, setNotetypeName] = useState('');
   const [deckName, setDeckName] = useState('');
-  const [rendered, setRendered] = useState<anki.RenderCardResponse | null>(null);
+  const [rendered, setRendered] = useState<{
+    front: PreviewSide;
+    back: PreviewSide;
+    frontInBack: boolean;
+    css: string;
+  } | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [flagOpen, setFlagOpen] = useState(false);
   const [moveDeckOpen, setMoveDeckOpen] = useState(false);
@@ -155,6 +157,11 @@ export function BrowserPreviewContent({
           if (gen !== loadGenRef.current) return;
         }
 
+        const [front, back] = await Promise.all([
+          previewSide(renderedRes?.questionNodes, true),
+          previewSide(renderedRes?.answerNodes, false),
+        ]);
+        if (gen !== loadGenRef.current) return;
         setShownKey(`${itemId}:${shownIdx}`);
         setCard(loadedCard);
         setNote(loadedNote);
@@ -163,7 +170,13 @@ export function BrowserPreviewContent({
           const dId = anki.toNumber(loadedCard.deckId);
           const foundDeck = decks.find((d) => anki.toNumber(d.id) === dId);
           setDeckName(foundDeck?.name ?? '');
-          setRendered(renderedRes);
+          const template = nt?.templates?.[loadedCard.templateIdx] ?? nt?.templates?.[0];
+          setRendered({
+            front,
+            back,
+            frontInBack: backShowsFront(template?.config?.aFormat),
+            css: renderedRes?.css ?? '',
+          });
         } else {
           setDeckName('');
           setRendered(null);
@@ -186,13 +199,14 @@ export function BrowserPreviewContent({
   );
 
   useEffect(() => {
-    setSide('question');
+    setSide(chosenSideRef.current);
+    stopSound();
     setActionsOpen(false);
     setFlagOpen(false);
     setMoveDeckOpen(false);
     setConfirmDeleteOpen(false);
     void loadItem(0);
-  }, [loadItem]);
+  }, [loadItem, stopSound]);
 
   useEffect(() => {
     if (!moveDeckOpen) return;
@@ -211,8 +225,8 @@ export function BrowserPreviewContent({
 
   useEffect(() => {
     if (!rendered || !frameRef.current) return;
-    const qHtml = renderNodesToHtml(rendered.questionNodes);
-    const aHtml = renderNodesToHtml(rendered.answerNodes);
+    const qHtml = rendered.front.html;
+    const aHtml = rendered.back.html;
 
     if (side === 'question') {
       frameRef.current.render({
@@ -238,7 +252,7 @@ export function BrowserPreviewContent({
     } else {
       frameRef.current.render({
         side: 'answer',
-        html: `${qHtml}<hr id="answer">${aHtml}`,
+        html: bothSidesHtml(rendered.front, rendered.back, rendered.frontInBack),
         css: rendered.css ?? '',
         theme: resolvedTheme,
         fontScale,
@@ -257,6 +271,12 @@ export function BrowserPreviewContent({
   const isBuried = card ? card.queue === -2 || card.queue === -3 : false;
   const isMarked = note ? (note.tags ?? []).includes('marked') : false;
   const flagNum = card ? card.flags & 7 : 0;
+
+  const chooseSide = (next: PreviewFace) => {
+    chosenSideRef.current = next;
+    setSide(next);
+    void setPref('browser.previewSide', next).catch(() => undefined);
+  };
 
   const handleUndoToast = useCallback(async () => {
     try {
@@ -341,10 +361,10 @@ export function BrowserPreviewContent({
     try {
       if (isSuspended) {
         await anki.restoreBuriedAndSuspendedCards([cardIdNum]);
-        showToast('일시 중지를 해제했습니다.', 'info', undoAction);
+        showToast('일시중단을 해제했습니다.', 'info', undoAction);
       } else {
         await anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.SUSPEND);
-        showToast('카드를 일시 중지했습니다.', 'info', undoAction);
+        showToast('카드를 일시중단했습니다.', 'info', undoAction);
       }
       bumpCollection();
       onMutated();
@@ -359,10 +379,10 @@ export function BrowserPreviewContent({
     try {
       if (isBuried) {
         await anki.restoreBuriedAndSuspendedCards([cardIdNum]);
-        showToast('숨김을 해제했습니다.', 'info', undoAction);
+        showToast('미룸을 해제했습니다.', 'info', undoAction);
       } else {
         await anki.buryOrSuspendCards([cardIdNum], [], anki.BuryOrSuspendMode.BURY_USER);
-        showToast('카드를 숨겼습니다.', 'info', undoAction);
+        showToast('카드를 내일로 미뤘습니다.', 'info', undoAction);
       }
       bumpCollection();
       onMutated();
@@ -421,12 +441,12 @@ export function BrowserPreviewContent({
       },
       {
         id: 'suspend',
-        label: isSuspended ? '일시 중지 해제' : '일시 중지',
+        label: isSuspended ? '일시중단 해제' : '일시중단',
         onSelect: () => void handleToggleSuspend(),
       },
       {
         id: 'bury',
-        label: isBuried ? '숨김 해제' : '오늘 숨기기',
+        label: isBuried ? '미룸 해제' : '내일로 미루기',
         onSelect: () => void handleToggleBury(),
       },
       ...(cardIdNum
@@ -463,7 +483,7 @@ export function BrowserPreviewContent({
             role="tab"
             aria-selected={side === 'question'}
             className={`amgi-seg-item ${side === 'question' ? 'is-active' : ''}`.trim()}
-            onClick={() => setSide('question')}
+            onClick={() => chooseSide('question')}
           >
             앞면
           </button>
@@ -472,7 +492,7 @@ export function BrowserPreviewContent({
             role="tab"
             aria-selected={side === 'answer'}
             className={`amgi-seg-item ${side === 'answer' ? 'is-active' : ''}`.trim()}
-            onClick={() => setSide('answer')}
+            onClick={() => chooseSide('answer')}
           >
             뒷면
           </button>
@@ -481,7 +501,7 @@ export function BrowserPreviewContent({
             role="tab"
             aria-selected={side === 'both'}
             className={`amgi-seg-item ${side === 'both' ? 'is-active' : ''}`.trim()}
-            onClick={() => setSide('both')}
+            onClick={() => chooseSide('both')}
           >
             양면
           </button>
@@ -549,6 +569,9 @@ export function BrowserPreviewContent({
           lineHeight={lineHeight}
           title="선택한 카드 미리보기"
           onCardTap={() => setSide((s) => (s === 'question' ? 'answer' : 'question'))}
+          onPlaySound={(tag) =>
+            playSound(rendered ? previewSoundUrl(tag, rendered.front, rendered.back) : null)
+          }
         />
       </div>
 
@@ -558,9 +581,9 @@ export function BrowserPreviewContent({
             {flagNum > 0 && (
               <span className={`amgi-flag-badge amgi-flag-${flagNum}`}>{flagNum}</span>
             )}
-            {isMarked && <span className="amgi-state-pill marked">★ 표시됨</span>}
-            {isSuspended && <span className="amgi-state-pill suspended">일시 중지</span>}
-            {isBuried && <span className="amgi-state-pill buried">숨김</span>}
+            {isMarked && <span className="amgi-state-pill marked">★ 별표</span>}
+            {isSuspended && <span className="amgi-state-pill suspended">일시중단</span>}
+            {isBuried && <span className="amgi-state-pill buried">내일로 미룸</span>}
           </div>
         )}
         {deckName && (
@@ -591,26 +614,6 @@ export function BrowserPreviewContent({
           </div>
         )}
       </div>
-      {(onPrev || onNext) && (
-        <div className="amgi-preview-nav">
-          <button
-            type="button"
-            className="amgi-btn amgi-btn-secondary"
-            disabled={!hasPrev}
-            onClick={onPrev}
-          >
-            이전 {isNotesMode ? '노트' : '카드'}
-          </button>
-          <button
-            type="button"
-            className="amgi-btn amgi-btn-secondary"
-            disabled={!hasNext}
-            onClick={onNext}
-          >
-            다음 {isNotesMode ? '노트' : '카드'}
-          </button>
-        </div>
-      )}
 
       <ActionMenu
         open={actionsOpen}
@@ -800,6 +803,26 @@ export function BrowserPreviewSheet({
           : undefined
       }
       maxWidth={680}
+      footer={
+        <div className="amgi-preview-nav">
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-secondary"
+            disabled={!hasPrev}
+            onClick={() => onSelectId(ids[idx - 1])}
+          >
+            이전 {isNotesMode ? '노트' : '카드'}
+          </button>
+          <button
+            type="button"
+            className="amgi-btn amgi-btn-secondary"
+            disabled={!hasNext}
+            onClick={() => onSelectId(ids[idx + 1])}
+          >
+            다음 {isNotesMode ? '노트' : '카드'}
+          </button>
+        </div>
+      }
     >
       {activeItemId !== null && (
         <div className="amgi-preview-sheet-body">
@@ -809,10 +832,6 @@ export function BrowserPreviewSheet({
             isNotesMode={isNotesMode}
             cachedDecks={cachedDecks}
             onMutated={onMutated}
-            hasPrev={hasPrev}
-            hasNext={hasNext}
-            onPrev={hasPrev ? () => onSelectId(ids[idx - 1]) : undefined}
-            onNext={hasNext ? () => onSelectId(ids[idx + 1]) : undefined}
             onCloseSheet={onClose}
           />
         </div>

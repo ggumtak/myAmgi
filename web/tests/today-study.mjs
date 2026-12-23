@@ -26,7 +26,7 @@ export async function bundle() {
         if (path === 'empty') return { contents: '' };
         let contents = readFileSync(path, 'utf8');
         if (path.endsWith('StudyView.tsx')) contents = contents.replace('const game = useStudyGame();',
-          'const game = useStudyGame() ?? { settle: () => window.settlements++ };');
+          'const game = useStudyGame() ?? { settle: () => window.settlements++, FlameFilled: () => null };');
         return { contents, loader: path.endsWith('.cjs') ? 'js' : path.split('.').at(-1) };
       });
     } }],
@@ -66,7 +66,8 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await start.click();
     async function grade(rating = 'easy') {
       await page.locator('.amgi-show-answer-btn').click();
-      await page.locator('.amgi-rate-' + rating).click();
+      // Without a press, like a screen reader: a tap this soon would be the rest of a double tap.
+      await page.locator('.amgi-rate-' + rating).dispatchEvent('click');
     }
     const word = name => page.frameLocator('iframe').first().locator('body').filter({ hasText: name }).waitFor();
     const counts = page.locator('.amgi-study-count');
@@ -89,7 +90,41 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
       await counts.filter({ hasText: '학습1' }).waitFor();
       await progress(before + 1, total + 1);
     }
-    await grade('again');
+    // A double tap on 정답 보기 opens the answer and grades nothing, and it leaves no lock behind.
+    let grades = 0;
+    const counted = r => { if (/\/(myamgiTodayAnswer|answerCard)$/.test(r.url())) grades++; };
+    page.on('request', counted);
+    await page.locator('.amgi-show-answer-btn').click();
+    await page.locator('.amgi-rate-again').evaluate(button => {
+      button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    await page.waitForTimeout(500);
+    assert.equal(grades, 0);
+    assert.equal(await page.locator('.amgi-rate-again:enabled').count(), 1);
+    await page.locator('.amgi-rate-again').click();
+    await page.locator('.amgi-show-answer-btn').waitFor();
+    assert.equal(grades, 1);
+    // A finger already on 정답 보기 when a key opens the answer grades nothing on lift.
+    // Keys still grade at once.
+    await page.locator('.amgi-study-count--review.is-current').filter({ hasText: '복습2' }).waitFor();
+    const touch = await page.context().newCDPSession(page);
+    const box = await page.locator('.amgi-show-answer-btn').boundingBox();
+    const finger = { x: box.x + 30, y: box.y + box.height / 2 };
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [finger] });
+    await page.keyboard.press(' ');
+    await page.locator('.amgi-rate-again').waitFor();
+    assert.equal(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y).closest('.amgi-rate-again'), finger), true);
+    const clicked = page.evaluate(() => new Promise(done => addEventListener('click', e => done(e.detail), { once: true, capture: true })));
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    assert.equal(await clicked, 1);
+    await page.waitForTimeout(300);
+    assert.equal(grades, 1);
+    await page.keyboard.press('4');
+    await page.locator('.amgi-show-answer-btn').waitFor();
+    assert.equal(grades, 2);
+    await page.getByRole('button', { name: '되돌리기', exact: true }).click();
+    page.off('request', counted);
     await page.locator('.amgi-study-count--review.is-current').filter({ hasText: '복습2' }).waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새25', '학습1', '복습2']);
     await checkAgain(0, 28);
@@ -115,6 +150,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
         return down && method !== 'getConfigJson' ? r.abort() : r.fallback();
       });
       await page.locator('.amgi-show-answer-btn').click();
+      await page.waitForTimeout(320);
       await page.locator('.amgi-rate-easy').click();
       const retry = page.getByRole('button', { name: '다시 시도', exact: true });
       await retry.waitFor();
@@ -139,13 +175,38 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     done += left - 1;
     await progress(done, total);
     assert.equal(await page.evaluate(() => window.settlements), 0);
-    await grade('again');
+    // Back from the editor the answer is still open, with the time it took to recall.
+    await page.locator('.amgi-show-answer-btn').click();
+    const time = await page.locator('.amgi-study-timer').allTextContents();
+    await page.getByRole('button', { name: '노트 편집' }).click();
+    await page.waitForURL(/#\/note\//);
+    await page.waitForTimeout(1100);
+    await page.goBack();
+    await page.locator('.amgi-rate-again:enabled').waitFor();
+    assert.deepEqual(await page.locator('.amgi-study-timer').allTextContents(), time);
+    await progress(done, total);
+    await page.locator('.amgi-rate-again').dispatchEvent('click');
     await page.locator('.amgi-study-count--learn.is-current').waitFor();
     assert.deepEqual(await counts.allTextContents(), ['새0', '학습1', '복습0']);
     await checkAgain(done, total);
+    // Edited while its grade is still being saved, the card comes back as a new question.
+    const slow = /\/(myamgiTodayAnswer|answerCard)$/;
+    await page.route(slow, async r => { await page.waitForTimeout(400); await r.fallback(); });
+    await grade('again');
+    await page.getByRole('button', { name: '노트 편집' }).click();
+    await page.waitForURL(/#\/note\//);
+    await page.waitForTimeout(1000);
+    await page.unroute(slow);
+    await page.goBack();
+    await page.locator('.amgi-show-answer-btn').waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.amgi-rate-again').count(), 0);
     assert.equal(await page.evaluate(() => window.settlements), 0);
     await grade();
     await page.getByText('오늘 끝', { exact: true }).waitFor();
+    await page.getByLabel('이번 세션 요약').waitFor();
+    await page.getByRole('button', { name: '독해·청해 하러 가기' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: /늘리기$/ }).count(), 0);
     assert.equal(await page.evaluate(() => window.settlements), 1);
     await page.getByRole('button', { name: '오늘의 JLPT로' }).click();
     await page.getByText('오늘 카드 공부를 마쳤어요.').waitFor();

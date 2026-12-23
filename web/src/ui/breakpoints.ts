@@ -57,3 +57,8 @@ export function useMinWidth(minWidth: number): boolean {
 
   return matches;
 }
+
+/** Key names only help where there are keys: a phone or tablet without a mouse gets none. */
+export function keyHint(text: string): string {
+  return typeof window !== 'undefined' && window.matchMedia?.('(hover: none) and (pointer: coarse)').matches ? '' : text;
+}

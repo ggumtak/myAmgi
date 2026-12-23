@@ -35,6 +35,27 @@ export function studyAudio(side: anki.ExtractAvTagsResponse, recordedAudioOnly: 
   return { text, avTags };
 }
 
+/** A rendered card side can hold sound or speech tags that need `extractAvTags`. */
+export const HAS_AV_TAG = /\[(?:sound:|anki:tts|anki:play)/i;
+
+export function concatTemplateNodes(
+  nodes: anki.RenderCardResponse['questionNodes'] | undefined
+): string {
+  if (!nodes || nodes.length === 0) return '';
+  return nodes
+    .map((n) => n.text ?? n.replacement?.currentText ?? '')
+    .join('');
+}
+
+/** Turns the engine's play markers into the tap-to-play buttons the card frame reports. */
+export function replacePlayTags(html: string, hidePlayButtons: boolean): string {
+  if (!html) return '';
+  return html.replace(/\[anki:play:(q|a):(\d+)\]/g, (_full, side: string, idx: string) => {
+    if (hidePlayButtons) return '';
+    return `<a class="replay-button soundLink tappable" href="#" data-myamgi-sound="${side}:${idx}" aria-label="오디오 재생"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><path d="M26 20 L46 32 L26 44 Z"/></svg></a>`;
+  });
+}
+
 /** Strips Anki `[sound:...]` and `[anki:play:...]` tags before comparing typed answers. */
 export function stripSoundTags(text: string): string {
   if (!text) return '';
@@ -244,3 +265,7 @@ export function completionTitle(empty: boolean, studied: boolean, waiting: boole
   if (!studied) return '지금 복습할 카드가 없어요';
   return moreDecks ? '이 덱 학습 완료!' : '오늘 학습 완료!';
 }
+
+/** The engine's own messages are Korean. A lost connection throws the browser's English TypeError. */
+export const studyErrorText = (err: unknown, fallback: string) =>
+  err instanceof Error && !(err instanceof TypeError) && err.message ? err.message : fallback;

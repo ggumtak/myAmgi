@@ -26,10 +26,12 @@ import {
 import { closeTopModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs, deckOptionsSync } from './autoSyncRetry';
+import { backStep } from './backStep';
 import { GameContext, mergeSettings, useGameState } from '../gameGate';
 import { createPrefsQueue } from './prefsQueue';
 import { decideHidden, shouldFlush } from './studySync';
 import { useUnsynced } from './unsynced';
+import { hasWaitingSave, subscribeWaitingSaves } from './waitingSaves';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -127,7 +129,7 @@ const HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS = 60_000;
 /** Android lets a hidden app start its sync service for only a few seconds. */
 const UNSENT_WORK_DELAY_MS = 3_000;
 /**
- * How long an automatic sync may hold the cards once the reviewer is open. Long enough for a slow
+ * How long an automatic sync may hold the cards once the owner needs them. Long enough for a slow
  * connection to finish: studying before it does can repeat cards another device has done.
  */
 const STUDY_SYNC_GRACE_MS = 10_000;
@@ -318,7 +320,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (transferReload && window.history.state?.myAmgiTransfer) {
       window.history.replaceState(null, '');
-      showToast('데이터 이전을 마쳤어요. 백업에서 이전 상태로 돌아갈 수 있어요.', 'success');
+      showToast('모두 옮겼어요. 필요하면 백업 화면에서 되돌릴 수 있어요.', 'success');
     }
   }, [showToast]);
   const ankiPageSubscribersRef = useRef<Set<(ev: AnkiPageEvent) => void>>(new Set());
@@ -483,12 +485,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    if (isRootHash(window.location.hash || '#/decks')) {
+    const step = backStep(isRootHash(window.location.hash || '#/decks'), window.history);
+    if (step === 'exit') {
       void host.platformExit().catch(() => undefined);
       return;
     }
-
-    if (window.history.length > 1) {
+    if (step === 'home') {
+      window.location.replace('#/decks');
+      return;
+    }
+    if (step === 'history') {
       window.history.back();
       return;
     }
@@ -626,7 +632,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (mode !== 'upload') bumpCollection();
             showToast(
               err instanceof Error ? err.message : '동기화를 끝내지 못했습니다.',
-              'error'
+              'error',
+              { label: '동기화 열기', onClick: () => setSyncSheetOpen(true) }
             );
           }
         })
@@ -853,8 +860,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
    */
   const lastAutoSyncAtRef = useRef(0);
   const autoSyncErrorShownRef = useRef(false);
-  /** The automatic run in flight. `yielded`: it was stopped so that study could start. */
-  const autoRunRef = useRef<{ yielded: boolean } | null>(null);
+  /** The automatic run in flight. `yielded`: it was stopped for study or for a waiting save. */
+  const autoRunRef = useRef<{ yielded?: 'study' | 'save' } | null>(null);
+  const watchStallRef = useRef<(restart?: boolean) => void>(() => undefined);
   const retryAutoSyncRef = useRef<(restart?: boolean) => void>(() => undefined);
   const runAutoSync = useCallback(() => {
     if (syncInFlightRef.current) return;
@@ -865,8 +873,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     lastAutoSyncAtRef.current = Date.now();
     const carried = workRef.current.done;
     let sent = false;
-    const autoRun = { yielded: false };
+    const autoRun: NonNullable<typeof autoRunRef.current> = {};
     autoRunRef.current = autoRun;
+    watchStallRef.current(true);
+    const scheduleRetry = () => {
+      const retry = autoSyncRetryRef.current;
+      retry.pending = true;
+      if (retry.timer !== undefined) window.clearTimeout(retry.timer);
+      retry.timer = undefined;
+      const delay = autoSyncRetryDelayMs(retry.attempt);
+      if (delay !== null) {
+        retry.attempt += 1;
+        retry.timer = window.setTimeout(() => {
+          autoSyncRetryRef.current.timer = undefined;
+          retryAutoSyncRef.current();
+        }, delay);
+      }
+      return retry;
+    };
     host
       .syncRun('normal')
       .then(async (res) => {
@@ -885,27 +909,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await refreshSyncStatus().catch(() => undefined);
         if (autoRun.yielded && err instanceof HostApiError && err.status === 409) {
           // Still owed: goes out on the next safe screen or when the app is left.
-          clearAutoSyncRetry();
           lastAutoSyncAtRef.current = previousAutoSyncAt;
-          autoSyncRetryRef.current.pending = true;
+          if (autoRun.yielded === 'save') scheduleRetry();
+          else {
+            clearAutoSyncRetry();
+            autoSyncRetryRef.current.pending = true;
+          }
           return;
         }
         const serverError = isServerError(err);
         if (serverError || isNetworkError(err)) {
           // Not a sync: the interval limits of the resume/hide triggers must not count it.
           lastAutoSyncAtRef.current = previousAutoSyncAt;
-          const retry = autoSyncRetryRef.current;
-          retry.pending = true;
-          if (retry.timer !== undefined) window.clearTimeout(retry.timer);
-          retry.timer = undefined;
-          const delay = autoSyncRetryDelayMs(retry.attempt);
-          if (delay !== null) {
-            retry.attempt += 1;
-            retry.timer = window.setTimeout(() => {
-              autoSyncRetryRef.current.timer = undefined;
-              retryAutoSyncRef.current();
-            }, delay);
-          }
+          const retry = scheduleRetry();
           // Another device syncing at this moment is over by the next attempt. Without
           // "sync.auto" (saved deck options) there is no next attempt, so say it now.
           if (!serverError || (retry.attempt <= 1 && prefsRef.current['sync.auto'] === true)) return;
@@ -926,7 +942,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (autoRunRef.current === autoRun) autoRunRef.current = null;
         if (sent) syncUnsentRef.current();
         // The owner may already be back on a screen where it can go out.
-        else if (autoRun.yielded) retryAutoSyncRef.current();
+        else if (autoRun.yielded === 'study') retryAutoSyncRef.current();
       });
   }, [clearAutoSyncRetry, observeLastSync, refreshSyncStatus, showToast]);
 
@@ -935,16 +951,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * nothing the reviewer waits about 30 s for its first card. An automatic normal sync
    * gives way; Anki rolls an aborted exchange back. One the owner started, a full sync and
    * a media sync are left alone (the host's abort would stop media as well).
+   * The question set reads and saves through the same lock, and so does every save the
+   * owner is waiting for elsewhere (practice, mock exam, goal).
    */
   useEffect(() => {
     let timer: number | undefined;
+    const onCards = () => /^#\/?(?:study\/|jlpt\/questions(?:\?|$))/.test(window.location.hash || '');
     const waiting = () => autoRunRef.current && !document.hidden &&
-      /^#\/?study\//.test(window.location.hash || '') ? autoRunRef.current : null;
-    const watch = () => {
-      if (!waiting()) {
+      (onCards() || hasWaitingSave()) ? autoRunRef.current : null;
+    const watch = (restart = false) => {
+      if (restart || !waiting()) {
         window.clearTimeout(timer);
         timer = undefined;
-      } else timer ??= window.setTimeout(giveWay, STUDY_SYNC_GRACE_MS);
+      }
+      if (waiting()) timer ??= window.setTimeout(giveWay, STUDY_SYNC_GRACE_MS);
     };
     const giveWay = async () => {
       const run = waiting();
@@ -954,17 +974,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (timer !== own) return;
       timer = undefined;
       if (run && waiting() === run && st?.running && st.phase === 'collection' && !st.mediaRunning) {
-        run.yielded = true;
+        run.yielded = onCards() ? 'study' : 'save';
         await host.syncAbort().catch(() => undefined);
       } else watch();
     };
-    window.addEventListener('hashchange', watch);
-    document.addEventListener('visibilitychange', watch);
+    watchStallRef.current = watch;
+    const check = () => watch();
+    const unsubscribe = subscribeWaitingSaves(check);
+    window.addEventListener('hashchange', check);
+    document.addEventListener('visibilitychange', check);
     return () => {
+      watchStallRef.current = () => undefined;
+      unsubscribe();
       window.clearTimeout(timer);
       timer = undefined;
-      window.removeEventListener('hashchange', watch);
-      document.removeEventListener('visibilitychange', watch);
+      window.removeEventListener('hashchange', check);
+      document.removeEventListener('visibilitychange', check);
     };
   }, []);
 

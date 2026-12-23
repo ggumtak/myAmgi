@@ -30,6 +30,8 @@ import {
   formatSpeedFocusLabel,
   stepFontScale,
   studySummary,
+  backupSummary,
+  mediaTrashCount,
 } from './settingsSummary';
 
 describe('settingsPages: query parsing & ?from=study', () => {
@@ -85,6 +87,37 @@ describe('settingsSummary helpers', () => {
         pomodoroFocusMin: 25,
       })
     ).toEqual({ text: '2버튼 · 탭 뒤집기 끔' });
+  });
+
+  it('shows the reminder first, on or off, and leaves it out when unknown', () => {
+    const base = {
+      twoButton: false,
+      tapToFlip: true,
+      swipeToGrade: false,
+      pomodoroEnabled: false,
+      pomodoroFocusMin: 25,
+    };
+    expect(studySummary({ ...base, reminder: { enabled: true, minuteOfDay: 21 * 60 + 5, allowed: true } }).text)
+      .toMatch(/^알림 매일 21:05 · /);
+    expect(studySummary({ ...base, reminder: { enabled: false, minuteOfDay: 0, allowed: false } }).text)
+      .toMatch(/^알림 꺼짐 · /);
+    expect(studySummary({ ...base, reminder: { enabled: true, minuteOfDay: 0, allowed: false } }).alert)
+      .toBe(true);
+    expect(studySummary({ ...base, reminder: null }).text).not.toContain('알림');
+  });
+
+  it('keeps a failed backup read apart from having no backups', () => {
+    expect(backupSummary([])).toEqual({ text: '아직 백업 없음' });
+    expect(backupSummary('failed').alert).toBe(true);
+    expect(backupSummary('failed').text).not.toBe(backupSummary([]).text);
+    expect(backupSummary(null).text).not.toBe(backupSummary([]).text);
+  });
+
+  it('reads the number of trashed files from the media report', () => {
+    const report = '휴지통: 파일 \u20661,204\u2069개, \u20663\u2069MB\n사용되지 않은 파일: \u206650\u2069개\n';
+    expect(mediaTrashCount(report)).toBe(1204);
+    expect(mediaTrashCount('사용되지 않은 파일: 50개')).toBeNull();
+    expect(mediaTrashCount(undefined)).toBeNull();
   });
 
   it('flags about summary with alert when an update is available', () => {
