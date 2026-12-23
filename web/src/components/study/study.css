@@ -28,6 +28,20 @@
 .amgi-review-end .amgi-state-actions { margin-top: auto; padding-top: 16px; }
 .amgi-review-end .amgi-btn { overflow-wrap: anywhere; white-space: normal; }
 
+/* Text size and spacing are tried on the card itself: it keeps the part above the sheet. */
+.amgi-overlay:has(.amgi-qs-tuning) { background: transparent; }
+
+@media (max-width: 839px) and (min-height: 560px) {
+  .amgi-study-screen.is-tuning { height: 48dvh; }
+  .is-tuning .amgi-answer-bar,
+  .is-tuning .amgi-study-card-pills { display: none; }
+  .amgi-overlay:has(.amgi-qs-tuning) .amgi-sheet-dialog { max-height: 52dvh; }
+}
+
+@media (min-width: 840px) {
+  .amgi-overlay:has(.amgi-qs-tuning) { justify-content: flex-end; padding-right: 24px; }
+}
+
 /* --- Top bar --------------------------------------------------------------- */
 .amgi-study-topbar {
   flex-shrink: 0;
@@ -312,6 +326,7 @@
   border: none;
   border-radius: 50%;
   background: transparent;
+  color: var(--text-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -490,19 +505,17 @@
 
 @media (max-width: 440px) {
   .amgi-study-card-badges { gap: 4px; }
-  .amgi-study-redraw { padding: 0 4px; }
-  /* Star and flag together with the timer leave no room for the words. */
-  .amgi-study-card-badges:has(.amgi-study-mark):has(.amgi-study-flag-btn) .amgi-study-redraw { min-width: 44px; justify-content: center; }
-  .amgi-study-card-badges:has(.amgi-study-mark):has(.amgi-study-flag-btn) .amgi-study-redraw span {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-  }
-}
-
-@media (max-width: 350px) {
+  /* Star and edit beside the timer leave no room for the words. */
   .amgi-study-redraw { min-width: 44px; justify-content: center; }
   .amgi-study-redraw span {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
+  .amgi-study-scroll-hint span { display: none; }
+}
+
+@media (max-width: 380px) {
+  /* A flag needs the room of the word. The grade buttons already tell the sides apart. */
+  .amgi-study-card-badges:has(.amgi-study-flag-btn) .amgi-study-side { display: none; }
 }
 
 .amgi-study-redraw-failed {
@@ -536,10 +549,6 @@
   cursor: pointer;
 }
 
-.amgi-study-card-badges:has(.amgi-study-badge-btn, .amgi-study-card-top-left) .amgi-study-scroll-hint span {
-  display: none;
-}
-
 @media (pointer: coarse), (hover: none) {
   .amgi-study-scroll-hint { display: inline-flex; }
 }
@@ -567,6 +576,8 @@
   gap: 10px;
 }
 
+.amgi-key-hint,
+.amgi-flag-shortcut,
 .amgi-show-answer-key,
 .amgi-rate-key {
   display: none;
@@ -574,6 +585,11 @@
 
 /* Keyboard hints only where a keyboard is likely */
 @media (hover: hover) and (pointer: fine) {
+  .amgi-key-hint,
+  .amgi-flag-shortcut {
+    display: inline;
+  }
+
   .amgi-show-answer-key {
     display: inline-block;
     padding: 2px 7px;
@@ -1188,6 +1204,18 @@
   margin-top: 12px;
 }
 
+.amgi-due-choices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.amgi-due-choices .amgi-chip {
+  min-height: 44px;
+  padding: 0 4px;
+}
+
 /* --- Sheets used by the reviewer ------------------------------------------- */
 .amgi-shortcut-grid {
   display: flex;
@@ -1347,44 +1375,33 @@
   transform: translateX(-50%);
   z-index: 14;
   pointer-events: auto;
+  /* Two rows on a phone, so undo, clear and close are always in view. */
   display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: flex-start;
-  overflow-x: auto;
-  overflow-y: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  gap: 4px;
-  padding: 4px 6px;
+  flex-direction: column;
+  width: calc(100% - 8px);
+  max-width: 460px;
+  padding: 2px 4px;
   border-radius: 22px;
   background: var(--surface);
   border: var(--outline) solid var(--line);
   border-bottom-width: 4px;
-  max-width: calc(100% - 16px);
 }
 
-.amgi-wb-toolbar::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
+.amgi-wb-row,
+.amgi-wb-colors {
+  display: flex;
+  align-items: center;
 }
 
 .amgi-wb-colors {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding-right: 4px;
-  border-right: var(--outline) solid var(--line);
+  flex: 5 1 0;
 }
 
 .amgi-wb-swatch {
-  flex-shrink: 0;
-  width: 44px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 48px;
   height: 44px;
-  min-width: 44px;
   min-height: 44px;
   padding: 0;
   border: var(--outline) solid transparent;
@@ -1409,11 +1426,11 @@
 }
 
 .amgi-wb-btn {
-  flex-shrink: 0;
-  min-width: 44px;
+  flex: 1 1 0;
+  min-width: min-content;
   height: 44px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 4px;
   border-radius: var(--radius-pill);
   border: var(--outline) solid transparent;
   background: transparent;
@@ -1449,6 +1466,23 @@
   font-size: 12px;
   font-weight: 800;
   white-space: nowrap;
+}
+
+/* One row, close last, where the card is wide enough for all of them */
+@media (min-width: 760px) {
+  .amgi-wb-toolbar {
+    flex-direction: row;
+    gap: 4px;
+    width: auto;
+    max-width: calc(100% - 16px);
+    padding: 4px 6px;
+  }
+
+  .amgi-wb-row { display: contents; }
+  .amgi-wb-colors { flex: none; gap: 2px; }
+  .amgi-wb-swatch { flex: none; width: 44px; }
+  .amgi-wb-btn { flex: none; min-width: 44px; padding: 0 10px; }
+  .amgi-wb-close { order: 1; }
 }
 
 /* --- E-ink (§11): labels and shapes; zero chromatic colours, zero motion ---- */

@@ -165,6 +165,14 @@ export function IconPlay({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   );
 }
 
+export function IconPause({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, rest)}>
+      <path d="M8 5v14M16 5v14" />
+    </svg>
+  );
+}
+
 export function IconCheck({ size = 20, strokeWidth = 2.6, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>

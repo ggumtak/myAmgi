@@ -39,6 +39,8 @@ export interface EmptyStateProps {
   icon?: ReactNode;
   title: string;
   body?: ReactNode;
+  /** Anything between the text and the buttons. */
+  children?: ReactNode;
   /** One primary + one secondary button (`.amgi-btn …`), stacked. */
   actions?: ReactNode;
   fill?: boolean;
@@ -46,7 +48,7 @@ export interface EmptyStateProps {
 }
 
 /** Centred column: optional icon, 24/900 title, 15/600 body, stacked actions. */
-export function EmptyState({ icon, title, body, actions, fill = false, className = '' }: EmptyStateProps) {
+export function EmptyState({ icon, title, body, children, actions, fill = false, className = '' }: EmptyStateProps) {
   return (
     <div
       className={`amgi-state ${fill ? 'amgi-state-fill' : ''} ${className}`.replace(/\s+/g, ' ').trim()}
@@ -58,6 +60,7 @@ export function EmptyState({ icon, title, body, actions, fill = false, className
       )}
       <h2 className="amgi-state-title">{title}</h2>
       {body && <p className="amgi-state-body">{body}</p>}
+      {children}
       {actions && <div className="amgi-state-actions">{actions}</div>}
     </div>
   );

@@ -1440,7 +1440,7 @@ export const StatsView: React.FC = () => {
                     aria-pressed={includeInactive}
                     onClick={() => setIncludeInactive((prev) => !prev)}
                   >
-                    중단·미룬 카드 포함
+                    일시중단·미룬 카드 포함
                   </button>
                 </div>
 
