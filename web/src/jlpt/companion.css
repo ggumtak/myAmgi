@@ -38,5 +38,6 @@
 .jlpt-record-actions { flex: none; max-width: 100%; }
 /* Away from the button beside it, so a slip does not land on deleting. */
 .jlpt-content .jlpt-delete.amgi-btn { color: var(--red-text); margin-inline-start: auto; }
+:has(> .jlpt-delete) { column-gap: 20px; }
 .jlpt-unit { gap: 8px; }
 .jlpt-mock-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
