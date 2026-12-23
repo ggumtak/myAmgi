@@ -1059,13 +1059,13 @@ describe('an automatic sync that holds the cards when study opens', () => {
     return { ...page, abort };
   }
 
-  it('gives way after three seconds and is made up for on the deck list', async () => {
+  it('gives way after ten seconds and is made up for on the deck list', async () => {
     const { route, run, abort } = await stalled();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(abort).not.toHaveBeenCalled(); // the deck list does not need the cards
     route('#/study/1');
     route('#/study/1?jlpt=review');
-    await vi.advanceTimersByTimeAsync(2_999);
+    await vi.advanceTimersByTimeAsync(9_999);
     expect(abort).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(abort).toHaveBeenCalledOnce();
@@ -1081,7 +1081,7 @@ describe('an automatic sync that holds the cards when study opens', () => {
   it('sends grades given after it when the app is left', async () => {
     const { app, hide, route, run } = await stalled();
     route('#/study/1');
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     app.markLocalActivity();
     hide(true);
     await vi.advanceTimersByTimeAsync(3_000);
@@ -1107,7 +1107,7 @@ describe('an automatic sync that holds the cards when study opens', () => {
   it.each(['left study', 'hidden', 'finished'])('does nothing once %s', async change => {
     const { hide, route, update, abort } = await stalled();
     route('#/study/1');
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(9_000);
     if (change === 'left study') route('#/decks');
     else if (change === 'hidden') hide(true);
     else update({ running: false, phase: 'idle' });

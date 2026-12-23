@@ -126,8 +126,11 @@ const HIDDEN_SYNC_MIN_INTERVAL_MS = 10 * 60_000;
 const HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS = 60_000;
 /** Android lets a hidden app start its sync service for only a few seconds. */
 const UNSENT_WORK_DELAY_MS = 3_000;
-/** How long an automatic sync may hold the cards once the reviewer is open. */
-const STUDY_SYNC_GRACE_MS = 3_000;
+/**
+ * How long an automatic sync may hold the cards once the reviewer is open. Long enough for a slow
+ * connection to finish: studying before it does can repeat cards another device has done.
+ */
+const STUDY_SYNC_GRACE_MS = 10_000;
 /** Coming back to the app fetches what other devices changed, at most this often. */
 const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
 const deferStudySync = (prefs: HostPrefs) => prefs['sync.deferWhileStudying'] === true;
