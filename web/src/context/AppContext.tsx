@@ -126,6 +126,8 @@ const HIDDEN_SYNC_MIN_INTERVAL_MS = 10 * 60_000;
 const HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS = 60_000;
 /** Android lets a hidden app start its sync service for only a few seconds. */
 const UNSENT_WORK_DELAY_MS = 3_000;
+/** How long an automatic sync may hold the cards once the reviewer is open. */
+const STUDY_SYNC_GRACE_MS = 3_000;
 /** Coming back to the app fetches what other devices changed, at most this often. */
 const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
 const deferStudySync = (prefs: HostPrefs) => prefs['sync.deferWhileStudying'] === true;
@@ -838,6 +840,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
    */
   const lastAutoSyncAtRef = useRef(0);
   const autoSyncErrorShownRef = useRef(false);
+  /** The automatic run in flight. `yielded`: it was stopped so that study could start. */
+  const autoRunRef = useRef<{ yielded: boolean } | null>(null);
   const retryAutoSyncRef = useRef<(restart?: boolean) => void>(() => undefined);
   const runAutoSync = useCallback(() => {
     if (syncInFlightRef.current) return;
@@ -848,6 +852,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     lastAutoSyncAtRef.current = Date.now();
     const carried = workRef.current.done;
     let sent = false;
+    const autoRun = { yielded: false };
+    autoRunRef.current = autoRun;
     host
       .syncRun('normal')
       .then(async (res) => {
@@ -864,6 +870,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       })
       .catch(async (err) => {
         await refreshSyncStatus().catch(() => undefined);
+        if (autoRun.yielded && err instanceof HostApiError && err.status === 409) {
+          // Still owed: goes out on the next safe screen or when the app is left.
+          clearAutoSyncRetry();
+          lastAutoSyncAtRef.current = previousAutoSyncAt;
+          autoSyncRetryRef.current.pending = true;
+          return;
+        }
         const serverError = isServerError(err);
         if (serverError || isNetworkError(err)) {
           // Not a sync: the interval limits of the resume/hide triggers must not count it.
@@ -897,9 +910,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
       })
       .finally(() => {
         syncInFlightRef.current = false;
+        if (autoRunRef.current === autoRun) autoRunRef.current = null;
         if (sent) syncUnsentRef.current();
       });
   }, [clearAutoSyncRetry, observeLastSync, refreshSyncStatus, showToast]);
+
+  /*
+   * A sync holds the collection for the whole exchange, so on a connection that carries
+   * nothing the reviewer waits about 30 s for its first card. An automatic normal sync
+   * gives way; Anki rolls an aborted exchange back. One the owner started, a full sync and
+   * a media sync are left alone (the host's abort would stop media as well).
+   */
+  useEffect(() => {
+    let timer: number | undefined;
+    const waiting = () => autoRunRef.current && !document.hidden &&
+      /^#\/?study\//.test(window.location.hash || '') ? autoRunRef.current : null;
+    const watch = () => {
+      if (!waiting()) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      } else timer ??= window.setTimeout(giveWay, STUDY_SYNC_GRACE_MS);
+    };
+    const giveWay = async () => {
+      const run = waiting();
+      const own = timer;
+      const st = run && prefsRef.current['sync.auto'] === true
+        ? await host.syncStatus().catch(() => null) : null;
+      if (timer !== own) return;
+      timer = undefined;
+      if (run && waiting() === run && st?.running && st.phase === 'collection' && !st.mediaRunning) {
+        run.yielded = true;
+        await host.syncAbort().catch(() => undefined);
+      } else watch();
+    };
+    window.addEventListener('hashchange', watch);
+    document.addEventListener('visibilitychange', watch);
+    return () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+      window.removeEventListener('hashchange', watch);
+      document.removeEventListener('visibilitychange', watch);
+    };
+  }, []);
 
   /*
    * Work the due hide-time sync did not carry: done less than a minute after a sync, or
