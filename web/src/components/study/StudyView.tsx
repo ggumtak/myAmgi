@@ -158,6 +158,10 @@ const FLAG_OPTIONS = [
 
 // `[[type:Field]]`, `[[type:cloze:Field]]`, `[[type:nc:Field]]` (and both prefixes).
 // Group 1 = prefixes ("cloze:", "nc:"), group 2 = field name.
+// The answer that was open when the note editor was called up from it, with its recall time.
+// Only the way straight back shows it again.
+let editedAnswer: { cardId: number; elapsed: number } | null = null;
+
 const DUE_CHOICES = [['0', '오늘'], ['1', '내일'], ['3', '3일 뒤'], ['7', '7일 뒤']] as const;
 
 const TYPEANS_REGEX = /\[\[type:((?:(?:cloze|nc):)*)([^\]]+)\]\]/gi;
@@ -175,6 +179,9 @@ const REDRAW_TIMEOUT_MS = 8_000;
 function frontHasTypeAnswer(data: { rawFront: string; qHtml: string }): boolean {
   return HAS_TYPEANS_TAG.test(data.rawFront) || HAS_TYPEANS_INPUT.test(data.qHtml);
 }
+
+const needsTypedAnswer = (data: PreparedCardData) =>
+  frontHasTypeAnswer(data) || HAS_TYPEANS_TAG.test(data.aHtmlTemplate);
 
 function stripBidiIsolates(str: string): string {
   return str.replace(/[\u2066-\u2069]/g, '').trim();
@@ -1176,7 +1183,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
         // Auto-play front audio if allowed
         const deckDisableAutoplay = Boolean(firstPrepared.deckConfig?.disableAutoplay);
-        if (autoPlayAudio && !deckDisableAutoplay && firstPrepared.qAvTags.length > 0) {
+        if (editedAnswer?.cardId !== firstId) editedAnswer = null;
+        if (!editedAnswer && autoPlayAudio && !deckDisableAutoplay && firstPrepared.qAvTags.length > 0) {
           void playAvTagList(firstPrepared.qAvTags);
         }
 
@@ -1467,7 +1475,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   );
 
   const revealAnswerNow = useCallback(
-    (data: PreparedCardData, answerHtml: string) => {
+    (data: PreparedCardData, answerHtml: string, silent = false) => {
       // The card may have changed while we were waiting.
       if (currentCardIdRef.current !== data.cardId || showAnswerRef.current) return;
       setShowAnswerSync(true);
@@ -1485,7 +1493,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       );
 
       const deckDisableAutoplay = Boolean(data.deckConfig?.disableAutoplay);
-      if (autoPlayAudio && !deckDisableAutoplay && data.aAvTags.length > 0) {
+      if (!silent && autoPlayAudio && !deckDisableAutoplay && data.aAvTags.length > 0) {
         const skipQ = Boolean(data.deckConfig?.skipQuestionWhenReplayingAnswer);
         const tagsToPlay = skipQ
           ? data.aAvTags.filter(
@@ -1524,9 +1532,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         stopAudio();
       }
 
-      const needsTypeAnswer =
-        frontHasTypeAnswer(prepared) || HAS_TYPEANS_TAG.test(prepared.aHtmlTemplate);
-      if (!needsTypeAnswer) {
+      if (!needsTypedAnswer(prepared)) {
         // Synchronous fast path: showAnswerRef.current flips immediately so a 0ms Space -> 1/2/3/4
         // Bluetooth keyboard sequence never drops the rating key on a microtask race.
         revealAnswerNow(prepared, prepared.aHtmlTemplate);
@@ -2209,13 +2215,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         case 'stopAudio':
           stopAudio();
           return true;
-        case 'editNote': {
-          const nid = activeCard?.card?.noteId;
-          if (nid === undefined) return false;
-          stopAudio();
-          navigate(`#/note/${anki.toNumber(nid)}?from=study`);
-          return true;
-        }
+        case 'editNote':
+          return openEditor();
         case 'mark':
           void handleToggleMark();
           return true;
@@ -2537,6 +2538,22 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     replaceFrame();
   }, [prepared, replaceFrame]);
 
+  const openEditor = useCallback(() => {
+    const nid = activeCard?.card?.noteId;
+    if (nid === undefined) return false;
+    editedAnswer = showAnswerRef.current && prepared
+      ? { cardId: prepared.cardId, elapsed: timer.elapsed() } : null;
+    stopAudio();
+    navigate(`#/note/${anki.toNumber(nid)}?from=study`);
+    const leaveEditor = () => {
+      if (window.location.hash.startsWith('#/note/')) return;
+      window.removeEventListener('hashchange', leaveEditor);
+      if (!window.location.hash.startsWith('#/study/')) editedAnswer = null;
+    };
+    window.addEventListener('hashchange', leaveEditor);
+    return true;
+  }, [activeCard, prepared, timer, stopAudio, navigate]);
+
   const handleCardRendered = useCallback((side: 'question' | 'answer') => {
     if (redrawRef.current !== 'idle') {
       // Not for a card that came up while the frame was away: nobody asked for that one.
@@ -2549,8 +2566,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (!redrawAskedRef.current) redrawnRef.current = false;
     }
     questionReadyRef.current = true;
+    const edited = editedAnswer;
+    editedAnswer = null;
+    const data = shownPreparedRef.current;
+    if (edited && data && edited.cardId === data.cardId && !showAnswerRef.current && !needsTypedAnswer(data)) {
+      timer.restore(edited.elapsed);
+      revealAnswerNow(data, data.aHtmlTemplate, true);
+    }
     syncTimer();
-  }, [syncTimer, endRedraw, showToast]);
+  }, [syncTimer, endRedraw, showToast, timer, revealAnswerNow]);
 
   const handleCardTap = useCallback(() => {
     if (!showAnswerRef.current && tapToFlip) {
@@ -3513,11 +3537,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               className="amgi-study-quick-tile"
               onClick={() => {
                 setOverflowOpen(false);
-                const nid = activeCard?.card?.noteId;
-                if (nid !== undefined) {
-                  stopAudio();
-                  navigate(`#/note/${anki.toNumber(nid)}?from=study`);
-                }
+                openEditor();
               }}
             >
               <IconEdit size={20} />

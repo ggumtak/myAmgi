@@ -81,4 +81,17 @@ describe('recall time display', () => {
   ])('shows completed seconds at %d ms', (ms, text, overThreshold) => {
     expect(recallDisplay(ms)).toEqual({ text, overThreshold });
   });
+  it('keeps the recall time of an answer that is shown again', () => {
+    let now = 0;
+    const t = new CardTimer(() => now);
+    t.setRunning(true);
+    now += 700;
+    t.restore(2345);
+    now += 9000;
+    t.setRunning(true);
+    now += 9000;
+    expect([t.frozen, t.elapsed()]).toEqual([true, 2345]);
+    t.reset();
+    expect([t.frozen, t.elapsed()]).toEqual([false, 0]);
+  });
 });

@@ -32,6 +32,13 @@ export class CardTimer {
     this.revealed = true;
   }
 
+  /** Back at an answer that was already open: the time it took to recall it stays as it was. */
+  restore(ms: number) {
+    this.accumulated = ms;
+    this.startedAt = null;
+    this.revealed = true;
+  }
+
   setRunning(running: boolean) {
     if (this.revealed) return;
     if (running && this.startedAt === null) {
