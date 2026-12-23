@@ -39,10 +39,7 @@ export const copy = {
   'jlpt.session.syncRefreshed': '동기화 내용을 반영해 남은 분량을 다시 맞췄어요.',
   // Draft from the owner brief. Non-blocking notice on the first new card.
   'jlpt.session.transition': '복습 끝 · 새 카드로 넘어가요',
-  // Draft. Compact counts below the start button and accessible whole-session progress.
-  'jlpt.today.breakdown': (reviews: number, kanji: number, words: number, grammar: number) =>
-    [reviews && `복습 ${reviews}장`, kanji && `새 한자 ${kanji}자`, words && `새 단어 ${words}개`,
-      grammar && `문법 ${grammar}개`].filter(Boolean).join(' · '),
+  // Draft. Accessible whole-session progress.
   'jlpt.session.progress': (answered: number, total: number) => `오늘 공부 ${total}회 중 ${answered}회 답변`,
   transfer_jlpt_version: 'JLPT 기록도 함께 옮기려면 두 기기 모두 앱을 최신 버전으로 업데이트해 주세요.',
   transfer_jlpt_invalid: '파일의 JLPT 기록을 읽을 수 없어요. 기존 기록은 그대로 유지돼요.',
@@ -95,6 +92,10 @@ export const copy = {
   'session.discardTitle': (minutes: number) => `${minutes}분 기록을 저장하지 않고 끝낼까요?`,
   'session.discardBody': '지금까지 공부한 시간은 저장되지 않고 되돌릴 수 없어요.',
   'session.discardKeep': '돌아가기',
+  'session.unitDone': (unit: string) => `${unit} 다 끝냈나요?`,
+  'session.unitYes': '다 끝냈어요',
+  'session.unitNo': '아직 남았어요',
+  'session.unitMissing': '다 끝냈는지 먼저 선택해 주세요.',
   'session.add': '직접 기록하기',
   'session.addTitle': '공부 직접 기록',
   'session.added': '기록을 저장했어요.',
@@ -113,12 +114,35 @@ export const copy = {
   'book.reopenFull': (skill: string) => `${skill} 교재는 한 번에 2권까지 쓸 수 있어요. 다시 공부하려면 먼저 한 권을 보관해 주세요.`,
   'mock.editTitle': '모의고사 기록 수정',
   'mock.deleteTitle': '이 모의고사 기록을 삭제할까요?',
-  'mock.deleteBody': '실전 준비도와 시험 전 점검에서도 빠져요. 이미 받은 달성 기록은 그대로 남아요.',
+  'mock.deleteBody': '모의고사 현황과 시험 전 목표에서도 빠져요. 이미 받은 달성 기록은 그대로 남아요.',
+  // Neon. How mock exams are going, and the dated goals for them.
+  'mock.title': '모의고사 현황',
+  'mock.checks': '시험 전 목표',
+  'mock.check': (date: string, level: string, percent: number) => `${date}까지 ${level} 모의고사 ${percent}% 이상`,
+  'mock.checkTriple': '3회 연속, 영역별 70% 이상, 독해 시간 내 완료',
+  'mock.none': '아직 기록 없음',
+  // Neon. The question mode against the clock. 실전 is only the name of the tab.
+  'questions.timed': '시험',
   // Neon. Today's question time on the results, against the same 15 minutes as Today.
   'questions.today': (time: string) => `오늘 푼 시간 ${time} / 15:00`,
   'questions.todayHelp': '해설 읽는 시간은 포함되지 않아요.',
   'questions.todayDone': '오늘 덱 문제 15분 다 채웠어요.',
   'questions.more': (count: number) => `${count}문제 더 풀기`,
+  'questions.few': (count: number) => `아직 풀이가 적은 유형 ${count}개`,
+  'questions.fewHelp': (count: number) => `유형별로 ${count}문제 이상 풀면 정답률이 나와요.`,
+  // Neon. Why a kanji sitting is short or already complete.
+  'kanji.supply': (count: number) => `오늘은 새 한자 ${count}자까지 공부할 수 있어요.`,
+  'kanji.onPace': '최근 7일 목표대로 가고 있어요.',
+  'kanji.noStock': '더 공부할 새 한자가 없어요.',
+  'advice.today': (name: string) => `오늘은 ${name}부터 시작해 보세요.`,
+  'advice.week': (name: string) => `이번 주는 ${name} 먼저 공부해 보세요.`,
+  'jlpt.settingsSaved': '설정을 저장했어요.',
+  'jlpt.settingsDevice': '분량은 이 기기에만 적용돼요. 다른 기기에서도 따로 설정해 주세요.',
+  'jlpt.readyLoading': '준비 현황 불러오는 중',
+  'jlpt.readyFailed': '준비 현황을 불러오지 못했어요.',
+  // Neon. What the pace chip is waiting for.
+  'jlpt.pace.left': (days: number) => `속도 계산 중 · ${days}일 후`,
+  'jlpt.pace.none': '속도 알 수 없음',
   'jlpt.pace.warming': '측정 중',
   'jlpt.pace.unknown': '측정 필요',
   'jlpt.pace.onTrack': '순조로움',

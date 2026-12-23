@@ -115,8 +115,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
               {(plan.questionsRestored || plan.practice?.restored || plan.mock?.restored) && (
                 <div className="jlpt-muted" role="status">이 기기의 기록을 복원했어요. 여기서 한 번 더 동기화한 뒤 다른 기기에서도 동기화해 주세요.</div>
               )}
-              {section === '오늘' && <button type="button" className="amgi-btn amgi-btn-ghost jlpt-edit-goal"
-                onClick={() => setSettings(true)}>목표 {plan.goal.level} · {plan.goal.examDate} <IconSettings size={16} /></button>}
+              {section === '오늘' && <div className="jlpt-muted jlpt-goal">목표 {plan.goal.level} · {plan.goal.examDate}</div>}
               {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} stale={stale ? retry : undefined} />}
               {section === '진도' && <Readiness plan={plan} open={exam => setSection(exam ? sections[2] : sections[0])} />}
               {section === '진도' && <Progress plan={plan} />}

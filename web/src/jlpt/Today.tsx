@@ -18,7 +18,7 @@ import { MockCard } from './MockCard';
 import type { Plan } from './usePlan';
 import { plannedPath } from './continuation';
 import { copy } from '../copy/remaining';
-import { courses, studyPlan } from './studyPlan';
+import { studyPlan } from './studyPlan';
 import { startToday } from './TodayStudy';
 
 function Check({ done }: { done: boolean }) {
@@ -98,7 +98,7 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
 export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetry?: ReactNode; stale?: () => void }) {
   const { navigate, collectionVersion, info } = useApp();
   const first = info?.todayReviewsFirstV1 === true;
-  const [customDeck, setCustomDeck] = useState<number>();
+  const [customDeck, setCustomDeck] = useState<{ deckId: number; newCards: number }>();
   const { reviews, kanji, words, grammar, time } = plan;
   const focus = useMemo(() => focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0], [plan.attempts, plan.goal.level]);
   const work = useMemo(() => studyPlan(plan), [plan]);
@@ -109,7 +109,8 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
   const session = useSession(plan.practice);
   const step = nextStep(plan);
   const finished = !step && !!plan.practice && !plan.questionsPending && !questionRetry;
-  const counts = courses.map(c => work.stages.reduce((n, s) => s.course === c ? n + s.slots : n, 0));
+  // The deck can hold fewer new kanji than this sitting asks for.
+  const supply = work.stages.reduce((n, s) => s.course === 'kanji' ? n + s.slots : n, 0);
   const extra = kanji?.done && kanji.target?.newCount ? kanji.target : undefined;
   const optionalIncomplete = optionalKinds.some(kind => reviews.rows[kind]?.retry || reviews.rows[kind]?.pending);
   useEffect(() => {
@@ -145,7 +146,8 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
           <div className="jlpt-limit">
             <div>이 덱의 오늘 한도로 새 카드를 {target.newCount}장 더 볼 수 있어요.</div>
             <button className="amgi-btn amgi-btn-secondary" type="button"
-              onClick={() => setCustomDeck(target.deckId)}>오늘 새 카드 늘리기</button>
+              onClick={() => setCustomDeck({ deckId: target.deckId,
+                newCards: Math.min(quota.remaining, target.uncapped) - target.newCount })}>오늘 새 카드 늘리기</button>
           </div>
         )}
       </Task>
@@ -165,7 +167,6 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
             <IconPlay size={18} />
             {work.started ? copy['jlpt.today.resume'] : copy['jlpt.today.start']}
           </button>
-          <div className="jlpt-muted jlpt-breakdown">{copy['jlpt.today.breakdown'](reviews.total, counts[0], counts[1], counts[2])}</div>
         </> : <>
           <strong className="jlpt-done">{work.blocked.size ? copy['loop.order'] :
             work.limits.length ? copy['jlpt.session.endLimit'](work.limits[0].label)
@@ -188,11 +189,17 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
               optional={kanji.done && (!!kanji.target || !!kanji.stats.bookRemaining)}
               detail={<>
                 {kanji.target && <span>{kanji.target.label} · </span>}
-                이번 분량 {kanji.studied} / {kanji.block}자
+                오늘 {kanji.studied} / {kanji.block}자
                 <div>최근 7일 {kanji.week.toLocaleString()} / {kanji.weekly.toLocaleString()}자</div>
               </>}>
               {!kanji.target && (!kanji.done || kanji.stats.bookRemaining > 0) && (
                 <div className="jlpt-adjustment">지금 볼 수 있는 새 한자 카드가 없어요.</div>
+              )}
+              {!!ready && !kanji.done && !kanji.limited && supply > 0 && supply < kanji.remaining && (
+                <div className="jlpt-adjustment">{copy['kanji.supply'](supply)}</div>
+              )}
+              {kanji.done && kanji.studied < kanji.block && (
+                <div className="jlpt-adjustment">{copy[kanji.onPace ? 'kanji.onPace' : 'kanji.noStock']}</div>
               )}
               {kanji.nudge && <div className="jlpt-adjustment">오늘은 한자 {kanji.block}자를 이어서 공부해 봐요.</div>}
               {kanji.history.carried > 0 && (
@@ -203,7 +210,7 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
                   <div>오늘 이 덱에서 새 카드를 {kanji.target.newCount}장 더 볼 수 있어요.
                       {kanji.extra > 0 && ` 남은 분량을 다 보려면 한도를 ${kanji.extra}장 늘리면 돼요.`}</div>
                   <button className="amgi-btn amgi-btn-secondary" type="button"
-                    onClick={() => setCustomDeck(kanji.target!.deckId)}>오늘 새 카드 늘리기</button>
+                    onClick={() => setCustomDeck({ deckId: kanji.target!.deckId, newCards: kanji.extra })}>오늘 새 카드 늘리기</button>
                 </div>
               )}
               <RelatedWords plan={plan} />
@@ -250,7 +257,7 @@ export function Today({ plan, questionRetry, stale }: { plan: Plan; questionRetr
           {copy['jlpt.today.extraKanji'](extra.newCount)}
         </button>}
       </details>
-      {customDeck !== undefined && <CustomStudySheet deckId={customDeck} reviewerMode="jlpt"
+      {customDeck !== undefined && <CustomStudySheet {...customDeck} reviewerMode="jlpt"
         onExpanded={async () => { /* Stay on Today. The sheet bumps collectionVersion. */ }} onClose={() => setCustomDeck(undefined)} />}
     </>
   );

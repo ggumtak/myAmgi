@@ -150,7 +150,6 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.getByRole('button', { name: '오늘의 JLPT로' }).click();
     await page.getByText('오늘 카드 공부를 마쳤어요.').waitFor();
     assert.match(await page.locator('[data-course="새 단어"]').innerText(), /25 \/ 25개/);
-    assert.equal(await page.locator('.jlpt-breakdown').count(), 0);
     assert.equal(await start.count(), 0);
     assert.equal(await page.evaluate(() => window.settlements), 1);
     assert.equal(used.has('myamgiTodayAnswer'), reviewsFirst);

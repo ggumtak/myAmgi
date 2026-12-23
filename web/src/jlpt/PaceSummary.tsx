@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { copy } from '../copy/remaining';
-import { effort, MIN_DAYS } from './plan';
+import { effort, MIN_DAYS, paceStatus } from './plan';
 import type { Plan } from './usePlan';
 
-function monthDay(date: string) {
+export function monthDay(date: string) {
   return new Date(date + 'T00:00').toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
 }
 
@@ -54,8 +54,14 @@ function Budget({ plan }: { plan: Plan }) {
   );
 }
 
+/** The stored status names stay as they are. On screen the two early ones say what they wait for. */
+export function paceLabel({ status, window }: Plan['pace']) {
+  return status === paceStatus.warming ? copy['jlpt.pace.left'](MIN_DAYS + 1 - window)
+    : status === paceStatus.unknown ? copy['jlpt.pace.none'] : status;
+}
+
 export function Status({ pace }: Pick<Plan, 'pace'>) {
-  return <strong className="jlpt-status" data-pace={pace.status}>{pace.status}</strong>;
+  return <strong className="jlpt-status" data-pace={pace.status}>{paceLabel(pace)}</strong>;
 }
 
 export function PaceSummary({ plan, children }: {
@@ -67,6 +73,8 @@ export function PaceSummary({ plan, children }: {
   const due = reviews.total;
   const count = started + remaining;
   const percent = count ? started * 100 / count : 0;
+  // Three digits and their unit need smaller type to stay on one line at a large text size.
+  const long = Math.max(due, plan.kanji?.remaining ?? 0, words.remaining, grammar.remaining) >= 100;
   return (
     <section className="amgi-card jlpt-summary tabular jlpt-today" aria-label="오늘의 학습 계획" data-pace={pace.status}>
       <div className="jlpt-line jlpt-summary-top">
@@ -75,7 +83,7 @@ export function PaceSummary({ plan, children }: {
       </div>
       <div className="jlpt-muted">{plan.needed !== undefined && `남은 학습 약 ${plan.needed}분 · `}하루 목표 {plan.daily.minutes}분</div>
       <div className="jlpt-work">
-        <dl className={showKanji ? 'jlpt-amounts has-kanji' : 'jlpt-amounts'}>
+        <dl className={'jlpt-amounts' + (showKanji ? ' has-kanji' : '') + (long ? ' is-long' : '')}>
           <div><dt>복습</dt><dd>{reviews.incomplete && !due ? '…'
             : <>{due.toLocaleString()}<span>장{reviews.incomplete && '+'}</span></>}</dd></div>
           {showKanji && (
