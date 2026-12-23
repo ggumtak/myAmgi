@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { bundle } from './today-study.mjs';
 
-export async function undoToasts({ baseUrl, headers, deck, add, state, status }) {
+export async function undoToasts({ baseUrl, headers, deck, add, state, status, flag }) {
   const main = await bundle();
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
@@ -106,5 +106,46 @@ export async function undoToasts({ baseUrl, headers, deck, add, state, status })
     await button.last().click();
     await none.waitFor();
     assert.deepEqual([(await state(ids[1])).queue, await status()], [-3, before]);
+
+    // 찾아보기: many cards at once, then one card's preview. `flag` is written behind the toast's back.
+    const late = page.getByText('그 뒤에 바뀐 내용이 있어 여기서는 되돌릴 수 없어요.');
+    const browse = async () => {
+      const made = await add([`note ${++n}a`, `note ${n}b`]);
+      await page.goto('about:blank');
+      await page.goto(baseUrl + '/index.html#/browse?q=' + encodeURIComponent('did:' + deck));
+      await page.getByText(`note ${n}a`).first().waitFor();
+      return made;
+    };
+    const change = {
+      many: async () => {
+        await page.getByRole('button', { name: '선택', exact: true }).click();
+        await page.getByRole('button', { name: '모두 선택', exact: true }).click();
+        await page.waitForTimeout(350);
+        await page.getByRole('region', { name: '선택 항목 일괄 작업' }).getByText('깃발', { exact: true }).click();
+        await page.waitForTimeout(350);
+        await page.getByRole('dialog').getByText('3 초록').click();
+      },
+      one: async () => {
+        await page.getByText(`note ${n}a`).first().click();
+        await page.waitForTimeout(500);
+        await page.getByRole('button', { name: '카드 작업' }).click();
+        await page.waitForTimeout(350);
+        await page.getByText('일시중단', { exact: true }).click();
+      },
+    };
+    for (const [name, act] of Object.entries(change)) for (const newer of [false, true]) {
+      const [id] = await browse();
+      const start = await state(id);
+      await act();
+      await button.last().waitFor();
+      const changed = await state(id);
+      assert.notDeepEqual(changed, start, name);
+      if (newer) await flag(id, 5);
+      const step = await status();
+      await button.last().click();
+      await (newer ? late : page.getByText('되돌렸습니다.', { exact: true })).waitFor();
+      assert.deepEqual(await state(id), newer ? { ...changed, flags: 5 } : start, name);
+      if (newer) assert.deepEqual(await status(), step, name);
+    }
   } finally { await browser.close(); }
 }

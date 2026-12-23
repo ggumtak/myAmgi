@@ -3,6 +3,8 @@ import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
 import { ChangeNotetypeDialog } from '../notetypes/ChangeNotetypeDialog';
 import { appendTagToken } from './browserLogic';
+import { copy } from '../../copy/edits';
+import { type OwnUndo, withOwnUndo } from '../shared/ownUndo';
 import {
   ActionMenu,
   IconClock,
@@ -210,27 +212,25 @@ export function BatchActionBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modal]);
 
-  const handleUndoLast = useCallback(async () => {
+  const undoOwn = async (undo: OwnUndo) => {
     try {
-      const status = await anki.undoStatus();
-      if (!status.undo) {
-        showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+      if (!await undo()) {
+        showToast(copy['undo.tooLate'], 'info');
         return;
       }
-      await anki.undo();
       dropResolved();
       bumpCollection();
       onMutated();
-      showToast(`되돌림: ${status.undo}`, 'info');
+      showToast('되돌렸습니다.', 'info');
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '작업을 되돌리지 못했습니다.',
         'error'
       );
     }
-  }, [bumpCollection, onMutated, showToast]);
+  };
 
-  const finishSuccess = (message: string, undoable = true) => {
+  const finishSuccess = (message: string, undo?: OwnUndo) => {
     dropResolved();
     setModal(null);
     bumpCollection();
@@ -238,7 +238,7 @@ export function BatchActionBar({
     showToast(
       message,
       'success',
-      undoable ? { label: '되돌리기', onClick: handleUndoLast } : undefined
+      undo && { label: '되돌리기', onClick: () => void undoOwn(undo) }
     );
   };
 
@@ -247,8 +247,8 @@ export function BatchActionBar({
     setBusy(true);
     try {
       const cardIds = await resolveCardIds();
-      await anki.setDeck(cardIds, deckId);
-      finishSuccess(`카드 ${cardIds.length}장을 "${deckName}" 덱으로 이동했습니다.`);
+      const { undo } = await withOwnUndo(() => anki.setDeck(cardIds, deckId));
+      finishSuccess(`카드 ${cardIds.length}장을 "${deckName}" 덱으로 이동했습니다.`, undo);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '덱 이동에 실패했습니다.', 'error');
     } finally {
@@ -261,11 +261,12 @@ export function BatchActionBar({
     setBusy(true);
     try {
       const cardIds = await resolveCardIds();
-      await anki.setFlag(cardIds, flag);
+      const { undo } = await withOwnUndo(() => anki.setFlag(cardIds, flag));
       finishSuccess(
         flag === 0
           ? `카드 ${cardIds.length}장의 깃발을 해제했습니다.`
-          : `카드 ${cardIds.length}장에 깃발 ${flag}번을 지정했습니다.`
+          : `카드 ${cardIds.length}장에 깃발 ${flag}번을 지정했습니다.`,
+        undo
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '깃발 변경에 실패했습니다.', 'error');
@@ -281,11 +282,11 @@ export function BatchActionBar({
     try {
       const noteIds = await resolveNoteIds();
       if (tagOpMode === 'add') {
-        await anki.addNoteTags(noteIds, clean);
-        finishSuccess(`노트 ${noteIds.length}개에 태그를 추가했습니다.`);
+        const { undo } = await withOwnUndo(() => anki.addNoteTags(noteIds, clean));
+        finishSuccess(`노트 ${noteIds.length}개에 태그를 추가했습니다.`, undo);
       } else {
-        await anki.removeNoteTags(noteIds, clean);
-        finishSuccess(`노트 ${noteIds.length}개에서 태그를 제거했습니다.`);
+        const { undo } = await withOwnUndo(() => anki.removeNoteTags(noteIds, clean));
+        finishSuccess(`노트 ${noteIds.length}개에서 태그를 제거했습니다.`, undo);
       }
       setTagInput('');
     } catch (err) {
@@ -301,11 +302,11 @@ export function BatchActionBar({
     try {
       const cardIds = await resolveCardIds();
       if (suspend) {
-        await anki.buryOrSuspendCards(cardIds, [], anki.BuryOrSuspendMode.SUSPEND);
-        finishSuccess(`카드 ${cardIds.length}장을 일시중단했습니다.`);
+        const { undo } = await withOwnUndo(() => anki.buryOrSuspendCards(cardIds, [], anki.BuryOrSuspendMode.SUSPEND));
+        finishSuccess(`카드 ${cardIds.length}장을 일시중단했습니다.`, undo);
       } else {
-        await anki.restoreBuriedAndSuspendedCards(cardIds);
-        finishSuccess(`카드 ${cardIds.length}장의 일시중단을 해제했습니다.`);
+        const { undo } = await withOwnUndo(() => anki.restoreBuriedAndSuspendedCards(cardIds));
+        finishSuccess(`카드 ${cardIds.length}장의 일시중단을 해제했습니다.`, undo);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '상태 변경에 실패했습니다.', 'error');
@@ -320,11 +321,11 @@ export function BatchActionBar({
     try {
       const cardIds = await resolveCardIds();
       if (bury) {
-        await anki.buryOrSuspendCards(cardIds, [], anki.BuryOrSuspendMode.BURY_USER);
-        finishSuccess(`카드 ${cardIds.length}장을 내일로 미뤘습니다.`);
+        const { undo } = await withOwnUndo(() => anki.buryOrSuspendCards(cardIds, [], anki.BuryOrSuspendMode.BURY_USER));
+        finishSuccess(`카드 ${cardIds.length}장을 내일로 미뤘습니다.`, undo);
       } else {
-        await anki.restoreBuriedAndSuspendedCards(cardIds);
-        finishSuccess(`카드 ${cardIds.length}장의 미룸을 해제했습니다.`);
+        const { undo } = await withOwnUndo(() => anki.restoreBuriedAndSuspendedCards(cardIds));
+        finishSuccess(`카드 ${cardIds.length}장의 미룸을 해제했습니다.`, undo);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '미루기를 바꾸지 못했습니다.', 'error');
@@ -338,14 +339,14 @@ export function BatchActionBar({
     setBusy(true);
     try {
       const cardIds = await resolveCardIds();
-      await anki.scheduleCardsAsNew({
+      const { undo } = await withOwnUndo(() => anki.scheduleCardsAsNew({
         cardIds,
         log: true,
         restorePosition: forgetRestorePos,
         resetCounts: forgetResetCounts,
         context: anki.ScheduleCardsAsNewContext.BROWSER,
-      });
-      finishSuccess(`카드 ${cardIds.length}장을 새 카드로 되돌렸습니다.`);
+      }));
+      finishSuccess(`카드 ${cardIds.length}장을 새 카드로 되돌렸습니다.`, undo);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '초기화에 실패했습니다.', 'error');
     } finally {
@@ -359,8 +360,8 @@ export function BatchActionBar({
     setBusy(true);
     try {
       const cardIds = await resolveCardIds();
-      await anki.setDueDate(cardIds, clean, anki.ConfigKeyString.SET_DUE_BROWSER);
-      finishSuccess(`카드 ${cardIds.length}장의 복습 날짜를 지정했습니다.`);
+      const { undo } = await withOwnUndo(() => anki.setDueDate(cardIds, clean, anki.ConfigKeyString.SET_DUE_BROWSER));
+      finishSuccess(`카드 ${cardIds.length}장의 복습 날짜를 지정했습니다.`, undo);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '복습 날짜를 지정하지 못했습니다.',
@@ -376,15 +377,15 @@ export function BatchActionBar({
     setBusy(true);
     try {
       const nids = await resolveNoteIds();
-      const res = await anki.findAndReplace({
+      const { result: res, undo } = await withOwnUndo(() => anki.findAndReplace({
         nids,
         search: frSearch,
         replacement: frReplace,
         regex: frRegex,
         matchCase: frMatchCase,
         fieldName: frField,
-      });
-      finishSuccess(`${res.count ?? nids.length}개 항목에서 내용을 바꾸었습니다.`);
+      }));
+      finishSuccess(`${res.count ?? nids.length}개 항목에서 내용을 바꾸었습니다.`, undo);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '찾아 바꾸기에 실패했습니다.',
@@ -431,13 +432,14 @@ export function BatchActionBar({
         resolveNoteIds(),
         resolveAllCardsOfNotes().catch(() => null),
       ]);
-      await anki.removeNotes(nids, []);
+      const { undo } = await withOwnUndo(() => anki.removeNotes(nids, []));
       const deletedNotes = deleteCounts.notes > 0 ? deleteCounts.notes : nids.length;
       const deletedCards =
         cids !== null ? cids.length : deleteCounts.cards > 0 ? deleteCounts.cards : nids.length;
       onClearSelection();
       finishSuccess(
-        `노트 ${deletedNotes.toLocaleString()}개(카드 ${deletedCards.toLocaleString()}장)를 삭제했습니다.`
+        `노트 ${deletedNotes.toLocaleString()}개(카드 ${deletedCards.toLocaleString()}장)를 삭제했습니다.`,
+        undo
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '삭제에 실패했습니다.', 'error');
@@ -1118,14 +1120,14 @@ export function BatchActionBar({
                 setBusy(true);
                 try {
                   const cids = await resolveCardIds();
-                  await anki.repositionNewCards({
+                  const { undo } = await withOwnUndo(() => anki.repositionNewCards({
                     cardIds: cids,
                     startingFrom: Math.max(0, repoStart),
                     stepSize: Math.max(1, repoStep),
                     randomize: repoRandomize,
                     shiftExisting: repoShift,
-                  });
-                  finishSuccess(`새 카드 ${cids.length.toLocaleString()}장의 순서를 변경했습니다.`);
+                  }));
+                  finishSuccess(`새 카드 ${cids.length.toLocaleString()}장의 순서를 변경했습니다.`, undo);
                 } catch (err) {
                   showToast(
                     err instanceof Error ? err.message : '순서를 변경하지 못했습니다.',

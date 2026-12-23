@@ -1992,7 +1992,7 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
     return { deckId, ids, review };
   }
 
-  it.runIf(import.meta.env.TODAY_CHROME)('takes back only what its toast names in ordinary study', { timeout: 60000 }, async ctx => {
+  it.runIf(import.meta.env.TODAY_CHROME)('takes back only what its toast names', { timeout: 60000 }, async ctx => {
     if (!proc || !engineOrder) return ctx.skip();
     const deck = await decks.createSimpleDeck('UndoToast');
     ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
@@ -2012,6 +2012,7 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
         return { queue: card?.[0], reps: card?.[1], due: card?.[2], flags: card?.[3] };
       },
       status: async () => { const { undo, redo, lastStep } = await scheduler.undoStatus(); return { undo, redo, lastStep }; },
+      flag: (id: number, flag: number) => scheduler.setFlag([id], flag),
     });
   });
 
