@@ -9,6 +9,7 @@ import {
 import * as anki from '../../anki';
 import ankiProto from '../../anki/generated';
 import { useApp } from '../../context/AppContext';
+import { copy } from '../../copy/remaining';
 import {
   BP_SPLIT,
   ErrorState,
@@ -27,9 +28,16 @@ import {
 import { BatchActionBar } from './BatchActionBar';
 import { BrowserPreviewPane, BrowserPreviewSheet } from './BrowserPreviewPane';
 import { BrowserSidebar } from './BrowserSidebar';
-import { pruneSelection } from './browserLogic';
+import {
+  byColumnUse,
+  columnLabel,
+  hasUnclosedMark,
+  pruneSelection,
+  type BrowserPlace,
+} from './browserLogic';
 import {
   composeQueryFromFilters,
+  EMPTY_FILTERS,
   FilterBarAndSheet,
   parseQueryToFilters,
   type BrowserFilterState,
@@ -46,6 +54,8 @@ const BROWSER_TABLE_SHOW_NOTES_MODE = 0;
 
 /** The last search, so coming back from the editor shows the same results. */
 let lastBrowserSearch: { queryText: string; filters: BrowserFilterState } | null = null;
+/** Where that list was, so a typo fixed in the editor does not send her back to the top. */
+let lastBrowserPlace: BrowserPlace | null = null;
 
 export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery }) => {
   const {
@@ -103,7 +113,10 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
   const lastSelectedIdRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  const initialPlaceRef = useRef(lastBrowserPlace);
   const [activeItemId, setActiveItemId] = useState<number | null>(null);
+  const activeItemIdRef = useRef(activeItemId);
+  activeItemIdRef.current = activeItemId;
   const [scrollToActiveToken, setScrollToActiveToken] = useState(0);
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false);
   const [showWidePreview, setShowWidePreview] = useState(true);
@@ -231,10 +244,12 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
   ]);
 
   const sortableColumns = useMemo(() => {
-    return allColumns.filter((col) => {
-      const mode = isNotesMode ? col.sortingNotes : col.sortingCards;
-      return mode !== undefined && mode !== ankiProto.search.BrowserColumns.Sorting.SORTING_NONE;
-    });
+    return allColumns
+      .filter((col) => {
+        const mode = isNotesMode ? col.sortingNotes : col.sortingCards;
+        return mode !== undefined && mode !== ankiProto.search.BrowserColumns.Sorting.SORTING_NONE;
+      })
+      .sort(byColumnUse);
   }, [allColumns, isNotesMode]);
 
   const effectiveActiveColumns = useMemo(() => {
@@ -300,8 +315,10 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
           setSelectionMode(false);
         }
       }
+      const lastOpened = initialPlaceRef.current?.activeId ?? null;
       setActiveItemId((prev) => {
-        if (prev !== null && resultIds.includes(prev)) return prev;
+        const keep = prev ?? lastOpened;
+        if (keep !== null && resultIds.includes(keep)) return keep;
         return isWideRef.current && resultIds.length > 0 ? resultIds[0] : null;
       });
     } catch (err) {
@@ -423,13 +440,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
   };
 
   const handleResetAll = () => {
-    const empty: BrowserFilterState = {
-      states: [],
-      tags: [],
-      addedToday: false,
-      freeText: '',
-    };
-    setFilters(empty);
+    setFilters(EMPTY_FILTERS);
     setQueryText('');
     setDebouncedQuery('');
   };
@@ -528,9 +539,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
 
   const activeSortLabel = useMemo(() => {
     if (!sortColumn) return '정렬';
-    const meta = allColumns.find((c) => c.key === sortColumn);
-    const label =
-      (isNotesMode ? meta?.notesModeLabel : meta?.cardsModeLabel) || sortColumn;
+    const label = columnLabel(allColumns.find((c) => c.key === sortColumn), sortColumn, isNotesMode);
     return `${label} ${sortReverse ? '↓' : '↑'}`;
   }, [sortColumn, sortReverse, allColumns, isNotesMode]);
 
@@ -541,7 +550,19 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
     filters.flag !== undefined ||
     filters.tags.length > 0 ||
     Boolean(filters.notetype) ||
-    filters.addedToday;
+    filters.addedToday ||
+    filters.studiedToday;
+
+  const placeKey = `${effectiveQuery ?? ''}|${isNotesMode}|${sortColumn ?? ''}|${sortReverse}`;
+  useEffect(() => {
+    if (cacheGeneration === 0) return; // The saved place is still waiting for the first results.
+    initialPlaceRef.current = null;
+    const row = lastBrowserPlace?.key === placeKey ? lastBrowserPlace.row : 0;
+    lastBrowserPlace = { key: placeKey, row, activeId: activeItemId };
+  }, [activeItemId, cacheGeneration, placeKey]);
+  const handleScrollRow = useCallback((key: string, row: number) => {
+    lastBrowserPlace = { key, row, activeId: activeItemIdRef.current };
+  }, []);
 
   const allSelected = ids.length > 0 && selectedIds.size === ids.length;
   // Every mutation path calls bumpCollection(), whose collectionVersion change re-runs the
@@ -684,7 +705,9 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
             <span className="amgi-browser-count tabular" aria-live="polite">
               {loadingSearch
                 ? '검색 중…'
-                : `${ids.length.toLocaleString()}${isNotesMode ? '개' : '장'}`}
+                : searchError
+                  ? ''
+                  : `${ids.length.toLocaleString()}${isNotesMode ? '개' : '장'}`}
             </span>
             {(selectionMode || isWide) && ids.length > 0 && (
               <button
@@ -715,7 +738,15 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
         </div>
       </div>
 
-      {searchError ? (
+      {searchError && hasUnclosedMark(effectiveQuery ?? '') ? (
+        <div className="amgi-browser-empty" role="status">
+          <div className="amgi-browser-empty-title">{copy['browser.unclosed.title']}</div>
+          <div className="amgi-browser-empty-body">{copy['browser.unclosed.body']}</div>
+          <button type="button" className="amgi-btn amgi-btn-secondary" onClick={handleClearText}>
+            {copy['browser.unclosed.clear']}
+          </button>
+        </div>
+      ) : searchError ? (
         <div className="amgi-browser-error">
           <ErrorState
             title="검색을 불러오지 못했습니다"
@@ -753,7 +784,9 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
               sortReverse={sortReverse}
               cacheGeneration={cacheGeneration}
               loadingSearch={loadingSearch}
-              scrollResetKey={`${effectiveQuery ?? ''}|${isNotesMode}|${sortColumn ?? ''}|${sortReverse}`}
+              scrollResetKey={placeKey}
+              initialPlace={initialPlaceRef.current}
+              onScrollRow={handleScrollRow}
               onTapItem={handleTapItem}
               onToggleSelect={handleToggleSelect}
               onEnterSelectionMode={handleEnterSelectionMode}
@@ -818,8 +851,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
           </button>
           {sortableColumns.map((col) => {
             const key = col.key ?? '';
-            const label =
-              (isNotesMode ? col.notesModeLabel : col.cardsModeLabel) || key;
+            const label = columnLabel(col, key, isNotesMode);
             const isSelected = sortColumn === key;
             return (
               <button
@@ -861,8 +893,7 @@ export const BrowserView: React.FC<{ initialQuery?: string }> = ({ initialQuery 
         <div className="amgi-filter-list">
           {allColumns.map((col) => {
             const key = col.key ?? '';
-            const label =
-              (isNotesMode ? col.notesModeLabel : col.cardsModeLabel) || key;
+            const label = columnLabel(col, key, isNotesMode);
             const visible = wideColumns.includes(key);
             return (
               <button

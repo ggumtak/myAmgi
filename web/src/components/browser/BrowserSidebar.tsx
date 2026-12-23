@@ -24,9 +24,9 @@ const QUICK_VIEWS = [
   { id: 'review', label: '복습', query: 'is:review' },
   { id: 'added', label: '오늘 추가', query: 'added:1' },
   { id: 'rated', label: '오늘 학습함', query: 'rated:1' },
-  { id: 'marked', label: '별표 표시', query: 'tag:marked' },
-  { id: 'suspended', label: '일시 중지', query: 'is:suspended' },
-  { id: 'buried', label: '숨김', query: 'is:buried' },
+  { id: 'marked', label: '별표', query: 'tag:marked' },
+  { id: 'suspended', label: '일시중단', query: 'is:suspended' },
+  { id: 'buried', label: '내일로 미룸', query: 'is:buried' },
 ];
 
 const TAG_PAGE = 60;

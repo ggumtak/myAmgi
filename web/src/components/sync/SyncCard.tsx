@@ -341,7 +341,7 @@ export const SyncCard: React.FC<{ compact?: boolean; onSuccess?: () => void }> =
             <div className="amgi-sync-card-head amgi-sync-card-head--grow">
               <h4 className="amgi-sync-card-title">AnkiWeb 동기화</h4>
               <p className="amgi-sync-card-sub">
-                계정을 연결하면 폰·태블릿·PC·전자책의 암기 기록이 자동으로 맞춰집니다.
+                계정을 연결하면 휴대폰, 태블릿, PC의 학습 기록이 자동으로 같아져요.
               </p>
             </div>
           </div>

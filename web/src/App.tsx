@@ -44,6 +44,8 @@ import { FullSyncDialog } from './components/sync/FullSyncDialog';
 import type { StudyViewProps } from './components/study/StudyView';
 import { reviewerMode, type ReviewerMode } from './components/study/studyPath';
 import { EmptyCardsSummary } from './components/shared/EmptyCardsSummary';
+import { ConfirmEmptyCards } from './components/shared/ConfirmDelete';
+import { useCollectionExport } from './components/shared/useCollectionExport';
 import { useUpdateNotice } from './useUpdateNotice';
 import { AppErrorBoundary, GlobalErrorToaster, lazyRoute } from './ErrorBoundary';
 
@@ -534,8 +536,8 @@ function AppShell() {
     null
   );
   const [checkingEmpty, setCheckingEmpty] = useState(false);
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
   const [cleaningEmpty, setCleaningEmpty] = useState(false);
-  const [exportingColpkg, setExportingColpkg] = useState(false);
 
   // Tell the native shell (watchdog) that the UI mounted. Once per page load.
   useEffect(() => {
@@ -814,27 +816,7 @@ function AppShell() {
     }
   }, [emptyCardsReport, cleaningEmpty, bumpCollection, showToast]);
 
-  const handleExportCollection = useCallback(async () => {
-    if (exportingColpkg) return;
-    setExportingColpkg(true);
-    try {
-      const res = await host.exportCollection({ withMedia: true });
-      showToast(`전체 컬렉션을 내보냈습니다 (${res.name}).`, 'success');
-      try {
-        await host.platformShare({ path: res.path, name: res.name });
-      } catch {
-        const url = host.downloadUrl(res.path, res.name);
-        window.open(url, '_blank', 'noopener');
-      }
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '컬렉션을 내보내지 못했습니다.',
-        'error'
-      );
-    } finally {
-      setExportingColpkg(false);
-    }
-  }, [exportingColpkg, showToast]);
+  const { exporting: exportingColpkg, exportCollection: handleExportCollection } = useCollectionExport();
 
   const overflowItems = useMemo<ActionMenuItem[]>(
     () => [
@@ -1202,7 +1184,7 @@ function AppShell() {
                 type="button"
                 className="amgi-btn amgi-btn-danger"
                 disabled={cleaningEmpty}
-                onClick={() => void handleDeleteEmptyCards()}
+                onClick={() => setConfirmEmpty(true)}
               >
                 {cleaningEmpty
                   ? '삭제 중...'
@@ -1219,6 +1201,16 @@ function AppShell() {
           )}
         </div>
       </SheetOrDialog>
+
+      <ConfirmEmptyCards
+        open={confirmEmpty}
+        count={emptyCardTotal}
+        onCancel={() => setConfirmEmpty(false)}
+        onConfirm={() => {
+          setConfirmEmpty(false);
+          void handleDeleteEmptyCards();
+        }}
+      />
 
       <AddActionSheet
         open={addSheetOpen}

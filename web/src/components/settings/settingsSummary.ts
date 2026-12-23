@@ -1,4 +1,4 @@
-import type { SyncStatus } from '../../host';
+import type { ReminderStatus, SyncStatus } from '../../host';
 import type { SettingsCategorySummary } from './SettingsHome';
 
 /* Short live status lines for the settings category list (≤ ~20 Korean characters). */
@@ -51,7 +51,12 @@ export function syncSummary(st: SyncStatus | null): SettingsCategorySummary {
   return { text: 'AnkiWeb 연결됨' };
 }
 
-export function backupSummary(backups: ReadonlyArray<{ time: number }>): SettingsCategorySummary {
+/** `null`: still loading. `'failed'`: could not be read, which is not the same as none. */
+export function backupSummary(
+  backups: ReadonlyArray<{ time: number }> | null | 'failed'
+): SettingsCategorySummary {
+  if (backups === 'failed') return { text: '백업 목록을 불러오지 못했어요', alert: true };
+  if (!backups) return { text: '상태 확인 중' };
   let last = 0;
   for (const b of backups) if (typeof b.time === 'number' && b.time > last) last = b.time;
   if (last <= 0) return { text: '아직 백업 없음' };
@@ -64,11 +69,34 @@ export interface StudySummaryInput {
   swipeToGrade: boolean;
   pomodoroEnabled: boolean;
   pomodoroFocusMin: number;
+  /** Missing when this app version has no reminders, or while they load. */
+  reminder?: ReminderStatus | null;
+}
+
+/** 540 → "09:00". */
+export function minuteLabel(minuteOfDay: number): string {
+  return [Math.floor(minuteOfDay / 60), minuteOfDay % 60]
+    .map((value) => String(value).padStart(2, '0'))
+    .join(':');
+}
+
+/** "휴지통: 파일 3개, 1MB" in Anki's media report → 3. Null when it cannot be read. */
+export function mediaTrashCount(report: string | null | undefined): number | null {
+  const line = /^휴지통:.*$/m.exec(report ?? '')?.[0].replace(/[\u2066-\u2069]/g, '');
+  const count = /파일 ([\d,.]+)개/.exec(line ?? '')?.[1].replace(/[,.]/g, '');
+  return count ? Number(count) : null;
 }
 
 /** Concise live status line for the `학습` row on SettingsHome. */
 export function studySummary(input: StudySummaryInput): SettingsCategorySummary {
-  const parts: string[] = [input.twoButton ? '2버튼' : '4버튼'];
+  if (input.reminder?.enabled && !input.reminder.allowed) {
+    return { text: '기기에서 알림이 차단됐어요', alert: true };
+  }
+  const parts: string[] = [];
+  if (input.reminder) {
+    parts.push(input.reminder.enabled ? `알림 매일 ${minuteLabel(input.reminder.minuteOfDay)}` : '알림 꺼짐');
+  }
+  parts.push(input.twoButton ? '2버튼' : '4버튼');
   if (input.swipeToGrade) {
     parts.push('스와이프');
   } else {

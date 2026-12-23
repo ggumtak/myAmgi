@@ -1,3 +1,17 @@
+.amgi-transfer-notice {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.55;
+  word-break: keep-all;
+}
+
+.amgi-transfer-notice + * {
+  border-top: var(--outline) solid var(--line);
+}
+
 .amgi-transfer {
   overflow-wrap: anywhere;
   word-break: keep-all;
