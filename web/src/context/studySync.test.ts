@@ -916,13 +916,17 @@ describe('work the last sync did not carry', () => {
     expect(run).toHaveBeenCalledTimes(own ? 2 : 1);
   });
 
-  it('a sync that carried everything is not repeated', async () => {
+  it.each([false, true])('a sync that carried everything is not repeated (media after it: %s)', async media => {
     const { app, hide, run, update } = await justSynced('#/decks');
     app.markLocalActivity();
     update({ running: true });
     hide(true);
+    if (media) update({ lastSync: Date.now(), mediaRunning: true });
     update({ running: false, lastSync: Date.now() });
-    await vi.advanceTimersByTimeAsync(hours);
+    await vi.advanceTimersByTimeAsync(5_000);
+    hide(false);
+    hide(true);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -1085,6 +1089,24 @@ describe('an automatic sync that holds the cards when study opens', () => {
     app.markLocalActivity();
     hide(true);
     await vi.advanceTimersByTimeAsync(3_000);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('is made up for when the owner is back before it has stopped', async () => {
+    const { route, run, update, abort } = await stalled();
+    let stop!: () => void;
+    const stopped = abort.getMockImplementation()!;
+    abort.mockImplementation(async () => {
+      await new Promise<void>(done => { stop = done; });
+      return stopped();
+    });
+    route('#/study/1');
+    await vi.advanceTimersByTimeAsync(10_000);
+    update({ running: true });
+    route('#/decks');
+    expect(run).toHaveBeenCalledOnce();
+    stop();
+    await settle();
     expect(run).toHaveBeenCalledTimes(2);
   });
 

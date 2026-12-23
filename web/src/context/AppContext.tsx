@@ -156,7 +156,11 @@ export function startupSync(current: SyncStatus | null, loaded: SyncStatus | nul
 
 // Resume status is advisory. An intervening sync event, logout or later return
 // takes precedence even when a transport ignores our abort signal.
-export function resumeStatusReader(current: () => SyncStatus | null, apply: (status: SyncStatus) => void) {
+export function resumeStatusReader(
+  current: () => SyncStatus | null,
+  apply: (status: SyncStatus, seq: number) => void,
+  begin: () => number,
+) {
   let pending: AbortController | undefined;
   return {
     get reading() { return !!pending; },
@@ -165,9 +169,10 @@ export function resumeStatusReader(current: () => SyncStatus | null, apply: (sta
       const request = new AbortController();
       pending = request;
       const before = current();
+      const seq = begin();
       try {
         const status = await host.syncStatus(request.signal);
-        if (!request.signal.aborted && current() === before) return apply(status);
+        if (!request.signal.aborted && current() === before) return apply(status, seq);
       } catch {
         // Keep the last known state until an event or the next resume.
       } finally {
@@ -371,7 +376,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * while it runs stays unsent. Work of unknown standing counts as unsent: that costs one
    * empty exchange, the opposite would leave it on this device.
    */
-  const workRef = useRef<{ done: number; sent: number; hostRun?: number }>({ done: 0, sent: 0 });
+  const workRef = useRef<{ done: number; sent: number; hostRun?: number; from?: number }>({ done: 0, sent: 0 });
   /** The current hide, unless a file picker or lookup caused it. `extra`: its one follow-up is spent. */
   const hideRef = useRef<{ at: number; extra: boolean; timer?: number } | null>(null);
   const syncUnsentRef = useRef<() => void>(() => undefined);
@@ -435,11 +440,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       observeLastSync(st.lastSync);
       // A sync this page did not start (it was reopened meanwhile) is followed by its events.
       const work = workRef.current;
-      if (st.running && !previous?.running) work.hostRun = syncInFlightRef.current ? undefined : work.done;
+      if (st.running && !previous?.running) {
+        work.hostRun = syncInFlightRef.current ? undefined : work.done;
+        work.from = st.lastSync ?? 0;
+      }
       if (previous?.running && !st.running) {
         const { hostRun } = work;
         work.hostRun = undefined;
-        if ((st.lastSync ?? 0) > (previous.lastSync ?? 0)) {
+        // Not the previous event's: a media sync announces the new time while still running.
+        if ((st.lastSync ?? 0) > (work.from ?? 0)) {
           if (hostRun !== undefined) work.sent = Math.max(work.sent, hostRun);
           syncUnsentRef.current();
         }
@@ -645,10 +654,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         : prev
     );
 
+    const seq = ++statusSeqRef.current;
     void host
       .syncMediaRun()
       .then((st) => {
-        applySyncStatus(st);
+        applySyncStatus(st, seq);
         if (st.mediaRunning) {
           showToast('백그라운드에서 미디어 확인을 시작했습니다.', 'info');
         } else if (st.mediaError) {
@@ -716,12 +726,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const lastResumeAtRef = useRef(0);
   useEffect(() => {
     let hadDeferredHide = false;
-    const reader = resumeStatusReader(() => syncStatusRef.current, st => {
-      applySyncStatus(st);
+    const reader = resumeStatusReader(() => syncStatusRef.current, (st, seq) => {
+      applySyncStatus(st, seq);
       reconcileSyncTransition(st);
       // A replacement or equivalent sync may have consumed the hide during the read.
       if (!document.hidden && (!hadDeferredHide || deferredHide.current)) resumeSyncRef.current(st);
-    });
+    }, () => ++statusSeqRef.current);
     resumeReader.current = reader;
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
@@ -915,6 +925,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         syncInFlightRef.current = false;
         if (autoRunRef.current === autoRun) autoRunRef.current = null;
         if (sent) syncUnsentRef.current();
+        // The owner may already be back on a screen where it can go out.
+        else if (autoRun.yielded) retryAutoSyncRef.current();
       });
   }, [clearAutoSyncRetry, observeLastSync, refreshSyncStatus, showToast]);
 

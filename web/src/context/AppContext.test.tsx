@@ -51,11 +51,12 @@ it('ignores a late resume status after a logout, a second resume or unmount', as
   const loggedIn = { loggedIn: true } as SyncStatus;
   const loggedOut = { loggedIn: false } as SyncStatus;
   let status = loggedIn;
-  const apply = vi.fn((st: SyncStatus) => { status = st; });
+  const apply = vi.fn((st: SyncStatus, _seq: number) => { status = st; });
+  let reads = 0;
   const responses: ((st: SyncStatus) => void)[] = [];
   const read = vi.spyOn(host, 'syncStatus').mockImplementation(() =>
     new Promise(resolve => { responses.push(resolve); }));
-  const observer = resumeStatusReader(() => status, apply);
+  const observer = resumeStatusReader(() => status, apply, () => ++reads);
   const afterLogout = observer.refresh();
   status = loggedOut;
   responses[0](loggedIn);
@@ -73,7 +74,7 @@ it('ignores a late resume status after a logout, a second resume or unmount', as
   expect(read.mock.calls[3][0]?.aborted).toBe(true);
   responses[3](loggedIn);
   await late;
-  expect(apply).toHaveBeenCalledExactlyOnceWith(loggedOut);
+  expect(apply).toHaveBeenCalledExactlyOnceWith(loggedOut, 3); // numbered when sent
 });
 
 it('rechecks the active screen and current preferences before a late startup sync', () => {
