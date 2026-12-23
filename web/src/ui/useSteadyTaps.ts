@@ -1,12 +1,12 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 /** People aim at what was on screen about this long ago. */
 export const SETTLE_MS = 300;
 /** A layout change this soon after an accepted tap is that tap's own result. */
 const OWN_CHANGE_MS = 500;
+const CONTROLS = 'button, a, summary, [role="button"], [role="listitem"]';
 
-const control = (target: EventTarget | null) =>
-  target instanceof Element ? target.closest('button, a, summary, [role="button"], [role="listitem"]') : null;
+const control = (target: EventTarget | null) => target instanceof Element ? target.closest(CONTROLS) : null;
 
 /** The top bar and open sheets stay put while the page behind them changes. */
 const fixed = (target: EventTarget | null) =>
@@ -14,60 +14,72 @@ const fixed = (target: EventTarget | null) =>
 
 export type Press = { at: number; on: unknown };
 
-/** A tap counts unless its target had just moved under the finger, or did so during the press. */
+/** A tap counts when it ends on the control it began on, and that control had not just moved there. */
 export function steadyTap(press: Press, on: unknown, moved: number) {
-  return moved >= press.at ? on === press.on : press.at - moved >= SETTLE_MS;
+  return !on || (on === press.on && (moved >= press.at || press.at - moved >= SETTLE_MS));
 }
 
-/** Blocks that are now somewhere else, or new. One that only goes away moves nothing itself. */
+/** Controls that are now somewhere else, or new. */
 export function shifted<T>(before: ReadonlyMap<T, number>, after: ReadonlyMap<T, number>) {
-  return [...after].filter(([block, top]) => before.get(block) !== top).map(([block]) => block);
+  return [...after].filter(([item, top]) => before.get(item) !== top).map(([item]) => item);
+}
+
+/** Position within the page. Scrolling does not change it. */
+function topIn(root: HTMLElement, item: HTMLElement) {
+  let top = 0;
+  for (let e: HTMLElement | null = item; e && e !== root && root.contains(e); e = e.offsetParent as HTMLElement | null) top += e.offsetTop;
+  return top;
 }
 
 /**
  * Drops a tap that lands on something other than what the finger was aimed at because the screen
- * had just appeared or shifted. `parts` lists the blocks that can shift. Only taps in a block that did
- * are at risk, so the rest keep working. Without `parts` only the moment the screen appears counts.
+ * had just appeared or shifted. Only controls that moved are at risk, so the rest keep working.
+ * `wait`: the page is not shown yet. `track`: also follow later shifts, not just the first showing.
  * Keyboard and accessibility clicks have no press and always pass.
  */
-export function useSteadyTaps(page: RefObject<HTMLElement | null>, ready: boolean, parts?: (page: HTMLElement) => Element[]) {
+export function useSteadyTaps(page: RefObject<HTMLElement | null>, state: 'wait' | 'on' | 'off', track = false) {
+  // Kept across states: a finger can go down on the loading screen and come up on the page.
+  const press = useRef<Press | undefined>(undefined);
   useEffect(() => {
     const root = page.current;
-    if (!root || !ready) return;
-    const opened = performance.now();
-    const moves = new Map<unknown, number>();
-    let accepted = -Infinity;
-    let press: Press | undefined;
-    const main = root.closest('.amgi-main');
-    const blocks = () => (parts?.(root) as HTMLElement[] ?? []).filter(e => e.offsetHeight);
-    const layout = () => new Map<unknown, number>([[root, main?.getBoundingClientRect().top ?? 0],
-      ...blocks().map(e => [e, e.offsetTop] as const)]);
-    const movedAt = (target: EventTarget | null) => Math.max(opened, moves.get(root) ?? 0,
-      moves.get(blocks().find(e => e.contains(target as Node))) ?? 0);
-    let last = layout();
-    const watched = new WeakSet<Element>();
-    // Blocks are watched too: on a wide screen the page keeps its height while they shift inside it.
-    const watch = () => {
-      for (const e of [root, main, ...parts!(root)]) if (e && !watched.has(e)) {
-        watched.add(e);
-        observer!.observe(e);
-      }
+    if (!root || state === 'off') return;
+    const opened = state === 'on' ? performance.now() : -Infinity;
+    const main = root.closest<HTMLElement>('.amgi-main');
+    const measure = () => {
+      const base = main?.getBoundingClientRect().top ?? 0;
+      return new Map([...root.querySelectorAll<HTMLElement>(CONTROLS)].map(e => [e as Element, base + topIn(root, e)]));
     };
-    const observer = parts && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
-      watch();
-      const next = layout();
-      const jumped = shifted(last, next);
-      last = next;
+    const following = track && state === 'on';
+    const moves = new WeakMap<Element, number>();
+    let accepted = -Infinity;
+    let last = following ? measure() : undefined;
+    let frame = 0;
+    const update = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      const next = measure();
       const now = performance.now();
-      if (now - accepted >= OWN_CHANGE_MS) for (const block of jumped) moves.set(block, now);
-    }) : undefined;
-    if (observer) watch();
+      if (now - accepted >= OWN_CHANGE_MS) for (const item of shifted(last!, next)) moves.set(item, now);
+      last = next;
+    };
+    // Measured once per frame, never inside an observer callback.
+    const later = () => { frame ||= requestAnimationFrame(update); };
+    const sizes = following ? new ResizeObserver(later) : undefined;
+    const nodes = following ? new MutationObserver(later) : undefined;
+    sizes?.observe(root);
+    if (main) sizes?.observe(main);
+    nodes?.observe(root, { childList: true, subtree: true, characterData: true });
 
-    const down = (e: PointerEvent) => { press = { at: performance.now(), on: control(e.target) }; };
+    const down = (e: PointerEvent) => {
+      if (frame) update();
+      press.current = { at: performance.now(), on: control(e.target) };
+    };
     const click = (e: MouseEvent) => {
-      const held = press;
-      press = undefined;
-      if (held && e.detail > 0 && !fixed(e.target) && !steadyTap(held, control(e.target), movedAt(e.target))) {
+      if (frame) update();
+      const held = press.current;
+      press.current = undefined;
+      const on = control(e.target);
+      if (held && e.detail > 0 && !fixed(e.target) && !steadyTap(held, on, Math.max(opened, on && moves.get(on) || -Infinity))) {
         e.preventDefault();
         e.stopPropagation();
       } else accepted = performance.now();
@@ -75,9 +87,11 @@ export function useSteadyTaps(page: RefObject<HTMLElement | null>, ready: boolea
     root.addEventListener('pointerdown', down, { capture: true, passive: true });
     root.addEventListener('click', click, true);
     return () => {
-      observer?.disconnect();
+      cancelAnimationFrame(frame);
+      sizes?.disconnect();
+      nodes?.disconnect();
       root.removeEventListener('pointerdown', down, true);
       root.removeEventListener('click', click, true);
     };
-  }, [page, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, state, track]);
 }

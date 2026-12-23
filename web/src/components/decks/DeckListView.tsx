@@ -208,7 +208,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         : pageRef.current?.closest<HTMLElement>('.amgi-main') ?? null,
     !loading
   );
-  useSteadyTaps(pageRef, !loading && !!treeRoot, page => Array.from(page.children));
+  useSteadyTaps(pageRef, !loading && treeRoot ? 'on' : 'wait', true);
   // Have the card's code before the list first paints, so the card does not push it down later.
   useEffect(() => { if (!loadedSummary && prefs[HOME_PREF] !== false) void loadSummary().catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -62,7 +62,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   const [guard, setGuard] = useState<'wait' | 'on' | 'off'>(questions ? 'off' : 'wait');
   if (questions && guard !== 'off') setGuard('off');
   else if (plan && guard === 'wait') setGuard('on');
-  useSteadyTaps(page, guard === 'on');
+  useSteadyTaps(page, guard);
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
     !refreshing && !questions && section === '진도' && !!plan && completeHistory(plan));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
