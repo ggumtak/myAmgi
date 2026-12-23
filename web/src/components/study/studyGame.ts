@@ -1,6 +1,6 @@
 import { graphs } from '../../anki';
-import { hasCards } from '../../anki/hasCards';
 import { HostApiError, sendHost, type HistoryAction, type HostPrefs } from '../../host';
+import { canPass, SYNC_CHECK_MS, within } from '../../syncPass';
 import { companionFor, homeCompanion, lookPatch, readAlbum, readDraws } from './hatching';
 import type { Friend, Look } from './friends';
 import { clock, encode, nonce, requireValid } from '../../game/ledger';
@@ -27,16 +27,7 @@ export const profileClient: ProfileClient = {
 
 const interrupted = () => new Error('기록을 확인할 수 없어요. 잠시 뒤에 다시 해 주세요.');
 const sessionKey = 'myamgi.review.checkpoint';
-/** Longest a normal sync waits for the game's record check, before and after it. */
-export const SYNC_CHECK_MS = 3_000;
-/** Resolves when the work has ended, however it ended, or when the time is up. */
-export function within(work: Promise<unknown>, ms = SYNC_CHECK_MS) {
-  return new Promise<void>(done => {
-    const timer = setTimeout(done, ms);
-    const end = () => { clearTimeout(timer); done(); };
-    work.then(end, end);
-  });
-}
+const sessionEnd = 'myamgi.review.latest';
 const receipt = (s: Mill) => ({ work: s.work, gross: s.gross, spent: s.spent });
 
 export function createStudyGame(
@@ -45,7 +36,9 @@ export function createStudyGame(
 ) {
   let tail = Promise.resolve();
   const inFlight = new Set<string>();
-  let epoch: string | undefined, retired = false, reviewing = false, lastToken = '', replacing = 0;
+  let epoch: string | undefined, retired = false, reviewing = false, lastToken = '', replacing = false;
+  let passing: Promise<void> = Promise.resolve();
+  let studied: Evidence['activity'] = null; // on this device, as the last check found it
   let currentTime = 0;
   const publish = (unavailable: boolean) => notify({ pending: 0, unavailable });
   function serial<T>(task: () => Promise<T>) {
@@ -113,17 +106,30 @@ export function createStudyGame(
     throw interrupted();
   }
 
+  function forget() {
+    try {
+      localStorage.removeItem(sessionKey);
+      localStorage.removeItem(sessionEnd);
+    } catch { /* optional evidence */ }
+  }
+
   async function checkpoint(open?: OpenRequest) {
+    studied = null;
     const before = await read(true);
+    studied = before.activity;
     const g = await graphs('', 0);
     const state = readGame(before.prefs);
     try {
       before.interrupted = !reviewing && !!state?.mill.rev && localStorage.getItem(sessionKey) === state.mill.tx;
+      const end = Number(localStorage.getItem(sessionEnd));
+      if (before.interrupted && before.activity && end) {
+        before.activity = { ...before.activity, latest: Math.min(end, before.activity.latest) };
+      }
     } catch { /* Missing local evidence never backdates income. */ }
     const tx = settleGame(before.prefs, g, before, open);
     if (!tx) throw interrupted();
     await commit(before, tx.patch, true);
-    try { localStorage.removeItem(sessionKey); } catch { /* optional evidence */ }
+    forget();
     return tx.result;
   }
 
@@ -153,15 +159,22 @@ export function createStudyGame(
    * Study records come before the game. A normal sync goes out even if the check in front of
    * it fails or is slow. Rewards follow the highest rating total ever settled, and the host
    * accepts a settlement only if it pays exactly the increase, so the next one catches up.
-   * It never overtakes a replacement in the queue. Without cards on the device it stays
-   * blocked: Anki would turn it into a full download.
+   * It never overtakes a running replacement. `canPass` names the devices that must wait.
    */
   async function sync<T>(action: () => Promise<T>): Promise<T> {
-    let sent: Promise<T> | undefined;
-    const send = () => sent ??= action();
+    let sent: Promise<T> | undefined, ended = false;
+    const send = () => {
+      sent ??= action();
+      passing = sent.then(() => undefined, () => undefined);
+      return sent;
+    };
     const pass = () => {
-      // The sync may bring reviews from another device, which are never backdated.
-      try { localStorage.removeItem(sessionKey); } catch { /* optional evidence */ }
+      // The sync may bring later reviews from another device. An interrupted session keeps its own end.
+      try {
+        if (studied && localStorage.getItem(sessionKey) && !localStorage.getItem(sessionEnd)) {
+          localStorage.setItem(sessionEnd, String(studied.latest));
+        }
+      } catch { /* optional evidence */ }
       return send();
     };
     const job = serial(async () => {
@@ -169,7 +182,7 @@ export function createStudyGame(
         await checkpoint();
       } catch {
         publish(true);
-        if (!sent && (retired || !await hasCards().catch(() => false))) throw interrupted();
+        if (!sent && (retired || !await canPass())) throw interrupted();
         if (!sent) void pass();
       }
       try {
@@ -177,10 +190,12 @@ export function createStudyGame(
       } finally {
         await checkpoint().catch(() => publish(true));
       }
-    });
-    await within(job);
-    const free = () => !sent && !retired && !replacing;
-    if (free() && await hasCards().catch(() => false) && free()) void pass();
+    }).finally(() => { ended = true; });
+    const free = () => !sent && !ended && !retired && !replacing;
+    for (let ms = SYNC_CHECK_MS; !sent && !ended; ms *= 2) {
+      await within(job, ms);
+      if (free() && await canPass() && free()) void pass();
+    }
     if (!sent) return job;
     // A settlement that hangs must not leave the finished sync looking unfinished.
     try { return await sent; } finally { await within(job); }
@@ -189,34 +204,42 @@ export function createStudyGame(
   function collection<T>(kind: HistoryAction, action: () => Promise<T>): Promise<T> {
     // The native host guards replacements in both editions, including implicit full downloads.
     if (kind === 'sync') return reviewing ? action() : sync(action);
-    replacing++;
     return serial(async () => {
-      if (kind === 'transfer') {
-        try {
-          const response = await action();
-          if (!response) throw interrupted();
-          retired = true;
-          return response;
-        } catch (error) {
-          if (!(error instanceof HostApiError)) { retired = true; reload(); }
-          throw error;
-        }
-      }
-      await checkpoint().catch(() => { publish(true); throw interrupted(); });
-      if (kind === 'snapshot') return action();
+      replacing = true;
       try {
-        return await action();
-      } finally {
-        // The replacement itself is never retried if its response is lost.
-        await checkpoint().catch(() => publish(true));
+        await passing; // a sync that left without waiting for the queue
+        return await replace(kind, action);
+      } finally { replacing = false; }
+    });
+  }
+
+  async function replace<T>(kind: HistoryAction, action: () => Promise<T>): Promise<T> {
+    if (kind === 'transfer') {
+      try {
+        const response = await action();
+        if (!response) throw interrupted();
+        retired = true;
+        return response;
+      } catch (error) {
+        if (!(error instanceof HostApiError)) { retired = true; reload(); }
+        throw error;
       }
-    }).finally(() => { replacing--; });
+    }
+    await checkpoint().catch(() => { publish(true); throw interrupted(); });
+    if (kind === 'snapshot') return action();
+    try {
+      return await action();
+    } finally {
+      // The replacement itself is never retried if its response is lost.
+      await checkpoint().catch(() => publish(true));
+    }
   }
 
   return {
     anchoredAt: () => currentTime,
     beginReview() {
       reviewing = true;
+      try { localStorage.removeItem(sessionEnd); } catch { /* optional evidence */ }
       return run(undefined, async () => {
         if (!lastToken) await checkpoint();
         try { localStorage.setItem(sessionKey, lastToken); } catch { /* optional evidence */ }
@@ -224,7 +247,7 @@ export function createStudyGame(
     },
     endReview() {
       reviewing = false;
-      try { localStorage.removeItem(sessionKey); } catch { /* optional evidence */ }
+      forget();
       return run(undefined, () => checkpoint());
     },
     settle(open?: OpenRequest) {

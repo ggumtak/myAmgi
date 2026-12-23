@@ -1,26 +1,30 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as anki from '../../anki';
-import * as cards from '../../anki/hasCards';
+import * as fields from '../../anki/noteFields';
 import { guardHistory, type StudyGame } from '../../gameGate';
-import type { HostPrefs } from '../../host';
+import { host, type HostPrefs } from '../../host';
+import { SYNC_CHECK_MS } from '../../syncPass';
+import { GRID } from '../../game/work';
 import { evidence, legacy, migrated, nonce, now, stats } from '../../game/testProfile';
-import { createStudyGame, SYNC_CHECK_MS, type ProfileClient } from './studyGame';
-import { merged, readGame } from './settlement';
+import { createStudyGame, type ProfileClient } from './studyGame';
+import { merged, packBookmark, readGame } from './settlement';
 
 const HOUR = 3_600_000;
-let present: MockInstance<() => Promise<boolean>>;
+let cards: unknown[];
 beforeEach(() => {
   vi.useFakeTimers();
-  present = vi.spyOn(cards, 'hasCards').mockResolvedValue(true);
+  cards = [[1]];
+  vi.spyOn(fields, 'rows').mockImplementation(async <T>() => cards as T[]);
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type Answer = 'ok' | 'error' | 'hang' | number;
 
 /** A device with the native rules: ProfileStore.commit and ProfileLedger.advances. */
-function device(start = 1000) {
-  let prefs: HostPrefs = migrated(legacy(start, 0), start);
-  const base = readGame(prefs)!.mill;
+function device(start = 1000, initial: HostPrefs = migrated(legacy(start, 0), start)) {
+  let prefs = initial;
+  const base = readGame(prefs)?.mill;
+  vi.spyOn(host, 'prefsGet').mockImplementation(async () => structuredClone(prefs));
   const env = { count: start, rated: +now, next: [] as Answer[], late: [] as (() => void)[], commits: 0, epoch: nonce('a') };
   let observed = start;
   const clock = () => new Date(+now + Date.now() - began);
@@ -40,10 +44,12 @@ function device(start = 1000) {
         activity: activity ? { ...ev.activity!, latest: env.rated } : null, prefs: structuredClone(prefs) };
     },
     commit: async req => {
-      const before = readGame(prefs)!.mill, next = merged(prefs, req.patch), after = readGame(next)!.mill;
-      if (req.rev !== String(before.rev) || req.epoch !== env.epoch) throw Error('stale');
-      if (after.work - before.work !== after.at - before.at || after.at < before.at) throw Error('invalid');
-      if (after.at > before.at && after.at > BigInt(observed)) throw Error('unseen');
+      const before = readGame(prefs)?.mill, next = merged(prefs, req.patch), after = readGame(next)!.mill;
+      if (req.rev !== String(before?.rev ?? 0) || req.epoch !== env.epoch) throw Error('stale');
+      if (before?.rev) {
+        if (after.work - before.work !== after.at - before.at || after.at < before.at) throw Error('invalid');
+        if (after.at > before.at && after.at > BigInt(observed)) throw Error('unseen');
+      }
       env.commits++;
       prefs = structuredClone(next);
       return structuredClone(prefs);
@@ -52,7 +58,7 @@ function device(start = 1000) {
   vi.spyOn(anki, 'graphs').mockImplementation(() => answer(() => stats(env.count)));
   const notify = vi.fn(), reload = vi.fn();
   const open = () => createStudyGame(client, notify, undefined, reload);
-  const rate = (n: number) => { env.count += n; env.rated = +clock(); };
+  const rate = (n: number) => { env.count += n; if (n) env.rated = +clock(); };
   return { env, notify, reload, open, rate, game: open(), base, mill: () => readGame(prefs)!.mill };
 }
 const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
@@ -117,13 +123,57 @@ describe('a normal sync does not wait for the game', () => {
   });
 
   it('goes out when the game cannot be loaded', async () => {
+    device();
     const load = async (): Promise<StudyGame | null> => { throw Error('chunk'); };
     const run = vi.fn(async () => 'synced');
     expect(await guardHistory('sync', run, load)).toBe('synced');
     await expect(guardHistory('replace', run, load)).rejects.toThrow('chunk');
-    present.mockResolvedValue(false);
+    cards = [];
     await expect(guardHistory('sync', run, load)).rejects.toThrow('chunk');
     expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('goes out when the game takes too long to load', async () => {
+    device();
+    const run = vi.fn(async () => 'synced'), never = () => new Promise<StudyGame | null>(() => undefined);
+    const sync = guardHistory('sync', run, never);
+    await wait(SYNC_CHECK_MS - 1);
+    expect(run).not.toHaveBeenCalled();
+    await wait(1);
+    expect(await sync).toBe('synced');
+    void guardHistory('replace', run, never);
+    await wait(60_000);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('tries again when a longer export or a failed look at the device was in the way', async () => {
+    const { game, env } = device();
+    void game.collection('snapshot', () => new Promise(done => { setTimeout(done, 5_000); }));
+    await wait();
+    env.next = ['hang'];
+    const run = vi.fn(async () => undefined);
+    void game.collection('sync', run);
+    vi.mocked(fields.rows).mockRejectedValueOnce(Error('busy'));
+    await wait(60_000);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('passes a restore that waits behind the same check, and the restore waits for it', async () => {
+    const { game, env } = device();
+    const order: string[] = [];
+    env.next = ['hang'];
+    void game.settle();
+    void game.collection('replace', async () => { order.push('restore'); });
+    void game.collection('sync', async () => {
+      order.push('sync');
+      await new Promise(done => { setTimeout(done, 20_000); });
+      order.push('synced');
+    });
+    await wait(5_000);
+    expect(order).toEqual(['sync']);
+    env.late.forEach(answer => answer());
+    await wait(60_000);
+    expect(order).toEqual(['sync', 'synced', 'restore']);
   });
 });
 
@@ -131,7 +181,7 @@ describe('what the game check still holds back', () => {
   it.each(['error', 'hang'] as const)('a sync that would become a full download (%s)', async how => {
     const { game, env } = device();
     env.next = [how];
-    present.mockResolvedValue(false);
+    cards = [];
     const run = vi.fn(async () => undefined), ended = vi.fn();
     void game.collection('sync', run).catch(ended);
     await wait(60_000);
@@ -177,6 +227,24 @@ describe('what the game check still holds back', () => {
 });
 
 describe('rewards', () => {
+  const wallet = legacy(110, 0);
+  const fenced = { ...wallet, 'room.goal': packBookmark({ origin: 0, shownWork: 110, shownEarned: 0, fenced: true }) };
+  it.each([['no record', {}], ['an old wallet', wallet], ['an old fenced wallet', fenced]] as const)(
+    'a sync waits for the first settlement, which would not pay for what it brings (%s)', async (_, initial) => {
+      const { game, env, rate, mill } = device(110, initial as HostPrefs);
+      const run = vi.fn(async () => { rate(7); });
+      env.next = ['error'];
+      await expect(game.collection('sync', run)).rejects.toThrow();
+      expect(run).not.toHaveBeenCalled();
+      await game.collection('sync', run);
+      const first = mill().work;
+      env.next = ['error'];
+      await game.collection('sync', run);
+      await game.settle();
+      expect(mill().work - first).toBe(7n);
+      expect(mill().at).toBe(124n);
+    });
+
   // Fixed seeds: every run replays the same histories.
   function random(seed: number) {
     let a = seed;
@@ -218,7 +286,7 @@ describe('rewards', () => {
         }
         if (!pick(4)) game = d.open();
         else if (!pick(3)) for (const answer of d.env.late.splice(0)) answer();
-        expect(d.mill().work - d.base.work <= BigInt(total - 1000)).toBe(true);
+        expect(d.mill().work - d.base!.work <= BigInt(total - 1000)).toBe(true);
       }
       d.env.next = [];
       for (const answer of d.env.late.splice(0)) answer();
@@ -229,31 +297,68 @@ describe('rewards', () => {
     expect(passed).toBeGreaterThan(500);
   }, 60_000);
 
+  // Closed in the middle of a session. The check fails for an hour, then works.
+  async function earn(mine: number, other: number, how: Answer | null, when: 'at once' | 'after the check') {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null,
+      setItem: (k: string, v: string) => stored.set(k, v), removeItem: (k: string) => stored.delete(k) });
+    const d = device();
+    d.rate(12); // still working when the next friend makes them stronger
+    await d.game.settle();
+    await wait(HOUR);
+    await d.game.beginReview();
+    d.rate(mine);
+    await wait(HOUR);
+    const sync = (game = d.open()) => { void game.collection('sync', async () => { d.rate(other); }); };
+    if (how !== null) d.env.next = [how, how];
+    if (when === 'at once') sync();
+    await wait(20_000);
+    for (const answer of d.env.late.splice(0)) answer();
+    await wait(HOUR);
+    if (when === 'at once') await d.open().settle();
+    else sync();
+    await wait(100 * HOUR); // every review has finished working
+    await d.open().settle();
+    const { work, gross, weight } = d.mill();
+    expect(weight).toBe(0n);
+    expect(work).toBe(1012n + BigInt(mine + other));
+    expect(gross).toBeGreaterThan(0n);
+    return gross;
+  }
+
   it.each(['error', 'hang', 4_000] as const)('add up to the same coins when the check is late (%s)', async how => {
-    async function earn(next: Answer[]) {
-      const stored = new Map([['myamgi.review.checkpoint', '']]);
-      vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null,
-        setItem: (k: string, v: string) => stored.set(k, v), removeItem: (k: string) => stored.delete(k) });
-      const d = device();
-      await d.game.beginReview(); // closed in the middle of a review session
-      d.rate(5);
-      await wait(HOUR);
-      const game = d.open();
-      d.env.next = next;
-      void game.collection('sync', async () => { d.rate(4); });
-      await wait(20_000);
-      for (const answer of d.env.late.splice(0)) answer();
-      await wait(HOUR);
-      await d.open().settle();
-      await wait(30 * HOUR); // every review has finished working
-      await d.open().settle();
-      const { work, gross, weight } = d.mill();
-      expect(weight).toBe(0n);
-      return [work, gross];
-    }
-    const normal = await earn([]);
-    expect(normal[0]).toBe(1009n);
-    expect(normal[1]).toBeGreaterThan(0n);
-    expect(await earn([how, how])).toEqual(normal);
+    expect(await earn(5, 4, how, 'at once')).toBe(await earn(5, 4, null, 'at once'));
+  });
+
+  it.each([[5, 4], [25, 0], [25, 30], [3, 45]])(
+    'never fewer coins than when the sync had to wait for the check (%i and %i reviews)', async (mine, other) => {
+      const waited = await earn(mine, other, null, 'after the check');
+      const passed = await earn(mine, other, 'error', 'at once');
+      expect(passed).toBeGreaterThanOrEqual(waited);
+      const healthy = await earn(mine, other, null, 'at once');
+      expect(passed).toBeGreaterThanOrEqual(healthy);
+      expect(passed * 1000n).toBeLessThan(healthy * 1001n);
+    });
+
+  it('does not backdate a later session to the end of an earlier one', async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null,
+      setItem: (k: string, v: string) => stored.set(k, v), removeItem: (k: string) => stored.delete(k) });
+    const d = device();
+    await d.game.settle();
+    await d.game.beginReview();
+    d.rate(5);
+    await wait(HOUR);
+    const game = d.open();
+    d.env.next = ['error', 'error', 'error'];
+    await game.collection('sync', async () => undefined);
+    expect(stored.size).toBe(2);
+    await wait(HOUR);
+    await game.beginReview();
+    d.rate(5);
+    await wait(HOUR);
+    await d.open().settle();
+    expect(d.mill().used).toBe(BigInt(10 * GRID * HOUR)); // one hour of work each
+    expect(stored.size).toBe(0);
   });
 });

@@ -4,7 +4,7 @@ import {
 } from 'react';
 import { host, watchHistory, type HistoryAction, type HostInfo, type HostPrefs } from './host';
 import { restartAfterTransfer } from './transferSession';
-import { hasCards } from './anki/hasCards';
+import { canPass, within } from './syncPass';
 
 export type StudyGame = ReturnType<typeof import('./game/ProGame').createGame>;
 
@@ -37,16 +37,16 @@ function mergeProfile(previous: HostPrefs, source: HostPrefs) {
   return result;
 }
 
-/** A game that cannot be loaded holds back a normal sync no more than a failed check does. */
+/** A game that cannot be loaded, or not in time, holds back a normal sync no more than a failed check. */
 export async function guardHistory<T>(kind: HistoryAction, run: () => Promise<T>,
   load: () => Promise<StudyGame | null>) {
-  let game: StudyGame | null;
-  try {
-    game = await load();
-  } catch (error) {
-    if (kind !== 'sync' || !await hasCards().catch(() => false)) throw error;
-    return run();
+  const loading = load();
+  if (kind === 'sync') {
+    let loaded = false;
+    await within(loading.then(() => { loaded = true; }));
+    if (!loaded && await canPass()) return run();
   }
+  const game = await loading;
   return game ? game.collection(kind, run) : run();
 }
 
