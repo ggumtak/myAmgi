@@ -18,7 +18,7 @@ import type { Plan } from './usePlan';
 import { plannedPath } from './continuation';
 import { copy } from '../copy/remaining';
 import { courses, studyPlan } from './studyPlan';
-import { markFromPlan, replaceEntry, startStep, type useStartOnce } from './startOnce';
+import { markFromPlan, startStep, type useStartOnce } from './startOnce';
 import { startToday } from './TodayStudy';
 
 function Check({ done }: { done: boolean }) {
@@ -95,7 +95,17 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
   );
 }
 
-export function Today({ plan, questionRetry, start }: { plan: Plan; questionRetry?: ReactNode; start?: ReturnType<typeof useStartOnce> }) {
+/** Reads again what failed. Reading the courses again reads the whole plan. */
+export function retryFailed({ kanjiError, retryKanji, retryCourses, reviews }: Pick<Plan, 'kanjiError' | 'retryKanji' | 'retryCourses' | 'reviews'>) {
+  if (retryCourses) return retryCourses();
+  if (kanjiError) retryKanji();
+  // The rows share one read.
+  reviewOrder.map(k => reviews.rows[k]?.retry).find(Boolean)?.();
+}
+
+export function Today({ plan, questionRetry, start, refreshing }: {
+  plan: Plan; questionRetry?: ReactNode; start?: ReturnType<typeof useStartOnce>; refreshing?: boolean;
+}) {
   const { navigate, collectionVersion, info } = useApp();
   const first = info?.todayReviewsFirstV1 === true;
   const [customDeck, setCustomDeck] = useState<number>();
@@ -104,16 +114,18 @@ export function Today({ plan, questionRetry, start }: { plan: Plan; questionRetr
   const work = useMemo(() => studyPlan(plan), [plan]);
   const ready = plan.cutoff && !plan.kanjiError && !plan.kanjiPending && !plan.failedCourses &&
     !reviewOrder.some(k => reviews.rows[k]?.pending || reviews.rows[k]?.retry);
-  const failed = !!plan.kanjiError || !!plan.failedCourses || reviewOrder.some(k => reviews.rows[k]?.retry);
+  // While the plan is read again, the earlier one still shows what failed.
+  const failed = !refreshing && (!!plan.kanjiError || !!plan.failedCourses || reviewOrder.some(k => reviews.rows[k]?.retry));
   const counts = courses.map(c => work.stages.reduce((n, s) => s.course === c ? n + s.slots : n, 0));
   const extra = kanji?.done && kanji.target?.newCount ? kanji.target : undefined;
   const optionalIncomplete = optionalKinds.some(kind => reviews.rows[kind]?.retry || reviews.rows[kind]?.pending);
   useEffect(() => {
-    if (!start?.on) return;
-    const step = startStep({ ready: !!ready, failed, work: !!work.stages.length, open: hasOpenModal(), late: Date.now() >= plan.cutoff });
-    if (step !== 'wait') start.cancel();
-    if (step === 'start') replaceEntry(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
-  }, [start, ready, failed, work, plan.cutoff, collectionVersion, plan.goal.level, first]);
+    if (!start?.on || !start.settled) return;
+    const step = startStep({ ready: !!ready, failed, first: start.firstLook(), work: !!work.stages.length, open: hasOpenModal(), late: Date.now() >= plan.cutoff });
+    if (step === 'cancel') start.cancel();
+    if (step === 'retry') retryFailed(plan);
+    if (step === 'start') start.go(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+  }, [start, ready, failed, work, plan, plan.cutoff, collectionVersion, plan.goal.level, first]);
 
   function newTask(title: string, quota: Plan['words']) {
     if (plan.failedCourses?.has(quota === words ? 'words' : 'grammar') && plan.retryCourses) {

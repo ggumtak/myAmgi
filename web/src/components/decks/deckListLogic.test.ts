@@ -147,7 +147,12 @@ describe('pickHeroDeck', () => {
     const parent = { ...makeRow(4, '일본어', { r: 8 }), fullName: '일본어' };
     const child = { ...makeRow(5, 'N3', { r: 8 }), fullName: '일본어::N3' };
     expect(pickHeroDeck([parent, child, eng], [parent, eng], 5, 5)).toMatchObject({ deck: eng });
-    expect(pickHeroDeck([{ ...parent, reviewCount: 9 }, child, eng], [{ ...parent, reviewCount: 9 }, eng], 5, 5)).toMatchObject({ deck: { deckId: 4 } });
+    // A parent counts differently under its own daily limit, or with other decks inside.
+    for (const reviewCount of [5, 9]) {
+      const other = { ...parent, reviewCount };
+      expect(pickHeroDeck([other, child, eng], [other, eng], 5, 5)).toMatchObject({ deck: eng });
+      expect(pickHeroDeck([other, child], [other], 5, 5)).toMatchObject({ deck: other });
+    }
   });
 
   it('names the parent of a deck whose own name is too short to recognise', () => {

@@ -45,6 +45,7 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     const first = await add('card 1');
     await open('#/study/' + deck);
     await shown('card 1');
+    await page.waitForTimeout(350); // A tap right after the first card appears is dropped.
     await grade('1');
     await page.locator('.amgi-study-count--learn.is-current').waitFor();
     await lose('/_anki/answerCard', 1);
@@ -61,6 +62,7 @@ export async function lostReplies({ baseUrl, headers, deck, host, add, read, cha
     await open('#/study/' + deck);
     for (const n of [2, 3]) {
       await shown('card ' + n);
+      await page.waitForTimeout(350);
       await grade('4');
     }
     await shown('card 1');

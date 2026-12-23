@@ -112,7 +112,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
               )}
               {section === '오늘' && <button type="button" className="amgi-btn amgi-btn-ghost jlpt-edit-goal"
                 onClick={() => setSettings(true)}>목표 {plan.goal.level} · {plan.goal.examDate} <IconSettings size={16} /></button>}
-              {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} start={start} />}
+              {section === '오늘' && <Today plan={plan} questionRetry={questionRetry} start={start} refreshing={refreshing} />}
               {section === '진도' && <Readiness plan={plan} open={exam => setSection(exam ? sections[2] : sections[0])} />}
               {section === '진도' && <Progress plan={plan} />}
               {section === '진도' && questionRetry}

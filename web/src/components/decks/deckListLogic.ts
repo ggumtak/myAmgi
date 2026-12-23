@@ -160,10 +160,10 @@ export function pickHeroDeck(
       }
     }
   }
-  // A parent that is due only because of the JLPT deck is that deck under another name.
+  // A parent holds the same JLPT cards under another name. Its own daily limit can make its count differ.
   const jlpt = allRows.find((r) => r.deckId === jlptDeckId);
   const other = (r: FlatDeckRow) => rowDueCount(r) > 0 && r.deckId !== jlptDeckId
-    && !(jlpt && jlpt.fullName.startsWith(r.fullName + '::') && rowDueCount(r) === rowDueCount(jlpt));
+    && !jlpt?.fullName.startsWith(r.fullName + '::');
   const due = (r: FlatDeckRow) => rowDueCount(r) > 0;
   const deck = visibleRows.find(other) ?? allRows.find(other) ?? visibleRows.find(due) ?? allRows.find(due);
   return deck ? { deck, due: rowDueCount(deck), isResume: false } : null;
