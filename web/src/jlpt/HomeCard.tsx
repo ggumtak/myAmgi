@@ -10,9 +10,10 @@ import { kanjiQuota } from './dailyExtras';
 import { optionalRead } from './optionalRead';
 import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
-import { dailyKey, heldBase, homeView, lastSummary, readSummary, sameDaySummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary,
+import { dailyKey, heldBase, homeView, kanjiCount, lastSummary, readSummary, sameDaySummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary,
   withKanji, type HeldSummary, type Summary } from './homePrefs';
 import { DEFAULT_DAILY, readDaily } from './settings';
+import { START_HASH } from './startOnce';
 import './jlpt.css';
 import './homeCard.css';
 
@@ -59,10 +60,11 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
   const complete = !!view.fresh;
   const source = useMemo(() => complete && prepared ? kanjiFor(prepared.id, tree, prepared) : undefined, [complete, prepared, tree]);
   const kanji = useOptional(source, true);
-  const fresh = view.fresh && plan ? withKanji(plan, kanji?.value?.day, cacheId ? sameDaySummary(prefs, cacheId) : undefined) : undefined;
+  const counted = kanjiCount(kanji, cacheId ? sameDaySummary(prefs, cacheId) : undefined);
+  const fresh = view.fresh && plan ? withKanji(plan, counted.day, counted.last) : undefined;
   const item = fresh ?? view.item;
-  // Written once the kanji are known too, so the remembered end of the day never drops out for a moment.
-  const written = fresh && !kanji?.pending ? JSON.stringify(fresh) : undefined;
+  // Written once the kanji are known too, never with an old or missing count.
+  const written = fresh && counted.day !== undefined ? JSON.stringify(fresh) : undefined;
   useEffect(() => {
     if (id && item) held.current = { base: heldBase(id), day, quotas, item };
     else if (!item) held.current = undefined;
@@ -122,7 +124,7 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
     <div className="jlpt-next jlpt-home-actions">
       {end ? <strong className="jlpt-done">{end === 'order' ? copy['loop.order']
         : end === 'limit' ? copy['jlpt.session.endLimit'](next) : copy['jlpt.today.allDone']}</strong>
-        : <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate('#/jlpt?start=1')}>
+        : <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate(START_HASH)}>
           <IconPlay size={18} />오늘의 JLPT 시작하기
         </button>}
       <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => navigate('#/jlpt')}>{copy['home.jlptPage']}</button>

@@ -220,7 +220,9 @@ try {
     assert.equal(await strong.evaluate(el => !!el.closest('.jlpt-home')), !end);
     if (!end) {
       await strong.click();
-      assert.equal(await page.evaluate(() => location.hash), '#/jlpt?start=1');
+      // The wish to start is used once and never stays in the address.
+      await page.locator('.jlpt-page').waitFor();
+      await page.waitForFunction(() => location.hash === '#/jlpt');
     }
     await page.close();
   }
@@ -271,6 +273,11 @@ try {
       await button(action).click();
       await dialog.waitFor({ state: 'detached' });
       assert.deepEqual(runs.splice(0), [mode]);
+      // The failure message would lie over the next sheet.
+      const message = page.locator('.amgi-toast-action');
+      await message.waitFor();
+      await page.locator('.amgi-toast-region').getByRole('button', { name: '닫기' }).last().click();
+      await message.waitFor({ state: 'detached' });
       await sync.getByText(choiceNeeded).waitFor();
       await page.waitForTimeout(350);
     }

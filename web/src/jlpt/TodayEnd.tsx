@@ -3,6 +3,7 @@ import { CustomStudySheet } from '../components/decks/CustomStudySheet';
 import { useApp } from '../context/AppContext';
 import { copy } from '../copy/remaining';
 import { EmptyState } from '../ui';
+import { replaceEntry, START_HASH } from './startOnce';
 import type { TodayStudy } from './TodayStudy';
 
 export default function TodayEnd({ flow, leave }: { flow: TodayStudy; leave: () => void }) {
@@ -20,7 +21,7 @@ export default function TodayEnd({ flow, leave }: { flow: TodayStudy; leave: () 
       </>}
       actions={<>
         {rollover && <button type="button" className="amgi-btn amgi-btn-primary"
-          onClick={() => window.location.replace('#/jlpt?start=1')}>{copy['jlpt.session.rolloverStart']}</button>}
+          onClick={() => replaceEntry(START_HASH)}>{copy['jlpt.session.rolloverStart']}</button>}
         <button type="button" className={rollover ? 'amgi-btn amgi-btn-secondary' : 'amgi-btn amgi-btn-primary'}
           onClick={leave}>{copy['jlpt.session.endLeave']}</button>
         {!rollover && !!blocked.size && <button type="button" className="amgi-btn amgi-btn-secondary"

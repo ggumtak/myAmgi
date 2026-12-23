@@ -23,7 +23,7 @@ import { checklist, type ProgressRow, type Today as DayData } from './plan';
 import { levelsThrough } from './scope';
 import { DEFAULT_DAILY, DEFAULT_GOAL, type Level } from './settings';
 import { usePlan } from './usePlan';
-import { dailyKey, heldBase, homeView, readSummary, sameDaySummary, summary, summaryId, summaryWrite, SUMMARY_PREF, withKanji } from './homePrefs';
+import { dailyKey, heldBase, homeView, kanjiCount, readSummary, sameDaySummary, summary, summaryId, summaryWrite, SUMMARY_PREF, withKanji } from './homePrefs';
 import { jlptMemory } from '../home/jlptLead';
 import { readDaily } from './settings';
 
@@ -106,6 +106,13 @@ describe('JLPT home entry', () => {
     expect(withKanji(due, undefined, sameDaySummary(before, id)).end).toBeUndefined();
     expect(sameDaySummary(before, id.replace(day, '2026-12-20'))).toBeUndefined();
     expect(sameDaySummary(before, id + '1')).toBeUndefined();
+    // After a failed read the amount is unknown, whatever was stored: it shows as such and is not written.
+    const stored = sameDaySummary(before, id);
+    expect(kanjiCount({ pending: true, failed: false }, stored)).toEqual({ last: stored });
+    expect(kanjiCount({ pending: false, failed: false, value: { day: null } }, stored)).toEqual({ day: null });
+    for (const read of [undefined, { pending: false, failed: true }, { pending: false, failed: true, stale: true, value: { day: kanji(0) } }]) {
+      expect(kanjiCount(read, stored)).toEqual({});
+    }
     // Stored, read back and shown without the start button.
     const now = new Date(day + 'T12:00:00');
     const done = summaryWrite({}, id, withKanji(idle, kanji(30)));

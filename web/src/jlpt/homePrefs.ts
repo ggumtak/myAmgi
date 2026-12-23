@@ -3,6 +3,7 @@ import { DEFAULT_DAILY, LEVELS, readDaily, validDate, type DailySettings, type G
 import { checklist, paceStatus, timeline } from './plan';
 import { studyPlan } from './studyPlan';
 import type { KanjiDay } from './kanji';
+import type { ReadState } from './optionalRead';
 import type { Plan } from './usePlan';
 import { JLPT_SUMMARY } from '../home/jlptLead';
 
@@ -153,6 +154,11 @@ export function lastSummary(prefs: HostPrefs): Summary | undefined {
   const stored = prefs[SUMMARY_PREF];
   const last = isObject(stored) && typeof stored.id === 'string' ? readSummary(prefs, stored.id) : undefined;
   return last && { ...last, due: 0, words: 0, grammar: 0, started: 0 };
+}
+
+/** The last count stands in only while the read is on its way. After a failure the amount is unknown. */
+export function kanjiCount(read: ReadState<{ day: KanjiDay | null }> | undefined, last?: Summary): { day?: KanjiDay | null; last?: Summary } {
+  return !read || read.failed ? {} : read.pending ? { last } : { day: read.value?.day };
 }
 
 /** The stored summary of the same day, goal and quotas. Only the collection may have changed since. */

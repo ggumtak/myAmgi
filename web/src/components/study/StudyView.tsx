@@ -6,6 +6,7 @@ import { resolveVoice } from '../../audio/voice';
 import { checkedStates, currentToday } from '../../jlpt/TodayStudy';
 import { jlptDeckPatch } from '../../home/jlptLead';
 import { todayProgress } from '../../jlpt/studyPlan';
+import { leaveToPlan, replaceEntry, START_HASH } from '../../jlpt/startOnce';
 import { invalidatePlan } from '../../jlpt/availability';
 import * as host from '../../host';
 import { computeHomeStreakMetrics } from '../decks/deckListLogic';
@@ -1215,7 +1216,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const loadedVersionRef = useRef(collectionVersion);
   useEffect(() => {
     if (today && !flow) {
-      window.location.replace('#/jlpt?start=1');
+      replaceEntry(START_HASH);
       return;
     }
     if (loadedDeckIdRef.current !== deckId) {
@@ -2073,7 +2074,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const leaveStudy = useCallback(() => {
     stopAudio();
     if (flow) {
-      window.location.replace('#/jlpt');
+      leaveToPlan();
       return;
     }
     if (!activeCard) {
