@@ -24,13 +24,13 @@ function BookSetup({ book, skill, deadline, practice, close }: {
   const [error, setError] = useState('');
   // A finished book sits one past its last unit.
   const finished = !!book && book.current > book.total;
+  const [done, setDone] = useState(finished);
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
     const data = new FormData(e.currentTarget);
     const current = Number(data.get('current'));
     const total = Number(data.get('total'));
-    const done = finished && data.has('finished');
     const title = String(data.get('title')).trim();
     const link = String(data.get('link')).trim();
     if (!title || current > total || (link && !safeLink(link))) return setError('제목과 현재 위치, 링크를 확인해 주세요.');
@@ -69,11 +69,11 @@ function BookSetup({ book, skill, deadline, practice, close }: {
             {units.map((u, i) => <option key={u} value={i}>{u}</option>)}
           </select></label>
           <label>현재 위치<input type="number" inputMode="numeric" name="current" required min={1}
-            max="9999" className="amgi-input" defaultValue={finished ? book.total : book?.current ?? 1} /></label>
+            max="9999" className="amgi-input" onChange={() => setDone(false)} defaultValue={finished ? book.total : book?.current ?? 1} /></label>
           <label>전체<input type="number" inputMode="numeric" name="total" required min="1" max="9999"
-            className="amgi-input" defaultValue={book?.total} /></label>
+            className="amgi-input" onChange={() => setDone(false)} defaultValue={book?.total} /></label>
         </div>
-        {finished && <label><input type="checkbox" name="finished" defaultChecked /> {copy['book.finishedCheck']}</label>}
+        {finished && <label><input type="checkbox" name="finished" checked={done} onChange={e => setDone(e.target.checked)} /> {copy['book.finishedCheck']}</label>}
         <label>완료 목표일<input name="deadline" className="amgi-input" type="date" required defaultValue={book?.deadline ?? deadline} /></label>
         <label>교재·음원 링크 (선택)<input name="link" type="url" placeholder="https://" maxLength={1024}
           className="amgi-input" defaultValue={book?.link} /></label>
@@ -306,9 +306,9 @@ export function Practice({ plan }: { plan: Plan }) {
                   {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
                 </select>}
                 {book && <button type="button" className="amgi-btn amgi-btn-secondary"
-                  onClick={() => setEditing({ skill, book })}>교재 수정</button>}
+                  aria-label={book.title + ' 교재 수정'} onClick={() => setEditing({ skill, book })}>교재 수정</button>}
                 {book && <button type="button" className="amgi-btn amgi-btn-secondary jlpt-delete"
-                  onClick={() => setRemoving(book)}>{copy['book.delete']}</button>}
+                  aria-label={`${book.title} ${copy['book.delete']}`} onClick={() => setRemoving(book)}>{copy['book.delete']}</button>}
                 {books.length < 2 && <button type="button" className="amgi-btn amgi-btn-secondary"
                   onClick={() => setEditing({ skill })}>{skills[skill]} 교재 추가</button>}
               </div>

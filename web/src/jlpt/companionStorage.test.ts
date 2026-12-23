@@ -89,6 +89,15 @@ describe('corrections and deletions', () => {
     expect((await seen('practice', device())).sessions).toEqual([]);
   });
 
+  it('lets a deletion beat corrections the deleting device has not seen', async () => {
+    const [phone, tablet] = [device(), device()];
+    await saveRecord(await readRecords('practice'), { session }, phone);
+    const stale = await readRecords('practice');
+    for (const minutes of [5, 6]) await saveRecord(await readRecords('practice'), { session: { ...session, minutes } }, phone);
+    await saveRecord(stale, { session: removedSession(session) }, tablet);
+    for (const d of [phone, tablet]) expect((await seen('practice', d)).sessions).toEqual([]);
+  });
+
   it('keeps the running timer when an old session changes and ends it only for a new one', async () => {
     const d = device();
     await saveRecord(await readRecords('practice'), { session }, d);

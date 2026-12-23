@@ -237,11 +237,11 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
   const needsIndex = section === '오늘' && !!preview?.value?.available
     && (!!prefs[journalKey] || Object.keys(preview.value.log.shards).length > 0);
   const questions = useOptional(detail || needsIndex ? logs?.questions : undefined, true);
-  const practiceRead = useJournal(section !== '실전' ? logs?.practice : undefined);
-  // Keep a draft open even if the background refresh fails. Its retry stays inline.
-  const practice = usePreviousRead(practiceRead, journals?.pending || journals?.failed, current?.id);
-  const mockRead = useJournal(logs?.mock);
-  const mock = usePreviousRead(mockRead, journals?.pending, current?.id);
+  const practiceRead = section !== '실전' ? logs?.practice : undefined;
+  // Keep a draft open even if the background refresh fails. Its retry stays inline. Hold the
+  // store, not its rows: a held list must still show saves, or the next edit starts from old values.
+  const practice = useJournal(usePreviousRead(practiceRead, journals?.pending || journals?.failed, current?.id));
+  const mock = useJournal(usePreviousRead(logs?.mock, journals?.pending, current?.id));
   const pool = usePreviousRead(questions?.value, journals?.pending || questions?.pending, current?.id);
   const log = pool?.log ?? preview?.value?.log;
   const journal = prefs[journalKey];
@@ -280,7 +280,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
       cutoff: current?.key === key && !stale && prefsHydrated ? data.clock.cutoff * 1000 : 0,
       // Held forms and question sets are usable while their replacement loads,
       // but they must never establish the baseline for a new achievement.
-      historyPending: detail && (!practiceRead || !mockRead || !questions?.value || questions.pending
+      historyPending: detail && (!practiceRead || !logs?.mock || !questions?.value || questions.pending
         || questions.failed || !!review?.pending || !!review?.failed),
       practice, mock, readiness: readinessData,
       retryJournals: journals?.failed ? data.journals.retry : undefined,
