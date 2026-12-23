@@ -285,6 +285,9 @@
 
 .amgi-home-start-deck, .amgi-home-start-count { font-size: 15px; }
 
+/* Leaves room for the count, so a long name takes two lines with it and not three. */
+.amgi-home-start-deck { max-width: calc(100% - 5em); }
+
 /* The parent gives way first: the deck itself is what the button starts. */
 .amgi-home-start-deck.has-parent { display: inline-flex; }
 .amgi-home-start-parent { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
