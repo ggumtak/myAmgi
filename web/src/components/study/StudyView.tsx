@@ -3045,7 +3045,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                     })
                     .catch((err) =>
                       showToast(
-                        studyErrorText(err, '숨긴 카드를 불러오지 못했습니다.'),
+                        studyErrorText(err, '미룬 카드를 꺼내지 못했습니다.'),
                         'error'
                       )
                     );
