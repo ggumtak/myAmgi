@@ -5,10 +5,13 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type ClipboardEvent,
 } from 'react';
 import * as anki from '../../anki';
 import { IconCode, IconPin, useToast } from '../../ui';
+import { fieldSource } from './keepHtml';
+import type { MediaJob } from './pendingMedia';
 
 /**
  * Hydrates bare relative media filenames inside `<img src="foo.png">` into `/media/foo.png`
@@ -114,7 +117,7 @@ function isDangerousUrl(raw: string): boolean {
  * Makes stored field HTML safe to place into the app-origin contentEditable.
  * Removes script-capable elements, `on*` handlers and script URLs; keeps formatting,
  * images, `[sound:...]` text, cloze and MathJax text untouched. Only what is displayed
- * is sanitised: the stored field value changes only when the user edits the field.
+ * is sanitised: `fieldSource` carries edits back into the stored text.
  */
 export function sanitizeFieldHtmlForDisplay(html: string): string {
   if (!html) return '';
@@ -135,6 +138,11 @@ export function sanitizeFieldHtmlForDisplay(html: string): string {
     }
   });
   return doc.body.innerHTML;
+}
+
+/** What the editable reports right after `raw` was put into it. */
+export function displayedFieldHtml(raw: string): string {
+  return serializeMediaForSave(hydrateMediaForDisplay(sanitizeFieldHtmlForDisplay(raw)));
 }
 
 function isAtStartOf(node: Node, offset: number, ancestor: Node): boolean {
@@ -305,6 +313,8 @@ export interface RichFieldInputProps {
   pasteStripsFormatting?: boolean;
   onFocus: (index: number) => void;
   onChange: (index: number, nextSerializedValue: string) => void;
+  /** Announces a pasted picture before it is stored, so that saving waits for it. */
+  startMedia?: () => MediaJob;
 }
 
 const MAX_FIELD_HISTORY = 50;
@@ -327,6 +337,7 @@ export const RichFieldInput = memo(
       pasteStripsFormatting = false,
       onFocus,
       onChange,
+      startMedia,
     },
     ref
   ) {
@@ -335,11 +346,7 @@ export const RichFieldInput = memo(
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const lastSerializedRef = useRef<string>(value);
     const savedRangeRef = useRef<Range | null>(null);
-    // The raw stored value last placed into the editable, and what the editable serialises
-    // to right after that (sanitised + browser-normalised). While the editable still
-    // serialises to the baseline, the field is untouched and the raw value is kept.
-    const sourceValueRef = useRef<string>(value);
-    const baselineRef = useRef<string | null>(null);
+    const [source] = useState(() => fieldSource(displayedFieldHtml, isFieldHtmlEmpty));
     // Lightweight per-field history fallback for HTML mode & WebViews where execCommand undo loses stack.
     const historyRef = useRef<{ past: string[]; future: string[] }>({ past: [], future: [] });
 
@@ -368,12 +375,11 @@ export const RichFieldInput = memo(
         const el = editableRef.current;
         if (!el) return;
         el.innerHTML = hydrateMediaForDisplay(sanitizeFieldHtmlForDisplay(raw));
-        sourceValueRef.current = raw;
-        baselineRef.current = serializeMediaForSave(el.innerHTML);
+        source.load(raw, serializeMediaForSave(el.innerHTML));
         lastSerializedRef.current = raw;
         syncEmptyAttr(el);
       },
-      [syncEmptyAttr]
+      [source, syncEmptyAttr]
     );
 
     // Sync external value updates (e.g. clearing non-sticky fields or loading a note)
@@ -424,8 +430,7 @@ export const RichFieldInput = memo(
         const el = editableRef.current;
         if (!el) return;
         syncEmptyAttr(el);
-        const serialized = serializeMediaForSave(el.innerHTML);
-        const next = serialized === baselineRef.current ? sourceValueRef.current : serialized;
+        const next = source.edit(serializeMediaForSave(el.innerHTML));
         if (next === lastSerializedRef.current) return;
         if (recordHistory) {
           pushHistory(lastSerializedRef.current);
@@ -433,7 +438,35 @@ export const RichFieldInput = memo(
         lastSerializedRef.current = next;
         emitChange(next);
       },
-      [emitChange, pushHistory, syncEmptyAttr]
+      [emitChange, pushHistory, source, syncEmptyAttr]
+    );
+
+    /** Inserts where the caret last was here, without taking the focus from another field. */
+    const insertHtml = useCallback(
+      (html: string) => {
+        const el = editableRef.current;
+        if (!el) return;
+        const active = document.activeElement;
+        const elsewhere = active !== el && active instanceof HTMLElement
+          && (active.isContentEditable || active.matches('input, textarea, select'));
+        if (!elsewhere) restoreSelection();
+        if (elsewhere || !document.execCommand('insertHTML', false, html)) {
+          let range = savedRangeRef.current;
+          if (!range || !el.contains(range.commonAncestorContainer)) {
+            range = document.createRange();
+            range.selectNodeContents(el);
+            range.collapse(false);
+          }
+          range.deleteContents();
+          range.insertNode(range.createContextualFragment(html));
+          range.collapse(false);
+          savedRangeRef.current = range;
+        } else {
+          saveSelection();
+        }
+        emitEditableChange();
+      },
+      [emitEditableChange]
     );
 
     /**
@@ -657,16 +690,13 @@ export const RichFieldInput = memo(
             emitChange(next);
             return;
           }
-          restoreSelection();
-          const hydrated = hydrateMediaForDisplay(portableHtml);
-          document.execCommand('insertHTML', false, hydrated);
-          saveSelection();
-          emitEditableChange();
+          insertHtml(hydrateMediaForDisplay(portableHtml));
         },
       }),
       [
         htmlMode,
         emitChange,
+        insertHtml,
         emitEditableChange,
         wrapSelectionInEditable,
         clearColorInEditable,
@@ -684,15 +714,19 @@ export const RichFieldInput = memo(
             const file = item.getAsFile();
             if (file) {
               e.preventDefault();
+              saveSelection();
+              const job = startMedia?.();
               try {
                 const buf = new Uint8Array(await file.arrayBuffer());
                 const ext = file.type.split('/')[1] || 'png';
                 const desiredName = file.name || `paste_${Date.now()}.${ext}`;
                 const savedName = await anki.addMediaFile(desiredName, buf);
-                const hydrated = hydrateMediaForDisplay(`<img src="${savedName}">`);
-                document.execCommand('insertHTML', false, hydrated);
-                emitEditableChange();
+                if (job && !job.current) return;
+                insertHtml(hydrateMediaForDisplay(`<img src="${savedName}">`));
+                job?.done();
               } catch (err) {
+                if (job && !job.current) return;
+                job?.done(false);
                 showToast(
                   err instanceof Error ? err.message : '이미지 첨부에 실패했습니다.',
                   'error'

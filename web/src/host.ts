@@ -1,3 +1,4 @@
+import { inTurn } from './collectionTurn';
 import { observeOperation } from './pendingOperations';
 import { withReadTimeout } from './anki/readDeadline';
 
@@ -275,9 +276,13 @@ export function watchCollectionTransfer(observer: TransferObserver) {
   return () => { if (transferObserver === observer) transferObserver = undefined; };
 }
 
+// These replace or merge the collection. They wait for a value that is being read and written back.
+const IN_TURN = new Set(['sync.run', 'backup.restore', 'transfer.apply', 'import.file']);
+
 function postHost<TReq extends object | undefined, TRes>(
   fn: string, args?: TReq, signal?: AbortSignal
 ): Promise<TRes> {
+  const start = (work: () => Promise<TRes>) => IN_TURN.has(fn) ? inTurn(work) : work();
   if (historyGuard || transferObserver) {
     const { mode, replace } = (args ?? {}) as { mode?: string; replace?: boolean };
     const kind = fn === 'backup.restore' || (fn === 'import.file' && replace)
@@ -287,13 +292,13 @@ function postHost<TReq extends object | undefined, TRes>(
       : fn === 'transfer.apply' ? 'transfer' : null;
     if (kind) {
       const run = () => sendHost<TReq, TRes>(fn, args, signal);
-      const operation = historyGuard ? historyGuard(kind, run) : run();
+      const operation = start(() => historyGuard ? historyGuard(kind, run) : run());
       if (kind !== 'sync') transferObserver?.(operation, kind !== 'snapshot');
       return observeOperation(operation);
     }
   }
   // Cancellation holds the collection lock but has no history checkpoint.
-  const operation = sendHost<TReq, TRes>(fn, args, signal);
+  const operation = start(() => sendHost<TReq, TRes>(fn, args, signal));
   if (fn === 'transfer.cancel') transferObserver?.(operation, false);
   return operation;
 }
