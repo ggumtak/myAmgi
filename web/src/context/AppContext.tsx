@@ -119,8 +119,18 @@ function isNetworkError(err: unknown): boolean {
   return err instanceof TypeError;
 }
 
+/** The sync server answered with an error (another device is syncing, maintenance) or the exchange broke. */
+const isServerError = (err: unknown) => err instanceof HostApiError && err.status === 500;
+
 const HIDDEN_SYNC_MIN_INTERVAL_MS = 10 * 60_000;
 const HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS = 60_000;
+/** Android lets a hidden app start its sync service for only a few seconds. */
+const UNSENT_WORK_DELAY_MS = 3_000;
+/**
+ * How long an automatic sync may hold the cards once the reviewer is open. Long enough for a slow
+ * connection to finish: studying before it does can repeat cards another device has done.
+ */
+const STUDY_SYNC_GRACE_MS = 10_000;
 /** Coming back to the app fetches what other devices changed, at most this often. */
 const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
 const deferStudySync = (prefs: HostPrefs) => prefs['sync.deferWhileStudying'] === true;
@@ -146,7 +156,11 @@ export function startupSync(current: SyncStatus | null, loaded: SyncStatus | nul
 
 // Resume status is advisory. An intervening sync event, logout or later return
 // takes precedence even when a transport ignores our abort signal.
-export function resumeStatusReader(current: () => SyncStatus | null, apply: (status: SyncStatus) => void) {
+export function resumeStatusReader(
+  current: () => SyncStatus | null,
+  apply: (status: SyncStatus, seq: number) => void,
+  begin: () => number,
+) {
   let pending: AbortController | undefined;
   return {
     get reading() { return !!pending; },
@@ -155,9 +169,10 @@ export function resumeStatusReader(current: () => SyncStatus | null, apply: (sta
       const request = new AbortController();
       pending = request;
       const before = current();
+      const seq = begin();
       try {
         const status = await host.syncStatus(request.signal);
-        if (!request.signal.aborted && current() === before) return apply(status);
+        if (!request.signal.aborted && current() === before) return apply(status, seq);
       } catch {
         // Keep the last known state until an event or the next resume.
       } finally {
@@ -353,17 +368,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, finish);
   }), [clearAutoSyncRetry, recheckDeferred]);
 
-  /** Something was studied or edited since the last completed sync (cheap heuristic). */
+  /** Study was opened since the last completed sync (cheap heuristic). */
   const localActivityRef = useRef(false);
-
-  const bumpCollection = useCallback(() => {
-    localActivityRef.current = true;
-    collectionChanged();
-  }, []);
+  /*
+   * Studied or edited work: how much was done, and how much of it the last completed sync
+   * can have carried. A sync only covers what was done before it was sent, so a grade given
+   * while it runs stays unsent. Work of unknown standing counts as unsent: that costs one
+   * empty exchange, the opposite would leave it on this device.
+   */
+  const workRef = useRef<{ done: number; sent: number; hostRun?: number; from?: number }>({ done: 0, sent: 0 });
+  /** The current hide, unless a file picker or lookup caused it. `extra`: its one follow-up is spent. */
+  const hideRef = useRef<{ at: number; extra: boolean; timer?: number } | null>(null);
+  const syncUnsentRef = useRef<() => void>(() => undefined);
+  const syncInFlightRef = useRef(false);
 
   const markLocalActivity = useCallback(() => {
-    localActivityRef.current = true;
+    workRef.current.done += 1;
+    // A grade tapped just before leaving is saved after the page is hidden.
+    if (hideRef.current) syncUnsentRef.current();
   }, []);
+
+  const bumpCollection = useCallback(() => {
+    markLocalActivity();
+    collectionChanged();
+  }, [markLocalActivity]);
 
   const suppressHiddenSyncUntilRef = useRef(0);
   const suppressNextHiddenSync = useCallback((windowMs = 5000) => {
@@ -392,8 +420,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /*
+   * The host answers a status read while the sync that asked for it is still ending, and
+   * that answer can arrive after the final state event. Every application takes a number,
+   * a read takes its number when it is sent, and an answer older than what is shown is dropped.
+   */
+  const statusSeqRef = useRef(0);
+  const appliedStatusRef = useRef(0);
   const applySyncStatus = useCallback(
-    (st: SyncStatus) => {
+    (st: SyncStatus, seq = ++statusSeqRef.current) => {
+      if (seq < appliedStatusRef.current) return;
+      appliedStatusRef.current = seq;
       const previous = syncStatusRef.current;
       if (!st.loggedIn || st.needsFullSync || previous?.user !== st.user || previous?.endpoint !== st.endpoint) {
         deferredHide.current = false;
@@ -401,7 +438,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
       syncStatusRef.current = st;
       setSyncStatus(st);
       observeLastSync(st.lastSync);
-      if (previous?.running && !st.running) recheckDeferred();
+      // A sync this page did not start (it was reopened meanwhile) is followed by its events.
+      const work = workRef.current;
+      if (st.running && !previous?.running) {
+        work.hostRun = syncInFlightRef.current ? undefined : work.done;
+        work.from = st.lastSync ?? 0;
+      }
+      if (previous?.running && !st.running) {
+        const { hostRun } = work;
+        work.hostRun = undefined;
+        // Not the previous event's: a media sync announces the new time while still running.
+        if ((st.lastSync ?? 0) > (work.from ?? 0)) {
+          if (hostRun !== undefined) work.sent = Math.max(work.sent, hostRun);
+          syncUnsentRef.current();
+        }
+        recheckDeferred();
+      }
     },
     [observeLastSync, recheckDeferred]
   );
@@ -486,12 +538,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const refreshSyncStatus = useCallback(async () => {
+    const seq = ++statusSeqRef.current;
     const status = await host.syncStatus();
-    applySyncStatus(status);
-    return status;
+    applySyncStatus(status, seq);
+    return syncStatusRef.current ?? status;
   }, [applySyncStatus]);
 
-  const syncInFlightRef = useRef(false);
   const startBackgroundSync = useCallback(
     (
       mode: 'normal' | 'upload' | 'download' = 'normal',
@@ -499,6 +551,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ) => {
       if (syncInFlightRef.current) return;
       syncInFlightRef.current = true;
+      const carried = workRef.current.done;
+      let sent = false;
 
       setSyncStatus((prev) =>
         prev
@@ -528,6 +582,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .syncRun(mode, undefined, runOpts)
         .then(async (res) => {
           if (res.ok || res.needsFullSync) deferredHide.current = false;
+          if (res.ok) {
+            sent = true;
+            workRef.current.sent = Math.max(workRef.current.sent, carried);
+          }
           await refreshSyncStatus().catch(() => undefined);
           if (res.needsFullSync) {
             setFullSyncOpen(true);
@@ -575,6 +633,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .finally(() => {
           syncInFlightRef.current = false;
           recheckDeferred();
+          if (sent) syncUnsentRef.current();
         });
     },
     [bumpCollection, clearAutoSyncRetry, refreshSyncStatus, observeLastSync, showToast, recheckDeferred]
@@ -595,10 +654,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         : prev
     );
 
+    const seq = ++statusSeqRef.current;
     void host
       .syncMediaRun()
       .then((st) => {
-        applySyncStatus(st);
+        applySyncStatus(st, seq);
         if (st.mediaRunning) {
           showToast('백그라운드에서 미디어 확인을 시작했습니다.', 'info');
         } else if (st.mediaError) {
@@ -666,12 +726,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const lastResumeAtRef = useRef(0);
   useEffect(() => {
     let hadDeferredHide = false;
-    const reader = resumeStatusReader(() => syncStatusRef.current, st => {
-      applySyncStatus(st);
+    const reader = resumeStatusReader(() => syncStatusRef.current, (st, seq) => {
+      applySyncStatus(st, seq);
       reconcileSyncTransition(st);
       // A replacement or equivalent sync may have consumed the hide during the read.
       if (!document.hidden && (!hadDeferredHide || deferredHide.current)) resumeSyncRef.current(st);
-    });
+    }, () => ++statusSeqRef.current);
     resumeReader.current = reader;
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
@@ -787,11 +847,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   /*
    * Automatic sync ("sync.auto"): once at startup and, best effort, when the page is
-   * hidden (app closed / switched away). Network failures stay silent; any other
-   * failure (e.g. expired login) shows one toast until a sync succeeds again.
+   * hidden (app closed / switched away). Network failures stay silent; a sync server
+   * that is busy or down gets one silent retry first; any other failure (e.g. expired
+   * login) shows one toast until a sync succeeds again.
    */
   const lastAutoSyncAtRef = useRef(0);
   const autoSyncErrorShownRef = useRef(false);
+  /** The automatic run in flight. `yielded`: it was stopped so that study could start. */
+  const autoRunRef = useRef<{ yielded: boolean } | null>(null);
   const retryAutoSyncRef = useRef<(restart?: boolean) => void>(() => undefined);
   const runAutoSync = useCallback(() => {
     if (syncInFlightRef.current) return;
@@ -800,6 +863,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     syncInFlightRef.current = true;
     const previousAutoSyncAt = lastAutoSyncAtRef.current;
     lastAutoSyncAtRef.current = Date.now();
+    const carried = workRef.current.done;
+    let sent = false;
+    const autoRun = { yielded: false };
+    autoRunRef.current = autoRun;
     host
       .syncRun('normal')
       .then(async (res) => {
@@ -807,6 +874,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (res.needsFullSync) {
           setFullSyncOpen(true);
         } else if (res.ok) {
+          sent = true;
+          workRef.current.sent = Math.max(workRef.current.sent, carried);
           autoSyncErrorShownRef.current = false;
           observeLastSync(res.lastSync);
         }
@@ -814,7 +883,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       })
       .catch(async (err) => {
         await refreshSyncStatus().catch(() => undefined);
-        if (isNetworkError(err)) {
+        if (autoRun.yielded && err instanceof HostApiError && err.status === 409) {
+          // Still owed: goes out on the next safe screen or when the app is left.
+          clearAutoSyncRetry();
+          lastAutoSyncAtRef.current = previousAutoSyncAt;
+          autoSyncRetryRef.current.pending = true;
+          return;
+        }
+        const serverError = isServerError(err);
+        if (serverError || isNetworkError(err)) {
           // Not a sync: the interval limits of the resume/hide triggers must not count it.
           lastAutoSyncAtRef.current = previousAutoSyncAt;
           const retry = autoSyncRetryRef.current;
@@ -829,9 +906,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
               retryAutoSyncRef.current();
             }, delay);
           }
-          return;
-        }
-        clearAutoSyncRetry();
+          // Another device syncing at this moment is over by the next attempt. Without
+          // "sync.auto" (saved deck options) there is no next attempt, so say it now.
+          if (!serverError || (retry.attempt <= 1 && prefsRef.current['sync.auto'] === true)) return;
+        } else clearAutoSyncRetry();
         if (err instanceof HostApiError && err.status === 409) return; // busy / aborted
         if (autoSyncErrorShownRef.current) return;
         autoSyncErrorShownRef.current = true;
@@ -845,13 +923,82 @@ export function AppProvider({ children }: { children: ReactNode }) {
       })
       .finally(() => {
         syncInFlightRef.current = false;
+        if (autoRunRef.current === autoRun) autoRunRef.current = null;
+        if (sent) syncUnsentRef.current();
+        // The owner may already be back on a screen where it can go out.
+        else if (autoRun.yielded) retryAutoSyncRef.current();
       });
   }, [clearAutoSyncRetry, observeLastSync, refreshSyncStatus, showToast]);
 
   /*
-   * Makes up for an automatic sync that failed on the network. Runs from the retry timer,
-   * on coming back to the app (`restart`: a fresh schedule) and on reaching a screen where
-   * a sync is welcome. A retry that finds the app hidden or on another screen stays pending.
+   * A sync holds the collection for the whole exchange, so on a connection that carries
+   * nothing the reviewer waits about 30 s for its first card. An automatic normal sync
+   * gives way; Anki rolls an aborted exchange back. One the owner started, a full sync and
+   * a media sync are left alone (the host's abort would stop media as well).
+   */
+  useEffect(() => {
+    let timer: number | undefined;
+    const waiting = () => autoRunRef.current && !document.hidden &&
+      /^#\/?study\//.test(window.location.hash || '') ? autoRunRef.current : null;
+    const watch = () => {
+      if (!waiting()) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      } else timer ??= window.setTimeout(giveWay, STUDY_SYNC_GRACE_MS);
+    };
+    const giveWay = async () => {
+      const run = waiting();
+      const own = timer;
+      const st = run && prefsRef.current['sync.auto'] === true
+        ? await host.syncStatus().catch(() => null) : null;
+      if (timer !== own) return;
+      timer = undefined;
+      if (run && waiting() === run && st?.running && st.phase === 'collection' && !st.mediaRunning) {
+        run.yielded = true;
+        await host.syncAbort().catch(() => undefined);
+      } else watch();
+    };
+    window.addEventListener('hashchange', watch);
+    document.addEventListener('visibilitychange', watch);
+    return () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+      window.removeEventListener('hashchange', watch);
+      document.removeEventListener('visibilitychange', watch);
+    };
+  }, []);
+
+  /*
+   * Work the due hide-time sync did not carry: done less than a minute after a sync, or
+   * while one was running. At most one run per hide, whatever its outcome. The reviewer and
+   * editors get a few seconds first: a sync drops Anki's undo history, and the owner may only
+   * have glanced at another app. The other screens send at once: Back on Home closes the page.
+   */
+  syncUnsentRef.current = () => {
+    const hide = hideRef.current;
+    if (!hide || hide.extra || !document.hidden) return;
+    if (workRef.current.done === workRef.current.sent) return;
+    window.clearTimeout(hide.timer);
+    const hash = window.location.hash || '';
+    const wait = isResumeSyncScreen(hash) ? 0 : hide.at + UNSENT_WORK_DELAY_MS - Date.now();
+    if (wait > 0) {
+      hide.timer = window.setTimeout(() => syncUnsentRef.current(), wait);
+      return;
+    }
+    const st = syncStatusRef.current;
+    if (prefsRef.current['sync.auto'] !== true) return;
+    if (!st || !st.loggedIn || st.running || st.needsFullSync || syncInFlightRef.current) return;
+    const defer = deferStudySync(prefsRef.current);
+    if (decideHidden(true, hash, defer) !== 'run' || (defer && transfers.current)) return;
+    hide.extra = true;
+    runAutoSync();
+  };
+
+  /*
+   * Makes up for an automatic sync that failed on the network or on a busy server. Runs from
+   * the retry timer, on coming back to the app (`restart`: a fresh schedule) and on reaching
+   * a screen where a sync is welcome. A retry that finds the app on another screen stays
+   * pending; one that finds it hidden may use that hide's single follow-up.
    */
   retryAutoSyncRef.current = (restart = false) => {
     const retry = autoSyncRetryRef.current;
@@ -861,7 +1008,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       clearAutoSyncRetry();
       return;
     }
-    if (document.visibilityState === 'hidden') return;
+    if (document.visibilityState === 'hidden') return syncUnsentRef.current();
     if (!isResumeSyncScreen(window.location.hash || '')) return;
     if (st.running || syncInFlightRef.current) return;
     if (deferStudySync(prefsRef.current) && transfers.current) {
@@ -994,25 +1141,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Best-effort auto-sync when the app is closed or sent to the background. The host
   // runs the sync itself (foreground service on Android), so it continues while hidden.
   useEffect(() => {
+    const endHide = () => {
+      window.clearTimeout(hideRef.current?.timer);
+      hideRef.current = null;
+    };
     const onHidden = () => {
+      endHide();
       if (document.visibilityState !== 'hidden') return;
       if (Date.now() <= suppressHiddenSyncUntilRef.current) {
         suppressHiddenSyncUntilRef.current = 0;
         return;
       }
+      hideRef.current = { at: Date.now(), extra: false };
       const st = syncStatusRef.current;
       if (prefsRef.current['sync.auto'] !== true) return;
       if (!st || !st.loggedIn || st.running || st.needsFullSync) return;
       if (syncInFlightRef.current) return;
       const lastAt = Math.max(lastAutoSyncAtRef.current, st.lastSync ?? 0);
       const since = Date.now() - lastAt;
-      const due = localActivityRef.current
+      const due = localActivityRef.current || workRef.current.done !== workRef.current.sent
         ? since >= HIDDEN_SYNC_AFTER_ACTIVITY_MIN_INTERVAL_MS
         : since >= HIDDEN_SYNC_MIN_INTERVAL_MS;
       const defer = deferStudySync(prefsRef.current);
       const hash = defer ? window.location.hash : '';
       const decision = decideHidden(due, hash, defer);
-      if (decision === 'ignore') return;
+      if (decision === 'ignore') return syncUnsentRef.current();
       if (decision === 'defer' || (defer && transfers.current)) {
         deferredHide.current = true;
       } else {
@@ -1020,7 +1173,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     };
     document.addEventListener('visibilitychange', onHidden);
-    return () => document.removeEventListener('visibilitychange', onHidden);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      endHide();
+    };
   }, [runAutoSync]);
 
   const subscribeAnkiPage = useCallback((fn: (ev: AnkiPageEvent) => void) => {
@@ -1090,8 +1246,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       ankiPage: (ev) => {
         if (ev.close) {
-          localActivityRef.current = true;
-          collectionChanged();
+          bumpCollection();
           // Sent for our own deck options screen and for Anki's official page alike.
           if (ev.method === 'updateDeckConfigs') deckOptions.request();
         }
