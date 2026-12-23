@@ -1990,6 +1990,44 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
     return { deckId, ids, review };
   }
 
+  it.runIf(import.meta.env.TODAY_CHROME)('never stores a record twice, on the wrong day or over newer text after a lost reply', { timeout: 60000 }, async ctx => {
+    if (!proc || !engineOrder) return ctx.skip();
+    const make = (name: string, fields: string[]) => notetypes.addNotetype({
+      name, config: { kind: notetypes.NotetypeKind.KIND_NORMAL }, fields: fields.map(name => ({ name, config: {} })),
+      templates: [{ name: '어휘', config: { qFormat: `{{${fields[0]}}}`, aFormat: 'A' } }],
+    });
+    const words = await make('JLPT MAX덱 어휘', ['Word']);
+    const plain = await make('Lost replies', ['Front', 'Back']);
+    const deck = await decks.createSimpleDeck('LostReplies');
+    const goal = await decks.createSimpleDeck('LostRepliesWords');
+    const fsrs = await getConfigJson('fsrs');
+    const known = new Set((await notetypes.getNotetypeNames()).map(t => t.name));
+    const quiz = await seedQuestions();
+    ctx.onTestFinished(async () => {
+      await setConfigJson('fsrs', fsrs ?? false);
+      await notes.removeNotes(quiz);
+      if (!known.has(questions)) await notetypes.removeNotetype((await notetypes.getNotetypeNames()).find(t => t.name === questions)!.id!);
+      await decks.removeDecks([deck, goal]);
+      for (const type of [words, plain]) await notetypes.removeNotetype(type.id);
+    });
+    await setConfigJson('fsrs', false);
+    await notes.addNote({ notetypeId: words.id, fields: ['W'], tags: ['jlpt::N3'] }, goal);
+    const { lostReplies } = await nodeImport('../../tests/lost-replies.mjs');
+    await lostReplies({ ...getAnkiRpcConfig(), deck: toNumber(deck), host,
+      add: async (front: string) => toNumber((await notes.addNote({ notetypeId: plain.id, fields: [front, 'back'], tags: ['old'] }, deck)).noteId),
+      read: async (id: number) => { const n = await notes.getNote(id); return { fields: n.fields, tags: n.tags }; },
+      change: async (id: number, fields: string[], tags: string[]) => {
+        await notes.updateNotes([{ ...await notes.getNote(id), fields, tags }], false);
+      },
+      find: async (text: string) => (await search.searchNotes(text)).map(toNumber),
+      mature: async (id: number) => {
+        const card = await search.getCard((await notes.cardsOfNote(id))[0]);
+        await search.updateCards([{ ...card, ctype: 2, queue: 2, reps: 3, interval: 100, easeFactor: 2500, due: 0 }]);
+      },
+      reviews: async (id: number) => (await stats.cardStats((await notes.cardsOfNote(id))[0])).revlog?.length ?? 0,
+    });
+  });
+
   it.for([
     { first: 10, refresh: false, limit: 50, layout: 'return' },
     { first: 10, refresh: true, limit: 50, layout: 'shared' },

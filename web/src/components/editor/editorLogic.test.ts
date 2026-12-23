@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { formatRecordingDuration, resolveInitialAddDeckId } from './NoteEditorView';
+import { applyEdits } from './noteEdits';
 import { isFieldHtmlEmpty, stripColorFromHtml } from './RichFieldInput';
 
 describe('RichFieldInput helpers', () => {
@@ -90,5 +91,22 @@ describe('NoteEditorView helpers', () => {
     expect(formatRecordingDuration(7)).toBe('0:07');
     expect(formatRecordingDuration(60)).toBe('1:00');
     expect(formatRecordingDuration(65.9)).toBe('1:05');
+  });
+});
+
+describe('applyEdits', () => {
+  const note = (fields: string[], tags: string[], notetypeId = 1) => ({ id: 1, notetypeId, fields, tags });
+  const opened = note(['a', 'b', 'c'], ['x', 'y']);
+
+  it('keeps stored fields and tags that were not edited here', () => {
+    const edited = note(['a2', 'b', 'c2'], ['x', 'mine']);
+    const stored = { ...note(['a', 'B', 'C'], ['x', 'y', 'theirs']), usn: 7 };
+    expect(applyEdits(opened, edited, stored)).toEqual({ ...stored, fields: ['a2', 'B', 'c2'], tags: ['x', 'theirs', 'mine'] });
+  });
+  it('does not bring back a tag removed elsewhere or mix two note types', () => {
+    expect(applyEdits(opened, opened, note(['a', 'b', 'c'], ['y'])).tags).toEqual(['y']);
+    const edited = note(['a2', 'b', 'c'], ['x']);
+    expect(applyEdits(opened, edited, note(['1', '2', '3'], [], 2))).toBe(edited);
+    expect(applyEdits(opened, edited, note(['a', 'b'], []))).toBe(edited);
   });
 });

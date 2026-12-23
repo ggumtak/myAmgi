@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeBooks, archivedBooks, bookPace, nextAt, restoredBook, elapsed, eligible, readiness, result, safeLink, threeInRow, validMock,
+import { activeBooks, archivedBooks, bookPace, nextAt, restoredBook, elapsed, eligible, readiness, result, safeLink, threeInRow, timerDay, validMock,
   type Book, type Mock } from './companion';
 import { activeTimer, timerPatch, union, type Records } from './companionStorage';
 import { practiceAwards } from './milestoneLogic';
@@ -30,6 +30,14 @@ describe('companion', () => {
     expect(activeTimer('test', timerPatch('test'))).toBeUndefined();
     expect(safeLink('javascript:alert(1)')).toBe(false);
     expect(safeLink('https://example.org')).toBe(true);
+  });
+  it('files a session under the study day it ended on, never later than the plan', () => {
+    const at = (text: string) => ({ start: 1, skill: 'reading' as const, end: new Date(text).getTime() });
+    const plan = { day: '2027-05-02', rollover: 4 };
+    expect(timerDay(at('2027-05-01T23:50'), plan)).toBe('2027-05-01');
+    expect(timerDay(at('2027-05-02T03:59'), plan)).toBe('2027-05-01');
+    expect(timerDay(at('2027-05-02T04:00'), plan)).toBe('2027-05-02');
+    expect(timerDay(at('2027-05-09T12:00'), plan)).toBe('2027-05-02');
   });
   it('recomputes remaining units without debt, including the final day', () => {
     expect(bookPace(book, day)).toBe(2);

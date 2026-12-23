@@ -29,12 +29,14 @@ export function Entry({ plan, mock: old, close }: { plan: Pick<Plan, 'goal' | 'd
   const [level, setLevel] = useState(old?.level ?? plan.goal.level);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // One form is one exam, also when its save is repeated after a lost reply.
+  const [newId] = useState(writerId);
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
     const data = new FormData(e.currentTarget);
     const mock: Mock = {
-      id: old?.id ?? writerId(), at: old?.at ?? Date.now(), day: String(data.get('day')), level,
+      id: old?.id ?? newId, at: old?.at ?? Date.now(), day: String(data.get('day')), level,
       timed: data.has('timed'), retake: data.has('retake'), readingOnTime: data.has('readingOnTime') || undefined,
       sections: sections(level).map((_, i) => ({
         correct: Number(data.get('correct' + i)), total: Number(data.get('total' + i)),

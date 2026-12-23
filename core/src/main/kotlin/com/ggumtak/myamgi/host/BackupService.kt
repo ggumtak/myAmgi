@@ -45,7 +45,7 @@ class BackupService(
         while (target.exists()) target = File(dir, "backup-$stamp-${n++}.colpkg")
         val entry = save(dir, target.name, writer)
         log.info("backup created (${reason}): ${entry.name} ${entry.size} bytes")
-        if (prune) prune()
+        if (prune) prune(spare = setOf(entry.name))
         entry
     }
 
@@ -71,10 +71,13 @@ class BackupService(
 
     fun keep(): Int = prefs.int("backup.keep", DEFAULT_KEEP).coerceIn(1, 500)
 
-    /** Deletes the oldest backups beyond [keep]. Returns the deleted names. */
-    fun prune(keep: Int = keep()): List<String> = synchronized(lock) {
-        val all = list()
-        val doomed = all.drop(keep)
+    /**
+     * Deletes the oldest backups beyond [keep]. Returns the deleted names. A clock that was set
+     * back dates a new backup before the others, so the ones in [spare] stay whatever their time.
+     */
+    fun prune(keep: Int = keep(), spare: Set<String> = emptySet()): List<String> = synchronized(lock) {
+        val (spared, others) = list().partition { it.name in spare }
+        val doomed = others.drop((keep - spared.size).coerceAtLeast(0))
         doomed.forEach { File(dir, it.name).delete() }
         if (doomed.isNotEmpty()) log.info("backup pruned: ${doomed.joinToString()}")
         doomed.map { it.name }
@@ -95,7 +98,7 @@ class BackupService(
         val safety = create("before-restore", prune = false)
         log.info("restoring backup $name (safety backup ${safety.name})")
         AnkiEngine.importColpkg(source.absolutePath)
-        prune()
+        prune(spare = setOf(safety.name, name))
         safety
     }
 

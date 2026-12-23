@@ -21,6 +21,7 @@ import {
   useMinWidth,
   useToast,
 } from '../../ui';
+import { applyEdits } from './noteEdits';
 import { ChangeNotetypeDialog } from '../notetypes/ChangeNotetypeDialog';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { RichFieldInput, type RichFieldInputHandle } from './RichFieldInput';
@@ -610,9 +611,10 @@ export const NoteEditorView: React.FC<{
     });
   };
 
-  /** Saves edits of an existing note (fields, tags, deck). */
+  /** Saves edits of an existing note (fields, tags, deck) over what is stored now. */
   const saveExistingNote = async (payload: AnkiTypes.notes.Note.$Properties) => {
-    await anki.updateNotes([payload], false);
+    const stored = await anki.getNote(payload.id!);
+    await anki.updateNotes([applyEdits(note ?? payload, payload, stored)], false);
     if (selectedDeckId !== initialDeckId && cardIdsOfEditedNote.length > 0) {
       await anki.setDeck(cardIdsOfEditedNote, selectedDeckId);
       setInitialDeckId(selectedDeckId);
@@ -627,6 +629,8 @@ export const NoteEditorView: React.FC<{
     // Commit a tag still being typed (e.g. Ctrl+Enter / Ctrl+S without leaving the tag box).
     const flushedTags = tagInputRef.current?.flush() ?? tags;
     const payload: AnkiTypes.notes.Note.$Properties = { ...currentNotePayload, tags: flushedTags };
+    // The form takes no input while saving, so nothing typed late is lost with it.
+    const focused = document.activeElement;
     setSaving(true);
     try {
       // Validate in BOTH Add Mode and Edit Mode: block empty first field and stray cloze
@@ -692,6 +696,9 @@ export const NoteEditorView: React.FC<{
       );
     } finally {
       setSaving(false);
+      window.setTimeout(() => {
+        if (focused instanceof HTMLElement && document.activeElement === document.body) focused.focus();
+      });
     }
   };
 
@@ -911,7 +918,7 @@ export const NoteEditorView: React.FC<{
           isWide && showPreview ? 'with-preview' : ''
         }`.trim()}
       >
-        <div className="amgi-editor-form-pane">
+        <div className="amgi-editor-form-pane" inert={saving}>
           {/* Deck & NoteType Pickers */}
           <div className="amgi-editor-pickers">
             <div className="amgi-editor-picker-box">

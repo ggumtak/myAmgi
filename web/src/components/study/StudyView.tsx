@@ -407,7 +407,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const preparedCacheRef = useRef<
     Map<
       number,
-      { hidePlayBtns: boolean; intervalsStale?: boolean; result: Promise<PreparedCardData> }
+      { hidePlayBtns: boolean; states: string; result: Promise<PreparedCardData> }
     >
   >(new Map());
 
@@ -704,10 +704,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     ): Promise<PreparedCardData> => {
       const cid = anki.toNumber(qCard.card?.id);
       const cached = preparedCacheRef.current.get(cid);
+      const states = JSON.stringify(qCard.states ?? null);
       if (cached && cached.hidePlayBtns === hidePlayBtns) {
-        if (!cached.intervalsStale) return cached.result;
-        // Static rendered card fields (html/css/avTags/note/fields/deckConfig) are unchanged;
-        // only recompute intervals when an answered card immediately reappears in the queue.
+        if (cached.states === states) return cached.result;
+        // Static rendered card fields (html/css/avTags/note/fields/deckConfig) are unchanged.
+        // The card was answered, or the engine's load balancer moved its intervals after an
+        // answer to another card. The buttons must name the interval that will be stored.
         const refreshed = Promise.all([
           cached.result,
           qCard.states
@@ -719,7 +721,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         }));
         preparedCacheRef.current.set(cid, {
           hidePlayBtns,
-          intervalsStale: false,
+          states,
           result: refreshed,
         });
         try {
@@ -789,7 +791,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         };
       };
       const result = prepare();
-      preparedCacheRef.current.set(cid, { hidePlayBtns, intervalsStale: false, result });
+      preparedCacheRef.current.set(cid, { hidePlayBtns, states, result });
       try {
         return await result;
       } catch (err) {
@@ -1643,13 +1645,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         addDailyReview();
         // A review to upload: the automatic sync on hide uses its short interval again.
         markLocalActivity();
-        // The answered card may come straight back (learning step); keep static rendered fields
-        // cached and mark only scheduling intervals stale so re-shows avoid a 6-RPC cache miss.
+        // The answered card may come straight back (learning step). Its rendered fields stay cached.
         currentCardIdRef.current = null;
-        const cachedEntry = preparedCacheRef.current.get(cidNum);
-        if (cachedEntry) {
-          cachedEntry.intervalsStale = true;
-        }
         // Link to Anki's undo step in parallel with fetching the updated queue.
         const outcome = flow ? states[ratingKey]?.normal : undefined;
         const learning = outcome?.learning ?? outcome?.relearning?.learning;
@@ -1672,13 +1669,19 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         });
       } catch (err) {
         if (!flow && loop && activeCard.queue === 0) session.stopNew();
-        if (flow?.first && !(err instanceof anki.AnkiError)) {
+        if (!(err instanceof anki.AnkiError)) {
           // The grade may be stored. Close this display so no key can send it again.
           currentCardIdRef.current = null;
           preparedCacheRef.current.delete(cidNum);
-          if (await flow.recount()?.catch(() => null)) showToast(copy['jlpt.session.lost'], 'info');
+          if (!flow) {
+            invalidatePlan();
+            void reloadDailyReviews();
+            markLocalActivity();
+          }
+          const known = await (flow ? flow.recount() : anki.undoStatus())?.catch(() => null);
+          if (known) showToast(copy['jlpt.session.lost'], 'info');
           await loadQueueAndActiveCard(true, 'reset');
-        } else if (err instanceof anki.AnkiError) {
+        } else {
           // The backend refused the answer: the card changed under the reviewer (edited or
           // reviewed elsewhere, the day rolled over). Nothing was saved, so show what the
           // queue holds now instead of leaving a card that can never be answered.
@@ -1689,11 +1692,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           if (flow?.first) currentCardIdRef.current = null;
           preparedCacheRef.current.delete(cidNum);
           await loadQueueAndActiveCard(true, 'reset');
-        } else {
-          showToast(
-            err instanceof Error ? err.message : '답변을 저장하지 못했습니다.',
-            'error'
-          );
         }
       } finally {
         actions.end();
@@ -1716,19 +1714,40 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     ]
   );
 
+  // The step may have been taken although its reply was lost. Pressing again would take
+  // another one, so show what is stored now first.
+  const reloadLostHistory = useCallback(async (before?: anki.UndoStatus | null) => {
+    invalidatePlan();
+    void reloadDailyReviews();
+    markLocalActivity();
+    const now = await studyRead('getUndoStatus', anki.undoStatus).catch(() => null);
+    let undone: number | undefined;
+    if (before?.lastStep != null && now?.redo && now.lastStep !== before.lastStep) {
+      undone = session.undo(before.lastStep, now.lastStep ?? undefined);
+      syncSessionState();
+    }
+    currentCardIdRef.current = null;
+    await loadQueueAndActiveCard(false, 'reset', undefined, { expectedTopCardId: undone });
+    if (now) showToast(copy['jlpt.session.lost'], 'info');
+  }, [session, syncSessionState, loadQueueAndActiveCard, showToast, markLocalActivity]);
+
   const handleUndo = useCallback(async () => {
     if (onBreak || !actions.beginHistory(canUndo)) return;
     loadGenRef.current++;
     stopAudio();
+    let beforeStatus: anki.UndoStatus | null = null;
+    let sent = false;
     try {
-      const beforeStatus = await studyRead('getUndoStatus', anki.undoStatus).catch(() => null);
+      beforeStatus = await studyRead('getUndoStatus', anki.undoStatus).catch(() => null);
       if (flow ? !flow.canUndo(beforeStatus) : beforeStatus && !canUndoInStudy(beforeStatus)) {
         setCanUndo(false);
         setCanRedo(flow ? flow.canRedo(beforeStatus) : Boolean(beforeStatus?.redo));
         if (!flow) showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
         return;
       }
+      sent = true;
       const result = flow ? await flow.undo(beforeStatus) : await anki.undo();
+      sent = false;
       if (!result) { setCanUndo(false); return; }
       invalidatePlan();
       void reloadDailyReviews();
@@ -1747,20 +1766,24 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (/undoempty/i.test(message)) {
         setCanUndo(false);
         if (!flow) showToast('되돌릴 수 있는 작업이 없습니다.', 'info');
+      } else if (sent && !flow && !(err instanceof anki.AnkiError)) {
+        await reloadLostHistory(beforeStatus);
       } else {
         showToast(message || '되돌릴 수 있는 작업이 없습니다.', 'error');
       }
     } finally {
       actions.end();
     }
-  }, [flow, actions, canUndo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity]);
+  }, [flow, actions, canUndo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, reloadLostHistory, showToast, markLocalActivity]);
 
   const handleRedo = useCallback(async () => {
     if (!canRedo || onBreak || !actions.beginHistory(canRedo)) return;
     loadGenRef.current++;
     stopAudio();
+    let sent = true;
     try {
       const result = await (flow ? flow.redo() : anki.redo());
+      sent = false;
       if (!result) { setCanRedo(false); return; }
       invalidatePlan();
       void reloadDailyReviews();
@@ -1770,6 +1793,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       showToast('작업을 다시 실행했습니다.', 'info');
       await loadQueueAndActiveCard(false, 'reset');
     } catch (err) {
+      if (sent && !flow && !(err instanceof anki.AnkiError)) return await reloadLostHistory();
       showToast(
         err instanceof Error ? err.message : '다시 실행할 작업이 없습니다.',
         'error'
@@ -1777,7 +1801,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     } finally {
       actions.end();
     }
-  }, [flow, actions, canRedo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, showToast, markLocalActivity]);
+  }, [flow, actions, canRedo, onBreak, session, syncSessionState, stopAudio, loadQueueAndActiveCard, reloadLostHistory, showToast, markLocalActivity]);
 
   const afterAnnotation = useCallback(async () => {
     markLocalActivity();
@@ -1850,7 +1874,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     const note = action === 'buryNote' || action === 'suspendNote';
     const id = note ? activeCard?.card?.noteId : activeCard?.card?.id;
     // After a lost response the card is no longer on screen.
-    if (flow?.first && currentCardIdRef.current === null) return;
+    if (currentCardIdRef.current === null) return;
     if (id == null || !actions.begin()) return;
     loadGenRef.current++;
     stopAudio();
