@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../ui/Toast';
 import { DeckListView, DeckRows } from './DeckListView';
+import { DailyGoal } from './DailyGoal';
 import type { FlatDeckRow } from './deckTree';
 
 const sheet = vi.hoisted(() => vi.fn(() => <></>));
@@ -48,4 +49,13 @@ it.each([false, true])('keeps full accessible names and numeric rows in the list
   expect(results).toContain('>어휘 › N5<');
   expect(results).toContain('>Test › 문법 › N5<');
   expect(results).toContain('>Other › 문법 › N5<');
+});
+
+it('reserves the week and progress only while statistics are being read', () => {
+  const goal = (pending: boolean) => renderToStaticMarkup(<DailyGoal goal={{ mode: 'allDue', targetCards: 30 }} streak={null}
+    pending={pending} due={12} pace={null} onEdit={() => {}} onStreak={() => {}} />);
+  expect(goal(true)).toMatch(/amgi-week-link" data-waiting="true" aria-hidden="true"/);
+  expect(goal(true)).toContain('amgi-progress');
+  expect(goal(true)).not.toContain('장 완료. 목표 설정');
+  expect(goal(false)).not.toMatch(/amgi-week-link|amgi-progress/);
 });

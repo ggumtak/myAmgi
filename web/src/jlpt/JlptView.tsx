@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getPreferences } from '../anki/tools';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { useStudyRollover } from '../components/stats/useStudyRollover';
@@ -21,6 +21,7 @@ import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
 import { Today } from './Today';
 import { recentPlanHour, usePlan, type Plan } from './usePlan';
+import { useSteadyTaps } from '../ui/useSteadyTaps';
 import './jlpt.css';
 
 const sections = ['오늘', '진도', '실전'] as const;
@@ -55,6 +56,9 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   }, [collectionVersion]);
 
   const { plan, error, stale, refreshing, retry, retryClock } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
+  // The second half of a double tap on Home must not press a button that just appeared here.
+  const page = useRef<HTMLDivElement | null>(null);
+  useSteadyTaps(page, !!plan);
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
     !refreshing && !questions && section === '진도' && !!plan && completeHistory(plan));
   const leave = () => goBack(questions ? '#/jlpt' : '#/decks');
@@ -62,7 +66,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
   return (
     <KanjiProvider level={plan?.goal.level ?? 'N3'}>
-    <div className="jlpt-page tabular">
+    <div ref={page} className="jlpt-page tabular">
       <header className="amgi-topbar has-back jlpt-bar">
         <button className="amgi-btn amgi-btn-icon" aria-label="뒤로 가기" onClick={leave}>
           <IconArrowLeft />

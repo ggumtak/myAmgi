@@ -74,6 +74,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   const [statsPending, setStatsPending] = useState(false);
   const [prepared, setPrepared] = useState<HomePlan>();
   const [planFailed, setPlanFailed] = useState(false);
+  const [planAbsent, setPlanAbsent] = useState(false);
   const [retry, setRetry] = useState(0);
   const [deadline, onDeadline] = useState(Infinity);
   const expire = useMemo(snapshotExpiry, [collectionVersion]);
@@ -217,7 +218,10 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   useEffect(() => active && !active.aborted
     ? expire(deadline + 100, () => reload('quiet'), 250) : undefined, [deadline, expire, active, reload]);
 
-  const tree = current?.tree ?? null;
+  // A sync replaces the whole version. Until its tree arrives the earlier one stays on screen,
+  // inert (displayOnly), so nothing moves under a finger. A failed read never keeps it.
+  const kept = current ?? (error ? undefined : display);
+  const tree = kept?.tree ?? null;
   const enabled = prefs[HOME_PREF] !== false && prefsHydrated;
   const fresh = active && !active.aborted && current?.epoch === homeGeneration();
   // A local disclosure edit changes the rendered tree, never the plan inputs.
@@ -231,7 +235,9 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
     setPlanFailed(false);
     setPlanTree(root);
     void homePlan(root, latest.current, own.signal).then(plan => {
-      if (!plan || own.signal.aborted || deckListCache?.epoch !== homeGeneration()) return;
+      if (own.signal.aborted || deckListCache?.epoch !== homeGeneration()) return;
+      setPlanAbsent(!plan);
+      if (!plan) return;
       const scope = homeScope(plan.stamp, plan.revision, plan.day, collectionVersion, planRevision);
       if (deckListCache) {
         deckListCache = { ...deckListCache, scope };
@@ -271,12 +277,22 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   }, [collectionVersion]);
 
   const displayOnly = !!tree && confirmed !== collectionVersion;
-  return { tree, displayOnly, currentDeckId: current?.currentDeckId, day, streak, today,
+  const livePlan = fresh && enabled ? prepared : undefined;
+  const planned = useRef(false);
+  if (livePlan) planned.current = true;
+  const lastStreak = useRef(streak);
+  if (streak) lastStreak.current = streak;
+  const statsLost = statsFailed && !statsPending;
+  const shownStreak = streak ?? (statsLost ? null : todayStreak(lastStreak.current));
+  return { tree, displayOnly, currentDeckId: kept?.currentDeckId, day, today,
+    streak: shownStreak, streakPending: !shownStreak && !statsLost,
+    // The JLPT card keeps its place while its plan is read again.
+    planPending: !!enabled && !livePlan && !planFailed && !planAbsent && (!error || planned.current),
     scheduled: displayOnly && cached ? cached.data.scheduled : scheduled,
     cachedRows: displayOnly ? cached?.data.rows : undefined,
     pending: !tree && !error, error, reload, cancel, refreshing, statsFailed, statsPending, retryStats,
-    avgMsPerCard: current?.average ?? null, updateTree, onDeadline, planTree,
-    prepared: fresh && enabled ? prepared : undefined,
+    avgMsPerCard: kept?.average ?? null, updateTree, onDeadline, planTree,
+    prepared: livePlan,
     planFailed: fresh && prefs[HOME_PREF] !== false && (prefsHydrated === false || planFailed),
     retryPlan: prefsHydrated === false ? retryPrefs : () => setRetry(n => n + 1) };
 }

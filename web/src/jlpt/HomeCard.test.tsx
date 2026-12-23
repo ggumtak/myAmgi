@@ -34,7 +34,9 @@ vi.mock(import('./usePlan'), async original => ({ ...await original(), usePlan: 
 const day = '2026-12-19';
 const today = { reviews: { words: { due: 3, target: { deckId: 1, label: 'N5 어휘', mixed: false } },
   audio: { due: 400 }, grammar: { due: 35 } }, words: { introduced: 0 }, grammar: { introduced: 0 } };
-const render = () => renderToStaticMarkup(<HomeCard day={day} tree={{} as DeckTreeNode} />);
+// What a person can see. A card that only holds its place is hidden and inert.
+const seen = (html: string) => html.includes('data-waiting="true"') ? '' : html;
+const render = () => seen(renderToStaticMarkup(<HomeCard day={day} tree={{} as DeckTreeNode} />));
 function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate, kanji?: KanjiDay,
   slot?: ReturnType<typeof questionSlot>, reviews: DayData['reviews'] = today.reviews) {
   const goal = { level, examDate };
@@ -54,6 +56,21 @@ function targetPlan(level: Level, examDate = DEFAULT_GOAL.examDate, kanji?: Kanj
 const plan = targetPlan('N3');
 
 describe('JLPT home entry', () => {
+  it('keeps its size without showing old numbers while its first plan is read', () => {
+    const daily = readDaily({});
+    const id = summaryId(['7', day, 1, 'N3', plan.goal.examDate, '1/0'].join('/'), daily)!;
+    app.prefs = { [SUMMARY_PREF]: { id, summary: summary(plan as never) } };
+    const waiting = (error?: string) => {
+      vi.mocked(usePlan).mockReturnValue({ plan: undefined, error, stale: false, retry: vi.fn() });
+      return renderToStaticMarkup(<HomeCard day="" tree={{} as DeckTreeNode} />);
+    };
+    expect(waiting()).toMatch(/^<section[^>]*data-waiting="true"[^>]*aria-hidden="true"[^>]*inert=""/);
+    expect(waiting()).not.toMatch(/<dd>[1-9]/);
+    expect(waiting('x')).not.toContain('data-waiting');
+    vi.mocked(usePlan).mockReturnValue({ plan: null, error: undefined, stale: false, retry: vi.fn() } as never);
+    expect(renderToStaticMarkup(<HomeCard day="" tree={{} as DeckTreeNode} />)).toBe('');
+    app.prefs = {};
+  });
   it('is absent while loading, without material, or when explicitly hidden', () => {
     const hidden = { ...plan, daily: { ...plan.daily, showHome: false } };
     for (const value of [undefined, null, hidden]) {

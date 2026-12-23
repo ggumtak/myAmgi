@@ -121,6 +121,13 @@ export function summaryPatch(id: string, value: Summary): HostPrefs {
   return { [SUMMARY_PREF]: { id, summary: value } };
 }
 
+/** Whatever summary was stored last, only to size the card before its plan is known. Holds no old amounts. */
+export function lastSummary(prefs: HostPrefs): Summary | undefined {
+  const stored = prefs[SUMMARY_PREF];
+  const last = isObject(stored) && typeof stored.id === 'string' ? readSummary(prefs, stored.id) : undefined;
+  return last && { ...last, due: 0, words: 0, grammar: 0, started: 0 };
+}
+
 /** Daily quotas change the remaining amounts, so they belong to the cache identity. */
 export function dailyKey(daily: DailySettings) {
   return [daily.kanjiWeekly, daily.words, daily.grammar, daily.minutes, daily.weeks].join('/');

@@ -55,6 +55,9 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.route(baseUrl + '/main.js', r => r.fulfill({ contentType: 'application/javascript', body: output.outputFiles[0].text }));
     await page.goto(baseUrl + '/index.html#/jlpt');
     const start = page.getByRole('button', { name: /^오늘 공부( 이어하기)?$/ });
+    await start.waitFor();
+    // A tap within 300 ms of the button appearing is dropped (useSteadyTaps).
+    await page.waitForTimeout(350);
     await start.click();
     async function grade(rating = 'easy') {
       await page.locator('.amgi-show-answer-btn').click();
