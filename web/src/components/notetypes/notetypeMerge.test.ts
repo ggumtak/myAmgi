@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest';
 import { mergeNotetype, type Draft, type Merge } from './notetypeMerge';
-import { newFieldItem, withKeys } from './notetypeItems';
+import { newFieldItem, newTemplateItem, withKeys } from './notetypeItems';
 
 const type = (change: (t: ReturnType<typeof make>) => void = () => {}) => { const t = make(); change(t); return t; };
 const make = () => ({
-  id: 1, name: '단어', config: { css: '.card {}' },
+  id: 1, name: '단어', mtimeSecs: 100, config: { css: '.card {}' },
   fields: ['앞', '뒤', '메모'].map((name, i) => ({ name, ord: { val: i }, config: { id: 10 + i, fontName: 'Arial', fontSize: 20, sticky: false } })),
   templates: ['정방향', '역방향'].map((name, i) => ({ name, ord: { val: i }, mtimeSecs: 5, usn: 1, config: { id: 20 + i, qFormat: 'Q' + i, aFormat: 'A' + i } })),
 });
@@ -16,7 +16,7 @@ const done = (m: Merge) => { if (m.conflict) throw Error(m.conflict); return m; 
 
 it('writes the draft as it is when nothing else changed', () => {
   const mine = draft(t => { t.fields[0].name = '낱말'; });
-  expect(mergeNotetype(type(), mine, type())).toEqual({ ...mine, joined: false, stored: false });
+  expect(mergeNotetype(type(), mine, type())).toEqual({ ...mine, joined: false });
 });
 
 it('keeps both when different parts changed', () => {
@@ -66,15 +66,49 @@ it('asks before my own move meets another change in the same list', () => {
   expect(m.templates[0].config?.qFormat).toBe('새 앞면');
 });
 
+// The engine gives no id to items added in the app, so the id stays 0 after a save.
+const bare = (t: ReturnType<typeof make>) => { for (const x of [...t.fields, ...t.templates]) x.config.id = 0; };
+const applied = (d: Draft) => type(t => {
+  t.mtimeSecs = 101;
+  t.fields = d.fields.map((f, i) => ({ ...structuredClone(f), ord: { val: i }, config: { id: 0, ...f.config } })) as typeof t.fields;
+  t.templates = d.templates.map((x, i) => ({ ...structuredClone(x), ord: { val: i }, config: { id: 0, ...x.config } })) as typeof t.templates;
+});
+
 it('does not repeat a structural save whose reply was lost', () => {
-  const mine = draft(t => { t.fields.splice(0, 1); });
-  mine.fields.push(newFieldItem('새 필드'));
-  const stored = type(t => {
-    t.fields.splice(0, 1);
-    t.fields.push({ name: '새 필드', ord: { val: 2 }, config: { id: 77, fontName: 'Arial', fontSize: 20, sticky: false } });
-    t.fields.forEach((f, i) => { f.ord.val = i; });
-  });
-  expect(done(mergeNotetype(type(), mine, stored)).stored).toBe(true);
+  const edits: ((d: Draft) => void)[] = [
+    d => { d.fields.splice(0, 1); d.fields.push(newFieldItem('새 필드')); },
+    d => { d.fields.pop(); d.fields.push(newFieldItem('새 필드')); },
+    d => { d.fields.pop(); d.fields.push(newFieldItem('메모')); },
+    d => { d.fields.reverse(); },
+    d => { d.fields.reverse(); d.fields.forEach(f => { f.name += '2'; }); },
+    d => { const [a, b, c] = d.fields; d.fields = [{ ...b, name: '앞' }, { ...a, name: '뒤' }, c]; },
+    d => { d.templates.pop(); d.templates.push(newTemplateItem('새 카드', 'Q', 'A')); },
+    d => { d.templates.reverse(); },
+  ];
+  for (const ids of [() => {}, bare]) for (const edit of edits) for (const mine of [false, true]) {
+    const d = draft(ids);
+    edit(d);
+    // First save: nothing changed elsewhere, so the draft goes out exactly as it is.
+    expect(mergeNotetype(type(ids), d, type(ids), mine)).toEqual({ ...d, joined: false });
+    expect(mergeNotetype(type(ids), d, applied(d), mine)).toEqual({ conflict: 'structure' });
+  }
+});
+
+it('never drops or moves over an item that was replaced elsewhere', () => {
+  const now = (t: ReturnType<typeof make>) => { t.mtimeSecs = 101; t.fields[2] = { ...t.fields[2], name: '새 필드', config: { ...t.fields[2].config, id: 0 } }; };
+  for (const ids of [() => {}, bare]) {
+    const d = draft(ids);
+    d.fields.pop();
+    expect(mergeNotetype(type(ids), d, type(t => { ids(t); now(t); }), true)).toEqual({ conflict: 'structure' });
+  }
+});
+
+it('carries a field name given elsewhere into my template text', () => {
+  const text = '{{앞}} {{#앞}}{{ type:앞 }}{{/앞}} {{앞뒤}}';
+  const now = type(t => { t.fields[0].name = '낱말'; t.templates[0].config.qFormat = '{{낱말}}'; });
+  const m = done(mergeNotetype(type(t => { t.templates[0].config.qFormat = '{{앞}}'; }), draft(t => { t.templates[0].config.qFormat = text; }), now));
+  expect(m.templates[0].config?.qFormat).toBe('{{낱말}} {{#낱말}}{{ type:낱말 }}{{/낱말}} {{앞뒤}}');
+  expect(m.fields[0].name).toBe('낱말');
 });
 
 it('treats a missing value and its default as equal', () => {

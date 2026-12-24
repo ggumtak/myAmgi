@@ -1532,7 +1532,7 @@ describe('Live desktop host RPC integration', () => {
       const now = await notetypes.getNotetype(other.id!);
       const merged = mergeNotetype(opened, draft, now);
       if (merged.conflict) throw Error(merged.conflict);
-      expect(merged).toMatchObject({ joined: true, stored: false });
+      expect(merged).toMatchObject({ joined: true });
       await notetypes.updateNotetype({ ...now, config: { ...now.config, css: merged.css },
         fields: toPayloadItems(merged.fields), templates: toPayloadItems(merged.templates) });
       const stored = await notetypes.getNotetype(other.id!);

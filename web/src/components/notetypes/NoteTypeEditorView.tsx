@@ -346,11 +346,12 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
       }
 
       // A sync may have brought a newer version of this type since the editor opened.
-      const now = await anki.getNotetype(notetype.id, controller.signal);
-      if (controller.signal.aborted) return;
+      // Leaving does not cancel a save that was asked for.
+      const now = await anki.getNotetype(notetype.id);
       const merged = mergeNotetype(notetype, { fields, templates: nextTemplates, css: nextCss }, now, mine);
       if (merged.conflict) {
-        setConflict(merged.conflict);
+        if (controller.signal.aborted) showToast(edits['notetype.changedUnsaved'], 'error');
+        else setConflict(merged.conflict);
         return;
       }
       const payload: AnkiTypes.notetypes.Notetype.$Properties = {
@@ -367,18 +368,16 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
       };
       // Refresh mtime/usn and the engine-assigned ords quietly, keeping the selected
       // template, the code editor's caret/scroll and the current tab.
-      const accepted = () => {
+      const fresh = await saveAndReadBack(payload, () => {
         bumpCollection();
         if (!controller.signal.aborted) setDirty(false);
-      };
-      if (merged.stored) accepted();
-      const fresh = merged.stored ? now : await saveAndReadBack(payload, accepted, controller.signal);
+      }, controller.signal);
       if (controller.signal.aborted) return;
       if (!fresh) {
         setError(copy['notetype.savedReloadFailed']);
         return;
       }
-      showToast(merged.joined ? edits['notetype.joined'] : '노트 유형 변경 사항을 저장했습니다.', 'success');
+      showToast(merged.joined && !mine ? edits['notetype.joined'] : '노트 유형 변경 사항을 저장했습니다.', 'success');
       const nextFields = adoptSavedOrds(merged.fields, fresh.fields ?? []);
       const savedTemplates = adoptSavedOrds(merged.templates, fresh.templates ?? []);
       if (nextFields && savedTemplates) {
@@ -388,7 +387,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         const editorChanged = live !== undefined && live !== (activeTab === 'css' ? freshCss
           : (templateSide === 'q' ? savedTpl?.qFormat : savedTpl?.aFormat) ?? '');
         if (!savedTpl) setSelectedTplIdx(0);
-        if (changesSchema(notetype.fields ?? [], fields)) setSampleNote(null);
+        if (changesSchema(notetype.fields ?? [], fields) || fields.some((f, i) => f.name !== nextFields[i]?.name)) setSampleNote(null);
         setNotetype(fresh);
         setFields(nextFields);
         setTemplates(savedTemplates);
@@ -1256,7 +1255,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
       <SheetOrDialog
         open={!!conflict}
         onClose={() => setConflict(undefined)}
-        title={edits['notetype.changedTitle']}
+        title={edits[conflict === 'structure' ? 'notetype.movedTitle' : 'notetype.changedTitle']}
         footer={
           <div className="amgi-nt-conflict-actions">
             <button type="button" className="amgi-btn amgi-btn-primary" onClick={() => setConflict(undefined)}>
