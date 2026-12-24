@@ -22,6 +22,9 @@ it('takes the most missed cards that rested and are not in the reviews of today'
   expect(ids(pickRound(all, practised(all, prefs), now))).toBe('2 6 5 4 3');
   // Three days later it is back on top.
   expect(ids(pickRound(all, practised(all, prefs), now + 2 * DAY))).toBe('7 2 6 5 4');
+  // Those practised come in the order of their practice, waiting or not.
+  const both = source(card(1, { waiting: true }), card(2));
+  expect(ids(pickRound(both, practised(both, mark(both, mark(both, {}, '1', 'd', now - 9), '2', 'd', now - 5)), now))).toBe('1 2');
   // With nothing else left, a waiting card comes before one that has not rested, then the oldest practice.
   const few = source(card(1, { waiting: true }), card(2), card(3));
   let kept = mark(few, {}, '3', 'd', now - DAY);
@@ -53,6 +56,9 @@ it('brings a missed card back after the others and ends when all are known', () 
   expect(ids(round.cleared)).toBe('2 3 1');
   expect(round.size).toBe(3);
   expect(skipRound(startRound([card(1), card(2)]))).toMatchObject({ queue: [card(2)], cleared: [], size: 1 });
+  // A known card that only stood between is not one of those left.
+  const between = answerRound(answerRound(startRound([card(1), card(2)]), true), false);
+  expect(skipRound(between)).toMatchObject({ queue: [card(2)], size: 2 });
   // The only card there is comes straight back.
   expect(ids(answerRound(startRound([card(1)]), false).queue)).toBe('1');
 });

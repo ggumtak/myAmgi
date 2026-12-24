@@ -166,9 +166,9 @@ export function HardSheet({ hard }: { hard: Hard }) {
   // A tap this soon was aimed at what was here before: the second half of a double tap.
   const since = useRef(0);
   const key = !view ? '' : round ? round.turn + '/' + round.shown : open?.id ?? 'list';
-  useLayoutEffect(() => { since.current = performance.now(); }, [key]);
   const steady = (act: () => void) => () => { if (performance.now() - since.current >= SETTLE_MS) act(); };
-  const rendered = useRendered(item?.id ?? open?.id, round ? 'turn ' + round.turn : 'card ' + open?.id);
+  const rendered = useRendered(item?.id ?? open?.id, round ? 'turn ' + round.turn + ' ' + item?.id : 'card ' + open?.id);
+  useLayoutEffect(() => { since.current = performance.now(); }, [key, rendered.failed]);
   const main = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (round) main.current?.focus({ preventScroll: true }); }, [key, rendered.card, rendered.failed]);
   // The list comes back where it was left.
@@ -190,7 +190,7 @@ export function HardSheet({ hard }: { hard: Hard }) {
     : <button type="button" className="amgi-btn amgi-btn-blue" onClick={steady(hard.practise)}>{hard.today >= hard.size ? copy.more : copy.start}</button>
     : !item ? <>{button(hard.total > practiceSize ? copy.next(hard.size) : copy.more, hard.practise, 'secondary')}{button(copy.close, hard.close, 'primary', true)}</>
     : rendered.failed ? button(copy.skip, hard.skip, 'secondary', true)
-    : round.shown ? <div className="jlpt-hard-answers">{button(copy.missed, () => hard.answer(false), 'secondary')}{button(copy.known, () => hard.answer(true), 'blue', true)}</div>
+    : round.shown ? <div className="jlpt-hard-answers">{button(copy.missed, () => hard.answer(false), 'secondary', false, !rendered.card)}{button(copy.known, () => hard.answer(true), 'blue', true, !rendered.card)}</div>
     : button(copy.show, hard.show, 'blue', true, !rendered.card);
   return (
     <SheetOrDialog open title={copy.name} footer={footer}

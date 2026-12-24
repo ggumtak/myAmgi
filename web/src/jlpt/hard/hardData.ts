@@ -70,7 +70,7 @@ export function mark(source: HardSource, prefs: HostPrefs, id: string, day: stri
 export function pickRound(source: HardSource, seen: Practised['at'], now: number) {
   const time = (card: HardCard) => seen[card.id]?.[1] ?? 0;
   const rested = (card: HardCard) => now - time(card) >= restDays * DAY;
-  const rank = (card: HardCard) => (rested(card) ? 0 : 2) + (card.waiting ? 1 : 0);
+  const rank = (card: HardCard) => rested(card) ? (card.waiting ? 1 : 0) : 2;
   return [...source.cards].sort((a, b) => rank(a) - rank(b) || (rested(a) ? b.days - a.days : time(a) - time(b)) || b.last - a.last).slice(0, practiceSize);
 }
 
@@ -78,7 +78,8 @@ export interface Round { queue: HardCard[]; cleared: HardCard[]; size: number; a
 export const startRound = (cards: HardCard[]): Round => ({ queue: cards, cleared: [], size: cards.length, again: [] });
 
 /** A card that could not be shown leaves the round without a mark. */
-export const skipRound = (round: Round): Round => ({ ...round, queue: round.queue.slice(1), size: round.size - 1 });
+export const skipRound = (round: Round): Round => ({ ...round, queue: round.queue.slice(1),
+  size: round.size - (round.cleared.some(c => c.id === round.queue[0]?.id) ? 0 : 1) });
 
 /** A missed card comes back after the others. Alone, it comes back after one that is already known. */
 export function answerRound(round: Round, known: boolean): Round {
