@@ -27,7 +27,7 @@ import {
 import { ChunkedCodeEditor, type ChunkedCodeEditorHandle } from './ChunkedCodeEditor';
 import { copy } from '../../copy/remaining';
 import { copy as edits } from '../../copy/edits';
-import { editorBack, saveAndReadBack } from './notetypeSave';
+import { editorBack, readForSave, saveAndReadBack } from './notetypeSave';
 import { mergeNotetype } from './notetypeMerge';
 import { previewFields, previewNote } from './notetypePreview';
 import { optionalDeadline } from '../../jlpt/optionalRead';
@@ -347,7 +347,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
 
       // A sync may have brought a newer version of this type since the editor opened.
       // Leaving does not cancel a save that was asked for.
-      const now = await anki.getNotetype(notetype.id);
+      const now = await readForSave(notetype.id);
       const merged = mergeNotetype(notetype, { fields, templates: nextTemplates, css: nextCss }, now, mine);
       if (merged.conflict) {
         if (controller.signal.aborted) showToast(edits['notetype.changedUnsaved'], 'error');

@@ -90,7 +90,12 @@ it('does not repeat a structural save whose reply was lost', () => {
     edit(d);
     // First save: nothing changed elsewhere, so the draft goes out exactly as it is.
     expect(mergeNotetype(type(ids), d, type(ids), mine)).toEqual({ ...d, joined: false });
-    expect(mergeNotetype(type(ids), d, applied(d), mine)).toEqual({ conflict: 'structure' });
+    const stored = applied(d);
+    expect(mergeNotetype(type(ids), d, stored, mine)).toEqual({ conflict: 'structure' });
+    // Nor after another edit on top, which no longer looks like what was sent.
+    d.fields[0] = { ...d.fields[0], name: '다른 이름' };
+    d.templates[0] = { ...d.templates[0], name: '다른 카드' };
+    expect(mergeNotetype(type(ids), d, stored, mine)).toEqual({ conflict: 'structure' });
   }
 });
 
@@ -103,11 +108,25 @@ it('never drops or moves over an item that was replaced elsewhere', () => {
   }
 });
 
+it('takes two new names without ids for a possible swap, one for a rename', () => {
+  const mine = draft(t => { bare(t); t.fields[0].name = '내 이름'; });
+  const now = (...names: string[]) => type(t => { bare(t); t.mtimeSecs = 101; names.forEach((name, i) => { t.fields[i].name = name; }); });
+  expect(mergeNotetype(type(bare), mine, now('뒤2', '앞2'), true)).toEqual({ conflict: 'structure' });
+  expect(mergeNotetype(type(bare), mine, now('앞', '뒤2'), true).conflict).toBeUndefined();
+});
+
+it('reads broken template text without getting stuck', () => {
+  const text = '{{' + ' '.repeat(20_000) + '{{앞';
+  const now = type(t => { t.fields[0].name = '낱말'; });
+  const m = done(mergeNotetype(type(), draft(t => { t.templates[0].config.qFormat = text; }), now));
+  expect(m.templates[0].config?.qFormat).toBe(text);
+}, 1000);
+
 it('carries a field name given elsewhere into my template text', () => {
   const text = '{{앞}} {{#앞}}{{ type:앞 }}{{/앞}} {{앞뒤}}';
   const now = type(t => { t.fields[0].name = '낱말'; t.templates[0].config.qFormat = '{{낱말}}'; });
   const m = done(mergeNotetype(type(t => { t.templates[0].config.qFormat = '{{앞}}'; }), draft(t => { t.templates[0].config.qFormat = text; }), now));
-  expect(m.templates[0].config?.qFormat).toBe('{{낱말}} {{#낱말}}{{ type:낱말 }}{{/낱말}} {{앞뒤}}');
+  expect(m.templates[0].config?.qFormat).toBe('{{낱말}} {{#낱말}}{{type:낱말}}{{/낱말}} {{앞뒤}}');
   expect(m.fields[0].name).toBe('낱말');
 });
 

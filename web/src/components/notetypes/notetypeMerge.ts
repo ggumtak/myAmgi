@@ -33,30 +33,30 @@ const text = <T extends Item>(read: (item: T) => object, items: readonly T[]) =>
 const idOf = (item: Item) => String(item.config?.id ?? 0);
 
 /**
- * Whether positions no longer mean the same field or card as when the editor opened. The engine
- * gives no id to items added in this app, so without one only names can tell. A draft that moves
- * contents itself (`edited`) must then see every name as it was, and may not already be stored:
- * sending it a second time would move contents twice.
+ * Whether positions may no longer mean the same field or card as when the editor opened. The
+ * engine gives no id to items added in this app, and names alone prove nothing: a field can be
+ * deleted and added again under its old name. So a draft that moves contents itself (`structural`)
+ * is safe only where every item has an id. It may also be stored already, when its reply was lost.
  */
-function moved(base: readonly Item[], now: readonly Item[], edited?: readonly Item[]) {
-  if (base.length !== now.length) return true;
-  const bare = now.filter((item, i) => idOf(item) === '0' && idOf(base[i]) === '0');
-  if (now.some((item, i) => !bare.includes(item) && idOf(item) !== idOf(base[i]))) return true;
-  if (edited) {
-    return bare.length > 0 && (now.some((item, i) => bare.includes(item) && item.name !== base[i].name)
-      || (now.length === edited.length && now.every((item, i) => item.name === edited[i].name)));
-  }
-  return bare.some(item => {
-    const i = now.indexOf(item);
-    return item.name !== base[i].name && (base.some(b => b.name === item.name) || now.some(n => n.name === base[i].name));
-  });
+function moved(base: readonly Item[], now: readonly Item[], structural: boolean) {
+  if (base.length !== now.length || now.some((item, i) => idOf(item) !== idOf(base[i]))) return true;
+  const bare = now.map((_, i) => i).filter(i => idOf(now[i]) === '0');
+  if (structural) return bare.length > 0;
+  const changed = bare.filter(i => now[i].name !== base[i].name);
+  // One new name is a rename. Two can be a swap, and a known name at a new place is a move.
+  return changed.length > 1 || changed.some(i => base.some(b => b.name === now[i].name));
 }
 
 /** Template text with `{{field}}` references carried over to names given elsewhere. */
 function renamed(templates: readonly TemplateItem[], names: ReadonlyMap<string, string>) {
   if (!names.size) return templates;
-  const text = (value?: string | null) => value?.replace(/(\{\{\s*[#^/]?\s*(?:[^{}]*:)?\s*)([^{}:]+?)(\s*\}\})/g,
-    (all, open: string, name: string, close: string) => names.has(name) ? open + names.get(name) + close : all);
+  const text = (value?: string | null) => value?.replace(/\{\{([^{}]*)\}\}/g, (all, inner: string) => {
+    // `{{#field}}`, `{{filter:field}}`. Written back without spaces, like the engine does.
+    const [, sigil, rest] = /^([#^/]?)([^]*)$/.exec(inner.trim())!;
+    const at = rest.lastIndexOf(':') + 1;
+    const name = names.get(rest.slice(at).trim());
+    return name === undefined ? all : `{{${sigil}${rest.slice(0, at).trim()}${name}}}`;
+  });
   return templates.map(item => ({ ...item, config: { ...item.config, qFormat: text(item.config?.qFormat), aFormat: text(item.config?.aFormat) } }));
 }
 
@@ -91,8 +91,8 @@ export function mergeNotetype(base: Notetype, draft: Draft, now: Notetype, mine 
   const touched = structural.fields || structural.templates
     || text(parts.field, draft.fields) !== text(parts.field, was.fields)
     || text(parts.template, draft.templates) !== text(parts.template, was.templates);
-  if (moved(was.fields, is.fields, structural.fields ? draft.fields : undefined)
-    || moved(was.templates, is.templates, structural.templates ? draft.templates : undefined)) {
+  if (moved(was.fields, is.fields, structural.fields)
+    || moved(was.templates, is.templates, structural.templates)) {
     if (touched) return { conflict: 'structure' };
     if (conflict && !mine) return { conflict: 'same' };
     return { fields: withKeys(is.fields), templates: withKeys(is.templates), css, joined: true };
