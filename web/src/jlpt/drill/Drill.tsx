@@ -189,7 +189,7 @@ function Question({ item, chosen, again, choose }: { item: DrillQuestion; chosen
       <div className="jlpt-muted">{again ? copy.again : verb ? copy.ask : copy.askParticle}</div>
       {verb && <div className="jlpt-drill-cue"><strong>“{verb.cue}”</strong> {verb.polite !== undefined && <span className="jlpt-optional">{verb.polite ? copy.polite : copy.casual}</span>}</div>}
     </div>
-    <div className="jlpt-q-list" role="group" aria-label={copy.choices}>
+    <div className={'jlpt-q-list' + (verb ? '' : ' jlpt-drill-row')} role="group" aria-label={copy.choices}>
       {item.choices.map((text, i) => (
         <button key={text} type="button" className="jlpt-q-choice" disabled={chosen !== undefined} onClick={() => choose(text)}
           data-answer={chosen === undefined ? undefined : text === item.right ? 'right' : text === chosen ? 'wrong' : undefined}>
@@ -198,7 +198,7 @@ function Question({ item, chosen, again, choose }: { item: DrillQuestion; chosen
       ))}
     </div>
     {/* The space is there before the answer, so nothing moves when it comes. */}
-    <div ref={reason} className="jlpt-drill-why" role="status" data-correct={chosen === undefined ? undefined : correct}>
+    <div ref={reason} className="jlpt-drill-why" role="status" data-sound={!verb && !!(item as ParticleQuestion).audio} data-correct={chosen === undefined ? undefined : correct}>
       {chosen !== undefined && <>
         <div><strong>{correct ? copy.right : copy.wrong}</strong> <span lang="ja">{item.right}{verb && verb.rightReading !== item.right && ` (${verb.rightReading})`}</span></div>
         {!correct && <div>{verb ? drillReason(verb.why(chosen)) : particleReason[(item as ParticleQuestion).use]}</div>}

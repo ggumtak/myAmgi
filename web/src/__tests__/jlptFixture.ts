@@ -1,4 +1,5 @@
 import Long from 'long';
+import { sentenceHtml } from './sentenceHtml';
 import { grammarFixture } from './grammarFixture';
 import * as anki from '../anki';
 import { vocabularyTypes } from '../jlpt/questions/types';
@@ -155,12 +156,22 @@ const verbs = `飲む のむ 마시다 5단동사·타동사 飲みます 飲ま
 する する 하다 サ변동사·타동사 します しない して した`.split('\n').map(line => line.split(' '));
 
 /** Twelve started verbs with the part of speech and form table of the real deck, and one not started. */
+const particleExamples: Record<string, string> = {
+  座る: sentenceHtml('[椅子|いす]{に}[座|すわ]る。', '의자에 앉다.'),
+  行く: sentenceHtml('[駅|えき]{に}[行|い]く。', '역에 가다.'),
+  帰る: sentenceHtml('バス{で}[帰|かえ]る。', '버스로 돌아가다.'),
+  買う: sentenceHtml('パン{を}[買|か]った。', '빵을 샀다.'),
+  話す: sentenceHtml('[先生|せんせい]{に}[相談|そうだん]した。', '선생님께 상담했다.'),
+  来る: sentenceHtml('[雨|あめ]{が}[降|ふ]る。', '비가 내리다.'),
+  泳ぐ: sentenceHtml('[友達|ともだち]{に}[会|あ]った。', '친구를 만났다.'),
+};
+
 export async function seedVerbs() {
-  const notetypeId = await type('JLPT MAX덱 어휘', ['Word', 'JLPT', 'Reading', 'Meaning', 'PartOfSpeech', 'ConjugationDetails'], ['어휘']);
+  const notetypeId = await type('JLPT MAX덱 어휘', ['Word', 'JLPT', 'Reading', 'Meaning', 'PartOfSpeech', 'ConjugationDetails', 'ExamplesRendered'], ['어휘']);
   const deck = await anki.createSimpleDeck('Synthetic::Verbs');
   const add = async ([word, reading, meaning, kind, ...forms]: string[]) => fixtureNoteId(await anki.addNote({ notetypeId, tags: ['jlpt::N5'],
     fields: [word, 'N5', reading, meaning, kind, ['ます', 'ない', 'て', 'た'].map((label, i) =>
-      `<div><span>${label}형</span><span lang="ja">${forms[i]}</span></div>`).join('')] }, deck));
+      `<div><span>${label}형</span><span lang="ja">${forms[i]}</span></div>`).join(''), particleExamples[word] ?? ''] }, deck));
   const ids: number[] = [];
   for (const verb of verbs) ids.push(await add(verb));
   const cards = await Promise.all((await anki.searchCards('deck:Synthetic::Verbs')).map(id => anki.getCard(id)));

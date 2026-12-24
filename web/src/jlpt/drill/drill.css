@@ -26,4 +26,8 @@
 .jlpt-drill-sentence { font-size: 1.25rem; line-height: 2.1; }
 .jlpt-drill-sentence strong { color: var(--blue-text); }
 .jlpt-drill-blank { display: inline-block; width: 2.2em; height: 1.3em; margin-inline: 2px; border: 2px dashed var(--line-strong, var(--text-2)); border-radius: 8px; vertical-align: middle; }
+.jlpt-drill-why[data-sound="true"] { min-height: calc(4.5rem + 56px); }
 .jlpt-drill-why .amgi-btn { margin-top: 8px; }
+.jlpt-drill .jlpt-drill-row { display: flex; }
+.jlpt-drill-row > .jlpt-q-choice { flex: 1; min-width: 0; justify-content: center; }
+.jlpt-drill-row .jlpt-q-jp { flex: none; font-size: 1.25rem; }

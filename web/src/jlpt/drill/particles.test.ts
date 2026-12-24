@@ -1,20 +1,13 @@
 import { expect, it } from 'vitest';
+import { sentenceHtml } from '../../__tests__/sentenceHtml';
 import { particleReason } from '../../copy/drill';
 import { blanks, particleName, particleOf, reasons, sentences, type Sentence } from './particles';
 import { buildRound, firstUse, particleQuestions, pickParticles, type DrillRow, type ParticleQuestion } from './questions';
 
-/** [字|じ] is a piece with a reading, {に} a particle that is read alone. */
-function example(text: string, meaning = '뜻') {
-  const pieces = [...text.matchAll(/\[([^|\]]+)\|([^\]]+)\]|\{(.)\}|([^[{]+)/g)];
-  const plain = pieces.map(([, base, ruby, alone, rest]) => base ? `<ruby><rb>${base}</rb><rt>${ruby}</rt></ruby>` : alone ?? rest).join('');
-  const pitch = pieces.map(([, base, ruby, alone, rest]) =>
-    `<span class="_jbh" j0="[&quot;${ruby ?? alone ?? 'x'}&quot;]" j1="x">${base ? `<ruby>${base}<rt>${ruby}</rt></ruby>` : alone ?? rest}</span>`).join('');
-  return `<section class="audio-scope"><div class="_j4g">${plain}</div><div class="_jba">${pitch}</div><div class="_j4h">${meaning}</div><audio src="s.mp3"></audio></section>`;
-}
-const asked = (text: string) => blanks(sentences(example(text))[0]).map(b => b.right + ' ' + b.why + ' ' + b.wrong.join(''));
+const asked = (text: string) => blanks(sentences(sentenceHtml(text))[0]).map(b => b.right + ' ' + b.why + ' ' + b.wrong.join(''));
 
 it('reads the sentence, the readings and where a particle stands alone', () => {
-  const [s] = sentences(example('[電車|でんしゃ]{に}[乗|の]る。', '전철을 타다. &#x27;응&#x27;')) as [Sentence];
+  const [s] = sentences(sentenceHtml('[電車|でんしゃ]{に}[乗|の]る。', '전철을 타다. &#x27;응&#x27;')) as [Sentence];
   expect(s).toMatchObject({ meaning: '전철을 타다. \'응\'', audio: 's.mp3' });
   expect([...s.alone]).toEqual([2]);
   expect(sentences('<div class="audio-scope"><div class="_j4g">x</div></div>')).toEqual([]);
@@ -40,7 +33,7 @@ it('explains and names every use, under a number that never changes', () => {
   }
 });
 
-const pool = (n: number): ParticleQuestion[] => Array.from({ length: n }, (_, i) => ({ ...particleQuestions(String(i + 1), example('[電車|でんしゃ]{に}[乗|の]る。'))[0], form: firstUse + i }));
+const pool = (n: number): ParticleQuestion[] => Array.from({ length: n }, (_, i) => ({ ...particleQuestions(String(i + 1), sentenceHtml('[電車|でんしゃ]{に}[乗|の]る。'))[0], form: firstUse + i }));
 const row = (at: number, form: number, correct: boolean, id = '1'): DrillRow => ({ at, day: '2026-12-24', form: firstUse + form, id, correct });
 
 it('cuts the particle out and offers it among those that do not fit', () => {
