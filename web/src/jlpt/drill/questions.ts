@@ -2,18 +2,27 @@ import { shuffle } from '../questions/logic';
 import { noteText } from '../questions/parser';
 import { cue, plainMeaning } from './korean';
 import { dropped, glosses, instant, unwilled, warned, willed, without } from './lists';
+import { blanks, particles, reasons, sentences, type Particle, type Piece, type Reason } from './particles';
 import { agrees, conjugate, disguised, forms, irregular, verbClass, why, wrongForms, type Form, type Verb, type Why } from './verbs';
 
 export const roundSize = 10;
 export interface StudiedVerb extends Verb { id: string; meaning: string; forms: Form[] }
-export interface DrillQuestion {
-  /** Where the log keeps it. */
-  form: number; id: string;
-  word: string; reading: string; meaning: string; cue: string;
+interface Asked {
+  /** Where the log keeps it: a verb form, or a use of a particle from `firstUse` on. */
+  form: number; id: string; meaning: string; choices: string[]; right: string;
+}
+export interface VerbQuestion extends Asked {
+  word: string; reading: string; cue: string;
   /** Missing where the form is neither: 〜て, 〜ば. */
   polite?: boolean;
-  choices: string[]; right: string; rightReading: string; why: (chosen: string) => Why;
+  rightReading: string; why: (chosen: string) => Why;
 }
+export interface ParticleQuestion extends Asked {
+  /** The sentence around the blank. */
+  before: Piece[]; after: Piece[]; audio?: string; use: Reason;
+}
+export type DrillQuestion = VerbQuestion | ParticleQuestion;
+export const firstUse = 100;
 /** One first answer. `at` is its identity. */
 export interface DrillRow { at: number; day: string; form: number; id: string; correct: boolean }
 
@@ -44,15 +53,34 @@ export function studiedVerb(id: string, fields: Record<string, string>): Studied
   const meaning = glosses[verb.word] ?? plainMeaning(noteText(fields.Meaning));
   // 見られる is a form of its own already.
   if (!cls || !meaning || !verb.reading || dropped.has(verb.word) || /られる$/.test(verb.word) || !agrees({ ...verb, cls }, fields.ConjugationDetails)) return;
-  return { id, ...verb, cls, meaning,
-    forms: askable(verb.word, partOfSpeech, meaning).filter(form => !without[verb.word]?.includes(form)
-      && !(oneKanji.test(verb.word) && unsettled.includes(form)) && cue(meaning, form, verb.word) && wrongForms({ ...verb, cls }, form).length >= 3) };
+  const forms = askable(verb.word, partOfSpeech, meaning).filter(form => !without[verb.word]?.includes(form)
+    && !(oneKanji.test(verb.word) && unsettled.includes(form)) && cue(meaning, form, verb.word) && wrongForms({ ...verb, cls }, form).length >= 3);
+  return forms.length ? { id, ...verb, cls, meaning, forms } : undefined;
 }
 
 const open = new Set<Form>(['te', 'ba', 'nagara', 'maeNi', 'atoDe']);
 const politeForms = new Set<Form>(['masu', 'masen', 'mashita', 'mashou', 'teKudasai', 'naideKudasai']);
 
-export function question(verb: StudiedVerb, form: Form): DrillQuestion {
+/** What can be asked about the example sentences of a word. */
+export function particleQuestions(id: string, html: string): ParticleQuestion[] {
+  return sentences(html).flatMap(sentence => blanks(sentence).flatMap(({ at, right, wrong, why }) => {
+    let start = 0;
+    const index = sentence.pieces.findIndex(p => (start += p.text.length) > at);
+    const piece = sentence.pieces[index];
+    // A particle never has a reading of its own.
+    if (piece.ruby) return [];
+    const cut = at - (start - piece.text.length);
+    const text = (s: string) => s ? [{ text: s }] : [];
+    return { form: firstUse + reasons.indexOf(why), id, meaning: sentence.meaning, right, use: why, audio: sentence.audio,
+      choices: inOrder([right, ...wrong]),
+      before: [...sentence.pieces.slice(0, index), ...text(piece.text.slice(0, cut))],
+      after: [...text(piece.text.slice(cut + 1)), ...sentence.pieces.slice(index + 1)] };
+  }));
+}
+// Always in the same order. A shuffled row of single letters only slows the eye down.
+const inOrder = (list: Particle[]) => particles.filter(p => list.includes(p));
+
+export function question(verb: StudiedVerb, form: Form): VerbQuestion {
   const right = conjugate(verb, form)!;
   const [first, ...others] = wrongForms(verb, form);
   return { form: forms.indexOf(form), id: verb.id, word: verb.word, reading: verb.reading, meaning: verb.meaning,
@@ -76,11 +104,28 @@ export function formOrder(log: readonly DrillRow[]): { form: Form; missed?: stri
     ...missed.slice(4).map(s => ({ form: s.form, missed: s.last.id })), ...rest.map(s => ({ form: s.form }))];
 }
 
-export function buildRound(verbs: readonly StudiedVerb[], log: readonly DrillRow[], count = roundSize): DrillQuestion[] {
+/** Uses missed last time, then those not asked yet, then the oldest. No word twice, and none asked lately. */
+export function pickParticles(pool: readonly ParticleQuestion[], log: readonly DrillRow[], count: number) {
+  const last = new Map(log.map(row => [row.form, row]));
+  const recent = new Set(log.slice(-60).filter(row => row.correct).map(row => row.id));
+  const rank = (q: ParticleQuestion) => { const row = last.get(q.form); return !row ? 1 : row.correct ? 1 + row.at : 0; };
+  const items: ParticleQuestion[] = [];
+  for (const q of shuffle(pool.filter(q => !recent.has(q.id))).sort((a, b) => rank(a) - rank(b)))
+    if (items.length < count && !items.some(i => i.id === q.id || i.form === q.form)) items.push(q);
+  return items;
+}
+
+/** Four of ten are particles, as far as the sentences go. No word comes twice, nor one of those already `asked`. */
+export function buildRound(verbs: readonly StudiedVerb[], log: readonly DrillRow[], count = roundSize, sentences: readonly ParticleQuestion[] = [], asked: readonly string[] = []): DrillQuestion[] {
+  const chosen = pickParticles(sentences.filter(q => !asked.includes(q.id)), log, Math.round(count * 0.4));
+  return shuffle([...chosen, ...verbRound(verbs, log, count - chosen.length, [...asked, ...chosen.map(q => q.id)])]);
+}
+
+function verbRound(verbs: readonly StudiedVerb[], log: readonly DrillRow[], count: number, taken: readonly string[]): VerbQuestion[] {
   const order = formOrder(log);
   const recent = new Set(log.slice(-20).map(row => row.id));
-  const used = new Set<string>();
-  const items: DrillQuestion[] = [];
+  const used = new Set(taken);
+  const items: VerbQuestion[] = [];
   function pick(form: Form, missed?: string) {
     const fits = shuffle(verbs.filter(v => v.forms.includes(form) && !used.has(v.id)));
     const again = missed && Math.random() < 0.5 ? fits.find(v => v.id === missed) : undefined;
@@ -99,5 +144,5 @@ export function buildRound(verbs: readonly StudiedVerb[], log: readonly DrillRow
       items.push(question(verb, form));
     }
   }
-  return shuffle(items);
+  return items;
 }

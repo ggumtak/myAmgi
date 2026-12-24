@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useApp } from '../../context/AppContext';
 import { waitingSave } from '../../context/waitingSaves';
-import { drillCopy as copy, drillReason } from '../../copy/drill';
+import { drillCopy as copy, drillReason, particleReason } from '../../copy/drill';
 import { studyDayKey } from '../../components/decks/deckListLogic';
 import { host } from '../../host';
-import { resolveFontScale } from '../../studyPrefs';
+import { resolveVoice } from '../../audio/voice';
+import { usePreviewSound } from '../../components/shared/cardPreview';
+import { resolveAudioRate, resolveFontScale } from '../../studyPrefs';
 import { SheetOrDialog, useToast } from '../../ui';
 import { SETTLE_MS } from '../../ui/useSteadyTaps';
 import { InlineRetry } from '../InlineRetry';
@@ -15,7 +17,8 @@ import type { Plan } from '../usePlan';
 import { useOptional } from '../useOptional';
 import { answeredOn, loadDrill, type DrillSource } from './drillData';
 import { drillRows, repairDrill, saveDrill } from './drillLog';
-import { buildRound, roundSize, type DrillQuestion } from './questions';
+import { particleName, reasons, type Piece } from './particles';
+import { buildRound, firstUse, roundSize, type DrillQuestion, type ParticleQuestion, type VerbQuestion } from './questions';
 import { forms, pattern } from './verbs';
 import '../questions/questions.css';
 import './drill.css';
@@ -71,7 +74,7 @@ export function useDrill(plan: Plan, hold = false) {
   function open() {
     if (!value || value.verbs.length < roundSize) return;
     const before = today.length < roundSize ? today : [];
-    const queue = buildRound(value.verbs, rows, roundSize - before.length);
+    const queue = buildRound(value.verbs, rows, roundSize - before.length, value.sentences, before.map(row => row.id));
     if (!queue.length) return;
     setRound({ results: before.map(({ form, correct }) => ({ form, correct })), queue, first: queue.length, at: 0, stamp: value.log.stamp });
   }
@@ -81,7 +84,7 @@ export function useDrill(plan: Plan, hold = false) {
     const correct = text === item.right;
     if (round.at >= round.first) return setRound({ ...round, chosen: text });
     setRound({ ...round, chosen: text, results: [...round.results, { form: item.form, correct }],
-      queue: correct ? round.queue : [...round.queue, { ...item, choices: shuffle(item.choices) }] });
+      queue: correct ? round.queue : [...round.queue, 'cue' in item ? { ...item, choices: shuffle(item.choices) } : item] });
     // The time is the answer's identity.
     const at = lastAt.current = Math.max(Date.now(), lastAt.current + 1);
     void waitingSave(saveDrill(value.log, { at, day: studyDayKey(new Date(at), plan.rollover), form: item.form, id: item.id, correct }, device))
@@ -128,7 +131,7 @@ export function DrillTask({ drill }: { drill: Drill }) {
 
 function End({ round }: { round: Round }) {
   const right = round.results.filter(r => r.correct).length;
-  const missed = [...new Set(round.results.filter(r => !r.correct).map(r => r.form))].flatMap(form => forms[form] ? [pattern[forms[form]]] : []);
+  const missed = [...new Set(round.results.filter(r => !r.correct).map(r => r.form))].flatMap(form => forms[form] ? [pattern[forms[form]]] : reasons[form - firstUse] ? [particleName(reasons[form - firstUse])] : []);
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => { top.current?.focus({ preventScroll: true }); }, []);
   return (
@@ -141,7 +144,38 @@ function End({ round }: { round: Round }) {
   );
 }
 
+const Ruby = ({ pieces }: { pieces: Piece[] }) => pieces.map((p, i) => p.ruby ? <ruby key={i}>{p.text}<rt>{p.ruby}</rt></ruby> : <span key={i}>{p.text}</span>);
+
+function AskParticle({ item, answered }: { item: ParticleQuestion; answered: boolean }) {
+  return (
+    <div className="jlpt-drill-sentence" lang="ja">
+      <Ruby pieces={item.before} />
+      {answered ? <strong>{item.right}</strong> : <span className="jlpt-drill-blank" role="img" lang="ko" aria-label={copy.blank} />}
+      <Ruby pieces={item.after} />
+    </div>
+  );
+}
+
+function AskVerb({ item }: { item: VerbQuestion }) {
+  return (
+    <div className="jlpt-drill-word">
+      <strong lang="ja">{item.word}</strong>
+      {item.reading !== item.word && <span lang="ja">{item.reading}</span>}
+      <span>{item.meaning}</span>
+    </div>
+  );
+}
+
+/** The recording of the deck, once the answer is out. */
+function Listen({ file }: { file?: string }) {
+  const { prefs } = useApp();
+  const { play } = usePreviewSound(resolveAudioRate(prefs));
+  const voice = resolveVoice(file);
+  return voice && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => play(voice.url)}>{copy.listen}</button>;
+}
+
 function Question({ item, chosen, again, choose }: { item: DrillQuestion; chosen?: string; again: boolean; choose: (text: string) => void }) {
+  const verb = 'cue' in item ? item : undefined;
   const correct = chosen === item.right;
   const reason = useRef<HTMLDivElement>(null);
   // On a short screen or with large text it is below the edge.
@@ -150,15 +184,12 @@ function Question({ item, chosen, again, choose }: { item: DrillQuestion; chosen
   useEffect(() => { ask.current?.focus({ preventScroll: true }); }, []);
   return <>
     <div ref={ask} className="jlpt-drill-ask" tabIndex={-1}>
-      <div className="jlpt-drill-word">
-        <strong lang="ja">{item.word}</strong>
-        {item.reading !== item.word && <span lang="ja">{item.reading}</span>}
-        <span>{item.meaning}</span>
-      </div>
-      <div className="jlpt-muted">{again ? copy.again : copy.ask}</div>
-      <div className="jlpt-drill-cue"><strong>“{item.cue}”</strong> {item.polite !== undefined && <span className="jlpt-optional">{item.polite ? copy.polite : copy.casual}</span>}</div>
+      {verb ? <AskVerb item={verb} /> : <AskParticle item={item as ParticleQuestion} answered={chosen !== undefined} />}
+      {!verb && <div>{item.meaning}</div>}
+      <div className="jlpt-muted">{again ? copy.again : verb ? copy.ask : copy.askParticle}</div>
+      {verb && <div className="jlpt-drill-cue"><strong>“{verb.cue}”</strong> {verb.polite !== undefined && <span className="jlpt-optional">{verb.polite ? copy.polite : copy.casual}</span>}</div>}
     </div>
-    <div className="jlpt-q-list" role="group" aria-label={copy.choices}>
+    <div className={'jlpt-q-list' + (verb ? '' : ' jlpt-drill-row')} role="group" aria-label={copy.choices}>
       {item.choices.map((text, i) => (
         <button key={text} type="button" className="jlpt-q-choice" disabled={chosen !== undefined} onClick={() => choose(text)}
           data-answer={chosen === undefined ? undefined : text === item.right ? 'right' : text === chosen ? 'wrong' : undefined}>
@@ -167,10 +198,13 @@ function Question({ item, chosen, again, choose }: { item: DrillQuestion; chosen
       ))}
     </div>
     {/* The space is there before the answer, so nothing moves when it comes. */}
-    <div ref={reason} className="jlpt-drill-why" role="status" data-correct={chosen === undefined ? undefined : correct}>
+    <div ref={reason} className="jlpt-drill-why" role="status" data-sound={!verb && !!(item as ParticleQuestion).audio} data-correct={chosen === undefined ? undefined : correct}>
       {chosen !== undefined && <>
-        <div><strong>{correct ? copy.right : copy.wrong}</strong> <span lang="ja">{item.right}{item.rightReading !== item.right && ` (${item.rightReading})`}</span></div>
-        {!correct && <div>{drillReason(item.why(chosen))}</div>}
+        <div className="jlpt-line">
+          <div><strong>{correct ? copy.right : copy.wrong}</strong> <span lang="ja">{item.right}{verb && verb.rightReading !== item.right && ` (${verb.rightReading})`}</span></div>
+          {!verb && <Listen file={(item as ParticleQuestion).audio} />}
+        </div>
+        {!correct && <div>{verb ? drillReason(verb.why(chosen)) : particleReason[(item as ParticleQuestion).use]}</div>}
       </>}
     </div>
   </>;

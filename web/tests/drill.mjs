@@ -1,4 +1,4 @@
-// The daily practice of verb forms, from the row on the 오늘 page to the answers in the collection.
+// The daily practice of verb forms and particles, from the row on the 오늘 page to the answers in the collection.
 // TODAY_CHROME=1 npx vitest run --configLoader native src/__tests__/ankiRpc.test.ts -t 'practises the forms'
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -21,8 +21,8 @@ export async function drill({ baseUrl, headers, log, stored }) {
       body: '<div id="root"></div><script type="module" src="/main.js"></script>' }));
     await page.route(baseUrl + '/main.js', r => r.fulfill({ contentType: 'application/javascript', body: main }));
     const open = async (hash = '#/jlpt') => { await page.goto('about:blank'); await page.goto(baseUrl + '/index.html' + hash); };
-    const row = page.locator('.jlpt-task').filter({ hasText: '동사 활용 연습' });
-    const sheet = page.getByRole('dialog', { name: '동사 활용 연습' });
+    const row = page.locator('.jlpt-task').filter({ hasText: '활용·조사 연습' });
+    const sheet = page.getByRole('dialog', { name: '활용·조사 연습' });
     const choices = sheet.locator('.jlpt-q-choice');
     const next = sheet.locator('footer button');
     const settle = () => page.waitForTimeout(350); // Buttons that just appeared take no tap for 300 ms.
@@ -34,9 +34,15 @@ export async function drill({ baseUrl, headers, log, stored }) {
     /** Answers the question on screen and tells whether the choice was right. */
     async function answer(at) {
       await settle();
-      assert.equal(await choices.count(), 4);
+      // Particles have three choices or four, and the recording comes only after the answer.
+      const blank = await sheet.getByRole('img', { name: '빈칸' }).count();
+      const count = await choices.count();
+      assert.ok(blank ? count === 3 || count === 4 : count === 4, String(count));
+      assert.equal(await sheet.getByRole('button', { name: '문장 듣기' }).count(), 0);
       assert.equal(await next.isDisabled(), true);
+      at %= count;
       await choices.nth(at).click();
+      assert.equal(await sheet.getByRole('button', { name: '문장 듣기' }).count(), blank);
       const right = await choices.nth(at).getAttribute('data-answer') === 'right';
       await sheet.getByText(right ? '맞았어요' : '틀렸어요', { exact: true }).waitFor();
       assert.equal(await sheet.locator('[data-answer="right"]').count(), 1);
@@ -46,9 +52,9 @@ export async function drill({ baseUrl, headers, log, stored }) {
     }
 
     await open();
-    await row.getByText('배운 동사로 형태 바꾸기').waitFor();
+    await row.getByText('배운 동사 형태 바꾸기와 조사 고르기').waitFor();
     await settle();
-    const start = row.getByRole('button', { name: '동사 활용 연습 시작' });
+    const start = row.getByRole('button', { name: '활용·조사 연습 시작' });
     // The rest of a double tap lands on a choice or beside the sheet. It answers and closes nothing.
     await start.dblclick({ delay: 20 });
     await sheet.getByText('1 / 10', { exact: true }).waitFor();
@@ -109,12 +115,14 @@ export async function drill({ baseUrl, headers, log, stored }) {
     const saved = await log();
     assert.deepEqual(saved.map(r => !!r[4]), results);
     assert.equal(new Set(saved.map(r => r[0])).size, 10);
+    // Four of ten are particles, and two of the six after the restart.
+    assert.ok(saved.filter(r => r[2] >= 100).length >= 2, JSON.stringify(saved));
     await settle();
     await sheet.getByRole('button', { name: '닫기' }).last().click();
     await row.getByText(`한 번에 ${right}/10 정답`).waitFor();
     // Keys: a number answers, Enter goes on. Held down, it does not run past the explanation.
     await settle();
-    await row.getByRole('button', { name: '동사 활용 연습 더 풀기' }).click();
+    await row.getByRole('button', { name: '활용·조사 연습 더 풀기' }).click();
     await settle();
     await choices.nth(1).focus();
     await hold(8);

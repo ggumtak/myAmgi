@@ -11,8 +11,9 @@ export function monthDay(date: string) {
 function guidance(plan: Plan) {
   const { time, pace } = plan;
   if (time.pause) return time.pause;
+  // The amounts stand right above and the label says how long the measuring takes.
+  if (pace.status === paceStatus.warming) return null;
   const required = `하루 단어 약 ${Math.ceil(pace.words.required ?? 0)}개, 문법 약 ${Math.ceil(pace.grammar.required ?? 0)}개가 필요해요.`;
-  if (pace.status === '측정 중') return `목표 설정 후 ${MIN_DAYS}일 동안 속도를 측정해요. ${required}`;
   if (pace.status === '측정 필요') return `${required}`;
   if (pace.status === '순조로움') return `목표에 맞게 잘 가고 있어요.`;
   const subject = !pace.grammar.gap ? '단어 ' : !pace.words.gap ? '문법 ' : '총 ';
@@ -69,6 +70,7 @@ export function PaceSummary({ plan, amounts, children }: {
   plan: Plan; amounts: Record<Course, number>; children: ReactNode;
 }) {
   const { goal, reviews, pace } = plan;
+  const advice = guidance(plan);
   // What the session gives, so the start button keeps the promise made above it.
   const { kanji, words, grammar } = amounts;
   const { needed, warning } = studyTime(plan, amounts, plan.daily.minutes);
@@ -112,7 +114,7 @@ export function PaceSummary({ plan, amounts, children }: {
           </div>
         </div>
       )}
-      <div className="jlpt-guidance">{guidance(plan)}</div>
+      {advice && <div className="jlpt-guidance">{advice}</div>}
       <div className="jlpt-next">
         <StoppingPoint stop={pace.status === '지연' ? undefined : plan.stop} />
         {children}
