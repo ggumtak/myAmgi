@@ -36,6 +36,7 @@ import {
 } from './ui';
 import { StreakDetails } from './components/study/StreakDetails';
 import { invalidatePlan, useTodayView } from './jlpt/availability';
+import { START_HASH } from './jlpt/startOnce';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
 import { AddActionSheet } from './components/decks/AddActionSheet';
@@ -67,6 +68,7 @@ function JlptView(props: React.ComponentProps<typeof import('./jlpt/JlptView').d
   const View = useTodayView();
   return <View {...props} />;
 }
+const studyWait = <div className="amgi-study-wait"><LoadingState fill /></div>;
 function StudyView(props: StudyViewProps) {
   useEffect(invalidatePlan, []);
   const [entry] = useState(() => prefetchedStudy ?? LazyStudyView);
@@ -80,7 +82,7 @@ function StudyView(props: StudyViewProps) {
   }, [game]);
   // Allow the existing loading indicator to paint before mounting the card frame.
   const Screen = useDeferredValue(entry, null);
-  return Screen && (game === null || ready) ? <Screen {...props} /> : <LoadingState fill />;
+  return Screen && (game === null || ready) ? <Screen {...props} /> : studyWait;
 }
 const BrowserView = lazyRoute(() =>
   import('./components/browser/BrowserView').then((m) => ({ default: m.BrowserView }))
@@ -909,7 +911,7 @@ function AppShell() {
   // page, and navigating elsewhere clears it.
   const renderRouteContent = () => (
     <AppErrorBoundary resetOnHashChange routeHash={visitedStudy.current ? undefined : hash}>
-      <Suspense fallback={<LoadingState fill />}>{renderRouteSwitch()}</Suspense>
+      <Suspense fallback={isStudy || hash === START_HASH ? studyWait : <LoadingState fill />}>{renderRouteSwitch()}</Suspense>
     </AppErrorBoundary>
   );
 

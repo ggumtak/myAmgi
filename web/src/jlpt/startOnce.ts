@@ -19,6 +19,8 @@ export function useStartOnce(failed: boolean) {
   const [wish, setWish] = useState<'cards' | Skill | undefined>(() => typeof window === 'undefined' ? undefined
     : window.location.hash === START_HASH ? 'cards' : linkedSkill(window.location.hash));
   const on = wish === 'cards';
+  // The session's address opens a moment later. Until then this page is still the one on screen.
+  const [leaving, setLeaving] = useState(false);
   // `there`: standing on the JLPT page that was behind this entry, so a session goes on top of it.
   const [behind, setBehind] = useState<'no' | 'going' | 'there'>(() => on && marked() ? 'going' : 'no');
   const looked = useRef(false);
@@ -37,10 +39,11 @@ export function useStartOnce(failed: boolean) {
     return () => document.removeEventListener('visibilitychange', hide);
   }, [wish, cancel]);
   return {
-    on, skill: on ? undefined : wish, cancel, settled: behind !== 'going',
+    on, covered: on || leaving, skill: on ? undefined : wish, cancel, settled: behind !== 'going',
     /** True the first time only. What had failed by then was read for an earlier visit. */
     firstLook: () => !looked.current && (looked.current = true),
     go(hash: string) {
+      setLeaving(true);
       cancel();
       if (behind !== 'there') return replaceEntry(hash);
       window.location.hash = hash;

@@ -1560,6 +1560,30 @@ button.amgi-chip {
   color: #000000;
 }
 
+/* The reviewer before it is there: the dots stand where its own will be, below its 56px bar. */
+.amgi-study-wait {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  padding-top: calc(56px + var(--safe-top));
+  background: var(--bg);
+}
+
+/* Only a wait long enough to wonder about offers the way back. */
+.amgi-study-wait > .amgi-btn {
+  position: absolute;
+  top: calc(var(--safe-top) + 4px);
+  left: calc(var(--safe-left) + 4px);
+  animation: amgi-wait-back 1s step-end;
+}
+
+@keyframes amgi-wait-back {
+  from { visibility: hidden; }
+  to { visibility: visible; }
+}
+
 /* Legacy single-element spinner (`<div class="spinner"/>`): drawn as three dots */
 .spinner {
   position: relative;
