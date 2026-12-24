@@ -51,7 +51,8 @@ export function useDrill(plan: Plan, hold = false) {
   const shown = useRef(round);
   shown.current = round;
   useEffect(() => () => {
-    if (shown.current) interrupted = { round: shown.current, source: kept.current, level, at: Date.now() };
+    // Leaving for another page changes the address first. That round is over.
+    if (shown.current && /^#\/jlpt(\?|$)/.test(window.location.hash)) interrupted = { round: shown.current, source: kept.current, level, at: Date.now() };
   }, [level]);
   const [answers, setAnswers] = useState(0);
   const lastAt = useRef(0);
@@ -90,11 +91,17 @@ export function useDrill(plan: Plan, hold = false) {
   }
   const next = () => setRound(r => r && { ...r, at: r.at + 1, chosen: undefined });
 
+  function close() {
+    setRound(undefined);
+    // Answers that could not reach the collection the first time try again now.
+    if (log) void repairDrill(log, device).catch(() => {});
+  }
+
   return { pending: !value && !data?.failed, failed: !value && !!data?.failed, retry: source.retry,
     ready: !!value && value.verbs.length >= roundSize, few: !!value && value.verbs.length > 0 && value.verbs.length < roundSize,
     count: today.length, right: today.filter(row => row.correct).length,
     todo: !!value && value.verbs.length >= roundSize && today.length < roundSize,
-    scale: resolveFontScale(prefs), round, open, choose, next, close: () => setRound(undefined) };
+    scale: resolveFontScale(prefs), round, open, choose, next, close };
 }
 type Drill = ReturnType<typeof useDrill>;
 
@@ -122,8 +129,10 @@ export function DrillTask({ drill }: { drill: Drill }) {
 function End({ round }: { round: Round }) {
   const right = round.results.filter(r => r.correct).length;
   const missed = [...new Set(round.results.filter(r => !r.correct).map(r => r.form))].flatMap(form => forms[form] ? [pattern[forms[form]]] : []);
+  const top = useRef<HTMLDivElement>(null);
+  useEffect(() => { top.current?.focus({ preventScroll: true }); }, []);
   return (
-    <div className="jlpt-drill-end" role="status">
+    <div ref={top} className="jlpt-drill-end" role="status" tabIndex={-1}>
       <strong>{copy.end(round.results.length)}</strong>
       <div>{missed.length ? copy.score(right, round.results.length) : copy.perfect(round.results.length)}</div>
       {missed.length > 0 && <div className="jlpt-drill-missed">{copy.look} {missed.map(form => <span key={form} lang="ja">{form}</span>)}</div>}
@@ -199,12 +208,12 @@ export function DrillSheet({ drill }: { drill: Drill }) {
   const total = before + round.first;
   return (
     <SheetOrDialog open title={copy.name} onClose={steady(drill.close)} footer={item
-      ? <button ref={button} type="button" className="amgi-btn amgi-btn-blue" disabled={!answered} onClick={next}
+      ? <button key="next" ref={button} type="button" className="amgi-btn amgi-btn-blue" disabled={!answered} onClick={next}
           onKeyDown={event => { if (event.repeat) event.preventDefault(); }}>
           {round.at + 1 === round.queue.length && answered ? copy.result : copy.next}</button>
       : <>
-        <button type="button" className="amgi-btn amgi-btn-secondary" onClick={steady(drill.open)}>{copy.moreTen}</button>
-        <button type="button" className="amgi-btn amgi-btn-primary" onClick={steady(drill.close)}>{copy.close}</button>
+        <button key="more" type="button" className="amgi-btn amgi-btn-secondary" onClick={steady(drill.open)}>{copy.moreTen}</button>
+        <button key="close" type="button" className="amgi-btn amgi-btn-primary" onClick={steady(drill.close)}>{copy.close}</button>
       </>}>
       <div className="jlpt-section jlpt-drill" style={{ '--jlpt-scale': drill.scale } as CSSProperties}>
         <div ref={top} className="jlpt-drill-bar">

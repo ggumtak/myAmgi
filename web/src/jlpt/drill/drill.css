@@ -19,7 +19,7 @@
 .jlpt-drill-why[data-correct] strong { color: var(--orange-text); }
 .jlpt-drill-why[data-correct="true"] { background: var(--green-soft); }
 .jlpt-drill-why[data-correct="true"] strong { color: var(--green-text); }
-.jlpt-drill-end { display: grid; gap: 8px; padding-block: 12px; }
+.jlpt-drill-end { display: grid; gap: 8px; padding-block: 12px; outline: none; }
 .jlpt-drill-end > strong { font-size: 1.25rem; }
 .jlpt-drill-missed { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .jlpt-drill-missed span { white-space: nowrap; }

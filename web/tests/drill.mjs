@@ -26,6 +26,11 @@ export async function drill({ baseUrl, headers, log, stored }) {
     const choices = sheet.locator('.jlpt-q-choice');
     const next = sheet.locator('footer button');
     const settle = () => page.waitForTimeout(350); // Buttons that just appeared take no tap for 300 ms.
+    /** Enter held down where the focus is. The first one is a press, the others are repeats. */
+    async function hold(times) {
+      for (let i = 0; i < times; i++) { await page.keyboard.down('Enter'); await page.waitForTimeout(80); }
+      await page.keyboard.up('Enter');
+    }
     /** Answers the question on screen and tells whether the choice was right. */
     async function answer(at) {
       await settle();
@@ -94,8 +99,9 @@ export async function drill({ baseUrl, headers, log, stored }) {
     for (let i = 0; i < again; i++) {
       await sheet.getByText(`다시 풀기 ${i + 1} / ${again}`, { exact: true }).waitFor();
       await answer(0);
-      // The rest of a double tap on the last one does not start ten more.
-      await next.dblclick({ delay: 20 });
+      // Neither the rest of a double tap on the last one nor Enter held down on it starts ten more.
+      if (i % 2) await next.dblclick({ delay: 20 });
+      else await hold(i + 1 < again ? 1 : 8);
     }
     await sheet.getByText('10문제를 모두 풀었어요').waitFor();
     const right = results.filter(Boolean).length;
@@ -110,13 +116,22 @@ export async function drill({ baseUrl, headers, log, stored }) {
     await settle();
     await row.getByRole('button', { name: '동사 활용 연습 더 풀기' }).click();
     await settle();
-    await page.keyboard.press('2');
+    await choices.nth(1).focus();
+    await hold(8);
     await sheet.locator('.jlpt-drill-why[data-correct]').waitFor();
-    await settle();
-    await next.dispatchEvent('keydown', { key: 'Enter', repeat: true });
     await sheet.getByText('1 / 10', { exact: true }).waitFor();
     await page.keyboard.press('Enter');
     await sheet.getByText('2 / 10', { exact: true }).waitFor();
-    assert.equal((await log()).length, 11);
+    await settle();
+    await page.keyboard.press('2');
+    await sheet.locator('.jlpt-drill-why[data-correct]').waitFor();
+    // Leaving for another page ends the round. Coming back soon does not open it again.
+    await page.evaluate(() => { location.hash = '#/decks'; });
+    await page.locator('.jlpt-page').waitFor({ state: 'detached' });
+    await page.evaluate(() => { location.hash = '#/jlpt'; });
+    await row.waitFor();
+    await settle();
+    assert.equal(await sheet.count(), 0);
+    assert.equal((await log()).length, 12);
   } finally { await browser.close(); }
 }

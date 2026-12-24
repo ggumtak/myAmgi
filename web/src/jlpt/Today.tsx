@@ -114,7 +114,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
   const session = useSession(plan.practice);
   const drill = useDrill(plan, !!start?.covered);
   const after = plan.questionsPending || drill.pending ? undefined : drill.todo ? drillStep : nextSteps(plan)[0];
-  const finished = !after && !!plan.practice && !plan.questionsPending && !questionRetry && !drill.pending;
+  const finished = !after && !!plan.practice && !plan.questionsPending && !questionRetry && !drill.pending && !drill.failed;
   const offers = useMemo(() => ({ kanji: offer(plan, work, 'kanji'), words: offer(plan, work, 'words'), grammar: offer(plan, work, 'grammar') }), [plan, work]);
   const amounts = { kanji: offers.kanji.given, words: plan.failedCourses?.has('words') ? words.remaining : offers.words.given,
     grammar: plan.failedCourses?.has('grammar') ? grammar.remaining : offers.grammar.given };
