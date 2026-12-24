@@ -23,3 +23,7 @@
 .jlpt-drill-end > strong { font-size: 1.25rem; }
 .jlpt-drill-missed { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .jlpt-drill-missed span { white-space: nowrap; }
+.jlpt-drill-sentence { font-size: 1.25rem; line-height: 2.1; }
+.jlpt-drill-sentence strong { color: var(--blue-text); }
+.jlpt-drill-blank { display: inline-block; width: 2.2em; height: 1.3em; margin-inline: 2px; border: 2px dashed var(--line-strong, var(--text-2)); border-radius: 8px; vertical-align: middle; }
+.jlpt-drill-why .amgi-btn { margin-top: 8px; }
