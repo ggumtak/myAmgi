@@ -153,7 +153,8 @@ export function DrillSheet({ drill }: { drill: Drill }) {
   const item = round?.queue[round.at];
   const answered = round?.chosen !== undefined;
   useEffect(() => { if (answered) button.current?.focus({ preventScroll: true }); }, [answered]);
-  useEffect(() => top.current?.scrollIntoView({ block: 'end' }), [round?.at]);
+  // In braces: a newer Chrome returns a promise here, and React would call it as the cleanup.
+  useEffect(() => { top.current?.scrollIntoView({ block: 'end' }); }, [round?.at]);
   useEffect(() => {
     if (!item || answered) return;
     function key(event: KeyboardEvent) {
