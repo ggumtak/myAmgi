@@ -21,9 +21,10 @@ export async function loadDrill(level: Level, signal?: AbortSignal): Promise<Dri
     const rows = await startedRows(words, '어휘', levels, ['Word', 'Reading', 'Meaning', 'PartOfSpeech', 'ConjugationDetails'], 'PartOfSpeech', '동사', signal);
     // The words whose particle was missed come along.
     const missed = drillRows(log, {}).slice(-60).filter(row => !row.correct && row.form >= firstUse).map(row => row.id);
-    const ids = [...new Set([...missed, ...await startedIds(words, '어휘', sample, signal)])];
-    const notes = await wordRows(words, '어휘', levels, { ids }, signal);
-    last = { key, at: Date.now(), sentences: notes.flatMap(({ id, fields }) => particleQuestions(id, fields.ExamplesRendered)), verbs: rows.flatMap(({ id, fields }) => studiedVerb(id, fields) ?? []) };
+    const verbs = rows.flatMap(({ id, fields }) => studiedVerb(id, fields) ?? []);
+    const ids = verbs.length < roundSize ? [] : [...new Set([...missed, ...await startedIds(words, '어휘', sample, signal)])];
+    const notes = ids.length ? await wordRows(words, '어휘', levels, { ids }, signal) : [];
+    last = { key, at: Date.now(), verbs, sentences: notes.flatMap(({ id, fields }) => particleQuestions(id, fields.ExamplesRendered)) };
   }
   return { log, verbs: last.verbs, sentences: last.sentences };
 }

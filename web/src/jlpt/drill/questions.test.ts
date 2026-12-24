@@ -57,6 +57,13 @@ it('never asks a verb twice in a round and fills it when few forms fit', () => {
   expect(new Set(round.map(q => q.id)).size).toBe(10);
   expect(new Set(round.map(q => q.form)).size).toBe(10);
   expect(buildRound(many, [], 4)).toHaveLength(4);
+  // Neither a word asked earlier that day nor one that has a particle question in this round.
+  const particle = { form: 100, id: '3', meaning: '', right: 'に', choices: ['に'], use: '乗る' as const, before: [], after: [] };
+  for (let i = 0; i < 20; i++) {
+    const rest = buildRound(many, [], 6, [particle], ['1', '2']).map(q => q.id);
+    expect(rest).toContain('3');
+    expect(new Set([...rest, '1', '2']).size).toBe(8);
+  }
   const only = many.map(v => ({ ...v, forms: ['masu' as const] }));
   expect(buildRound(only, [])).toHaveLength(3);
   vi.spyOn(Math, 'random').mockReturnValue(0);

@@ -9,7 +9,8 @@ export const particles: Particle[] = ['を', 'に', 'が', 'で', 'と'];
 export interface Piece { text: string; ruby?: string }
 export interface Sentence { pieces: Piece[]; meaning: string; audio?: string; /** Where a piece of the text is a particle by itself. */ alone: Set<number> }
 
-const plain = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#(?:x27|39);/g, '\'').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const plain = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ')
+  .replace(/&#(?:x([0-9a-f]{1,4})|(\d{1,4}));/gi, (_, hex, decimal) => String.fromCodePoint(hex ? parseInt(hex, 16) : Number(decimal))).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
 /** The sentences of a note. The copy with the pitch marks says how every piece is read: a particle は is わ. */
 export function sentences(html: string): Sentence[] {
@@ -30,7 +31,8 @@ export function sentences(html: string): Sentence[] {
       at += written.length;
     }
     if (at !== pieces.reduce((n, p) => n + p.text.length, 0)) return [];
-    return [{ pieces, meaning: plain(meaning).trim(), audio: /<audio[^>]*\ssrc="([^"]+)"/.exec(part)?.[1], alone }];
+    const audio = /<audio[^>]*\ssrc="([^"]+)"/.exec(part)?.[1];
+    return [{ pieces, meaning: plain(meaning).trim(), audio: audio && plain(audio), alone }];
   });
 }
 
@@ -121,7 +123,11 @@ const rules: Rule[] = [
 export const reasons = ['乗る', '住む', '会う', '入る', '入れる', '着く', '座る', '通う', '参加する', '慣れる', '似る', '行く', '時', '分かる', '好き', '必要だ', '痛い', '見える', '足りる', '降る', '始まる', '起きる', '食べる', '出る', '降りる', '渡る', '曲がる', '働く', '電車で', '結婚する', 'なる', 'もらう', 'あげる', '話す', 'ある', 'ください', '見る', '道具', '言う', '思う', '一緒に', '閉まる', '時間', '興味', '勤める', '気をつける', 'について', '泊まる'] as const;
 export type Reason = typeof reasons[number];
 /** How the use is named at the end of a round, where it is more than the particle and the word. */
-const names: Partial<Record<Reason, string>> = { '道具': '道具で', '電車で': '電車で', '時間': '時間がある', 'あげる': '人にあげる', 'もらう': '人にもらう', '話す': '人に話す', '時': '〜時に' };
+const names: Partial<Record<Reason, string>> = {
+  '食べる': '〜を', '始まる': '〜が始まる・止まる', '閉まる': '〜が閉まる・壊れる', '降る': '〜が降る・吹く', '渡る': '〜を渡る・散歩する',
+  '見る': '〜を見る・聞く', '働く': '〜で働く・遊ぶ', '結婚する': '〜と結婚する・遊ぶ', 'について': '〜について・対して', '興味': '〜に興味がある',
+  '道具': '道具で', '電車で': '電車で', '時間': '時間がある', 'あげる': '人にあげる', 'もらう': '人にもらう', '話す': '人に話す', '時': '〜時に',
+};
 export const particleOf = Object.fromEntries(rules.map(r => [r.why, r.right])) as Record<Reason, Particle>;
 export const particleName = (why: Reason) => names[why] ?? '〜' + particleOf[why] + why;
 
@@ -135,6 +141,8 @@ export function blanks({ pieces, alone }: Sentence): Blank[] {
     const before = text.slice(0, at);
     const after = text.slice(at + 1);
     const rule = rules.find(r => r.right === right && r.after.test(after) && r.before.test(before));
+    // 教えてもらう and 聞かれる turn the direction around, and the reason with it.
+    if (rule && (rule.why === 'あげる' || rule.why === '話す') && /^[^、。]{0,12}?(ても?ら|ていただ|られ|[かさまらわ]れ[たてるま])/.test(after)) return [];
     if (!rule || !before || (right === 'を' && /^[^、。]{0,8}(た[いくか]|たが|[てで](ほし|欲し|ある|あり|あっ)|やす[いくか]|にく[いくか]|られ)/.test(after))) return [];
     // の + に / で reads as のに / ので.
     const wrong = /の$/.test(before) ? rule.wrong.filter(p => p !== 'に' && p !== 'で') : rule.wrong;

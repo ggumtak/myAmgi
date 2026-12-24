@@ -77,7 +77,7 @@ export async function wordRows(name: string, template: string, levels: readonly 
     last: last ?? 0, priority: priority ?? 0, fields: Object.fromEntries(fields.map((k, i) => [k, values[i] ?? ''])) }));
 }
 
-/** Fields of the words already started, for notes whose `within` field contains `part`. IDs stay decimal text. */
+/** Fields of the words already started and not suspended, for notes whose `within` field contains `part`. IDs stay decimal text. */
 export async function startedRows(name: string, template: string, levels: readonly string[], wanted: readonly string[],
   within: string, part: string, signal?: AbortSignal) {
   const type = await notetypeByName(name, signal);
@@ -86,18 +86,18 @@ export async function startedRows(name: string, template: string, levels: readon
   if (!type || ord < 0 || [...wanted, within, 'JLPT'].some(key => index(key) < 0)) return [];
   const result = await rows<[string, ...string[]]>(
     `select cast(n.id as text), ${wanted.map(() => 'field_at_index(n.flds, ?)').join(', ')} from cards c cross join notes n
-     where c.type!=0 and n.id=c.nid and n.mid=(select id from notetypes where name=?) and c.ord=?
+     where c.type!=0 and c.queue!=-1 and n.id=c.nid and n.mid=(select id from notetypes where name=?) and c.ord=?
        and field_at_index(n.flds, ?) in (${levels.map(() => '?').join(',')}) and instr(field_at_index(n.flds, ?), ?)>0`,
     [...wanted.map(index), name, ord, index('JLPT'), ...levels, index(within), part], signal);
   return result.map(([id, ...values]) => ({ id, fields: Object.fromEntries(wanted.map((key, i) => [key, values[i] ?? ''])) }));
 }
 
-/** Some of the words already started, by chance. */
+/** Some of the words already started and not suspended, by chance. */
 export async function startedIds(name: string, template: string, count: number, signal?: AbortSignal) {
   const ord = (await notetypeByName(name, signal))?.templates.findIndex(t => t.name === template) ?? -1;
   return ord < 0 ? [] : (await rows<[string]>(
     `select cast(n.id as text) from cards c cross join notes n
-     where c.type!=0 and n.id=c.nid and n.mid=(select id from notetypes where name=?)
+     where c.type!=0 and c.queue!=-1 and n.id=c.nid and n.mid=(select id from notetypes where name=?)
        and c.ord=? order by random() limit ?`, [name, ord, count], signal)).map(([id]) => id);
 }
 

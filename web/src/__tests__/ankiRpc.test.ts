@@ -17,7 +17,7 @@ import {
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
-import { collectionStamp, notetypeByName, questionReader, questionSource, rows, wordRows } from '../anki/noteFields';
+import { collectionStamp, notetypeByName, questionReader, questionSource, rows, startedIds, wordRows } from '../anki/noteFields';
 import { previewFields, previewNote } from '../components/notetypes/notetypePreview';
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
@@ -2195,16 +2195,18 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
 
   it('practises the forms of started verbs and keeps every first answer once', { timeout: 40000 }, async ctx => {
     if (!proc) return ctx.skip();
-    const { deck, notetypeId, ids, unseen } = await seedVerbs();
+    const { deck, notetypeId, ids, unseen, suspended } = await seedVerbs();
     ctx.onTestFinished(async () => {
       await decks.removeDecks([deck]);
       await notetypes.removeNotetype(notetypeId);
     });
     // Verbs are kept for a while, per level. Both engine orders run in this one module.
     const level = engineOrder ? 'N3' : 'N4';
-    const { verbs } = await loadDrill(level);
+    const { verbs, sentences } = await loadDrill(level);
     expect(verbs.map(v => v.id).sort()).toEqual(ids.map(String).sort());
     expect(verbs.map(v => v.id)).not.toContain(String(unseen));
+    expect(await startedIds('JLPT MAX덱 어휘', '어휘', 99)).not.toContain(String(suspended));
+    expect(new Set(sentences.map(q => q.id)).size).toBe(6);
     expect((await loadDrill(level, new AbortController().signal)).log.parts.size).toBe(0);
     if (!import.meta.env.TODAY_CHROME) return;
     const cards = async () => rows('select id,mod,type,queue,due,ivl,reps,lapses from cards order by id', []);

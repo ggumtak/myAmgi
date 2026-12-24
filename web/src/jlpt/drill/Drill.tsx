@@ -74,7 +74,7 @@ export function useDrill(plan: Plan, hold = false) {
   function open() {
     if (!value || value.verbs.length < roundSize) return;
     const before = today.length < roundSize ? today : [];
-    const queue = buildRound(value.verbs, rows, roundSize - before.length, value.sentences);
+    const queue = buildRound(value.verbs, rows, roundSize - before.length, value.sentences, before.map(row => row.id));
     if (!queue.length) return;
     setRound({ results: before.map(({ form, correct }) => ({ form, correct })), queue, first: queue.length, at: 0, stamp: value.log.stamp });
   }
@@ -84,7 +84,7 @@ export function useDrill(plan: Plan, hold = false) {
     const correct = text === item.right;
     if (round.at >= round.first) return setRound({ ...round, chosen: text });
     setRound({ ...round, chosen: text, results: [...round.results, { form: item.form, correct }],
-      queue: correct ? round.queue : [...round.queue, { ...item, choices: shuffle(item.choices) }] });
+      queue: correct ? round.queue : [...round.queue, 'cue' in item ? { ...item, choices: shuffle(item.choices) } : item] });
     // The time is the answer's identity.
     const at = lastAt.current = Math.max(Date.now(), lastAt.current + 1);
     void waitingSave(saveDrill(value.log, { at, day: studyDayKey(new Date(at), plan.rollover), form: item.form, id: item.id, correct }, device))
@@ -150,7 +150,7 @@ function AskParticle({ item, answered }: { item: ParticleQuestion; answered: boo
   return (
     <div className="jlpt-drill-sentence" lang="ja">
       <Ruby pieces={item.before} />
-      {answered ? <strong>{item.right}</strong> : <span className="jlpt-drill-blank" role="img" aria-label={copy.blank} />}
+      {answered ? <strong>{item.right}</strong> : <span className="jlpt-drill-blank" role="img" lang="ko" aria-label={copy.blank} />}
       <Ruby pieces={item.after} />
     </div>
   );
@@ -200,9 +200,11 @@ function Question({ item, chosen, again, choose }: { item: DrillQuestion; chosen
     {/* The space is there before the answer, so nothing moves when it comes. */}
     <div ref={reason} className="jlpt-drill-why" role="status" data-sound={!verb && !!(item as ParticleQuestion).audio} data-correct={chosen === undefined ? undefined : correct}>
       {chosen !== undefined && <>
-        <div><strong>{correct ? copy.right : copy.wrong}</strong> <span lang="ja">{item.right}{verb && verb.rightReading !== item.right && ` (${verb.rightReading})`}</span></div>
+        <div className="jlpt-line">
+          <div><strong>{correct ? copy.right : copy.wrong}</strong> <span lang="ja">{item.right}{verb && verb.rightReading !== item.right && ` (${verb.rightReading})`}</span></div>
+          {!verb && <Listen file={(item as ParticleQuestion).audio} />}
+        </div>
         {!correct && <div>{verb ? drillReason(verb.why(chosen)) : particleReason[(item as ParticleQuestion).use]}</div>}
-        {!verb && <Listen file={(item as ParticleQuestion).audio} />}
       </>}
     </div>
   </>;

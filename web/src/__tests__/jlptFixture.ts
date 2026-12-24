@@ -158,7 +158,8 @@ const verbs = `飲む のむ 마시다 5단동사·타동사 飲みます 飲ま
 /** Twelve started verbs with the part of speech and form table of the real deck, and one not started. */
 const particleExamples: Record<string, string> = {
   座る: sentenceHtml('[椅子|いす]{に}[座|すわ]る。', '의자에 앉다.'),
-  行く: sentenceHtml('[駅|えき]{に}[行|い]く。', '역에 가다.'),
+  行く: sentenceHtml('[妹|いもうと]は[毎朝|まいあさ]バスに[乗|の]って[町|まち]のはずれにある[大|おお]きな[学校|がっこう]{に}[行|い]く。',
+    '여동생은 매일 아침 버스를 타고 마을 변두리에 있는 큰 학교에 간다.'),
   帰る: sentenceHtml('バス{で}[帰|かえ]る。', '버스로 돌아가다.'),
   買う: sentenceHtml('パン{を}[買|か]った。', '빵을 샀다.'),
   話す: sentenceHtml('[先生|せんせい]{に}[相談|そうだん]した。', '선생님께 상담했다.'),
@@ -176,8 +177,11 @@ export async function seedVerbs() {
   for (const verb of verbs) ids.push(await add(verb));
   const cards = await Promise.all((await anki.searchCards('deck:Synthetic::Verbs')).map(id => anki.getCard(id)));
   await anki.updateCards(cards.map(c => ({ ...c, ctype: 2, queue: 2, interval: 10, due: 3 })));
+  // A suspended word was set aside on purpose.
+  const suspended = await add(['降りる', 'おりる', '내리다', '1단동사·자동사', '降ります', '降りない', '降りて', '降りた']);
+  await anki.updateCards((await Promise.all((await anki.searchCards('nid:' + suspended)).map(id => anki.getCard(id)))).map(c => ({ ...c, ctype: 2, queue: -1, interval: 10, due: 3 })));
   const unseen = await add(['泳ぐ', 'およぐ', '헤엄치다', '5단동사·자동사', '泳ぎます', '泳がない', '泳いで', '泳いだ']);
-  return { deck, notetypeId, ids, unseen };
+  return { deck, notetypeId, ids, unseen, suspended };
 }
 
 /** Two notes of types that have no field for a reading. The second has none of the usual names at all. */

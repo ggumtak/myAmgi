@@ -5,7 +5,7 @@
 .jlpt-drill-bar i[data-now] { background: var(--blue); }
 .jlpt-drill-bar i[data-correct="true"] { background: var(--green); }
 .jlpt-drill-bar i[data-correct="false"] { background: var(--orange); }
-.jlpt-drill-ask { display: grid; gap: 6px; outline: none; }
+.jlpt-drill-ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; outline: none; }
 .jlpt-drill-word { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .jlpt-drill-word strong { font-size: 1.5rem; }
 .jlpt-drill-cue strong { font-size: 1.25rem; }
@@ -23,11 +23,12 @@
 .jlpt-drill-end > strong { font-size: 1.25rem; }
 .jlpt-drill-missed { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .jlpt-drill-missed span { white-space: nowrap; }
-.jlpt-drill-sentence { font-size: 1.25rem; line-height: 2.1; }
-.jlpt-drill-sentence strong { color: var(--blue-text); }
+.jlpt-drill-sentence { font-size: min(calc(1.25rem * var(--jlpt-scale)), 10vw); line-height: 2.1; }
+.jlpt-drill-sentence, .jlpt-drill-sentence * { word-break: normal; }
+.jlpt-drill-sentence strong { display: inline-block; min-width: 2.2em; margin-inline: 2px; text-align: center; color: var(--blue-text); }
 .jlpt-drill-blank { display: inline-block; width: 2.2em; height: 1.3em; margin-inline: 2px; border: 2px dashed var(--line-strong, var(--text-2)); border-radius: 8px; vertical-align: middle; }
-.jlpt-drill-why[data-sound="true"] { min-height: calc(4.5rem + 56px); }
-.jlpt-drill-why .amgi-btn { margin-top: 8px; }
-.jlpt-drill .jlpt-drill-row { display: flex; }
-.jlpt-drill-row > .jlpt-q-choice { flex: 1; min-width: 0; justify-content: center; }
-.jlpt-drill-row .jlpt-q-jp { flex: none; font-size: 1.25rem; }
+.jlpt-drill-why[data-sound="true"] { min-height: calc(3.75rem + 64px); }
+.jlpt-drill .jlpt-drill-row { display: flex; flex-wrap: wrap; }
+.jlpt-drill .jlpt-drill-row > .jlpt-q-choice { flex: 1; min-width: min-content; justify-content: center; gap: 6px; padding-inline: 4px; }
+.jlpt-drill-row > .jlpt-q-choice > span:first-child { width: 22px; height: 22px; flex-basis: 22px; }
+.jlpt-drill-row .jlpt-q-jp { flex: none; font-size: min(calc(1.25rem * var(--jlpt-scale)), 10vw); }

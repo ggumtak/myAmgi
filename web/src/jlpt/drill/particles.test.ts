@@ -19,6 +19,10 @@ it('asks only where one particle fits', () => {
   for (const text of ['[電車|でんしゃ]{に}[乗|の]り[換|か]える。', '[十分|じゅうぶん]{に}[食|た]べた。', '[足音|あしおと]{に}[気|き]づく。', '[水|みず]{を}[飲|の]みたい。',
     '[山|やま]{に}[登|のぼ]る。', '[仕事|しごと]{を}[終|お]わる。', '[質問|しつもん]{に}[答|こた]える。', '[試験|しけん]{に}[合格|ごうかく]する。', '[勉強|べんきょう]{に}なる。'])
     expect(asked(text), text).toEqual([]);
+  // The other direction needs another reason.
+  for (const text of ['[先生|せんせい]{に}[教|おし]えてもらった。', '[先生|せんせい]{に}[聞|き]かれた。', '[友達|ともだち]{に}[本|ほん]を[見|み]せてもらった。'])
+    expect(asked(text), text).toEqual([]);
+  expect(asked('[友達|ともだち]{に}[本|ほん]を[見|み]せた。')).toEqual(['に あげる をで']);
   // の with に or で reads as のに and ので.
   expect(asked('[話|はな]すの{が}[好|す]きです。')).toEqual(['が 好き をと']);
   expect(asked('[東京|とうきょう]{に}[住|す]んでいる。')).toEqual(['に 住む をが']);
@@ -50,4 +54,5 @@ it('brings back a missed use first and leaves out words answered lately', () => 
   expect(picked.at(-1)?.id).toBe('6');
   expect(picked).toHaveLength(5);
   expect(buildRound([], [], 10, pool(8))).toHaveLength(4);
+  expect(buildRound([], [], 10, pool(8), ['1', '2', '3', '4', '5', '6']).map(q => q.id).sort()).toEqual(['7', '8']);
 });

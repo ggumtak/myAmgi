@@ -115,16 +115,16 @@ export function pickParticles(pool: readonly ParticleQuestion[], log: readonly D
   return items;
 }
 
-/** Four of ten are particles, as far as the sentences go. */
-export function buildRound(verbs: readonly StudiedVerb[], log: readonly DrillRow[], count = roundSize, sentences: readonly ParticleQuestion[] = []): DrillQuestion[] {
-  const chosen = pickParticles(sentences, log, Math.round(count * 0.4));
-  return shuffle([...chosen, ...verbRound(verbs, log, count - chosen.length)]);
+/** Four of ten are particles, as far as the sentences go. No word comes twice, nor one of those already `asked`. */
+export function buildRound(verbs: readonly StudiedVerb[], log: readonly DrillRow[], count = roundSize, sentences: readonly ParticleQuestion[] = [], asked: readonly string[] = []): DrillQuestion[] {
+  const chosen = pickParticles(sentences.filter(q => !asked.includes(q.id)), log, Math.round(count * 0.4));
+  return shuffle([...chosen, ...verbRound(verbs, log, count - chosen.length, [...asked, ...chosen.map(q => q.id)])]);
 }
 
-function verbRound(verbs: readonly StudiedVerb[], log: readonly DrillRow[], count: number): VerbQuestion[] {
+function verbRound(verbs: readonly StudiedVerb[], log: readonly DrillRow[], count: number, taken: readonly string[]): VerbQuestion[] {
   const order = formOrder(log);
   const recent = new Set(log.slice(-20).map(row => row.id));
-  const used = new Set<string>();
+  const used = new Set(taken);
   const items: VerbQuestion[] = [];
   function pick(form: Form, missed?: string) {
     const fits = shuffle(verbs.filter(v => v.forms.includes(form) && !used.has(v.id)));
