@@ -205,6 +205,8 @@ class AutoUpdateTest {
 
     @Test fun commitsOnlyWhileNothingCanBegin() {
         assertTrue("val back = { stopped() || inFront() }" in source("update/AutoUpdate.kt"))
+        // Android holds the Do Not Disturb service of this app at FOREGROUND_SERVICE all the time.
+        assertTrue(Regex("""<= ActivityManager\.RunningAppProcessInfo\.IMPORTANCE_FOREGROUND\s""") in source("update/AutoUpdate.kt"))
         val install = source("update/AutoUpdate.kt").substringAfter("private fun install(").substringBefore("\n    }")
         var at = -1
         for (next in listOf("unused(app)", "api.ifIdle", "AppUpdater.stage(", "tryExclusive", "api.ifIdle", "installing = true",

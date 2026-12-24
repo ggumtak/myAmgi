@@ -119,7 +119,7 @@ internal object AutoUpdate {
         } finally {
             val undecided = answer.let { it == null || it == PackageInstaller.STATUS_FAILURE_ABORTED }
             val now = record(context)
-            if (counted && undecided && !now.refused && now.stops < STOPS && back()) save(context, now.copy(tries = now.tries - 1, stops = now.stops + 1))
+            if (counted && undecided && !now.refused && now.stops < STOPS && back()) save(context, now.copy(tries = (now.tries - 1).coerceAtLeast(0), stops = now.stops + 1))
         }
     }
 
@@ -199,9 +199,12 @@ internal object AutoUpdate {
         return runCatching { answer.get(5, TimeUnit.SECONDS) }.getOrDefault(false)
     }
 
-    /** What Android itself thinks, without waiting for the main thread. */
+    /**
+     * On screen, as Android sees it, without waiting for the main thread. Not the next step, a foreground
+     * service: while the app may silence the phone, Android keeps AppFocusCondition bound at that level day and night.
+     */
     private fun inFront() = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
-        .importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        .importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 
     private fun buildOf(context: Context, file: File): Long? =
         context.packageManager.getPackageArchiveInfo(file.path, 0)
