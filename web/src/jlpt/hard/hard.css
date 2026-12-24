@@ -1,0 +1,9 @@
+.jlpt-hard-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.jlpt-hard-card { position: relative; height: min(55dvh, 520px); border: var(--outline) solid var(--line); border-radius: var(--r-md); overflow: hidden; background: var(--surface); }
+.jlpt-hard-card > iframe { position: absolute; inset: 0; }
+.jlpt-hard-card > p { padding: 16px; }
+.jlpt-hard-list { list-style: none; padding: 0; margin: 0; overflow-wrap: anywhere; }
+.jlpt-hard-list > li:first-child > .jlpt-link-row { border-top: 0; }
+.jlpt-hard-list small { white-space: nowrap; }
+.jlpt-hard-answers { display: flex; gap: 10px; width: 100%; }
+.jlpt-hard-answers > .amgi-btn { flex: 1; }

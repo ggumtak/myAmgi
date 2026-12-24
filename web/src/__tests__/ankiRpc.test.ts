@@ -17,7 +17,7 @@ import {
 } from '../anki/rpc';
 import * as decks from '../anki/decks';
 import { configByPrefix, getConfigJson, setConfigJson } from '../anki/config';
-import { notetypeByName, questionReader, questionSource, rows, wordRows } from '../anki/noteFields';
+import { collectionStamp, notetypeByName, questionReader, questionSource, rows, wordRows } from '../anki/noteFields';
 import { previewFields, previewNote } from '../components/notetypes/notetypePreview';
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
@@ -43,6 +43,7 @@ import { detectMaterial, questions, grammar } from '../jlpt/scope';
 import { loadSnapshot, nextReview, readReviews } from '../jlpt/data';
 import { dailyKanji, dailyQuestions } from '../jlpt/dailyExtras';
 import { loadDrill } from '../jlpt/drill/drillData';
+import { loadHard } from '../jlpt/hard/hardData';
 import { readDrillLog } from '../jlpt/drill/drillLog';
 import { timing } from '../jlpt/reviewQueue';
 import type { ReviewKind } from '../jlpt/plan';
@@ -2140,6 +2141,45 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
       },
       reviews: async (id: number) => (await stats.cardStats((await notes.cardsOfNote(id))[0])).revlog?.length ?? 0,
     });
+  });
+
+  it('gathers the cards that failed on three days and leaves them as they are', { timeout: 60000 }, async ctx => {
+    if (!proc) return ctx.skip();
+    const { deck, notetypeId, ids } = await seedVerbs();
+    ctx.onTestFinished(async () => {
+      await decks.removeDecks([deck]);
+      await notetypes.removeNotetype(notetypeId);
+    });
+    const write = (sql: string, args: (string | number)[]) => rpc('runDbCommand', anki.generic.Json, anki.generic.Json,
+      { json: encodeJsonBytes({ kind: 'query', sql, args, first_row_only: false }) });
+    const cards = await rows<[string]>(`select cast(id as text) from cards where nid in (${ids.map(() => '?').join(',')}) order by id`, ids.map(String));
+    const { cutoff } = await timing();
+    const at = (day: number, n: number) => (cutoff - 43200 - day * 86400) * 1000 + n;
+    let n = 0;
+    const fail = async (card: number, days: number[], ease = 1, type = 1) => {
+      for (const day of days) for (let i = 0; i < 2; i++) await write('insert into revlog(id,cid,usn,ease,ivl,lastIvl,factor,time,type) values (?,?,-1,?,1,1,2500,1000,?)', [at(day, n++), cards[card][0], ease, type]);
+    };
+    await fail(0, [0, 1, 13]);
+    await fail(1, [2, 3, 4, 5]);
+    // Two days only, one day out of the window, passed answers, a change of schedule, and a suspended card.
+    await fail(2, [1, 2]);
+    await fail(3, [1, 2, 14]);
+    await fail(4, [1, 2, 3], 2);
+    await fail(5, [1, 2, 3], 1, 4);
+    await fail(6, [1, 2, 3]);
+    await write('update cards set queue=-1 where id=?', [cards[6][0]]);
+    const found = await loadHard();
+    const mine = found.cards.filter(card => cards.some(([id]) => id === card.id));
+    expect(mine.map(card => [card.id, card.days])).toEqual([[cards[1][0], 4], [cards[0][0], 3]]);
+    expect(mine[0].text).toBeTruthy();
+    expect(mine[0].meaning).toBeTruthy();
+    expect(found.stamp).toBe(await collectionStamp());
+    if (!import.meta.env.TODAY_CHROME) return;
+    const state = async () => [await rows('select id,mod,type,queue,due,ivl,reps,lapses from cards order by id', []), await rows('select count() from revlog', [])];
+    const before = await state();
+    const { hard } = await nodeImport('../../tests/hard.mjs');
+    await hard(getAnkiRpcConfig(), found.cards.length);
+    expect(await state()).toEqual(before);
   });
 
   it('practises the forms of started verbs and keeps every first answer once', { timeout: 40000 }, async ctx => {

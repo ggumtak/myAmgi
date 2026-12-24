@@ -9,6 +9,7 @@ import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
 import { InlineRetry } from './InlineRetry';
 import { DrillSheet, DrillTask, useDrill } from './drill/Drill';
+import { HardSheet, HardTask, useHard } from './hard/Hard';
 import { reviewOrder, stepCount, optionalKinds, reviewLabels, reviewTitle, type ReviewKind, type ReviewStep } from './plan';
 import { focusTypes } from './questions/selection';
 import { typeLabels } from './questions/types';
@@ -113,6 +114,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
   const failed = !refreshing && (!!plan.kanjiError || !!plan.failedCourses || reviewOrder.some(k => reviews.rows[k]?.retry));
   const session = useSession(plan.practice);
   const drill = useDrill(plan, !!start?.covered);
+  const hard = useHard(plan, !!start?.covered);
   const after = plan.questionsPending || drill.pending ? undefined : drill.todo ? drillStep : nextSteps(plan)[0];
   const finished = !after && !!plan.practice && !plan.questionsPending && !questionRetry && !drill.pending && !drill.failed;
   const offers = useMemo(() => ({ kanji: offer(plan, work, 'kanji'), words: offer(plan, work, 'words'), grammar: offer(plan, work, 'grammar') }), [plan, work]);
@@ -178,6 +180,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
     <>
       <RunningSession {...session} />
       <DrillSheet drill={drill} />
+      <HardSheet hard={hard} />
       <PaceSummary plan={plan} amounts={amounts}>
         {!ready && (stale || failed ? <InlineRetry message={copy['jlpt.today.failed']} retry={stale ?? (() => retryFailed(plan))} />
           : <button type="button" className="amgi-btn amgi-btn-blue" disabled>{copy['jlpt.today.loading']}</button>)}
@@ -238,6 +241,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
         <ul className="jlpt-tasks">
           {questionRetry && <li key="question-retry" className="jlpt-task">{questionRetry}</li>}
           <DrillTask drill={drill} />
+          <HardTask hard={hard} />
           {plan.slot && (
             <li key="questions" className="jlpt-task jlpt-line">
               <div className="jlpt-task-name">

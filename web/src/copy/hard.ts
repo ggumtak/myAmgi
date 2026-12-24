@@ -1,0 +1,23 @@
+// Neon. The cards that keep failing, and practice with them outside the reviews.
+export const hardCopy = {
+  name: '자주 틀리는 카드',
+  gathered: (n: number) => `${n}장 모아뒀어요`,
+  progress: (n: number, k: number) => `${n}장 중 ${k}장 연습했어요`,
+  doneToday: '오늘 연습을 마쳤어요',
+  start: '연습하기', more: '더 연습하기', list: '목록 보기',
+  why: '최근 2주 동안 3일 이상 틀린 카드만 모았어요.',
+  schedule: '연습해도 복습 기록과 일정은 바뀌지 않아요.',
+  days: (d: number) => `2주간 ${d}일 틀림`,
+  today: '오늘 연습함',
+  show: '답 보기', missed: '아직이에요', known: '알아요',
+  count: (k: number, m: number) => `${k}/${m} 완료`,
+  again: '다시 나온 카드',
+  end: (k: number) => `${k}장 모두 연습했어요`,
+  rested: '연습한 카드는 뒤로 보냈어요. 다음 연습엔 다른 카드가 나와요.',
+  next: (m: number) => `다음 ${m}장 연습하기`, close: '끝내기',
+  back: '목록으로',
+  frame: '카드 내용',
+  failed: '카드를 불러오지 못했어요.',
+  missing: '카드를 찾을 수 없어요.',
+  unsaved: '연습 기록을 이 기기에 저장하지 못했어요.',
+};
