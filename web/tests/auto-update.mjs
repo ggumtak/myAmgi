@@ -173,16 +173,16 @@ try {
     assert.equal(state.loads, 2);
     await close(state);
   }
-  {
+  for (const screen of ['#/study/2', '#/browse']) {
     const state = await open();
     const { page } = state;
     await find(state);
-    await page.evaluate(() => { location.hash = '#/study/2'; });
+    await page.evaluate(screen => { location.hash = screen; }, screen);
     await page.clock.runFor(1000);
     await page.evaluate(() => { location.hash = '#/decks'; });
     await page.locator('.amgi-deck-card-main').first().waitFor();
     await away(state, 5 * minute);
-    assert.equal(state.loads, 1, 'right after studying');
+    assert.equal(state.loads, 1, 'right after ' + screen);
     await page.clock.runFor(26 * minute);
     await idle(state);
     assert.equal(state.loads, 2);

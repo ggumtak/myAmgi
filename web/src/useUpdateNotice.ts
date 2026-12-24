@@ -6,7 +6,7 @@ import { copy } from './copy/edits';
 import { carryScroll } from './components/decks/useKeptScroll';
 import { hasUnstored, isStoring, storingDone } from './pendingOperations';
 import { consumeTransferPicker, markFileFields, transferReload } from './transferSession';
-import { AWAY_LONG_MS, AWAY_SETTLE_MS, checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, readUpdateStatus, uiApplyResult, waitReason, type UpdateNotice } from './updateNotice';
+import { AWAY_LONG_MS, AWAY_SETTLE_MS, busyUpdateMessage, checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, readUpdateStatus, uiApplyResult, waitReason, type UpdateNotice } from './updateNotice';
 
 /** Pref key holding the time (ms) of the last automatic update check. */
 export const UPDATE_LAST_AUTO_CHECK_PREF = 'update.lastAutoCheck';
@@ -20,6 +20,8 @@ export const SETTINGS_UPDATE_HASH = '#/settings/update';
 /** Survives the reload that applies a UI bundle (same origin), not an app restart. */
 const SESSION_APPLIED_UI = 'amgi.update.appliedUi';
 const SESSION_TOLD_UI = 'amgi.update.toldUi';
+/** A timer this late means that the system had stopped the page. */
+const LATE_MS = 3_000;
 /** Automatic downloads that may fail before the banner is the only way left, until the next start. */
 const DOWNLOAD_TRIES = 3;
 
@@ -55,9 +57,9 @@ export interface UpdateNoticeState {
  *
  * - Checks at every launch and when the owner comes back to an app left running
  *   (at most every 30 minutes).
- * - Screens-only update found at launch on a root tab: applied at once, the page reloads and
- *   a toast names the new version. Anywhere else it waits in the banner, so a reload never
- *   interrupts studying or editing.
+ * - Screens-only update found at launch on a root tab before the first touch: applied at once,
+ *   the page reloads and a toast names the new version. Otherwise it waits in the banner, so a
+ *   reload never interrupts studying or editing.
  * - A waiting screens-only update is downloaded ahead and applies by itself while nobody uses the
  *   page (`waitReason`). Closing the banner does not stop that, `update.auto` does.
  * - App (APK) update: always the banner. "업데이트" starts the download; Android's
@@ -77,6 +79,14 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
+  }, []);
+  /** Somebody uses this document. The answer to the launch check can come much later. */
+  const used = useRef(false);
+  if (studied) used.current = true;
+  useEffect(() => {
+    const use = () => { used.current = true; };
+    for (const name of ['pointerdown', 'keydown']) document.addEventListener(name, use, true);
+    return () => { for (const name of ['pointerdown', 'keydown']) document.removeEventListener(name, use, true); };
   }, []);
   const route = useRef(activeHash);
   route.current = activeHash;
@@ -104,6 +114,9 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
       : field === document.activeElement || field.value.length > 0);
   }, []);
   const canReload = useCallback((asked = false) => !isStoring() && isPageFree(asked), [isPageFree]);
+  // The message about a kept note comes without a touch, and only once.
+  const canReloadAtLaunch = useCallback(() => !used.current && !hasUnstored()
+    && !document.querySelector('.amgi-toast-action') && canReload(), [canReload]);
 
   const reloadUi = useCallback((version: string, safe = canReload()) => {
     if (!mounted.current) return;
@@ -178,9 +191,10 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
       if (applied?.applied && isStoring()) await storingDone();
       // A download can outlive the root tab. Never discard a newly opened editor or sheet.
       if (!mounted.current) return false;
-      const result = uiApplyResult(applied, canReload(!silent));
+      const result = uiApplyResult(applied, silent ? canReloadAtLaunch() : canReload(true));
       if (result === 'dismiss') {
-        setNotice(null);
+        if (applied.inProgress && !silent) showToast(busyUpdateMessage(applied));
+        else setNotice(null);
         return 'dismiss';
       }
       if (result === 'failed') {
@@ -192,7 +206,7 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
       reloadUi(applied.version || version, result === 'reload');
       return result === 'reload' ? true : result;
     },
-    [canReload, reloadUi, showToast]
+    [canReload, canReloadAtLaunch, reloadUi, showToast]
   );
 
   const check = useCallback(
@@ -222,7 +236,7 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
             if (trigger === 'resume' && checkSucceeded(res)) void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
             if (trigger === 'launch' && auto() && !tried(version)) {
               await storingDone();
-              reloadUi(version, canReload());
+              reloadUi(version, canReloadAtLaunch());
             } else offer(ready);
             return;
           }
@@ -256,7 +270,7 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [applyUi, busy, canReload, isPageFree, offer, reloadUi, setPref]
+    [applyUi, busy, canReloadAtLaunch, isPageFree, offer, reloadUi, setPref]
   );
 
   // Launch: `info` and `prefs` arrive together from the initial load.
@@ -290,11 +304,20 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
     // Saves and syncs end within a few tries. A long absence gets one more look.
     const plan = (delay: number, left = 30) => {
       clearTimeout(timer);
-      timer = setTimeout(() => void latest.current.applyAway().then(reason => {
-        if (!away.current) return;
-        if (left > 0 && (reason === 'storing' || reason === 'syncing')) plan(10_000, left - 1);
-        else if (reason === 'studied') plan(away.current.since + AWAY_LONG_MS - Date.now());
-      }), delay);
+      const due = Date.now() + delay;
+      timer = setTimeout(() => {
+        const now = Date.now();
+        // It can run just before a page that was stopped hears that it is seen again.
+        if (away.current && now - due > LATE_MS && now - away.current.since < AWAY_LONG_MS) {
+          plan(AWAY_SETTLE_MS, left);
+          return;
+        }
+        void latest.current.applyAway().then(reason => {
+          if (!away.current) return;
+          if (left > 0 && (reason === 'storing' || reason === 'syncing')) plan(10_000, left - 1);
+          else if (reason === 'studied') plan(away.current.since + AWAY_LONG_MS - Date.now());
+        });
+      }, delay);
     };
     const onVisible = () => {
       if (document.visibilityState === 'hidden') {
@@ -384,9 +407,10 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
         }
         setBusy(false);
         setStatus(null);
-        if (res?.inProgress || (res?.applied && res.reloadRequired)) {
+        if (res?.inProgress) showToast(busyUpdateMessage(res));
+        else if (res?.applied && res.reloadRequired) {
           setNotice(null);
-          if (!res.inProgress) reloadUi(res.version || '', canReload(true));
+          reloadUi(res.version || '', canReload(true));
         } else if (res?.needsPermission) {
           showToast(
             res.message || "'출처를 알 수 없는 앱 설치' 권한을 허용한 뒤 다시 눌러 주세요.",

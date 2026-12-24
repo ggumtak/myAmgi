@@ -3,13 +3,13 @@ import { inTurn } from './collectionTurn';
 import { onlyInMemory } from './pendingOperations';
 import { markTransferPicker } from './transferSession';
 import { AWAY_LONG_MS, AWAY_SETTLE_MS } from './updateNotice';
-import { useUpdateNotice, UPDATE_AUTO_PREF, UPDATE_DISMISSED_PREF } from './useUpdateNotice';
+import { useUpdateNotice, UPDATE_AUTO_PREF, UPDATE_DISMISSED_PREF, UPDATE_LAST_AUTO_CHECK_PREF } from './useUpdateNotice';
 
 // Run the real asynchronous continuations with a controllable component lifetime.
 const mock = vi.hoisted(() => ({
   check: vi.fn(), apply: vi.fn(), status: vi.fn(), set: vi.fn(), prefs: {} as Record<string, unknown>,
   info: {} as Record<string, unknown>, sync: undefined as object | undefined, modal: false,
-  cleanup: [] as Array<() => void>, visible: () => {}, initial: [] as unknown[], toast: vi.fn(),
+  cleanup: [] as Array<() => void>, visible: () => {}, touch: {} as Record<string, () => void>, initial: [] as unknown[], toast: vi.fn(),
 }));
 vi.mock('react', () => ({
   useCallback: (fn: unknown) => fn,
@@ -39,14 +39,22 @@ afterEach(() => {
   vi.resetAllMocks();
   Object.assign(mock, { prefs: {}, info: {}, sync: undefined, modal: false });
 });
-function mount(fields: { value: string; type?: string }[] = []) {
+const listen = (name: string, fn: () => void) => {
+  if (name === 'visibilitychange') mock.visible = fn;
+  else mock.touch[name] = fn;
+};
+let held = false;
+onlyInMemory(() => held);
+afterEach(() => { held = false; });
+function mount(fields: { value: string; type?: string }[] = [], studied = false) {
+  const page = { toast: false };
   const location = { hash: '#/decks', reload: vi.fn() };
   vi.stubGlobal('window', { location });
   vi.stubGlobal('document', {
-    addEventListener: (name: string, fn: () => void) => { if (name === 'visibilitychange') mock.visible = fn; },
-    removeEventListener: vi.fn(), querySelectorAll: () => fields,
+    addEventListener: listen, removeEventListener: vi.fn(), querySelectorAll: () => fields,
+    querySelector: () => page.toast ? {} : null,
   });
-  return { location, controller: useUpdateNotice('#/decks') };
+  return { location, page, controller: useUpdateNotice('#/decks', studied) };
 }
 
 it.each(['study', 'unmount'])('a late launch apply respects %s', async reason => {
@@ -114,6 +122,25 @@ it('uses a pending bundle at safe launch only', async () => {
   expect(mock.apply).not.toHaveBeenCalled();
 });
 
+describe.each(['ready', 'downloading'])('a slow launch check (%s)', how => {
+  it.each(['nothing', 'pointerdown', 'keydown', 'unstored', 'message', 'studied'])('reloads only a page nobody used (%s)', async use => {
+    let finish!: () => void;
+    const slow = new Promise<void>(resolve => { finish = resolve; });
+    if (how === 'ready') mock.check.mockReturnValueOnce(slow.then(() => pending));
+    else mock.check.mockResolvedValueOnce({ ...pending, reloadRequired: false });
+    mock.apply.mockReturnValue(slow.then(() => ({ ...pending, applied: true })));
+    const { location, page } = mount([], use === 'studied');
+    await flush();
+    if (use === 'unstored') held = true;
+    else if (use === 'message') page.toast = true;
+    else mock.touch[use]?.();
+    finish();
+    await flush();
+    expect(location.reload).toHaveBeenCalledTimes(use === 'nothing' ? 1 : 0);
+    if (use !== 'nothing') expect(mock.set).toHaveBeenCalledWith({ kind: 'ui', version: '96', reloadReady: true });
+  });
+});
+
 it.each([
   { type: 'search', reloads: 1 },
   { type: 'text', reloads: 0 },
@@ -131,6 +158,18 @@ it.each([
     vi.clearAllMocks();
     mock.apply.mockReset();
   }
+});
+
+it.each(['apk', 'ui'])('a tap while another update runs keeps the banner and says so (%s)', async kind => {
+  mock.initial.push({ kind, version: '96' });
+  mock.check.mockResolvedValueOnce({ available: false, error: 'offline' });
+  mock.apply.mockResolvedValueOnce({ inProgress: true, message: 'running' });
+  const { controller } = mount();
+  controller.apply();
+  await flush();
+  expect(mock.toast).toHaveBeenCalledExactlyOnceWith('running');
+  // The text below the banner is cleared, the banner is not.
+  expect(mock.set.mock.calls.filter(([value]) => value === null)).toHaveLength(1);
 });
 
 it.each(['ready at launch', 'found at launch', 'button', 'button after download'])('a reload waits for what is still being stored (%s)', async how => {
@@ -156,14 +195,12 @@ describe('an update applies by itself while nobody uses the page', () => {
   const session = new Map<string, string>();
   const waiting = { ...pending, version: '97' };
   let page: { visibilityState: string; toast: boolean; top: number };
-  let held = false;
-  onlyInMemory(() => held);
 
-  /** A page whose launch check found nothing, with an update downloaded on a later return. */
-  async function open({ hash = '#/decks', studied = false, found = waiting as object, sync = { running: false } as object | null } = {}) {
+  /** A page whose launch check found nothing (or [first]), with an update downloaded on a later return. */
+  async function open({ hash = '#/decks', studied = false, found = waiting as object, first = { available: false } as object, sync = { running: false } as object | null } = {}) {
     vi.useFakeTimers();
     mock.sync ??= sync ?? undefined;
-    mock.check.mockResolvedValueOnce({ available: false }).mockResolvedValue(found);
+    mock.check.mockResolvedValueOnce(first).mockResolvedValue(found);
     mock.apply.mockResolvedValue({ ...waiting, applied: true });
     mock.status.mockResolvedValue(waiting);
     const location = { hash, reload: vi.fn() };
@@ -173,7 +210,7 @@ describe('an update applies by itself while nobody uses the page', () => {
     } });
     page = { visibilityState: 'visible', toast: false, top: 0 };
     vi.stubGlobal('document', Object.assign(page, {
-      addEventListener: (name: string, fn: () => void) => { if (name === 'visibilitychange') mock.visible = fn; },
+      addEventListener: listen,
       removeEventListener: vi.fn(), querySelectorAll: () => [],
       querySelector: (what: string) => what === '.amgi-main' ? { scrollTop: page.top } : page.toast ? {} : null,
     }));
@@ -185,7 +222,7 @@ describe('an update applies by itself while nobody uses the page', () => {
   }
   function see(state: 'visible' | 'hidden') { page.visibilityState = state; mock.visible(); }
   const away = (ms = AWAY_SETTLE_MS) => { see('hidden'); return vi.advanceTimersByTimeAsync(ms); };
-  afterEach(() => { session.clear(); held = false; });
+  afterEach(() => { session.clear(); });
 
   it('reloads once after the page was left', async () => {
     const location = await open();
@@ -239,6 +276,46 @@ describe('an update applies by itself while nobody uses the page', () => {
     finish();
     await save;
     await vi.advanceTimersByTimeAsync(10_000);
+    expect(location.reload).toHaveBeenCalledOnce();
+  });
+
+  it.each(['running', 'mediaRunning'])('waits for a sync alone (%s)', async kind => {
+    const sync: Record<string, boolean> = { running: false, mediaRunning: false, [kind]: true };
+    const location = await open({ sync });
+    await away(20_000);
+    expect(location.reload).not.toHaveBeenCalled();
+    sync[kind] = false;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(location.reload).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])('never opens the screens of an app update by itself (%s)', async apkAvailable => {
+    // Found behind an open sheet, so nothing was downloaded. The return is too early for another check.
+    mock.prefs[UPDATE_LAST_AUTO_CHECK_PREF] = Date.now() - 2 * 60_000;
+    mock.modal = true;
+    await open({ first: { ...waiting, reloadRequired: false } });
+    mock.modal = false;
+    mock.status.mockResolvedValue({ ...waiting, reloadRequired: false, apkAvailable });
+    await away(20_000);
+    expect(mock.status).toHaveBeenCalled();
+    expect(mock.apply).toHaveBeenCalledTimes(apkAvailable ? 0 : 1);
+  });
+
+  it.each([60_000, AWAY_LONG_MS])('a late timer of a stopped page follows the time away (%s)', async stopped => {
+    const location = await open();
+    see('hidden');
+    vi.setSystemTime(Date.now() + stopped);
+    // The timer is overdue and runs before the page hears that it is seen.
+    await vi.advanceTimersByTimeAsync(AWAY_SETTLE_MS);
+    expect(location.reload).toHaveBeenCalledTimes(stopped < AWAY_LONG_MS ? 0 : 1);
+    if (stopped >= AWAY_LONG_MS) return;
+    see('visible');
+    await vi.advanceTimersByTimeAsync(AWAY_LONG_MS);
+    expect(location.reload).not.toHaveBeenCalled();
+    // Still away after all: a timer that is on time applies it.
+    see('hidden');
+    vi.setSystemTime(Date.now() + stopped);
+    await vi.advanceTimersByTimeAsync(2 * AWAY_SETTLE_MS);
     expect(location.reload).toHaveBeenCalledOnce();
   });
 

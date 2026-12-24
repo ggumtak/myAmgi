@@ -104,7 +104,7 @@ export interface PageState {
   unstored: boolean;
   /** Also when it is not known yet. */
   syncing: boolean;
-  /** Study or JLPT was opened in this document. */
+  /** Anything but Home, a deck or Settings was opened in this document. */
   studied: boolean;
 }
 export type WaitReason = Exclude<keyof PageState, 'auto' | 'back' | 'quiet'> | 'off' | 'screen';
