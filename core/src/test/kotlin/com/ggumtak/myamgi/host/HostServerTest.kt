@@ -205,6 +205,51 @@ class HostServerTest {
         api.ankiCall("getDeckNames", ByteArray(0))
     }
 
+    @Test fun installingWaitsForEveryKindOfWorkAndLetsNoneBegin() {
+        val api = server.api
+        AnkiEngine.ensureOpen()
+        // A pool worker that waits may run the next task itself, and locks let their own thread in.
+        fun <T> other(run: () -> T) = java.util.concurrent.CompletableFuture.supplyAsync({ run() }, { Thread(it).start() })
+        fun free() = other { api.ifIdle { true } }.get(5, TimeUnit.SECONDS) == true
+        /** Holds the engine or the host in the middle of [work] and asks. */
+        fun during(work: (hold: () -> Unit) -> Unit): Boolean {
+            val begun = CountDownLatch(1)
+            val go = CountDownLatch(1)
+            val job = other { work { begun.countDown(); go.await(5, TimeUnit.SECONDS) } }
+            assertTrue(begun.await(5, TimeUnit.SECONDS))
+            return free().also { go.countDown(); job.get(5, TimeUnit.SECONDS) }
+        }
+        assertTrue(free())
+        assertFalse("another app through the provider", during { hold -> AnkiEngine.withBackend { hold() } })
+        assertFalse("reading", during { hold -> AnkiEngine.withBackend("deckTree") { hold() } })
+        // A card call says when it was made. The backup that follows is still to come.
+        api.ankiCall("getDeckNames", ByteArray(0))
+        assertTrue(api.dailyBackup!!.pending)
+        assertFalse("the daily backup", free())
+        api.stopDailyBackup()
+        assertTrue(free())
+
+        var refused = 0
+        lateinit var provider: java.util.concurrent.CompletableFuture<Long>
+        other {
+            api.ifIdle {
+                assertTrue(api.collectionExclusive)
+                for (call in listOf({ api.ankiCall("getDeckNames", ByteArray(0)) }, { api.call("prefs.set", jsonOf("a" to 1)) },
+                    { api.call("backup.create", jsonOf()) }, { api.call("sync.run", jsonOf()) }))
+                    other { try { call() } catch (e: HostError) { if (e.status == 409) refused++ } }.get(5, TimeUnit.SECONDS)
+                provider = other { AnkiEngine.createDeck("provider") }
+                Thread.sleep(200)
+                assertFalse(provider.isDone)
+                true
+            }
+        }.get(20, TimeUnit.SECONDS)
+        assertEquals(4, refused)
+        // An install that did not happen gives everything back.
+        provider.get(5, TimeUnit.SECONDS)
+        api.ankiCall("getDeckNames", ByteArray(0))
+        assertFalse(api.collectionExclusive)
+    }
+
     @Test fun aReplacementIsNotReportedAsFailedAfterItHappened() {
         login()
         AnkiEngine.createDeck("kept")

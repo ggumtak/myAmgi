@@ -153,13 +153,22 @@ class DailyBackupTest {
             assertEquals("another job holds the collection", 0, runs.get())
         } finally { daily.stop() }
 
-        val free = DailyBackup(HostLog(), { false }, startMs = 0, idleMs = 200) { runs.incrementAndGet(); error("disk full") }
+        lateinit var free: DailyBackup
+        var during = false
+        free = DailyBackup(HostLog(), { false }, startMs = 0, idleMs = 200) {
+            during = free.pending
+            runs.incrementAndGet(); error("disk full")
+        }
         try {
             Thread.sleep(400)
             assertEquals("no timer of its own", 0, runs.get())
+            assertFalse(free.pending)
             free.used()
+            assertTrue(free.pending)
             Thread.sleep(1000)
             assertEquals(1, runs.get())
+            assertTrue(during)
+            assertFalse(free.pending)
             assertNotNull(free.failedAt)
             free.used()
             Thread.sleep(500)

@@ -24,6 +24,9 @@ internal class DailyBackup(
     @Volatile var failedAt: Long? = null
         private set
 
+    /** A look for changes is due or a backup is being made. */
+    val pending: Boolean get() = waiting.get()
+
     fun used() {
         lastUse = nowMs()
         if (waiting.compareAndSet(false, true)) schedule()

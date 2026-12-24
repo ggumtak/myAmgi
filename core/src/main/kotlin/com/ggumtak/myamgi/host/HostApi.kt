@@ -90,6 +90,22 @@ class HostApi(
         unsafeCalls.get() > 0 || profile.writingSnapshot || health.busyWrite ||
             sync.busyForRecovery(health.activeOp != null && health.queuedSync > 0)
 
+    /**
+     * Runs [work] when nothing uses the collection, and keeps it that way until [work] returns:
+     * new calls are refused, other engine users wait. Null when something was under way.
+     */
+    fun <T : Any> ifIdle(work: () -> T): T? {
+        val lock = collectionAccess.writeLock()
+        if (!lock.tryLock()) return null
+        return try {
+            val engine = AnkiEngine.health()
+            if (busyWrite(engine) || engine.activeOp != null || engine.queued > 0 || dailyBackup?.pending == true) null
+            else backups.exclusive { AnkiEngine.transferExclusive(work) }
+        } finally {
+            lock.unlock()
+        }
+    }
+
     private fun health(): JsonObject {
         val h = AnkiEngine.health()
         return jsonOf("activeOp" to h.activeOp, "activeSinceMs" to h.activeSinceMs, "queued" to h.queued,
@@ -252,6 +268,7 @@ class HostApi(
             "platform" to p.platform,
             "device" to p.device,
             "studyReminders" to p.studyReminders,
+            "autoInstall" to p.autoInstall,
             "offlineTransfer" to true,
             "profileProtocol" to UiBundle.PROFILE_PROTOCOL,
             "uiVersion" to ui.version(),

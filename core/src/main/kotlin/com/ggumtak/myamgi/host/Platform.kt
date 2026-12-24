@@ -10,7 +10,9 @@ data class PlatformInfo(
     val build: Int,
     val flavor: String,
     val device: String,
-    val studyReminders: Boolean = false
+    val studyReminders: Boolean = false,
+    /** New app versions install by themselves, without a tap. */
+    val autoInstall: Boolean = false
 )
 
 /**
