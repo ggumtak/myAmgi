@@ -365,6 +365,18 @@ describe('an update applies by itself while nobody uses the page', () => {
     expect(mock.apply.mock.calls.length).toBeLessThanOrEqual(4);
   });
 
+  it.each(['#/decks', '#/study/1'])('answers the host that wants to install a new app (%s)', async hash => {
+    // This version of the screens was applied before. That does not matter for the app.
+    session.set('amgi.update.appliedUi', '97');
+    await open({ hash });
+    const unused = (window as { amgiUnused?: () => boolean }).amgiUnused!;
+    expect(unused()).toBe(false);
+    await away();
+    expect(unused()).toBe(hash === '#/decks');
+    mock.modal = true;
+    expect(unused()).toBe(false);
+  });
+
   it('tells about the new version when the page is seen, once', async () => {
     mock.info = { uiVersion: '97' };
     session.set('amgi.update.appliedUi', '97');

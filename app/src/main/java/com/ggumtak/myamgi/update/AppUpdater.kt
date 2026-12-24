@@ -26,6 +26,7 @@ object AppUpdater {
     private const val DIR = "update"
     private const val MAX_BYTES = 150L * 1024 * 1024
     const val ACTION_STATUS = "com.ggumtak.myamgi.UPDATE_STATUS"
+    internal const val EXTRA_AUTO = "auto"
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -106,15 +107,17 @@ object AppUpdater {
         try {
             Thread {
                 try {
-                    val file = runCatching { fromPatch(app, latest, progress) }.getOrNull()
-                        ?: runCatching { fetchApk(app, latest, progress) }.getOrNull()
+                    val file = fetch(app, latest, progress)
 
                     if (file == null) {
                         failed("업데이트 다운로드에 실패했습니다.")
                         return@Thread
                     }
 
-                    val ok = runCatching { commit(app, file) }.isSuccess
+                    val ok = runCatching {
+                        val id = stage(app, file)
+                        send(app, id, auto = false)
+                    }.isSuccess
                     if (!ok) {
                         file.delete()
                         failed("업데이트 설치에 실패했습니다.")
@@ -134,7 +137,23 @@ object AppUpdater {
         File(context.applicationContext.cacheDir, DIR).listFiles()?.forEach { it.deleteRecursively() }
     }
 
-    private fun commit(context: Context, file: File) {
+    /** Runs [work] unless a download or install is under way. */
+    internal fun alone(work: () -> Unit) {
+        if (!inFlight.compareAndSet(false, true)) return
+        try { work() } finally { inFlight.set(false) }
+    }
+
+    internal fun fetch(context: Context, latest: UpdateInfo.Latest, progress: (Int) -> Unit): File? =
+        runCatching { fromPatch(context, latest, progress) }.getOrNull()
+            ?: runCatching { fetchApk(context, latest, progress) }.getOrNull()
+
+    /** A complete download from earlier, or null. */
+    internal fun downloaded(context: Context, latest: UpdateInfo.Latest): File? =
+        File(File(context.cacheDir, DIR), UpdateInfo.fileName(latest.build))
+            .takeIf { latest.size > 0L && it.length() == latest.size }
+
+    /** Copies [file] into an install session. Nothing is installed before [send]. */
+    internal fun stage(context: Context, file: File): Int {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -150,15 +169,37 @@ object AppUpdater {
                     file.inputStream().use { it.copyTo(out, 64 * 1024) }
                     session.fsync(out)
                 }
+            }
+            return id
+        } catch (t: Throwable) {
+            abandon(context, id)
+            throw t
+        }
+    }
+
+    internal fun send(context: Context, id: Int, auto: Boolean) {
+        try {
+            context.packageManager.packageInstaller.openSession(id).use { session ->
                 val intent = Intent(context, UpdateReceiver::class.java).setAction(ACTION_STATUS)
+                    .putExtra(EXTRA_AUTO, auto)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                     (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                 session.commit(PendingIntent.getBroadcast(context, id, intent, flags).intentSender)
             }
         } catch (t: Throwable) {
-            runCatching { installer.abandonSession(id) }
+            abandon(context, id)
             throw t
         }
+    }
+
+    internal fun abandon(context: Context, id: Int) {
+        runCatching { context.packageManager.packageInstaller.abandonSession(id) }
+    }
+
+    /** Asks Android to drop session [id]. False while it is still there: an install that has begun may go on. */
+    internal fun cancel(context: Context, id: Int): Boolean {
+        abandon(context, id)
+        return runCatching { context.packageManager.packageInstaller.getSessionInfo(id) == null }.getOrDefault(false)
     }
 
     private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {

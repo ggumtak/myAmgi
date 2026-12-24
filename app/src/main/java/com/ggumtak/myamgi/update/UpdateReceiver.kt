@@ -15,7 +15,13 @@ import kotlinx.coroutines.launch
  */
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (intent.getBooleanExtra(AppUpdater.EXTRA_AUTO, false)) {
+            val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+            if (AutoUpdate.finished(context, status, session)) forgetDownloadsAsync(context)
+            return
+        }
+        when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm: Intent? = if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
@@ -28,6 +34,7 @@ class UpdateReceiver : BroadcastReceiver() {
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {
+                AutoUpdate.forget(context)
                 Toast.makeText(context.applicationContext, "앱 업데이트가 완료되었습니다.", Toast.LENGTH_SHORT).show()
                 forgetDownloadsAsync(context)
             }

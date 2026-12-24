@@ -8,6 +8,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -130,6 +131,30 @@ class MyAmgiProviderContractTest {
         now = 5_000
         store.beginSession(1, "css", 0)
         assertEquals(1, store.openSessions())
+        // One that keeps sending is still at work, however long it takes.
+        val slow = store.beginSession(1, "css", 0)
+        repeat(3) { now += 900; store.appendChunk(slow, "a") }
+        assertEquals(1, store.openSessions())
+        assertEquals(3, store.commitSession(slow))
+        store.beginSession(1, "css", 0)
+        // An app that never came back does not hold up an update either.
+        now += 5_000
+        assertEquals(0, store.openSessions())
+    }
+
+    @Test
+    fun aSessionCountsUntilItIsStored() {
+        lateinit var store: ChunkSessionStore
+        var during = 0
+        store = ChunkSessionStore({ _, _, _ -> "" }, { _, _, _, text -> during = store.openSessions(); check(text != "bad") })
+        store.commitSession(store.beginSession(1, "css", 0))
+        assertEquals(1, during)
+        assertEquals(0, store.openSessions())
+        val bad = store.beginSession(1, "css", 0)
+        store.appendChunk(bad, "bad")
+        assertThrows(IllegalStateException::class.java) { store.commitSession(bad) }
+        assertThrows(IllegalArgumentException::class.java) { store.commitSession(bad) }
+        assertEquals(0, store.openSessions())
     }
 
     @Test

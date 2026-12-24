@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import com.ggumtak.myamgi.engine.AndroidEngine
 import com.ggumtak.myamgi.engine.AnkiEngine
+import com.ggumtak.myamgi.update.AutoUpdate
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 import java.io.InputStream
@@ -62,6 +63,12 @@ class MyAmgiProvider : ContentProvider() {
         const val METHOD_ABORT_CHUNK_SESSION = "abort_chunk_session"
         const val METHOD_READ_CHUNK = "read_chunk"
 
+        private val pipeWrites = AtomicInteger()
+        @Volatile private var chunks: ChunkSessionStore? = null
+
+        /** Another app is sending a note type text that is not stored yet. */
+        val receiving: Boolean get() = pipeWrites.get() > 0 || (chunks?.openSessions() ?: 0) > 0
+
         fun permissionFor(packageName: String) = "$packageName.permission.READ_WRITE_DATABASE"
     }
 
@@ -83,7 +90,7 @@ class MyAmgiProvider : ContentProvider() {
     private val sessionStore = ChunkSessionStore(
         readTarget = FlashcardsOps::readTarget,
         writeTarget = FlashcardsOps::writeTarget,
-    )
+    ).also { chunks = it }
 
     /** Use the authority declared in the manifest. */
     override fun attachInfo(context: Context?, info: ProviderInfo?) {
@@ -235,6 +242,13 @@ class MyAmgiProvider : ContentProvider() {
                 readEnd
             }
             normalizedMode.startsWith("w") -> {
+                // Counted before asking, as the update asks after it has begun. One of them sees the other.
+                pipeWrites.incrementAndGet()
+                if (AutoUpdate.installing) {
+                    pipeWrites.decrementAndGet()
+                    pipe.forEach { runCatching { it.close() } }
+                    throw FileNotFoundException("The app is being updated. Try again later.")
+                }
                 ioExecutor.execute {
                     try {
                         val text = ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input ->
@@ -243,6 +257,8 @@ class MyAmgiProvider : ContentProvider() {
                         FlashcardsOps.writeTarget(notetypeId, target, ord, text)
                     } catch (_: Throwable) {
                         runCatching { readEnd.close() }
+                    } finally {
+                        pipeWrites.decrementAndGet()
                     }
                 }
                 writeEnd

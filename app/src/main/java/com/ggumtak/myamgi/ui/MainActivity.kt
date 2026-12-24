@@ -60,6 +60,7 @@ import com.ggumtak.myamgi.R
 import com.ggumtak.myamgi.hanja.HanjaIntegration
 import com.ggumtak.myamgi.host.HostApi
 import com.ggumtak.myamgi.host.HostServer
+import com.ggumtak.myamgi.update.AutoUpdate
 import com.ggumtak.myamgi.update.UiIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -178,6 +179,8 @@ class MainActivity : AppCompatActivity() {
     private var focusDialog: AlertDialog? = null
     private var pendingFocusAccess = false
 
+    /** Files on their way in or out. Main thread. */
+    private var copying = 0
     private var pendingDownloadUrl: String? = null
     private var pendingDownloadName: String = "export.apkg"
     private val saveExportLauncher = registerForActivityResult(
@@ -297,6 +300,9 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         HanjaIntegration.reviewerResumed(this)
         app.hostPlatform.attachActivity(this)
+        if (AutoUpdate.justUpdated(this)) {
+            Toast.makeText(this, "앱 업데이트가 완료되었습니다.", Toast.LENGTH_SHORT).show()
+        }
         webView?.onResume()
         foreground = true
         if (rendererLost) resumeRenderer() else if (awaitingLoad) loadWhenReady() else armWatchdog()
@@ -324,6 +330,14 @@ class MainActivity : AppCompatActivity() {
         AppFocusCondition.foregroundChanged(false)
         webView?.onPause()
         super.onPause()
+    }
+
+    /** Main thread. Whether closing the app now loses nothing. A stuck page never answers. */
+    fun askUnused(answer: (Boolean) -> Unit) {
+        if (foreground || pendingFileCallback != null || pendingDownloadUrl != null || pendingFocusAccess ||
+            pendingOpenFileEvent != null || copying > 0) return answer(false)
+        val view = webView ?: return answer(rendererLost)
+        view.evaluateJavascript("window.amgiUnused?.() === true") { answer(it == "true") }
     }
 
     private fun applyKeepScreenOn(enabled: Boolean) {
@@ -788,6 +802,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun copyHostDownloadToUri(srcUrl: String, destUri: Uri, displayName: String) {
         val server = app.hostServer ?: return
+        copying++
         uiScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -818,6 +833,7 @@ class MainActivity : AppCompatActivity() {
                     } ?: error("저장 경로를 열 수 없습니다.")
                 }
             }
+            copying--
             result.onSuccess {
                 Toast.makeText(this@MainActivity, "파일을 저장했습니다: $displayName", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
@@ -832,6 +848,7 @@ class MainActivity : AppCompatActivity() {
         intent.data = null
         val server = app.hostServer ?: return
 
+        copying++
         uiScope.launch {
             val staged = withContext(Dispatchers.IO) {
                 runCatching {
@@ -859,6 +876,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
+            copying--
             staged.onSuccess { payload ->
                 synchronized(openFileLock) {
                     pendingOpenFileEvent = payload

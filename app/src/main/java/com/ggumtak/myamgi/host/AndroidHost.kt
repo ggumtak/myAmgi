@@ -21,6 +21,7 @@ import com.ggumtak.myamgi.hanja.HanjaIntegration
 import com.ggumtak.myamgi.reminder.StudyReminder
 import com.ggumtak.myamgi.ui.MainActivity
 import com.ggumtak.myamgi.update.AppUpdater
+import com.ggumtak.myamgi.update.AutoUpdate
 import com.ggumtak.myamgi.update.OtaAssetUpdater
 import com.ggumtak.myamgi.update.OtaUiUpdater
 import com.ggumtak.myamgi.update.UpdateInfo
@@ -87,7 +88,7 @@ class AndroidPlatform(context: Context) : Platform {
         }
     }
 
-    private fun activeActivity(): Activity? =
+    internal fun activeActivity(): Activity? =
         activityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
 
     private val boot by lazy {
@@ -103,6 +104,7 @@ class AndroidPlatform(context: Context) : Platform {
         return PlatformInfo(
             platform = "android",
             studyReminders = true,
+            autoInstall = Build.VERSION.SDK_INT >= AutoUpdate.SILENT_SDK,
             appVersion = BuildConfig.VERSION_NAME,
             build = BuildConfig.VERSION_CODE,
             flavor = BuildConfig.FLAVOR_NAME,
