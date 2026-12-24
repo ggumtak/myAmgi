@@ -143,11 +143,11 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
     return false;
   };
 
-  const waitsFor = (version: string, back: boolean) => {
+  const waitsFor = (version: string | null, back: boolean) => {
     const hash = route.current?.split('?')[0].replace(/\/$/, '') ?? '';
     const timer = prefsRef.current['jlpt.timer.v1'] as { end?: number } | null | undefined;
     return waitReason({
-      auto: auto(), tried: tried(version), picker: !!away.current?.picker,
+      auto: auto(), tried: version !== null && tried(version), picker: !!away.current?.picker,
       away: away.current ? Date.now() - away.current.since : 0, back,
       // Only the deck list remembers its scroll position.
       quiet: hash === '#/decks'
@@ -337,6 +337,8 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
     if (document.visibilityState === 'hidden') onVisible();
     document.addEventListener('visibilitychange', onVisible);
     const unmark = markFileFields();
+    // The host asks before it installs a new app, which ends this page.
+    (window as { amgiUnused?: () => boolean }).amgiUnused = () => latest.current.waitsFor(null, false) === null;
     return () => {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);

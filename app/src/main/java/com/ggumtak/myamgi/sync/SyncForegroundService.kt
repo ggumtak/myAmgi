@@ -224,6 +224,9 @@ class SyncForegroundService : Service() {
         /** True after `startForegroundService()` succeeds until `onStartCommand()` answers it. */
         private var startPending: Boolean = false
 
+        /** Work that Android was asked to keep alive. */
+        val active: Boolean get() = synchronized(lock) { wantRunning || startPending || instance != null }
+
         /** Most recent status text requested while running or starting (guarded by [lock]). */
         private var latestStatus: String? = null
 

@@ -6,6 +6,7 @@ import com.ggumtak.myamgi.engine.AnkiEngine
 import com.ggumtak.myamgi.host.AndroidAssetSource
 import com.ggumtak.myamgi.host.AndroidPlatform
 import com.ggumtak.myamgi.host.HostServer
+import com.ggumtak.myamgi.update.AutoUpdate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +40,7 @@ class MyAmgiApp : Application() {
             // on failure the error resurfaces via collection.status / RPC.
             runCatching { AnkiEngine.ensureNativeLoaded() }
             runCatching { AnkiEngine.ensureOpen() }
+            runCatching { AutoUpdate.schedule(this@MyAmgiApp, hostServer?.api?.prefs?.bool(AutoUpdate.PREF, true) == true) }
         }
     }
 
