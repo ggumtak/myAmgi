@@ -169,6 +169,14 @@ export async function seedVerbs() {
   return { deck, notetypeId, ids, unseen };
 }
 
+/** Two notes of types that have no field for a reading. The second has none of the usual names at all. */
+export async function seedPlain() {
+  const deck = await anki.createSimpleDeck('Synthetic::Plain');
+  const types = [await type('Synthetic kanji', ['Unit', 'Expression'], ['Test']), await type('Synthetic plain', ['A', 'B'], ['Test'])];
+  for (const [i, notetypeId] of types.entries()) await anki.addNote({ notetypeId, fields: ['1' + i, 'x' + i], tags: [] }, deck);
+  return { deck, types };
+}
+
 const questionFields = ['SortKey', 'JLPT', 'QuestionType', 'QuestionLabel', 'Instruction', 'PromptJP',
   'PromptKO', 'ChoicesHTML', 'AnswerJP', 'AnswerKO', 'ExplanationHTML', 'AnswerAudio', 'PromptRuby',
   'PromptKORuby', 'ChoicesRubyHTML', 'AnswerRuby', 'AnswerKORuby', 'ExplanationRubyHTML', 'QuestionV2', 'MediaIntentsV2'];
