@@ -1,6 +1,7 @@
 import { configByPrefix, setConfigJson } from '../../anki/config';
 import { collectionStamp } from '../../anki/noteFields';
 import type { HostPrefs } from '../../host';
+import { onlyInMemory } from '../../pendingOperations';
 import { writerId } from '../questions/storage';
 import { validDate } from '../settings';
 import type { DrillRow } from './questions';
@@ -45,6 +46,7 @@ function local(log: DrillLog, prefs: HostPrefs) {
 
 // Answers this device could not keep yet. The next one takes them along.
 const waiting = { stamp: '', rows: [] as Packed[] };
+onlyInMemory(() => waiting.rows.length > 0);
 const held = (log: DrillLog) => waiting.stamp === log.stamp ? waiting.rows : [];
 
 export function drillRows(log: DrillLog, prefs: HostPrefs): DrillRow[] {

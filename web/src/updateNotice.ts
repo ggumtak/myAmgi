@@ -75,6 +75,57 @@ export function noticeKey(notice: UpdateNotice): string {
   return `${notice.kind}:${notice.version}`;
 }
 
+/** Leaves out a glance at another app. */
+export const AWAY_SETTLE_MS = 5_000;
+/** After this long nobody misses the session numbers and Today history that live in this document. */
+export const AWAY_LONG_MS = 30 * 60_000;
+
+export interface PageState {
+  auto: boolean;
+  /** This version was already applied in this session. Doing it again could go on forever. */
+  tried: boolean;
+  /** A file picker or the camera is what took the page out of sight. */
+  picker: boolean;
+  /** Milliseconds out of sight. */
+  away: number;
+  /** In sight again, before the first touch. */
+  back: boolean;
+  /** Home, a deck or the settings list, scrolled to a place a reload can give back. */
+  quiet: boolean;
+  sheet: boolean;
+  /** A focused or filled field. */
+  typing: boolean;
+  /** A message whose button still works. */
+  undo: boolean;
+  /** Practice time is being measured. */
+  timer: boolean;
+  storing: boolean;
+  /** Answers the device could not store yet. */
+  unstored: boolean;
+  /** Also when it is not known yet. */
+  syncing: boolean;
+  /** Study or JLPT was opened in this document. */
+  studied: boolean;
+}
+export type WaitReason = Exclude<keyof PageState, 'auto' | 'back' | 'quiet'> | 'off' | 'screen';
+
+/**
+ * Why downloaded screens must not replace this page by themselves now, or null when nobody is
+ * using it. `storing` and `syncing` end soon, `studied` ends with a long absence. The rest
+ * waits for the next time the page is left.
+ */
+export function waitReason(page: PageState): WaitReason | null {
+  if (!page.auto) return 'off';
+  if (page.tried) return 'tried';
+  if (page.picker) return 'picker';
+  if (page.away < (page.back ? AWAY_LONG_MS : AWAY_SETTLE_MS)) return 'away';
+  if (!page.quiet) return 'screen';
+  for (const reason of ['sheet', 'typing', 'undo', 'timer', 'unstored', 'storing', 'syncing'] as const) {
+    if (page[reason]) return reason;
+  }
+  return page.studied && page.away < AWAY_LONG_MS ? 'studied' : null;
+}
+
 /** Minimum time between two automatic checks, by what triggered the check. */
 export const CHECK_MIN_INTERVAL_MS = {
   /** Every launch checks; the short floor only stops a reload from checking twice in a row. */

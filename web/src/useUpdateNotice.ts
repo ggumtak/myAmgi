@@ -3,19 +3,25 @@ import { useApp, useAppSync } from './context/AppContext';
 import { host, type UpdateStatusResponse } from './host';
 import { hasOpenModal, useToast } from './ui';
 import { copy } from './copy/edits';
-import { isStoring, storingDone } from './pendingOperations';
-import { consumeTransferPicker, transferReload } from './transferSession';
-import { checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, readUpdateStatus, uiApplyResult, type UpdateNotice } from './updateNotice';
+import { carryScroll } from './components/decks/useKeptScroll';
+import { hasUnstored, isStoring, storingDone } from './pendingOperations';
+import { consumeTransferPicker, markFileFields, transferReload } from './transferSession';
+import { AWAY_LONG_MS, AWAY_SETTLE_MS, checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, readUpdateStatus, uiApplyResult, waitReason, type UpdateNotice } from './updateNotice';
 
 /** Pref key holding the time (ms) of the last automatic update check. */
 export const UPDATE_LAST_AUTO_CHECK_PREF = 'update.lastAutoCheck';
 /** Pref key: the update (`kind:version`) whose banner the owner closed. */
 export const UPDATE_DISMISSED_PREF = 'update.dismissed';
+/** Pref key: updates apply by themselves unless this is false. This device only. */
+export const UPDATE_AUTO_PREF = 'update.auto';
 /** Hash that opens Settings with the update sheet. */
 export const SETTINGS_UPDATE_HASH = '#/settings/update';
 
 /** Survives the reload that applies a UI bundle (same origin), not an app restart. */
 const SESSION_APPLIED_UI = 'amgi.update.appliedUi';
+const SESSION_TOLD_UI = 'amgi.update.toldUi';
+/** Automatic downloads that may fail before the banner is the only way left, until the next start. */
+const DOWNLOAD_TRIES = 3;
 
 function sessionGet(key: string): string | null {
   try {
@@ -52,13 +58,15 @@ export interface UpdateNoticeState {
  * - Screens-only update found at launch on a root tab: applied at once, the page reloads and
  *   a toast names the new version. Anywhere else it waits in the banner, so a reload never
  *   interrupts studying or editing.
+ * - A waiting screens-only update is downloaded ahead and applies by itself while nobody uses the
+ *   page (`waitReason`). Closing the banner does not stop that, `update.auto` does.
  * - App (APK) update: always the banner. "업데이트" starts the download; Android's
  *   installer opens when it is done.
- * - Closing the banner hides that version for good; Settings › 업데이트 확인 still offers it.
+ * - Closing the banner hides it for that version for good; Settings › 업데이트 확인 still offers it.
  */
-export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
+export function useUpdateNotice(activeHash: string | null, studied = false): UpdateNoticeState {
   const { info, prefs, setPref } = useApp();
-  const { updateProgress } = useAppSync();
+  const { updateProgress, syncStatus } = useAppSync();
   const { showToast } = useToast();
   const [notice, setNotice] = useState<UpdateNotice | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -75,6 +83,16 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const android = info?.platform === 'android';
+  const auto = () => prefsRef.current[UPDATE_AUTO_PREF] !== false;
+  const tried = (version: string) => sessionGet(SESSION_APPLIED_UI) === (version || '최신');
+  /** The screens update that applies by itself, also when its banner was closed. */
+  const waiting = useRef<UpdateNotice | null>(null);
+  const failed = useRef(0);
+  const away = useRef<{ since: number; picker: boolean } | null>(null);
+  const offer = useCallback((found: UpdateNotice) => {
+    waiting.current = found.kind === 'ui' ? found : null;
+    if (prefsRef.current[UPDATE_DISMISSED_PREF] !== noticeKey(found)) setNotice(found);
+  }, []);
 
   // A search text or a focused box only holds back a reload that the owner did not ask for.
   const isPageFree = useCallback((asked = false) => {
@@ -90,12 +108,61 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
   const reloadUi = useCallback((version: string, safe = canReload()) => {
     if (!mounted.current) return;
     if (!safe) {
-      setNotice({ kind: 'ui', version, reloadReady: true });
+      offer({ kind: 'ui', version, reloadReady: true });
       return;
     }
     sessionSet(SESSION_APPLIED_UI, version || '최신');
     window.location.reload();
-  }, [canReload]);
+  }, [canReload, offer]);
+
+  /** Downloads the screens ahead. The open page stays as it is until it reloads. */
+  const fetchAhead = async (version: string) => {
+    if (failed.current >= DOWNLOAD_TRIES) return false;
+    try {
+      const res = await host.updateApply();
+      if (!mounted.current || res.inProgress) return false;
+      if (uiApplyResult(res) === 'reload') {
+        offer({ kind: 'ui', version: res.version || version, reloadReady: true });
+        return true;
+      }
+    } catch { /* counted below */ }
+    failed.current++;
+    return false;
+  };
+
+  const waitsFor = (version: string, back: boolean) => {
+    const hash = route.current?.split('?')[0].replace(/\/$/, '') ?? '';
+    const timer = prefsRef.current['jlpt.timer.v1'] as { end?: number } | null | undefined;
+    return waitReason({
+      auto: auto(), tried: tried(version), picker: !!away.current?.picker,
+      away: away.current ? Date.now() - away.current.since : 0, back,
+      // Only the deck list remembers its scroll position.
+      quiet: hash === '#/decks'
+        || (/^#\/(deck\/\d+|settings)$/.test(hash) && !document.querySelector('.amgi-main')?.scrollTop),
+      sheet: hasOpenModal(), typing: !isPageFree(), undo: !!document.querySelector('.amgi-toast-action'),
+      timer: !!timer && !timer.end, storing: isStoring(), unstored: hasUnstored(),
+      syncing: !syncStatus || !!syncStatus.running || !!syncStatus.mediaRunning, studied,
+    });
+  };
+  const applyNow = (version: string) => {
+    carryScroll();
+    reloadUi(version, true);
+  };
+  const applyAway = async () => {
+    const found = waiting.current;
+    if (!found || document.visibilityState !== 'hidden') return null;
+    const reason = waitsFor(found.version, false);
+    if (reason) return reason;
+    if (found.reloadReady) {
+      applyNow(found.version);
+      return null;
+    }
+    if (failed.current >= DOWNLOAD_TRIES) return null;
+    // `update.apply` prefers a new app, and that opens Android's own screens.
+    const now = await host.updateStatus().catch(() => null);
+    if (!now?.uiAvailable || now.apkAvailable || now.inProgress) return null;
+    return await fetchAhead(found.version) ? 'storing' : null;
+  };
 
   const applyUi = useCallback(
     async (version: string, silent: boolean) => {
@@ -153,40 +220,43 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
             const version = res.remoteUiVersion || res.version || '';
             const ready: UpdateNotice = { kind: 'ui', version, reloadReady: true };
             if (trigger === 'resume' && checkSucceeded(res)) void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
-            if (prefsRef.current[UPDATE_DISMISSED_PREF] === noticeKey(ready)) return;
-            if (trigger === 'launch') await storingDone();
-            reloadUi(version, trigger === 'launch' && canReload());
+            if (trigger === 'launch' && auto() && !tried(version)) {
+              await storingDone();
+              reloadUi(version, canReload());
+            } else offer(ready);
             return;
           }
           if (!due) return;
         } catch {
           return; // offline / unsupported: the next launch or return tries again
         }
-        if (res?.inProgress) setNotice(null);
+        if (res?.inProgress) {
+          waiting.current = null;
+          setNotice(null);
+        }
         if (!checkSucceeded(res)) return;
         void setPref(UPDATE_LAST_AUTO_CHECK_PREF, now);
         const found = noticeFromCheck(res);
         if (!found) {
+          waiting.current = null;
           setNotice(null);
           return;
         }
         // A bundle that was just applied but is still offered would reload forever.
-        const justApplied = sessionGet(SESSION_APPLIED_UI) === (found.version || '최신');
-        if (
-          found.kind === 'ui' &&
-          trigger === 'launch' &&
-          !justApplied &&
-          isPageFree()
-        ) {
-          if (await applyUi(found.version, true) || !mounted.current) return;
+        if (found.kind === 'ui' && auto() && !tried(found.version)) {
+          if (trigger === 'launch' && isPageFree()) {
+            if (await applyUi(found.version, true) || !mounted.current) return;
+          } else if (trigger === 'resume' && route.current !== null) {
+            if (await fetchAhead(found.version) || !mounted.current) return;
+          }
         }
-        if (prefsRef.current[UPDATE_DISMISSED_PREF] === noticeKey(found)) return;
-        setNotice(found);
+        offer(found);
       } finally {
         checkingRef.current = false;
       }
     },
-    [applyUi, busy, canReload, isPageFree, reloadUi, setPref]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [applyUi, busy, canReload, isPageFree, offer, reloadUi, setPref]
   );
 
   // Launch: `info` and `prefs` arrive together from the initial load.
@@ -194,9 +264,15 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
     if (!info || launchedRef.current) return;
     launchedRef.current = true;
     const appliedUi = sessionGet(SESSION_APPLIED_UI);
-    if (appliedUi && info.uiVersion && String(info.uiVersion) === appliedUi) {
-      sessionSet(SESSION_APPLIED_UI, null);
-      showToast(`화면을 ${appliedUi} 버전으로 업데이트했습니다.`, 'success');
+    if (appliedUi && String(info.uiVersion) === appliedUi && sessionGet(SESSION_TOLD_UI) !== appliedUi) {
+      const tell = () => {
+        if (document.visibilityState === 'hidden') return;
+        document.removeEventListener('visibilitychange', tell);
+        sessionSet(SESSION_TOLD_UI, appliedUi);
+        showToast(`화면을 ${appliedUi} 버전으로 업데이트했습니다.`, 'success');
+      };
+      document.addEventListener('visibilitychange', tell);
+      tell();
     }
     // Desktop has no updater (`update.check` is unsupported there).
     if (info.platform !== 'android' || transferReload) return;
@@ -204,20 +280,46 @@ export function useUpdateNotice(activeHash: string | null): UpdateNoticeState {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info]);
 
-  // Return to an app that was left running.
+  const latest = useRef({ check, applyAway, waitsFor, applyNow });
+  latest.current = { check, applyAway, waitsFor, applyNow };
+
+  // Leaving an app that keeps running, and coming back to it.
   useEffect(() => {
     if (!android) return;
-    let returningFromPicker = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Saves and syncs end within a few tries. A long absence gets one more look.
+    const plan = (delay: number, left = 30) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void latest.current.applyAway().then(reason => {
+        if (!away.current) return;
+        if (left > 0 && (reason === 'storing' || reason === 'syncing')) plan(10_000, left - 1);
+        else if (reason === 'studied') plan(away.current.since + AWAY_LONG_MS - Date.now());
+      }), delay);
+    };
     const onVisible = () => {
       if (document.visibilityState === 'hidden') {
-        returningFromPicker = consumeTransferPicker();
-      } else if (!returningFromPicker) {
-        void check('resume');
+        if (away.current) return;
+        away.current = { since: Date.now(), picker: consumeTransferPicker() };
+        plan(AWAY_SETTLE_MS);
+        return;
       }
+      clearTimeout(timer);
+      const ready = waiting.current?.reloadReady ? waiting.current.version : null;
+      const picker = away.current?.picker;
+      const apply = ready !== null && latest.current.waitsFor(ready, true) === null;
+      away.current = null;
+      if (apply) latest.current.applyNow(ready);
+      else if (!picker) void latest.current.check('resume');
     };
+    if (document.visibilityState === 'hidden') onVisible();
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [android, check]);
+    const unmark = markFileFields();
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      unmark();
+    };
+  }, [android]);
 
   // APK download progress arrives as host `progress` events with op "update".
   useEffect(() => {

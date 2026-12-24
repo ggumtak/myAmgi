@@ -3,6 +3,7 @@ import { collectionStamp } from '../anki/noteFields';
 import { useApp } from '../context/AppContext';
 import { resolveVoice } from '../audio/voice';
 import { copy } from '../copy/remaining';
+import { onlyInMemory } from '../pendingOperations';
 import { SheetOrDialog, useToast } from '../ui';
 import { useKeepAwake } from '../ui/useKeepAwake';
 import { localRing, mergeRing, prepareEar, requeue, syncRing, type EarItem } from './earData';
@@ -18,6 +19,7 @@ const heard = new Set<string>();
 // Words asked for again, for the collection they were heard in. Kept here because the words can be
 // read again, or the screen left, before they are stored.
 const tapped = { stamp: '', ids: [] as string[], unsaved: false };
+onlyInMemory(() => tapped.unsaved);
 export function Ear({ level, bonus = false }: { level: Level; bonus?: boolean }) {
   const { collectionVersion, prefs, setPrefs, markLocalActivity } = useApp();
   const { showToast } = useToast();

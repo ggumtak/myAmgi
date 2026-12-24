@@ -723,7 +723,10 @@ function AppShell() {
 
   // Study replaces the entire chrome. Keep the controller alive across that transition.
   const updateActive = activeTab !== null && !extra && (route.kind !== 'settings' || !route.sub);
-  const update = useUpdateNotice(updateActive ? hash : null);
+  // What a round, a question set or listening practice holds is only in this document too.
+  const studied = useRef(false);
+  if (isStudy || route.kind === 'jlpt') studied.current = true;
+  const update = useUpdateNotice(updateActive ? hash : null, studied.current);
   useDraftNotice();
 
   const showTopBar = !isStudy && !hasOwnTopbar;

@@ -29,6 +29,8 @@ export interface HostInfo {
   profileProtocol?: number;
   /** The engine can put reviews first in Today, whatever the deck preset says. */
   todayReviewsFirstV1?: boolean;
+  /** The host also installs a new app by itself on this version of Android. */
+  autoInstall?: boolean;
   /** Page with the source and licences of a modified engine. Absent for the public build. */
   engineSource?: string | null;
 }

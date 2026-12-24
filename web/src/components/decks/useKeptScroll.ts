@@ -1,7 +1,24 @@
 import { useLayoutEffect } from 'react';
 
+const CARRIED = 'amgi.keptScroll';
 /** Last scroll position per key, for this app session (the screen is unmounted while away). */
-const kept = new Map<string, number>();
+const kept = new Map<string, number>(carried());
+
+function carried(): [string, number][] {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(CARRIED) ?? '[]');
+    window.sessionStorage.removeItem(CARRIED);
+    return saved;
+  } catch {
+    return [];
+  }
+}
+/** Keeps the positions across the reload of an automatic update. */
+export function carryScroll() {
+  try {
+    window.sessionStorage.setItem(CARRIED, JSON.stringify([...kept]));
+  } catch { /* The list opens at its top. */ }
+}
 
 /** How long a restore waits for content that is still growing before it gives up. */
 const RESTORE_WAIT_MS = 2000;

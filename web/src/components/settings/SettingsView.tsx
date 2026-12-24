@@ -67,6 +67,8 @@ import {
   pomodoroSettings,
 } from '../study/pomodoro';
 import { copy } from '../../copy/remaining';
+import { copy as editCopy } from '../../copy/edits';
+import { UPDATE_AUTO_PREF } from '../../useUpdateNotice';
 import { copyText } from '../../clipboard';
 import { formatSyncTime, SyncCard } from '../sync/SyncCard';
 import { countBoundKeys, resolveBindings, resolveVolumeKeysEnabled } from '../../keybindings';
@@ -1662,6 +1664,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
                   )
                 }
               />
+            )}
+            {canCheckUpdate && switchRow(
+              'pref-update-auto',
+              editCopy['update.auto'],
+              prefs[UPDATE_AUTO_PREF] !== false,
+              (next) => void setPref(UPDATE_AUTO_PREF, next),
+              editCopy[info?.autoInstall ? 'update.autoAll' : 'update.autoScreens']
             )}
           </SectionCard>
 
