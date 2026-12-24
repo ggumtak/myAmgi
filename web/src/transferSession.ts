@@ -5,6 +5,15 @@ export function markTransferPicker() {
   pickerUntil = Date.now() + 5000;
 }
 
+/** Every file field: whoever chooses a file or takes a photo comes back to finish something. */
+export function markFileFields() {
+  const onClick = (event: Event) => {
+    if (event.target instanceof HTMLInputElement && event.target.type === 'file') markTransferPicker();
+  };
+  document.addEventListener('click', onClick, true);
+  return () => document.removeEventListener('click', onClick, true);
+}
+
 export function consumeTransferPicker() {
   const opening = Date.now() < pickerUntil;
   pickerUntil = 0;

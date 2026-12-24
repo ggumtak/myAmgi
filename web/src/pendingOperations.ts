@@ -14,6 +14,11 @@ export function subscribeOperations(listener: () => void) {
 /** Something is being stored or waits to be. A reload would drop what waits. */
 export const isStoring = () => turnPending() || hasPendingOperations();
 
+const memory: (() => boolean)[] = [];
+/** For answers kept only in memory after the device failed to store them. */
+export const onlyInMemory = (held: () => boolean) => { memory.push(held); };
+export const hasUnstored = () => memory.some(held => held());
+
 export async function storingDone() {
   while (isStoring()) await new Promise(resolve => setTimeout(resolve, 100));
 }

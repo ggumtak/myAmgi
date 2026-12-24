@@ -3,6 +3,7 @@ import { inTurn } from './collectionTurn';
 import {
   checkSucceeded, CHECK_MIN_INTERVAL_MS, isCheckDue, noticeFromCheck, noticeKey, busyUpdateMessage,
   readUpdateStatus, resolveUpdateAction, scheduleSettingsReload, uiApplyResult,
+  AWAY_LONG_MS, AWAY_SETTLE_MS, waitReason, type PageState,
 } from './updateNotice';
 
 describe('update notice', () => {
@@ -113,4 +114,32 @@ describe('update notice', () => {
     expect(isCheckDue('resume', now - CHECK_MIN_INTERVAL_MS.resume, now)).toBe(true);
     expect(isCheckDue('resume', now + 60_000, now)).toBe(true); // clock moved back
   });
+});
+
+describe('waitReason', () => {
+  const unused: PageState = {
+    auto: true, tried: false, picker: false, away: AWAY_SETTLE_MS, back: false, quiet: true, sheet: false, typing: false,
+    undo: false, timer: false, storing: false, unstored: false, syncing: false, studied: false,
+  };
+  it.each<[Partial<PageState>, string | null]>([
+    [{}, null],
+    [{ auto: false }, 'off'],
+    [{ tried: true }, 'tried'],
+    [{ picker: true, away: AWAY_LONG_MS }, 'picker'],
+    [{ away: AWAY_SETTLE_MS - 1 }, 'away'],
+    [{ back: true, away: AWAY_LONG_MS - 1 }, 'away'],
+    [{ back: true, away: AWAY_LONG_MS }, null],
+    [{ quiet: false }, 'screen'],
+    [{ sheet: true }, 'sheet'],
+    [{ typing: true }, 'typing'],
+    [{ undo: true }, 'undo'],
+    [{ timer: true }, 'timer'],
+    [{ storing: true }, 'storing'],
+    [{ unstored: true, away: AWAY_LONG_MS }, 'unstored'],
+    [{ syncing: true }, 'syncing'],
+    [{ studied: true }, 'studied'],
+    [{ studied: true, away: AWAY_LONG_MS }, null],
+    // What ends soon is looked at again before a long wait starts.
+    [{ studied: true, storing: true }, 'storing'],
+  ])('%j gives %s', (state, reason) => expect(waitReason({ ...unused, ...state })).toBe(reason));
 });
