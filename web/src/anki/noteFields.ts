@@ -94,10 +94,11 @@ export async function startedRows(name: string, template: string, levels: readon
 
 /** Some of the words already started, by chance. */
 export async function startedIds(name: string, template: string, count: number, signal?: AbortSignal) {
-  return (await rows<[string]>(
+  const ord = (await notetypeByName(name, signal))?.templates.findIndex(t => t.name === template) ?? -1;
+  return ord < 0 ? [] : (await rows<[string]>(
     `select cast(n.id as text) from cards c cross join notes n
      where c.type!=0 and n.id=c.nid and n.mid=(select id from notetypes where name=?)
-       and c.ord=(select ord from templates where ntid=n.mid and name=?) order by random() limit ?`, [name, template, count], signal)).map(([id]) => id);
+       and c.ord=? order by random() limit ?`, [name, ord, count], signal)).map(([id]) => id);
 }
 
 export async function collectionStamp(signal?: AbortSignal) {
