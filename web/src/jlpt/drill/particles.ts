@@ -10,7 +10,7 @@ export interface Piece { text: string; ruby?: string }
 export interface Sentence { pieces: Piece[]; meaning: string; audio?: string; /** Where a piece of the text is a particle by itself. */ alone: Set<number> }
 
 const plain = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ')
-  .replace(/&#(?:x([0-9a-f]{1,4})|(\d{1,4}));/gi, (_, hex, decimal) => String.fromCodePoint(hex ? parseInt(hex, 16) : Number(decimal))).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  .replace(/&#(?:x([0-9a-f]{1,4})|(\d{1,5}));/gi, (_, hex, decimal) => String.fromCodePoint(hex ? parseInt(hex, 16) : Number(decimal))).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
 /** The sentences of a note. The copy with the pitch marks says how every piece is read: a particle は is わ. */
 export function sentences(html: string): Sentence[] {
@@ -142,7 +142,7 @@ export function blanks({ pieces, alone }: Sentence): Blank[] {
     const after = text.slice(at + 1);
     const rule = rules.find(r => r.right === right && r.after.test(after) && r.before.test(before));
     // 教えてもらう and 聞かれる turn the direction around, and the reason with it.
-    if (rule && (rule.why === 'あげる' || rule.why === '話す') && /^[^、。]{0,12}?(ても?ら|ていただ|られ|[かさまらわ]れ[たてるま])/.test(after)) return [];
+    if (rule && (rule.why === 'あげる' || rule.why === '話す') && /^[^、。]{0,12}?([てで](もら|いただ|ほし|欲し)|られ|[かさまらわ]れ[たてるまなず、])/.test(after)) return [];
     if (!rule || !before || (right === 'を' && /^[^、。]{0,8}(た[いくか]|たが|[てで](ほし|欲し|ある|あり|あっ)|やす[いくか]|にく[いくか]|られ)/.test(after))) return [];
     // の + に / で reads as のに / ので.
     const wrong = /の$/.test(before) ? rule.wrong.filter(p => p !== 'に' && p !== 'で') : rule.wrong;

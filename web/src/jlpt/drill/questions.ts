@@ -53,9 +53,9 @@ export function studiedVerb(id: string, fields: Record<string, string>): Studied
   const meaning = glosses[verb.word] ?? plainMeaning(noteText(fields.Meaning));
   // 見られる is a form of its own already.
   if (!cls || !meaning || !verb.reading || dropped.has(verb.word) || /られる$/.test(verb.word) || !agrees({ ...verb, cls }, fields.ConjugationDetails)) return;
-  return { id, ...verb, cls, meaning,
-    forms: askable(verb.word, partOfSpeech, meaning).filter(form => !without[verb.word]?.includes(form)
-      && !(oneKanji.test(verb.word) && unsettled.includes(form)) && cue(meaning, form, verb.word) && wrongForms({ ...verb, cls }, form).length >= 3) };
+  const forms = askable(verb.word, partOfSpeech, meaning).filter(form => !without[verb.word]?.includes(form)
+    && !(oneKanji.test(verb.word) && unsettled.includes(form)) && cue(meaning, form, verb.word) && wrongForms({ ...verb, cls }, form).length >= 3);
+  return forms.length ? { id, ...verb, cls, meaning, forms } : undefined;
 }
 
 const open = new Set<Form>(['te', 'ba', 'nagara', 'maeNi', 'atoDe']);
