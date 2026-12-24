@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { getPreferences } from '../anki/tools';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { useStudyRollover } from '../components/stats/useStudyRollover';
@@ -63,7 +64,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   // Only the first plan of a visit counts, never a refresh, a question set or the way back from one.
   const [guard, setGuard] = useState<'wait' | 'on' | 'off'>(questions ? 'off' : 'wait');
   if (questions && guard !== 'off') setGuard('off');
-  else if (plan && guard === 'wait') setGuard('on');
+  else if (plan && !start.covered && guard === 'wait') setGuard('on');
   useSteadyTaps(page, guard);
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
     !refreshing && !questions && section === '진도' && !!plan && completeHistory(plan));
@@ -82,7 +83,15 @@ export default function JlptView({ questions = false, practice, progress }: { pr
     ? <InlineRetry message="덱 문제를 다 불러오지 못했어요." retry={plan.retryQuestions} /> : null;
   return (
     <KanjiProvider level={plan?.goal.level ?? 'N3'}>
-    <div ref={page} className="jlpt-page tabular" onClick={e => {
+    {/* Going straight to the cards: this page only shows itself when that start is given up. */}
+    {start.covered && createPortal(
+      <div className="amgi-study-wait">
+        <button type="button" className="amgi-btn amgi-btn-ghost amgi-btn-icon" aria-label="뒤로 가기" onClick={leave}>
+          <IconArrowLeft />
+        </button>
+        <LoadingState fill />
+      </div>, document.body)}
+    <div ref={page} className="jlpt-page tabular" inert={start.covered} onClick={e => {
       // Whoever opens or writes something here is no longer waiting for it to start. Sheets bubble up to here too.
       if ((start.on || start.skill) && (e.target as Element).closest('button, a, summary, label, input, select, textarea')) start.cancel();
     }}>

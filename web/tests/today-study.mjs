@@ -77,9 +77,29 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
       await at('#/decks');
     }
     broken = false;
+    // On the way to the first card the JLPT page never shows, not even while its plan is slow to read.
+    await page.evaluate(() => {
+      window.seen = [];
+      const look = () => {
+        const shown = document.querySelector('.amgi-study-wait') ? 'dots' : document.querySelector('.jlpt-page') ? 'page' : '';
+        if (shown && window.seen.at(-1) !== shown) window.seen.push(shown);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const behind = async r => { await new Promise(done => setTimeout(done, 400)); await r.fallback(); };
+    await page.route(baseUrl + '/_anki/*', behind);
+    await startFromHome();
+    await page.locator('.amgi-study-wait').getByRole('button', { name: '뒤로 가기' }).waitFor();
+    await page.locator('.amgi-study-wait').getByRole('button', { name: '뒤로 가기' }).click();
+    await at('#/decks');
+    await page.waitForTimeout(600);
+    assert.equal(await page.evaluate(() => location.hash), '#/decks');
     await startFromHome();
     await at('#/study/');
+    await page.unroute(baseUrl + '/_anki/*', behind);
     await firstCard();
+    assert.deepEqual(await page.evaluate(() => window.seen), ['dots']);
     // Closing goes back to where the session was started: Home, or the JLPT page.
     await close();
     await at('#/decks');
