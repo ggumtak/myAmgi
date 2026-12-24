@@ -1,0 +1,95 @@
+// The daily practice of verb forms, from the row on the 오늘 page to the answers in the collection.
+// TODAY_CHROME=1 npx vitest run --configLoader native src/__tests__/ankiRpc.test.ts -t 'practises the forms'
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import root from '../src/anki/generated/anki-json.js';
+import { bundle } from './today-study.mjs';
+
+export async function drill({ baseUrl, headers, log }) {
+  const main = await bundle();
+  const browser = await chromium.launch({ channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ extraHTTPHeaders: headers, viewport: { width: 400, height: 820 } });
+    page.setDefaultTimeout(5000);
+    await page.route(baseUrl + '/_anki/getConfigJson', r => {
+      const key = root.lookupType('anki.generic.String').decode(r.request().postDataBuffer()).val;
+      if (key !== 'myamgi.jlpt.v1') return r.continue();
+      const json = Buffer.from(JSON.stringify({ level: 'N3', examDate: '2099-07-04' }));
+      return r.fulfill({ body: Buffer.from(root.lookupType('anki.generic.Json').encode({ json }).finish()) });
+    });
+    await page.route(baseUrl + '/index.html', r => r.fulfill({ contentType: 'text/html',
+      body: '<div id="root"></div><script type="module" src="/main.js"></script>' }));
+    await page.route(baseUrl + '/main.js', r => r.fulfill({ contentType: 'application/javascript', body: main }));
+    const open = async (hash = '#/jlpt') => { await page.goto('about:blank'); await page.goto(baseUrl + '/index.html' + hash); };
+    const row = page.locator('.jlpt-task').filter({ hasText: '동사 활용 연습' });
+    const sheet = page.getByRole('dialog', { name: '동사 활용 연습' });
+    const choices = sheet.locator('.jlpt-q-choice');
+    const next = sheet.locator('footer button');
+    const settle = () => page.waitForTimeout(350); // Buttons that just appeared take no tap for 300 ms.
+    /** Answers the question on screen and tells whether the choice was right. */
+    async function answer(at) {
+      await settle();
+      assert.equal(await choices.count(), 4);
+      assert.equal(await next.isDisabled(), true);
+      await choices.nth(at).click();
+      const right = await choices.nth(at).getAttribute('data-answer') === 'right';
+      await sheet.getByText(right ? '맞았어요' : '틀렸어요', { exact: true }).waitFor();
+      assert.equal(await sheet.locator('[data-answer="right"]').count(), 1);
+      // A second tap changes nothing.
+      assert.equal(await choices.first().isDisabled(), true);
+      return right;
+    }
+
+    await open();
+    await row.getByText('배운 동사로 형태 바꾸기').waitFor();
+    await settle();
+    await row.getByRole('button', { name: '동사 활용 연습 시작' }).click();
+    const results = [];
+    for (let i = 0; i < 4; i++) {
+      await sheet.getByText(`${i + 1} / 10`, { exact: true }).waitFor();
+      results.push(await answer(i));
+      await next.click();
+    }
+    // Closed halfway, the day goes on where it was, also after a restart.
+    await sheet.getByRole('button', { name: '닫기' }).click();
+    await row.getByText('10개 중 4개 풀었어요').waitFor();
+    await open();
+    await row.getByText('10개 중 4개 풀었어요').waitFor();
+    assert.equal((await log()).length, 4);
+    // The link at the end of a session opens it by itself, once.
+    await open('#/jlpt?practice=drill');
+    await sheet.getByText('5 / 10', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => location.hash), '#/jlpt');
+    for (let i = 4; i < 10; i++) {
+      await sheet.getByText(`${i + 1} / 10`, { exact: true }).waitFor();
+      results.push(await answer(i % 4));
+      await next.click();
+    }
+    // What was missed in this sitting comes back once and is not counted.
+    const again = results.slice(4).filter(right => !right).length;
+    for (let i = 0; i < again; i++) {
+      await sheet.getByText(`다시 풀기 ${i + 1} / ${again}`, { exact: true }).waitFor();
+      await answer(0);
+      await next.click();
+    }
+    await sheet.getByText('10문제를 모두 풀었어요').waitFor();
+    const right = results.filter(Boolean).length;
+    if (right < 10) await sheet.getByText(`처음에 10개 중 ${right}개를 맞혔어요.`).waitFor();
+    const saved = await log();
+    assert.deepEqual(saved.map(r => !!r[4]), results);
+    assert.equal(new Set(saved.map(r => r[0])).size, 10);
+    await settle();
+    await sheet.getByRole('button', { name: '닫기' }).last().click();
+    await row.getByText(`한 번에 ${right}/10 정답`).waitFor();
+    // Keys: a number answers, Enter goes on.
+    await settle();
+    await row.getByRole('button', { name: '동사 활용 연습 더 풀기' }).click();
+    await settle();
+    await page.keyboard.press('2');
+    await sheet.locator('.jlpt-drill-why[data-correct]').waitFor();
+    await settle();
+    await page.keyboard.press('Enter');
+    await sheet.getByText('2 / 10', { exact: true }).waitFor();
+    assert.equal((await log()).length, 11);
+  } finally { await browser.close(); }
+}

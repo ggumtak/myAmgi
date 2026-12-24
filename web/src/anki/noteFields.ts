@@ -77,6 +77,21 @@ export async function wordRows(name: string, template: string, levels: readonly 
     last: last ?? 0, priority: priority ?? 0, fields: Object.fromEntries(fields.map((k, i) => [k, values[i] ?? ''])) }));
 }
 
+/** Fields of the words already started, for notes whose `within` field contains `part`. IDs stay decimal text. */
+export async function startedRows(name: string, template: string, levels: readonly string[], wanted: readonly string[],
+  within: string, part: string, signal?: AbortSignal) {
+  const type = await notetypeByName(name, signal);
+  const ord = type?.templates.findIndex(t => t.name === template) ?? -1;
+  const index = (key: string) => type!.fields.findIndex(f => f.name === key);
+  if (!type || ord < 0 || [...wanted, within, 'JLPT'].some(key => index(key) < 0)) return [];
+  const result = await rows<[string, ...string[]]>(
+    `select cast(n.id as text), ${wanted.map(() => 'field_at_index(n.flds, ?)').join(', ')} from notes n join cards c on c.nid=n.id
+     where n.mid=(select id from notetypes where name=?) and c.ord=? and c.type!=0
+       and field_at_index(n.flds, ?) in (${levels.map(() => '?').join(',')}) and instr(field_at_index(n.flds, ?), ?)>0`,
+    [...wanted.map(index), name, ord, index('JLPT'), ...levels, index(within), part], signal);
+  return result.map(([id, ...values]) => ({ id, fields: Object.fromEntries(wanted.map((key, i) => [key, values[i] ?? ''])) }));
+}
+
 export async function collectionStamp(signal?: AbortSignal) {
   const [[stamp]] = await rows<[string]>('select cast(crt as text) from col', [], signal);
   return stamp;

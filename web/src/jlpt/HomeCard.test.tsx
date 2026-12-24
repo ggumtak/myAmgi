@@ -150,7 +150,7 @@ describe('JLPT home entry', () => {
     expect(item).toMatchObject({ kanji: 9, words: 8, grammar: 1 });
     // The count without kanji is the one before their read, so it must not differ.
     expect(summary(limited)).toMatchObject({ words: 8, grammar: 1 });
-    const page = renderToStaticMarkup(<Today plan={limited} />);
+    const page = renderToStaticMarkup(<ToastProvider><Today plan={limited} /></ToastProvider>);
     for (const [name, count] of [['새 한자', 9], ['새 단어', 8], ['문법', 1]]) expect(page).toContain(`${name}</dt><dd>${count}<`);
     expect(page).toContain(`남은 학습 약 ${Math.ceil(38 * 15 / 60 + 9 * 2 + 8 * 2 + 10)}분`);
   });
@@ -320,7 +320,7 @@ describe('JLPT home entry', () => {
     const home = render();
     expect(home).toContain('새 한자</dt><dd>–<');
     expect(home).toContain('오늘의 JLPT 시작하기');
-    const today = renderToStaticMarkup(<Today plan={failed} />);
+    const today = renderToStaticMarkup(<ToastProvider><Today plan={failed} /></ToastProvider>);
     const progress = renderToStaticMarkup(<Progress plan={failed} />);
     expect(today.indexOf('Kanji unavailable')).toBeGreaterThan(today.indexOf('핵심 복습'));
     expect(today).toContain('독해·청해');
@@ -374,7 +374,7 @@ describe('JLPT home entry', () => {
       audio: { due: 50, target: { deckId: 3, label: '음성', mixed: false } },
     };
     const partial = targetPlan('N3', DEFAULT_GOAL.examDate, undefined, undefined, reviews);
-    const html = renderToStaticMarkup(<Today plan={partial} />);
+    const html = renderToStaticMarkup(<ToastProvider><Today plan={partial} /></ToastProvider>);
     expect(html).not.toContain('class="amgi-btn amgi-btn-blue"');
     for (const text of ['복습 29장+', 'N5 어휘 · 다른 복습 포함', '기초 한자 복습을 불러오지 못했어요.',
       '상용 한자', 'N5 기본 문법', '<summary>시간 날 때 (선택) 50장', '음성 복습 시작']) {
@@ -394,7 +394,7 @@ describe('JLPT home entry', () => {
       const rows = reviewRows(tree, [['7', 'words', 'N5', 0, due, 1 - due, 0, 0, due ? null : later, 0, 0, `100:${later}`]], 'N3', () => 1);
       const plan = targetPlan('N3', DEFAULT_GOAL.examDate, undefined, undefined, rows);
       const boundary = reviewBoundary(rows, 7);
-      const today = renderToStaticMarkup(<Today plan={plan} />);
+      const today = renderToStaticMarkup(<ToastProvider><Today plan={plan} /></ToastProvider>);
       const end = renderToStaticMarkup(<EndActions deckId={7} atNew={false} leave={vi.fn()} start={vi.fn()}
         retry={vi.fn()} result={{ ...boundary, cutoff: Infinity, work: undefined }} />);
       expect(today).not.toContain('aria-label="N5 어휘 복습 시작"');
@@ -410,7 +410,7 @@ describe('JLPT home entry', () => {
     for (const due of [0, 1]) {
       const step = { label: '음성', deckId: 5, due, later: 1 - due, mixed: false };
       const audio = { due, steps: [step], target: due ? step : undefined };
-      const html = renderToStaticMarkup(<Today plan={targetPlan('N3', undefined, undefined, undefined, { audio })} />);
+      const html = renderToStaticMarkup(<ToastProvider><Today plan={targetPlan('N3', undefined, undefined, undefined, { audio })} /></ToastProvider>);
       expect(html).toContain('시간 날 때 (선택) 1장');
       expect(html).toContain('음성</span><strong>1장</strong>');
       expect(html.includes('음성 복습 시작')).toBe(!!due);
@@ -426,8 +426,8 @@ describe('JLPT home entry', () => {
       const base = targetPlan('N3', undefined, undefined, undefined, {});
       const show = () => {
         const { pending, failed } = read.get();
-        return renderToStaticMarkup(<Today plan={{ ...base, kanjiPending: pending, kanjiError: failed ? 'retry' : undefined,
-          words: { ...base.words, target: { deckId: 9, label: 'W', newCount: 1, uncapped: 1 } } }} />);
+        return renderToStaticMarkup(<ToastProvider><Today plan={{ ...base, kanjiPending: pending, kanjiError: failed ? 'retry' : undefined,
+          words: { ...base.words, target: { deckId: 9, label: 'W', newCount: 1, uncapped: 1 } } }} /></ToastProvider>);
       };
       expect(show()).toMatch(/amgi-btn-blue" disabled="">오늘 분량 불러오는 중</);
       await read.load();
@@ -451,7 +451,7 @@ describe('JLPT home entry', () => {
     try {
       const quota = await dailyKanji(tree, day, { start, cutoff: start / 1000 + 86400, today: 1 },
         'N3', new AbortController().signal);
-      const show = () => renderToStaticMarkup(<Today plan={targetPlan('N3', undefined, quota!, undefined, {})} />);
+      const show = () => renderToStaticMarkup(<ToastProvider><Today plan={targetPlan('N3', undefined, quota!, undefined, {})} /></ToastProvider>);
       expect(spy).toHaveBeenCalledOnce();
       expect(show()).toContain('오늘 공부 이어하기');
       await quota!.enrichment!.load();
@@ -474,7 +474,7 @@ describe('JLPT home entry', () => {
     expect(pending.kanji?.done).toBe(true);
     expect(pending.done).toBe(finished.done);
     expect(summary(pending)).toEqual({ ...summary(finished), due: 2 });
-    const html = renderToStaticMarkup(<Today plan={pending} />);
+    const html = renderToStaticMarkup(<ToastProvider><Today plan={pending} /></ToastProvider>);
     expect(html).toContain('복습 2장');
     expect(html).toContain('새 한자 더 공부하기 · 30자');
     expect(html.split('data-course="새 한자"')[1].split('</li>')[0]).toContain('is-done');
@@ -500,7 +500,7 @@ describe('JLPT home entry', () => {
     const reviews = { words: { due: 200, steps: [{label:'N5 어휘',due:0,finished:1},
       {label:'N4 어휘',due:200},{label:'N3 어휘',due:0}],target:{ deckId:3,label:'N4 어휘',due:200,mixed:false } } };
     const late = targetPlan('N3','2027-02-15',undefined,undefined,reviews);
-    const html = renderToStaticMarkup(<Today plan={late} />);
+    const html = renderToStaticMarkup(<ToastProvider><Today plan={late} /></ToastProvider>);
     expect(html).toContain('지연');
     expect(html).toContain('복습 200장');
     expect(html).not.toContain('여유 있을 때');

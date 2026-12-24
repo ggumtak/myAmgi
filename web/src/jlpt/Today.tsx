@@ -3,17 +3,19 @@ import { CustomStudySheet } from '../components/decks/CustomStudySheet';
 import { Ear } from './Ear';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
-import { hasOpenModal, IconCheck, IconPlay } from '../ui';
+import { hasOpenModal, IconPlay } from '../ui';
+import { Check } from './Check';
 import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
 import { InlineRetry } from './InlineRetry';
+import { DrillSheet, DrillTask, useDrill } from './drill/Drill';
 import { reviewOrder, stepCount, optionalKinds, reviewLabels, reviewTitle, type ReviewKind, type ReviewStep } from './plan';
 import { focusTypes } from './questions/selection';
 import { typeLabels } from './questions/types';
 import { levelsThrough } from './scope';
 import { clock } from './questions/logic';
 import { Practice, RunningSession, useSession } from './Practice';
-import { nextSteps } from './nextSteps';
+import { drillStep, nextSteps } from './nextSteps';
 import { MockCard } from './MockCard';
 import type { Plan } from './usePlan';
 import { plannedPath } from './continuation';
@@ -21,14 +23,6 @@ import { copy } from '../copy/remaining';
 import { offer, studyPlan, type Course } from './studyPlan';
 import { markFromPlan, startStep, type useStartOnce } from './startOnce';
 import { startToday } from './TodayStudy';
-
-function Check({ done }: { done: boolean }) {
-  return (
-    <span className={`jlpt-check${done ? ' is-done' : ''}`} aria-hidden="true">
-      {done && <IconCheck size={16} />}
-    </span>
-  );
-}
 
 function Task({ title, done, detail, optional, children }: {
   title: string; done: boolean; detail: ReactNode; optional?: boolean; children?: ReactNode;
@@ -118,8 +112,9 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
   // While the plan is read again, the earlier one still shows what failed.
   const failed = !refreshing && (!!plan.kanjiError || !!plan.failedCourses || reviewOrder.some(k => reviews.rows[k]?.retry));
   const session = useSession(plan.practice);
-  const after = plan.questionsPending ? undefined : nextSteps(plan)[0];
-  const finished = !after && !!plan.practice && !plan.questionsPending && !questionRetry;
+  const drill = useDrill(plan);
+  const after = plan.questionsPending || drill.pending ? undefined : drill.todo ? drillStep : nextSteps(plan)[0];
+  const finished = !after && !!plan.practice && !plan.questionsPending && !questionRetry && !drill.pending;
   const offers = useMemo(() => ({ kanji: offer(plan, work, 'kanji'), words: offer(plan, work, 'words'), grammar: offer(plan, work, 'grammar') }), [plan, work]);
   const amounts = { kanji: offers.kanji.given, words: plan.failedCourses?.has('words') ? words.remaining : offers.words.given,
     grammar: plan.failedCourses?.has('grammar') ? grammar.remaining : offers.grammar.given };
@@ -138,6 +133,12 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
     start.cancel();
     if (plan.practice && !hasOpenModal()) session.start(start.skill);
   }, [start, plan, session]);
+
+  useEffect(() => {
+    if (!start?.drill || drill.pending) return;
+    start.cancel();
+    if (drill.ready && !hasOpenModal()) drill.open();
+  }, [start, drill]);
 
   // Limits and small decks can leave the session with fewer new cards than the row asks for.
   function supply(course: Course) {
@@ -176,6 +177,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
   return (
     <>
       <RunningSession {...session} />
+      <DrillSheet drill={drill} />
       <PaceSummary plan={plan} amounts={amounts}>
         {!ready && (stale || failed ? <InlineRetry message={copy['jlpt.today.failed']} retry={stale ?? (() => retryFailed(plan))} />
           : <button type="button" className="amgi-btn amgi-btn-blue" disabled>{copy['jlpt.today.loading']}</button>)}
@@ -194,7 +196,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
               : finished ? copy['jlpt.today.everything'] : copy['jlpt.today.allDone']}</strong>
           {after && !(after.skill && session.timer) && (
             <button type="button" className="amgi-btn amgi-btn-blue" disabled={session.pending}
-              onClick={() => after.skill ? session.start(after.skill) : navigate(after.path)}>{copy['jlpt.today.next'](after.label)}</button>
+              onClick={() => after.drill ? drill.open() : after.skill ? session.start(after.skill) : navigate(after.path)}>{copy['jlpt.today.next'](after.label)}</button>
           )}
         </>)}
       </PaceSummary>
@@ -235,6 +237,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
         <h2 className="jlpt-title">{copy['jlpt.today.practiceTitle']}</h2>
         <ul className="jlpt-tasks">
           {questionRetry && <li key="question-retry" className="jlpt-task">{questionRetry}</li>}
+          <DrillTask drill={drill} />
           {plan.slot && (
             <li key="questions" className="jlpt-task jlpt-line">
               <div className="jlpt-task-name">

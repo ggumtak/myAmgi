@@ -22,7 +22,7 @@ import { previewFields, previewNote } from '../components/notetypes/notetypePrev
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
 import { readRetention } from '../jlpt/readinessLogic';
-import { seedEar, seedGrammar, seedJlpt, seedKanji, seedQuestions } from './jlptFixture';
+import { seedEar, seedGrammar, seedJlpt, seedKanji, seedQuestions, seedVerbs } from './jlptFixture';
 
 import { fastFixture } from './fastFixture';
 import { createElement } from 'react';
@@ -42,6 +42,8 @@ import type { HostPrefs } from '../host';
 import { detectMaterial, questions, grammar } from '../jlpt/scope';
 import { loadSnapshot, nextReview, readReviews } from '../jlpt/data';
 import { dailyKanji, dailyQuestions } from '../jlpt/dailyExtras';
+import { loadDrill } from '../jlpt/drill/drillData';
+import { readDrillLog } from '../jlpt/drill/drillLog';
 import { timing } from '../jlpt/reviewQueue';
 import type { ReviewKind } from '../jlpt/plan';
 import type { Level } from '../jlpt/settings';
@@ -2138,6 +2140,25 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
       },
       reviews: async (id: number) => (await stats.cardStats((await notes.cardsOfNote(id))[0])).revlog?.length ?? 0,
     });
+  });
+
+  it('practises the forms of started verbs and keeps every first answer once', { timeout: 40000 }, async ctx => {
+    if (!proc) return ctx.skip();
+    const { deck, notetypeId, ids, unseen } = await seedVerbs();
+    ctx.onTestFinished(async () => {
+      await decks.removeDecks([deck]);
+      await notetypes.removeNotetype(notetypeId);
+    });
+    const { verbs } = await loadDrill('N3');
+    expect(verbs.map(v => v.id).sort()).toEqual(ids.map(String).sort());
+    expect(verbs.map(v => v.id)).not.toContain(String(unseen));
+    expect((await loadDrill('N3', new AbortController().signal)).log.parts.size).toBe(0);
+    if (!import.meta.env.TODAY_CHROME) return;
+    const cards = async () => rows('select id,mod,type,queue,due,ivl,reps,lapses from cards order by id', []);
+    const before = [await cards(), await rows('select count() from revlog', [])];
+    const { drill } = await nodeImport('../../tests/drill.mjs');
+    await drill({ ...getAnkiRpcConfig(), log: async () => [...(await readDrillLog()).parts.values()].flat() });
+    expect([await cards(), await rows('select count() from revlog', [])]).toEqual(before);
   });
 
   it.for([

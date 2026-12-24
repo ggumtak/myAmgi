@@ -141,6 +141,34 @@ export async function seedEar() {
   return { glyph, ids };
 }
 
+const verbs = `飲む のむ 마시다 5단동사·타동사 飲みます 飲まない 飲んで 飲んだ
+食べる たべる 먹다 1단동사·타동사 食べます 食べない 食べて 食べた
+読む よむ 읽다 5단동사·타동사 読みます 読まない 読んで 読んだ
+書く かく 쓰다 5단동사·타동사 書きます 書かない 書いて 書いた
+買う かう 사다 5단동사·타동사 買います 買わない 買って 買った
+待つ まつ 기다리다 5단동사·타동사 待ちます 待たない 待って 待った
+話す はなす 이야기하다 5단동사·타동사 話します 話さない 話して 話した
+行く いく 가다 5단동사·자동사 行きます 行かない 行って 行った
+帰る かえる 돌아가다 5단동사·자동사 帰ります 帰らない 帰って 帰った
+座る すわる 앉다 5단동사·자동사 座ります 座らない 座って 座った
+来る くる 오다 カ변동사·자동사 来ます 来ない 来て 来た
+する する 하다 サ변동사·타동사 します しない して した`.split('\n').map(line => line.split(' '));
+
+/** Twelve started verbs with the part of speech and form table of the real deck, and one not started. */
+export async function seedVerbs() {
+  const notetypeId = await type('JLPT MAX덱 어휘', ['Word', 'JLPT', 'Reading', 'Meaning', 'PartOfSpeech', 'ConjugationDetails'], ['어휘']);
+  const deck = await anki.createSimpleDeck('Synthetic::Verbs');
+  const add = async ([word, reading, meaning, kind, ...forms]: string[]) => fixtureNoteId(await anki.addNote({ notetypeId, tags: ['jlpt::N5'],
+    fields: [word, 'N5', reading, meaning, kind, ['ます', 'ない', 'て', 'た'].map((label, i) =>
+      `<div><span>${label}형</span><span lang="ja">${forms[i]}</span></div>`).join('')] }, deck));
+  const ids: number[] = [];
+  for (const verb of verbs) ids.push(await add(verb));
+  const cards = await Promise.all((await anki.searchCards('deck:Synthetic::Verbs')).map(id => anki.getCard(id)));
+  await anki.updateCards(cards.map(c => ({ ...c, ctype: 2, queue: 2, interval: 10, due: 3 })));
+  const unseen = await add(['泳ぐ', 'およぐ', '헤엄치다', '5단동사·자동사', '泳ぎます', '泳がない', '泳いで', '泳いだ']);
+  return { deck, notetypeId, ids, unseen };
+}
+
 const questionFields = ['SortKey', 'JLPT', 'QuestionType', 'QuestionLabel', 'Instruction', 'PromptJP',
   'PromptKO', 'ChoicesHTML', 'AnswerJP', 'AnswerKO', 'ExplanationHTML', 'AnswerAudio', 'PromptRuby',
   'PromptKORuby', 'ChoicesRubyHTML', 'AnswerRuby', 'AnswerKORuby', 'ExplanationRubyHTML', 'QuestionV2', 'MediaIntentsV2'];

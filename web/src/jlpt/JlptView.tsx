@@ -95,7 +95,7 @@ export default function JlptView({ questions = false, practice, progress }: { pr
       </div>, document.body)}
     <div ref={page} className="jlpt-page tabular" inert={covered} onClick={e => {
       // Whoever opens or writes something here is no longer waiting for it to start. Sheets bubble up to here too.
-      if ((start.on || start.skill) && (e.target as Element).closest('button, a, summary, label, input, select, textarea')) start.cancel();
+      if ((start.on || start.skill || start.drill) && (e.target as Element).closest('button, a, summary, label, input, select, textarea')) start.cancel();
     }}>
       <header className="amgi-topbar has-back jlpt-bar">
         <button className="amgi-btn amgi-btn-icon" aria-label="뒤로 가기" onClick={leave}>

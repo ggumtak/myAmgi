@@ -4,6 +4,8 @@ import type { Skill } from './companion';
 export const PLAN_HASH = '#/jlpt';
 export const START_HASH = '#/jlpt?start=1';
 
+export const DRILL_HASH = '#/jlpt?practice=drill';
+
 /** The skill a link such as `#/jlpt?practice=reading` asks to start. */
 export function linkedSkill(hash: string): Skill | undefined {
   const skill = /^#\/jlpt\?practice=(\w+)$/.exec(hash)?.[1];
@@ -16,8 +18,8 @@ export function linkedSkill(hash: string): Skill | undefined {
  * much later never starts anything by itself. Leaving the app drops it too.
  */
 export function useStartOnce(failed: boolean) {
-  const [wish, setWish] = useState<'cards' | Skill | undefined>(() => typeof window === 'undefined' ? undefined
-    : window.location.hash === START_HASH ? 'cards' : linkedSkill(window.location.hash));
+  const [wish, setWish] = useState<'cards' | 'drill' | Skill | undefined>(() => typeof window === 'undefined' ? undefined
+    : window.location.hash === START_HASH ? 'cards' : window.location.hash === DRILL_HASH ? 'drill' : linkedSkill(window.location.hash));
   const on = wish === 'cards';
   // The session's address opens a moment later. Until then this page is still the one on screen.
   const [leaving, setLeaving] = useState(false);
@@ -39,7 +41,7 @@ export function useStartOnce(failed: boolean) {
     return () => document.removeEventListener('visibilitychange', hide);
   }, [wish, cancel]);
   return {
-    on, covered: on || leaving, skill: on ? undefined : wish, cancel, settled: behind !== 'going',
+    on, covered: on || leaving, skill: wish === 'cards' || wish === 'drill' ? undefined : wish, drill: wish === 'drill', cancel, settled: behind !== 'going',
     /** True the first time only. What had failed by then was read for an earlier visit. */
     firstLook: () => !looked.current && (looked.current = true),
     go(hash: string) {
