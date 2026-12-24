@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class DailyBackup(
     private val log: HostLog,
     private val busy: () -> Boolean,
-    private val startMs: Long = 30_000,
+    private val startMs: Long = START_MS,
     private val idleMs: Long = 5_000,
     private val backup: () -> Unit
 ) {
@@ -24,8 +24,8 @@ internal class DailyBackup(
     @Volatile var failedAt: Long? = null
         private set
 
-    /** A look for changes is due or a backup is being made. */
-    val pending: Boolean get() = waiting.get()
+    /** A backup is being made or its time has come. [next] moves on only when it is done. */
+    val due: Boolean get() = waiting.get() && nowMs() >= next
 
     fun used() {
         lastUse = nowMs()
@@ -62,10 +62,11 @@ internal class DailyBackup(
 
     private fun nowMs() = System.nanoTime() / 1_000_000
 
-    private companion object {
-        const val BUSY_MS = 60_000L
-        const val RETRY_MS = 600_000L
+    companion object {
+        const val START_MS = 30_000L
+        private const val BUSY_MS = 60_000L
+        private const val RETRY_MS = 600_000L
         /** The day may have changed, or the first change after an idle day may have come. Looking is cheap. */
-        const val AGAIN_MS = 1_800_000L
+        private const val AGAIN_MS = 1_800_000L
     }
 }

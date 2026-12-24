@@ -1,11 +1,30 @@
 package com.ggumtak.myamgi.update
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.os.Parcelable
+import com.ggumtak.myamgi.engine.AnkiEngine
+import com.ggumtak.myamgi.host.AssetSource
+import com.ggumtak.myamgi.host.HostServer
+import com.ggumtak.myamgi.host.Platform
+import com.ggumtak.myamgi.host.PlatformInfo
 import com.ggumtak.myamgi.update.AutoUpdate.Record
 import com.ggumtak.myamgi.update.AutoUpdate.Step
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import net.ankiweb.rsdroid.testing.RustBackendLoader
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import java.lang.reflect.Proxy
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.createTempDirectory
 
 class AutoUpdateTest {
     private fun step(latest: Int = 100, record: Record = Record(), downloaded: Boolean = true, sdk: Int = 31) =
@@ -50,19 +69,131 @@ class AutoUpdateTest {
     // The local JVM has no installer and no window. Check the wiring in the source.
     private fun source(path: String) = File("src/main/java/com/ggumtak/myamgi/$path").readText().replace("\r\n", "\n")
 
-    @Test fun automaticAnswersNeverOpenAScreen() {
-        val receiver = source("update/UpdateReceiver.kt")
-        val auto = receiver.substringAfter("EXTRA_AUTO").substringBefore("when (status)")
-        assertTrue(auto.contains("return"))
-        assertFalse(auto.contains("startActivity") || auto.contains("Toast"))
-        val update = source("update/AutoUpdate.kt")
-        assertFalse(update.contains("startActivity") || update.contains("installWithContext"))
+    /** Settings kept in memory, and what was asked of Android. The stubs of the local JVM do nothing. */
+    private class Phone : ContextWrapper(null) {
+        val kept = mutableMapOf<String, Any?>()
+        var opened = 0
+        var installer = 0
+        private val editor: SharedPreferences.Editor = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences.Editor::class.java)) { me, method, args ->
+            when (method.name) {
+                "commit" -> true
+                "apply" -> null
+                "clear" -> { kept.clear(); me }
+                "remove" -> { kept.remove(args[0]); me }
+                else -> { kept[args[0] as String] = args[1]; me }
+            }
+        } as SharedPreferences.Editor
+        private val prefs = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences::class.java)) { _, method, args ->
+            if (method.name == "edit") editor else kept.getOrDefault(args[0] as String, args[1])
+        } as SharedPreferences
+        override fun getApplicationContext(): Context = this
+        override fun getSharedPreferences(name: String?, mode: Int) = prefs
+        override fun getPackageManager(): PackageManager? { installer++; return null }
+        override fun startActivity(intent: Intent?) { opened++ }
+    }
+
+    private fun answer(status: Int, auto: Boolean) = object : Intent() {
+        override fun getIntExtra(name: String?, defaultValue: Int) = if (name == PackageInstaller.EXTRA_STATUS) status else 7
+        override fun getBooleanExtra(name: String?, defaultValue: Boolean) = auto
+        @Deprecated("Deprecated in Java")
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : Parcelable?> getParcelableExtra(name: String?): T = object : Intent() {
+            override fun addFlags(flags: Int) = this
+        } as T
+    }
+
+    @Test fun androidWantingATapOpensNothingAndIsRemembered() {
+        val phone = Phone()
+        AutoUpdate.attempt(phone, 100, { false }) { count ->
+            count()
+            phone.kept["installing"] = 100
+            val done = CountDownLatch(1)
+            AutoUpdate.waiting = done
+            UpdateReceiver().onReceive(phone, answer(PackageInstaller.STATUS_PENDING_USER_ACTION, auto = true))
+            assertEquals("the locks are given back", 0L, done.count)
+        }
+        AutoUpdate.waiting = null
+        assertEquals(0, phone.opened)
+        assertEquals("the session is given up", 1, phone.installer)
+        assertEquals(Record(100, 1, refused = true), AutoUpdate.record(phone))
+        assertFalse("nothing to tell about", "installing" in phone.kept)
+        assertEquals(Step.NOTHING, step(record = AutoUpdate.record(phone)))
+
+        // The same answer to a tap on the banner opens Android's question.
+        UpdateReceiver().onReceive(phone, answer(PackageInstaller.STATUS_PENDING_USER_ACTION, auto = false))
+        assertEquals(1, phone.opened)
+    }
+
+    @Test fun onlyATryThatWasNotInterruptedCounts() {
+        val phone = Phone()
+        var back = false
+        fun tries(work: () -> Unit): Int {
+            back = false
+            AutoUpdate.attempt(phone, 100, { back }) { count -> count(); count(); work() }
+            return AutoUpdate.record(phone).tries
+        }
+        assertEquals("a download that somebody interrupted", 0, tries { back = true })
+        assertEquals("an install that was taken back", 0, tries {
+            back = true
+            AutoUpdate.finished(phone, PackageInstaller.STATUS_FAILURE_ABORTED, 7)
+        })
+        assertEquals("a download that failed", 1, tries {})
+        assertEquals("Android had answered before", 2, tries {
+            AutoUpdate.finished(phone, PackageInstaller.STATUS_FAILURE_INVALID, 7)
+            back = true
+        })
+        AutoUpdate.attempt(phone, 101, { true }) { count ->
+            count()
+            assertEquals("kept if the process ends here", Record(101, 1), AutoUpdate.record(phone))
+        }
+        assertEquals("the older version is not forgotten", Record(100, 2), AutoUpdate.record(phone))
+    }
+
+    @Test fun theHoldEndsWithAnAnswerWhenTakenBackOrInTheEnd() {
+        fun seconds(work: () -> Unit) = System.nanoTime().let { work(); (System.nanoTime() - it) / 1_000_000_000L }
+        var asked = 0
+        val answered = CountDownLatch(1).apply { countDown() }
+        assertEquals(0, seconds { AutoUpdate.hold(answered, { true }, { asked++; false }) })
+        assertEquals(0, asked)
+        assertEquals("somebody came back", 1, seconds { AutoUpdate.hold(CountDownLatch(1), { true }, { true }) })
+        // An install that has begun cannot be taken back, so nothing may be written yet.
+        assertEquals(2, seconds { AutoUpdate.hold(CountDownLatch(1), { true }, { asked++; false }, seconds = 2) })
+        assertEquals(3, asked)
+    }
+
+    @Test fun theLocksComeBackWhenAndroidNeverAnswers() {
+        AnkiEngine.nativeLoader = { RustBackendLoader.ensureSetup() }
+        AnkiEngine.closeAll()
+        val dir = createTempDirectory().toFile()
+        val none = object : AssetSource {
+            override fun open(path: String) = null
+        }
+        val platform = object : Platform { override fun info() = PlatformInfo("desktop", "1", 1, "desktop", "junit") }
+        val server = HostServer(none, null, none, dir, platform, collectionDir = File(dir, "collection"))
+        try {
+            AnkiEngine.ensureOpen()
+            lateinit var other: CompletableFuture<Long>
+            assertTrue(server.api.ifIdle {
+                other = CompletableFuture.supplyAsync({ AnkiEngine.createDeck("another app") }, { Thread(it).start() })
+                AutoUpdate.hold(CountDownLatch(1), { false }, { false }, seconds = 1)
+                assertFalse(other.isDone)
+                true
+            } == true)
+            assertTrue(other.get(5, TimeUnit.SECONDS) > 0)
+            assertFalse(server.api.collectionExclusive)
+            server.api.call("prefs.set", JsonObject(mapOf("a" to JsonPrimitive(1))))
+        } finally {
+            server.stop()
+            AnkiEngine.closeAll()
+            dir.deleteRecursively()
+        }
     }
 
     @Test fun commitsOnlyWhileNothingCanBegin() {
         val install = source("update/AutoUpdate.kt").substringAfter("private fun install(").substringBefore("\n    }")
         var at = -1
-        for (next in listOf("AppUpdater.stage(", "tryExclusive", "api.ifIdle", "unused(app)", "AppUpdater.send(", "done.await(")) {
+        for (next in listOf("unused(app)", "api.ifIdle", "AppUpdater.stage(", "tryExclusive", "api.ifIdle", "installing = true",
+            "unused(app)", "count()", "!stopped() && !inFront()", "AppUpdater.send(", "hold(")) {
             at = install.indexOf(next, at + 1)
             assertTrue(next, at >= 0)
         }

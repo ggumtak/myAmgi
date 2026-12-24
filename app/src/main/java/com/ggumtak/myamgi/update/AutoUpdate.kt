@@ -1,5 +1,6 @@
 package com.ggumtak.myamgi.update
 
+import android.app.ActivityManager
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
@@ -11,6 +12,7 @@ import android.os.Looper
 import androidx.core.content.pm.PackageInfoCompat
 import com.ggumtak.myamgi.MyAmgiApp
 import com.ggumtak.myamgi.host.HostApi
+import com.ggumtak.myamgi.provider.MyAmgiProvider
 import com.ggumtak.myamgi.sync.SyncForegroundService
 import com.ggumtak.myamgi.ui.MainActivity
 import java.io.File
@@ -33,7 +35,7 @@ internal object AutoUpdate {
     private const val JOB = 4103
     private const val DAY_MS = 24L * 60 * 60 * 1000
     private const val WAIT_SECONDS = 60
-    private const val INSTALL_MINUTES = 2L
+    private const val INSTALL_SECONDS = 120
 
     /** What was tried for [build]. [refused]: Android asked for a tap. */
     data class Record(val build: Int = 0, val tries: Int = 0, val refused: Boolean = false)
@@ -51,10 +53,9 @@ internal object AutoUpdate {
     fun tried(record: Record, build: Int) =
         if (record.build == build) record.copy(tries = record.tries + 1) else Record(build, 1)
 
-    /** Every start. The job survives restarts and updates. */
-    fun schedule(context: Context, on: Boolean) {
+    /** Every start, also when switched off: [run] asks. The job survives restarts and updates. */
+    fun schedule(context: Context) {
         val jobs = context.getSystemService(JobScheduler::class.java) ?: return
-        if (!on) return jobs.cancel(JOB)
         if (jobs.getPendingJob(JOB) != null) return
         jobs.schedule(
             JobInfo.Builder(JOB, ComponentName(context, AutoUpdateJob::class.java))
@@ -76,28 +77,44 @@ internal object AutoUpdate {
             val step = step(latest.build, AppUpdater.current, record(app),
                 AppUpdater.downloaded(app, latest) != null, Build.VERSION.SDK_INT)
             if (step == Step.NOTHING) return@alone
-            var counted = false
-            fun count() {
-                if (!counted) save(app, tried(record(app), latest.build))
+            attempt(app, latest.build, stopped) { count ->
+                if (step == Step.DOWNLOAD) {
+                    count()
+                    AppUpdater.fetch(app, latest) { check(!stopped()) }
+                }
+                val file = AppUpdater.downloaded(app, latest) ?: return@attempt
+                // A file named after a newer build that holds another one would be installed every day.
+                if (buildOf(app, file) != latest.build.toLong()) {
+                    file.delete()
+                    return@attempt
+                }
+                if (Build.VERSION.SDK_INT < SILENT_SDK) return@attempt
+                repeat(TRIES) {
+                    if (stopped()) return@attempt
+                    if (install(app, api, file, latest.build, stopped, count)) return@attempt
+                    // The banner cannot install while this waits, so give way as soon as someone is back.
+                    for (second in 1..WAIT_SECONDS) if (!stopped()) Thread.sleep(1000)
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs [work], which counts one try at most. Counted before the work, because an install ends the
+     * process, and given back when someone came back before Android had answered.
+     */
+    internal fun attempt(context: Context, build: Int, stopped: () -> Boolean, work: (count: () -> Unit) -> Unit) {
+        val before = record(context)
+        var counted = false
+        answer = null
+        try {
+            work {
+                if (!counted) save(context, tried(before, build))
                 counted = true
             }
-            if (step == Step.DOWNLOAD) {
-                count()
-                AppUpdater.fetch(app, latest) { check(!stopped()) }
-            }
-            val file = AppUpdater.downloaded(app, latest) ?: return@alone
-            // A file named after a newer build that holds another one would be installed every day.
-            if (buildOf(app, file) != latest.build.toLong()) {
-                file.delete()
-                return@alone
-            }
-            if (Build.VERSION.SDK_INT < SILENT_SDK) return@alone
-            repeat(TRIES) {
-                if (stopped()) return@alone
-                if (install(app, api, file, latest.build, stopped, ::count)) return@alone
-                // The banner cannot install while this waits, so give way as soon as someone is back.
-                for (second in 1..WAIT_SECONDS) if (!stopped()) Thread.sleep(1000)
-            }
+        } finally {
+            val undecided = answer.let { it == null || it == PackageInstaller.STATUS_FAILURE_ABORTED }
+            if (counted && stopped() && undecided) save(context, before)
         }
     }
 
@@ -106,33 +123,50 @@ internal object AutoUpdate {
         app: MyAmgiApp, api: HostApi, file: File, build: Int,
         stopped: () -> Boolean, count: () -> Unit
     ): Boolean {
-        if (!unused(app)) return false
+        // Ask before the whole app is copied. What counts is the same question below.
+        if (!unused(app) || api.ifIdle { true } == null) return false
         val session = AppUpdater.stage(app, file)
         var sent = false
         try {
             app.hostPlatform.updates.tryExclusive {
                 api.ifIdle {
+                    installing = true
                     if (!stopped() && unused(app)) {
                         count()
                         prefs(app).edit().putInt("installing", build).commit()
                         val done = CountDownLatch(1)
                         waiting = done
-                        AppUpdater.send(app, session, auto = true)
-                        sent = true
-                        // The process normally ends here, with no write under way.
-                        done.await(INSTALL_MINUTES, TimeUnit.MINUTES)
+                        if (!stopped() && !inFront()) {
+                            AppUpdater.send(app, session, auto = true)
+                            sent = true
+                            // The process normally ends here, with no write under way.
+                            hold(done, stopped, { AppUpdater.cancel(app, session) })
+                        }
                     }
                     true
                 } ?: false
             }
         } finally {
+            installing = false
             waiting = null
             if (!sent) AppUpdater.abandon(app, session)
         }
         return sent
     }
 
-    @Volatile private var waiting: CountDownLatch? = null
+    /** Returns when Android has answered, when [cancel] could take the install back, or when it takes too long. */
+    internal fun hold(done: CountDownLatch, stopped: () -> Boolean, cancel: () -> Boolean, seconds: Int = INSTALL_SECONDS) {
+        repeat(seconds) {
+            if (done.await(1, TimeUnit.SECONDS) || (stopped() && cancel())) return
+        }
+        cancel()
+    }
+
+    /** Nothing that another app sends now would be stored. */
+    @Volatile var installing = false
+        private set
+    @Volatile internal var waiting: CountDownLatch? = null
+    @Volatile private var answer: Int? = null
 
     /** The answer to an automatic install. Returns whether the download is of no more use. */
     fun finished(context: Context, status: Int, session: Int): Boolean {
@@ -141,6 +175,7 @@ internal object AutoUpdate {
             AppUpdater.abandon(context, session)
         }
         if (status != PackageInstaller.STATUS_SUCCESS) prefs(context).edit().remove("installing").commit()
+        answer = status
         waiting?.countDown()
         return spent(status)
     }
@@ -150,7 +185,7 @@ internal object AutoUpdate {
 
     /** Whether closing the app loses nothing on its screens. */
     private fun unused(app: MyAmgiApp): Boolean {
-        if (SyncForegroundService.active) return false
+        if (SyncForegroundService.active || MyAmgiProvider.receiving || inFront()) return false
         val answer = CompletableFuture<Boolean>()
         Handler(Looper.getMainLooper()).post {
             val activity = app.hostPlatform.activeActivity() as? MainActivity
@@ -158,6 +193,10 @@ internal object AutoUpdate {
         }
         return runCatching { answer.get(5, TimeUnit.SECONDS) }.getOrDefault(false)
     }
+
+    /** What Android itself thinks, without waiting for the main thread. */
+    private fun inFront() = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
+        .importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
 
     private fun buildOf(context: Context, file: File): Long? =
         context.packageManager.getPackageArchiveInfo(file.path, 0)
@@ -177,7 +216,7 @@ internal object AutoUpdate {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("auto-update", Context.MODE_PRIVATE)
 
-    private fun record(context: Context) = prefs(context).run {
+    internal fun record(context: Context) = prefs(context).run {
         Record(getInt("build", 0), getInt("tries", 0), getBoolean("refused", false))
     }
 

@@ -19,6 +19,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -222,12 +223,20 @@ class HostServerTest {
         assertTrue(free())
         assertFalse("another app through the provider", during { hold -> AnkiEngine.withBackend { hold() } })
         assertFalse("reading", during { hold -> AnkiEngine.withBackend("deckTree") { hold() } })
-        // A card call says when it was made. The backup that follows is still to come.
+        // The first card call of a process is followed by a look for changes.
         api.ankiCall("getDeckNames", ByteArray(0))
-        assertTrue(api.dailyBackup!!.pending)
-        assertFalse("the daily backup", free())
+        assertTrue("not due yet", free())
         api.stopDailyBackup()
-        assertTrue(free())
+        api.startDailyBackup(startMs = 0)
+        AnkiEngine.createDeck("changed")
+        api.ankiCall("getDeckNames", ByteArray(0))
+        assertFalse("the daily backup", free())
+        val made = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        while (!free() && System.nanoTime() < made) Thread.sleep(100)
+        assertEquals(1, api.backups.list().count { it.auto })
+        // Used again after the first look. The next one is half an hour away and must not hold back a night.
+        api.ankiCall("getDeckNames", ByteArray(0))
+        assertTrue("used again after the first look", free())
 
         var refused = 0
         lateinit var provider: java.util.concurrent.CompletableFuture<Long>
@@ -237,6 +246,10 @@ class HostServerTest {
                 for (call in listOf({ api.ankiCall("getDeckNames", ByteArray(0)) }, { api.call("prefs.set", jsonOf("a" to 1)) },
                     { api.call("backup.create", jsonOf()) }, { api.call("sync.run", jsonOf()) }))
                     other { try { call() } catch (e: HostError) { if (e.status == 409) refused++ } }.get(5, TimeUnit.SECONDS)
+                other {
+                    val card = assertThrows(HostError::class.java) { api.ankiCall("getDeckNames", ByteArray(0)) }
+                    assertTrue(card.message, card.message!!.startsWith("앱 업데이트"))
+                }.get(5, TimeUnit.SECONDS)
                 provider = other { AnkiEngine.createDeck("provider") }
                 Thread.sleep(200)
                 assertFalse(provider.isDone)

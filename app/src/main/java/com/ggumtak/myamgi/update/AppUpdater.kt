@@ -196,6 +196,12 @@ object AppUpdater {
         runCatching { context.packageManager.packageInstaller.abandonSession(id) }
     }
 
+    /** Asks Android to drop session [id]. False while it is still there: an install that has begun may go on. */
+    internal fun cancel(context: Context, id: Int): Boolean {
+        abandon(context, id)
+        return runCatching { context.packageManager.packageInstaller.getSessionInfo(id) == null }.getOrDefault(false)
+    }
+
     private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15_000
         readTimeout = 30_000

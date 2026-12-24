@@ -54,10 +54,10 @@ class HostApi(
     @Volatile internal var dailyBackup: DailyBackup? = null
         private set
 
-    internal fun startDailyBackup() {
+    internal fun startDailyBackup(startMs: Long = DailyBackup.START_MS) {
         dailyBackup = DailyBackup(log, {
             replacing || collectionExclusive || !AnkiEngine.isCollectionOpen() || AnkiEngine.health().activeOp != null
-        }) { backups.daily() }
+        }, startMs) { backups.daily() }
     }
 
     internal fun stopDailyBackup() {
@@ -97,14 +97,18 @@ class HostApi(
     fun <T : Any> ifIdle(work: () -> T): T? {
         val lock = collectionAccess.writeLock()
         if (!lock.tryLock()) return null
+        installing = true
         return try {
             val engine = AnkiEngine.health()
-            if (busyWrite(engine) || engine.activeOp != null || engine.queued > 0 || dailyBackup?.pending == true) null
+            if (busyWrite(engine) || engine.activeOp != null || engine.queued > 0 || dailyBackup?.due == true) null
             else backups.exclusive { AnkiEngine.transferExclusive(work) }
         } finally {
+            installing = false
             lock.unlock()
         }
     }
+
+    @Volatile private var installing = false
 
     private fun health(): JsonObject {
         val h = AnkiEngine.health()
@@ -220,7 +224,7 @@ class HostApi(
         if (gate != null && (replacing || !gate.tryLock())) throw HostError(409, "동기화가 끝난 뒤 다시 시도해 주세요.", "busy")
         if (!lock.tryLock()) {
             gate?.unlock()
-            throw HostError(409, "파일 이전이 진행 중입니다.", "busy")
+            throw HostError(409, if (installing) "앱 업데이트 중이니 잠시 후 다시 시도해 주세요." else "파일 이전이 진행 중입니다.", "busy")
         }
         if (importing) unsafeCalls.incrementAndGet()
         return try {

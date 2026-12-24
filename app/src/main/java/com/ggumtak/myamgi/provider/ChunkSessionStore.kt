@@ -2,6 +2,7 @@ package com.ggumtak.myamgi.provider
 
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Chunked transfer of one note type text (CSS, front or back template) through [MyAmgiProvider.call], for texts
@@ -31,11 +32,12 @@ class ChunkSessionStore(
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
+    private val writing = AtomicInteger()
 
     fun beginSession(notetypeId: Long, target: String, ord: Int): String {
         val normalizedTarget = normalizeTarget(target)
         val now = clock()
-        sessions.values.removeIf { now - it.startedAt > ttlMillis }
+        dropAbandoned()
         val sessionId = UUID.randomUUID().toString()
         sessions[sessionId] = Session(sessionId, notetypeId, normalizedTarget, ord, startedAt = now)
         return sessionId
@@ -51,17 +53,31 @@ class ChunkSessionStore(
     }
 
     fun commitSession(sessionId: String): Int {
-        val session = sessions.remove(sessionId)
-            ?: throw IllegalArgumentException("Unknown chunk session: $sessionId")
-        val fullText = synchronized(session.buffer) { session.buffer.toString() }
-        writeTarget(session.notetypeId, session.target, session.ord, fullText)
-        return fullText.length
+        writing.incrementAndGet()
+        try {
+            val session = sessions.remove(sessionId)
+                ?: throw IllegalArgumentException("Unknown chunk session: $sessionId")
+            val fullText = synchronized(session.buffer) { session.buffer.toString() }
+            writeTarget(session.notetypeId, session.target, session.ord, fullText)
+            return fullText.length
+        } finally {
+            writing.decrementAndGet()
+        }
     }
 
     /** Drops a session without writing; false when there was none. */
     fun abortSession(sessionId: String): Boolean = sessions.remove(sessionId) != null
 
-    fun openSessions(): Int = sessions.size
+    /** Also the ones being written. */
+    fun openSessions(): Int {
+        dropAbandoned()
+        return writing.get() + sessions.size
+    }
+
+    private fun dropAbandoned() {
+        val now = clock()
+        sessions.values.removeIf { now - it.startedAt > ttlMillis }
+    }
 
     fun readChunk(
         notetypeId: Long,

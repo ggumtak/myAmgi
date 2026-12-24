@@ -40,7 +40,7 @@ class MyAmgiApp : Application() {
             // on failure the error resurfaces via collection.status / RPC.
             runCatching { AnkiEngine.ensureNativeLoaded() }
             runCatching { AnkiEngine.ensureOpen() }
-            runCatching { AutoUpdate.schedule(this@MyAmgiApp, hostServer?.api?.prefs?.bool(AutoUpdate.PREF, true) == true) }
+            runCatching { AutoUpdate.schedule(this@MyAmgiApp) }
         }
     }
 

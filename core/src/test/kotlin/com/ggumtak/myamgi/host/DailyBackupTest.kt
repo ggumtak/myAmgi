@@ -156,23 +156,24 @@ class DailyBackupTest {
         lateinit var free: DailyBackup
         var during = false
         free = DailyBackup(HostLog(), { false }, startMs = 0, idleMs = 200) {
-            during = free.pending
+            during = free.due
             runs.incrementAndGet(); error("disk full")
         }
         try {
             Thread.sleep(400)
             assertEquals("no timer of its own", 0, runs.get())
-            assertFalse(free.pending)
+            assertFalse(free.due)
             free.used()
-            assertTrue(free.pending)
+            assertTrue(free.due)
             Thread.sleep(1000)
             assertEquals(1, runs.get())
             assertTrue(during)
-            assertFalse(free.pending)
+            assertFalse(free.due)
             assertNotNull(free.failedAt)
             free.used()
             Thread.sleep(500)
             assertEquals("not again at once", 1, runs.get())
+            assertFalse("its time has not come", free.due)
         } finally { free.stop() }
         free.used()
     }
