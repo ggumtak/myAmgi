@@ -60,14 +60,26 @@ export interface DrillDevice {
   write: (patch: HostPrefs) => Promise<boolean>;
   dirty: () => void;
 }
-let writes = Promise.resolve();
-function enqueue<T>(work: () => Promise<T>) {
-  const result = writes.then(work);
-  writes = result.then(() => {}, () => {});
-  return result;
+function line() {
+  let last = Promise.resolve();
+  return <T>(work: () => Promise<T>) => {
+    const result = last.then(work);
+    last = result.then(() => {}, () => {});
+    return result;
+  };
+}
+// A sync holds the collection for the whole exchange. The copy on this device never waits for it.
+const onDevice = line();
+const inCollection = line();
+let newest: Journal | undefined;
+
+/** Answers given while the collection was busy go out together, as the newest copy. */
+function publish(log: DrillLog, journal: Journal, dirty: () => void) {
+  newest = journal;
+  return inCollection(async () => { if (newest === journal) await put(log, journal, dirty); });
 }
 
-async function publish(log: DrillLog, { writer, rows }: Journal, dirty: () => void) {
+async function put(log: DrillLog, { writer, rows }: Journal, dirty: () => void) {
   if (JSON.stringify(log.parts.get(writer)) === JSON.stringify(rows)) return;
   // The collection can be replaced while a screen is open. Its answers belong to the old one.
   if (await collectionStamp() !== log.stamp) return;
@@ -76,25 +88,34 @@ async function publish(log: DrillLog, { writer, rows }: Journal, dirty: () => vo
   dirty();
 }
 
+/** What the device holds, with the answers it could not keep before. */
+async function keep(log: DrillLog, device: DrillDevice) {
+  const taken = [...held(log)];
+  const old = local(log, await device.read());
+  if (!old && !taken.length) return;
+  const journal = old ?? { stamp: log.stamp, writer: writerId(), rows: [] };
+  const next = { ...journal, rows: union(log.parts.get(journal.writer), journal.rows, taken) };
+  if (taken.length && !await device.write({ [pref]: next })) throw Error('Local write failed');
+  waiting.rows = waiting.rows.filter(row => !taken.includes(row));
+  return next;
+}
+
 /** Keeps the answer on this device, then in the collection. Rejects only when the device could not keep it. */
 export function saveDrill(log: DrillLog, row: DrillRow, device: DrillDevice) {
   if (waiting.stamp !== log.stamp) Object.assign(waiting, { stamp: log.stamp, rows: [] });
   waiting.rows.push([row.at, Number(row.day.replaceAll('-', '')), row.form, row.id, row.correct ? 1 : 0]);
-  return enqueue(async () => {
-    const journal = local(log, await device.read()) ?? { stamp: log.stamp, writer: writerId(), rows: [] };
-    const taken = [...held(log)];
-    const next = { ...journal, rows: union(log.parts.get(journal.writer), journal.rows, taken) };
-    if (!await device.write({ [pref]: next })) throw Error('Local write failed');
-    waiting.rows = waiting.rows.filter(r => !taken.includes(r));
-    // The copy above is published again when the log is next read.
-    await publish(log, next, device.dirty).catch(() => {});
+  return onDevice(async () => {
+    const journal = await keep(log, device);
+    // The copy is published again when the log is next read.
+    if (journal) void publish(log, journal, device.dirty).catch(() => {});
   });
 }
 
-/** Puts back what a sync replaced. */
-export function repairDrill(log: DrillLog, device: DrillDevice) {
-  return enqueue(async () => {
-    const journal = local(log, await device.read());
-    if (journal) await publish(log, { ...journal, rows: union(log.parts.get(journal.writer), journal.rows) }, device.dirty);
-  });
+/** Puts back what a sync replaced, and what could not be kept. */
+export async function repairDrill(log: DrillLog, device: DrillDevice) {
+  const journal = await onDevice(() => keep(log, device));
+  if (journal) await publish(log, journal, device.dirty);
 }
+
+/** For tests: everything handed over so far is stored. */
+export const drillStored = () => onDevice(async () => {}).then(() => inCollection(async () => {}));

@@ -45,6 +45,16 @@ it('never offers the right form or an accepted variant as a wrong one', () => {
   }
 });
 
+it('leaves out a slip that is a form of another verb', () => {
+  const never: [Verb, Form, string][] = [[v('開ける', 'あける', 'ichidan'), 'ba', '開けば'], [v('歩く', 'あるく', 'godan'), 'te', '歩んで'],
+    [v('降る', 'ふる', 'godan'), 'nai', '降りない'], [v('話す', 'はなす', 'godan'), 'volitional', '話しよう'], [v('切る', 'きる', 'godan'), 'nai', '切ない'],
+    [v('眠る', 'ねむる', 'godan'), 'tai', '眠たい'], [v('開く', 'ひらく', 'godan'), 'potential', '開けられる'], [v('止まる', 'とまる', 'godan'), 'nai', '止まない']];
+  for (const [verb, form, text] of never) {
+    expect(wrongForms(verb, form)).not.toContain(text);
+    expect(wrongForms(verb, form).length).toBeGreaterThanOrEqual(3);
+  }
+});
+
 it('asks only what the table in the deck confirms', () => {
   const row = (label: string, text: string) => `<div><span class="a">${label}형</span><span class="b" lang="ja">${text}</span></div>`;
   const html = (...four: string[]) => ['ます', 'ない', 'て', 'た'].map((label, i) => row(label, four[i])).join('');
@@ -65,6 +75,8 @@ it('says the one thing that was wrong', () => {
   expect(why(home, 'nai', '帰ない').rule).toBe('disguised');
   expect(why(go, 'te', '行いて').rule).toBe('iku');
   expect(why(is, 'nai', 'あらない').rule).toBe('aru');
+  // The class makes no difference in front of ば, and 見ば comes from dropping る.
+  for (const verb of [eat, home]) expect(why(verb, 'ba', 'x')).toMatchObject({ rule: 'ba', end: 'る', row: 'れ' });
   expect(why(v('買う', 'かう', 'godan'), 'nai', '買あない').rule).toBe('wa');
   expect([home, v('知る', 'しる', 'godan'), v('乗る', 'のる', 'godan'), eat].map(disguised)).toEqual([true, true, false, false]);
 });
@@ -76,6 +88,7 @@ it('asks in natural Korean', () => {
   expect(ask('앉다', 'ta')).toBe('앉았어');
   expect(ask('앉다', 'tsumori')).toBe('앉을 생각이야');
   expect(ask('돕다', 'masu')).toBe('도와요');
+  expect(ask('돌려주다', 'teKudasai')).toBe('돌려주세요');
   expect(ask('듣다', 'ba')).toBe('들으면');
   expect(ask('만들다', 'atoDe')).toBe('만든 뒤에');
   expect(ask('만들다', 'ba')).toBe('만들면');

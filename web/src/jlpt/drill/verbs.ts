@@ -2,6 +2,8 @@
  * Japanese verb forms by rule. No dictionary and no network: the deck gives the word and its class,
  * and its own table of four forms has to agree before a verb is asked (`agrees`).
  */
+import { lookalikes, realWords } from './lists';
+
 export type VerbClass = 'godan' | 'ichidan' | 'suru' | 'kuru';
 export interface Verb { word: string; reading: string; cls: VerbClass }
 
@@ -103,6 +105,7 @@ export function conjugate(verb: Verb, form: Form): string | undefined {
 /*
  * Wrong choices are the slips people make: another row, the other class, another sound change. Left out is
  * whatever a teacher could accept for the same cue: 食べれる, 帰んない, 飲まれる, 飲まば, 買うて, 見せる.
+ * `wrongForms` drops what is a form of another verb.
  */
 function slips(verb: Verb, form: Form): string[] {
   const text = written(verb);
@@ -113,7 +116,7 @@ function slips(verb: Verb, form: Form): string[] {
   const head = text.slice(0, -2);
   const whole = verb.cls === 'suru' || verb.cls === 'kuru';
   const at = (list: string[], end = after) => list.map(s => (whole ? head : '') + s + end);
-  const [a, i, u, e, o] = godan[last] ?? '';
+  const [a, i, u, , o] = godan[last] ?? '';
   const ru = last === 'る';
   const pick = <T,>(suru: T, kuru: T) => verb.cls === 'suru' ? suru : kuru;
   // A plain form in front of the wrong kind of word.
@@ -127,7 +130,7 @@ function slips(verb: Verb, form: Form): string[] {
   if (base === 'te' || base === 'ta') {
     const te = whole ? at(pick(['す', 'する', 'せ'], ['く', 'くる', 'こ']), 'て')
       : verb.cls === 'ichidan' ? ['って', 'りて', 'んで', 'るて'].map(s => stem + s)
-      : [i + 'て', ...ru ? ['て'] : [], ...last === 'う' ? ['て'] : [], ...['って', 'いて', 'んで'], ...'むぶぬ'.includes(last) ? ['んて'] : [], ...last === 'ぐ' ? ['いて'] : []]
+      : [i + 'て', ...ru ? ['て'] : [], ...last === 'う' ? ['て'] : [], ...['って', 'いて', 'んで'], ...last === 'う' ? [] : [last + 'て'], ...'むぶぬ'.includes(last) ? ['んて'] : [], ...last === 'ぐ' ? ['いて'] : []]
         // 言うて is said in Osaka, so う is never kept.
         .map(s => stem + s);
     return [...other, ...te.map(s => (base === 'ta' ? past(s) : s) + after)];
@@ -142,21 +145,27 @@ function slips(verb: Verb, form: Form): string[] {
   }
   if (verb.cls === 'ichidan') {
     return ({
-      i: ['り', 'る', 'ら'], a: ['ら', 'り', 'る'], ba: ['ば', 'りば', 'るば'], volitional: ['ろう', 'りよう', 'らよう'],
+      i: ['り', 'る', 'ら'], a: ['ら', 'り', 'る'], ba: ['らば', 'りば', 'るば'], volitional: ['ろう', 'りよう', 'らよう'],
       potential: ['りれる', 'るれる', 'りられる'], causative: ['らせる', 'るせる', 'りさせる'],
     })[base].map(s => stem + s + after);
   }
   return ({
-    i: [...ru ? [''] : ['ん'], u, a, o], a: [...isAru(text) ? [a] : [], ...ru ? [''] : [], i, u, ...last === 'う' ? ['あ'] : [o]],
-    ba: [...ru ? ['ば'] : [], i + 'ば', u + 'ば', o + 'ば'], volitional: [...ru ? ['よう'] : [], i + 'よう', o + 'よう', a + 'よう'],
-    potential: [i + 'れる', i + 'られる', e + 'られる'], causative: [i + 'せる', a + 'させる', u + 'せる'],
+    i: [...ru ? [''] : ['ん'], u, a, o], a: [...isAru(text) ? [a] : [], ...ru && !/[あかがさたなばまらわやは]る$/.test(text) ? [''] : [], i, u, ...last === 'う' ? ['あ'] : [o]],
+    ba: [...ru ? ['ば'] : [], i + 'ば', u + 'ば', o + 'ば'], volitional: [...ru ? ['よう'] : [], i + 'よう', o + 'よう', a + 'よう', i + 'う'],
+    potential: [i + 'れる', i + 'られる', u + 'られる', o + 'れる'], causative: [i + 'せる', a + 'させる', u + 'せる', o + 'せる'],
   })[base].map(s => stem + s + after);
 }
 
-/** Up to three wrong choices, the most tempting ones first. */
+let real: Set<string> | undefined;
+function realForms() {
+  return real ??= new Set([...realWords, ...Object.entries(lookalikes).flatMap(([cls, list]) => list.split(' ').filter(Boolean)
+    .flatMap(word => forms.map(form => conjugate({ word, reading: word, cls: cls as VerbClass }, form) ?? '')))]);
+}
+
+/** Up to five wrong choices, the most tempting ones first. */
 export function wrongForms(verb: Verb, form: Form): string[] {
   const right = conjugate(verb, form);
-  return right === undefined ? [] : [...new Set(slips(verb, form))].filter(s => s !== right).slice(0, 5);
+  return right === undefined ? [] : [...new Set(slips(verb, form))].filter(s => s !== right && !realForms().has(s)).slice(0, 5);
 }
 
 /** Ends like a 1단 verb and is 5단: 帰る, 切る, 知る. */
@@ -174,6 +183,7 @@ export function why(verb: Verb, form: Form, chosen: string): Why {
   const [base, after] = built[form];
   const right = conjugate(verb, form)!;
   const end = text.slice(-1);
+  // 食べる goes る to れ in front of ば as well.
   const [a, i, , e, o] = godan[end] ?? '';
   const say = (rule: Rule, row = ''): Why => ({ rule, verb: verb.word, end, row, right });
   if (base === 'dictionary') return say('afterPlain');
@@ -181,6 +191,8 @@ export function why(verb: Verb, form: Form, chosen: string): Why {
     && [text, own.te, own.ta, own.i].some(s => s + after === chosen)) return say(base === 'te' ? 'afterTe' : 'afterTa');
   if (verb.cls === 'suru' || verb.cls === 'kuru') return say(verb.cls);
   if (isAru(text) && base === 'a') return say('aru');
+  // 見れば and 帰れば follow the same rule.
+  if (base === 'ba') return say('ba', e);
   if (verb.cls === 'ichidan') return say('ichidan');
   if (disguised(verb)) return say('disguised');
   if (base === 'te' || base === 'ta') {
@@ -188,7 +200,6 @@ export function why(verb: Verb, form: Form, chosen: string): Why {
     return say('うつる'.includes(end) ? 'tte' : 'むぶぬ'.includes(end) ? 'nde' : end === 'す' ? 'shite' : 'ite');
   }
   if (base === 'i') return say('i', i);
-  if (base === 'ba') return say('ba', e);
   if (base === 'potential') return say('potential', e);
   if (base === 'volitional') return say('volitional', o);
   return end === 'う' ? say('wa', a) : say('a', a);

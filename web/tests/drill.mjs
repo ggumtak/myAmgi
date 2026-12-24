@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import root from '../src/anki/generated/anki-json.js';
 import { bundle } from './today-study.mjs';
 
-export async function drill({ baseUrl, headers, log }) {
+export async function drill({ baseUrl, headers, log, stored }) {
   const main = await bundle();
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
@@ -43,13 +43,37 @@ export async function drill({ baseUrl, headers, log }) {
     await open();
     await row.getByText('배운 동사로 형태 바꾸기').waitFor();
     await settle();
-    await row.getByRole('button', { name: '동사 활용 연습 시작' }).click();
+    const start = row.getByRole('button', { name: '동사 활용 연습 시작' });
+    // The rest of a double tap lands on a choice or beside the sheet. It answers and closes nothing.
+    await start.dblclick({ delay: 20 });
+    await sheet.getByText('1 / 10', { exact: true }).waitFor();
+    await page.waitForTimeout(200);
+    assert.equal(await sheet.locator('[data-answer]').count(), 0);
+    // A digit typed into something on top is not an answer.
+    await settle();
+    await page.evaluate(() => {
+      const input = document.body.appendChild(document.createElement('input'));
+      input.focus();
+    });
+    await page.keyboard.press('3');
+    assert.equal(await sheet.locator('[data-answer]').count(), 0);
+    await page.evaluate(() => document.querySelector('body > input').remove());
     const results = [];
+    // A sync holds the collection all the while. This device keeps the answers without it.
+    let free;
+    const held = new Promise(done => { free = done; });
+    const engine = async r => { await held; await r.fallback(); };
+    await page.route(baseUrl + '/_anki/**', engine);
     for (let i = 0; i < 4; i++) {
       await sheet.getByText(`${i + 1} / 10`, { exact: true }).waitFor();
       results.push(await answer(i));
       await next.click();
     }
+    await page.waitForTimeout(200);
+    assert.equal((await stored()).length, 4);
+    assert.equal((await log()).length, 0);
+    free();
+    await page.unroute(baseUrl + '/_anki/**', engine);
     // Closed halfway, the day goes on where it was, also after a restart.
     await sheet.getByRole('button', { name: '닫기' }).click();
     await row.getByText('10개 중 4개 풀었어요').waitFor();
@@ -70,7 +94,8 @@ export async function drill({ baseUrl, headers, log }) {
     for (let i = 0; i < again; i++) {
       await sheet.getByText(`다시 풀기 ${i + 1} / ${again}`, { exact: true }).waitFor();
       await answer(0);
-      await next.click();
+      // The rest of a double tap on the last one does not start ten more.
+      await next.dblclick({ delay: 20 });
     }
     await sheet.getByText('10문제를 모두 풀었어요').waitFor();
     const right = results.filter(Boolean).length;
@@ -81,13 +106,15 @@ export async function drill({ baseUrl, headers, log }) {
     await settle();
     await sheet.getByRole('button', { name: '닫기' }).last().click();
     await row.getByText(`한 번에 ${right}/10 정답`).waitFor();
-    // Keys: a number answers, Enter goes on.
+    // Keys: a number answers, Enter goes on. Held down, it does not run past the explanation.
     await settle();
     await row.getByRole('button', { name: '동사 활용 연습 더 풀기' }).click();
     await settle();
     await page.keyboard.press('2');
     await sheet.locator('.jlpt-drill-why[data-correct]').waitFor();
     await settle();
+    await next.dispatchEvent('keydown', { key: 'Enter', repeat: true });
+    await sheet.getByText('1 / 10', { exact: true }).waitFor();
     await page.keyboard.press('Enter');
     await sheet.getByText('2 / 10', { exact: true }).waitFor();
     assert.equal((await log()).length, 11);

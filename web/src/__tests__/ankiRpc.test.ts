@@ -2149,15 +2149,18 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
       await decks.removeDecks([deck]);
       await notetypes.removeNotetype(notetypeId);
     });
-    const { verbs } = await loadDrill('N3');
+    // Verbs are kept for a while, per level. Both engine orders run in this one module.
+    const level = engineOrder ? 'N3' : 'N4';
+    const { verbs } = await loadDrill(level);
     expect(verbs.map(v => v.id).sort()).toEqual(ids.map(String).sort());
     expect(verbs.map(v => v.id)).not.toContain(String(unseen));
-    expect((await loadDrill('N3', new AbortController().signal)).log.parts.size).toBe(0);
+    expect((await loadDrill(level, new AbortController().signal)).log.parts.size).toBe(0);
     if (!import.meta.env.TODAY_CHROME) return;
     const cards = async () => rows('select id,mod,type,queue,due,ivl,reps,lapses from cards order by id', []);
     const before = [await cards(), await rows('select count() from revlog', [])];
     const { drill } = await nodeImport('../../tests/drill.mjs');
-    await drill({ ...getAnkiRpcConfig(), log: async () => [...(await readDrillLog()).parts.values()].flat() });
+    await drill({ ...getAnkiRpcConfig(), log: async () => [...(await readDrillLog()).parts.values()].flat(),
+      stored: async () => ((await host.prefsGet())['jlpt.drill.v1'] as { rows: unknown[] }).rows });
     expect([await cards(), await rows('select count() from revlog', [])]).toEqual(before);
   });
 

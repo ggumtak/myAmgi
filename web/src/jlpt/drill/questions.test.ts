@@ -18,6 +18,15 @@ it('leaves out what cannot be asked', () => {
   const sit = verb(3, '座る', 'すわる', '앉다', '5단동사 · 자동사', '座ります', '座らない', '座って', '座った')!;
   expect(sit.forms).toContain('tai');
   expect(sit.forms).not.toContain('teIru');
+  // 빌려 주세요 is what one says to the lender, and 알아요 is 知っています.
+  expect(verb(6, '借りる', 'かりる', '빌리다', '1단동사 · 타동사', '借ります', '借りない', '借りて', '借りた')!.forms).not.toContain('teKudasai');
+  expect(verb(7, '知る', 'しる', '알다', '5단동사 · 타동사', '知ります', '知らない', '知って', '知った')!.forms).not.toContain('masu');
+  const hit = verb(8, '殴る', 'なぐる', '때리다', '5단동사 · 타동사', '殴ります', '殴らない', '殴って', '殴った')!.forms;
+  expect(hit).toContain('teWaIkenai');
+  expect(hit).not.toContain('tai');
+  expect(verb(9, '似る', 'にる', '닮다', '1단동사 · 자동사', '似ます', '似ない', '似て', '似た')).toBeUndefined();
+  // 訳さない is as good as 訳しない.
+  expect(verb(10, '接する', 'せっする', '접하다', 'サ변동사 · 타동사', '接します', '接しない', '接して', '接した')!.forms).not.toContain('nai');
   expect(verb(4, '見られる', 'みられる', '볼 수 있다', '1단동사 · 표현', '見られます', '見られない', '見られて', '見られた')).toBeUndefined();
   expect(verb(5, '勉強', 'べんきょう', '공부', '명사 · サ변동사', '', '', '', '')).toBeUndefined();
 });
@@ -29,6 +38,7 @@ it('has one right choice among four different ones', () => {
     expect(q.choices.filter(c => c === q.right)).toHaveLength(1);
   }
   expect(question(drink, 'ta')).toMatchObject({ right: '飲んだ', rightReading: 'のんだ', cue: '마셨어', polite: false });
+  expect(question(drink, 'ba').polite).toBeUndefined();
 });
 
 it('starts with the basic forms, then brings back what was missed', () => {

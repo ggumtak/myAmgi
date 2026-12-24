@@ -1,6 +1,7 @@
 import { shuffle } from '../questions/logic';
 import { noteText } from '../questions/parser';
 import { cue, plainMeaning } from './korean';
+import { dropped, glosses, instant, unwilled, warned, willed, without } from './lists';
 import { agrees, conjugate, disguised, forms, irregular, verbClass, why, wrongForms, type Form, type Verb, type Why } from './verbs';
 
 export const roundSize = 10;
@@ -8,7 +9,9 @@ export interface StudiedVerb extends Verb { id: string; meaning: string; forms: 
 export interface DrillQuestion {
   /** Where the log keeps it. */
   form: number; id: string;
-  word: string; reading: string; meaning: string; cue: string; polite: boolean;
+  word: string; reading: string; meaning: string; cue: string;
+  /** Missing where the form is neither: 〜て, 〜ば. */
+  polite?: boolean;
   choices: string[]; right: string; rightReading: string; why: (chosen: string) => Why;
 }
 /** One first answer. `at` is its identity. */
@@ -16,41 +19,44 @@ export interface DrillRow { at: number; day: string; form: number; id: string; c
 
 // Things that happen by themselves are not wished for, asked for or forbidden.
 const always: Form[] = ['masu', 'masen', 'mashita', 'nai', 'nakatta', 'ta', 'te', 'ba'];
-const willed = new Set(('行く 来る 帰る 戻る 入る 出る 出かける 座る 立つ 歩く 走る 泳ぐ 飛ぶ 遊ぶ 休む 寝る 起きる 働く 乗る 降りる 下りる 登る 上る 渡る 通う '
-  + '泊まる 住む 会う 別れる 頑張る 答える 並ぶ 急ぐ 逃げる 引っ越す 謝る 踊る 笑う 泣く 怒る 通る 寄る 動く 集まる 止まる 進む 向かう 隠れる 潜る 勝つ '
-  + '近づく 付き合う 従う 暮らす 立ち上がる 立ち止まる 駆けつける 加わる 眠る 騒ぐ 黙る 逆らう 出席する 帰ってくる 立ち寄る 話し合う').split(' '));
-const unwilled = new Set(('忘れる 無くす なくす 失う 間違える 落とす 知る 思う くれる 願う 終わる 吹く 感じる 嫌う 憎む 恐れる 疑う 悲しむ 含む 示す 得る 帯びる 伴う '
-  + '逃す 欠く 被る 負う 見失う 見落とす 聞き逃す 誤る 催す 引き起こす もたらす 悩む 思い出す 起こす 巻き込む 知らせる 意味する').split(' '));
 const giving = new Set(['もらう', 'あげる', 'やる', '見せる', '着せる']);
 
-function askable(word: string, partOfSpeech: string): Form[] {
+function askable(word: string, partOfSpeech: string, meaning: string): Form[] {
   if (word === 'なる') return [...always, 'tai'];
+  if (word === '知る') return [...always, 'tai', 'teWaIkenai'];
+  if (warned.has(word)) return [...always, 'naideKudasai', 'teWaIkenai'];
   const transitive = partOfSpeech.includes('타동사');
   if (!willed.has(word) && (!transitive || unwilled.has(word))) return always;
-  return forms.filter(form => form === 'teIru' ? transitive
+  return forms.filter(form => form === 'teIru' ? transitive && !instant.has(word)
     : form === 'potential' ? word === 'する' || !word.endsWith('する')
-    : form === 'causative' ? !giving.has(word) : true);
+    : form === 'causative' ? !giving.has(word) && !word.endsWith('せる') && !/(게 하|시키)다$/.test(meaning) : true);
 }
+
+// 訳さない stands beside 訳しない, and 訳せば beside 訳すれば.
+const oneKanji = /^[^ぁ-んァ-ン]する$/;
+const unsettled: Form[] = ['nai', 'nakatta', 'nakereba', 'naideKudasai', 'ba'];
 
 /** A verb the deck, the rules and the Korean cues all agree on. */
 export function studiedVerb(id: string, fields: Record<string, string>): StudiedVerb | undefined {
   const partOfSpeech = noteText(fields.PartOfSpeech);
   const verb = { word: noteText(fields.Word), reading: noteText(fields.Reading) };
   const cls = verbClass(partOfSpeech);
-  const meaning = plainMeaning(noteText(fields.Meaning));
+  const meaning = glosses[verb.word] ?? plainMeaning(noteText(fields.Meaning));
   // 見られる is a form of its own already.
-  if (!cls || !meaning || !verb.reading || /られる$/.test(verb.word) || !agrees({ ...verb, cls }, fields.ConjugationDetails)) return;
+  if (!cls || !meaning || !verb.reading || dropped.has(verb.word) || /られる$/.test(verb.word) || !agrees({ ...verb, cls }, fields.ConjugationDetails)) return;
   return { id, ...verb, cls, meaning,
-    forms: askable(verb.word, partOfSpeech).filter(form => cue(meaning, form, verb.word) && wrongForms({ ...verb, cls }, form).length >= 3) };
+    forms: askable(verb.word, partOfSpeech, meaning).filter(form => !without[verb.word]?.includes(form)
+      && !(oneKanji.test(verb.word) && unsettled.includes(form)) && cue(meaning, form, verb.word) && wrongForms({ ...verb, cls }, form).length >= 3) };
 }
 
+const open = new Set<Form>(['te', 'ba', 'nagara', 'maeNi', 'atoDe']);
 const politeForms = new Set<Form>(['masu', 'masen', 'mashita', 'mashou', 'teKudasai', 'naideKudasai']);
 
 export function question(verb: StudiedVerb, form: Form): DrillQuestion {
   const right = conjugate(verb, form)!;
   const [first, ...others] = wrongForms(verb, form);
   return { form: forms.indexOf(form), id: verb.id, word: verb.word, reading: verb.reading, meaning: verb.meaning,
-    cue: cue(verb.meaning, form, verb.word)!, polite: politeForms.has(form), right,
+    cue: cue(verb.meaning, form, verb.word)!, polite: open.has(form) ? undefined : politeForms.has(form), right,
     rightReading: conjugate({ ...verb, word: verb.reading }, form) ?? right,
     choices: shuffle([right, first, ...shuffle(others).slice(0, 2)]), why: chosen => why(verb, form, chosen) };
 }

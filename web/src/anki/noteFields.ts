@@ -85,8 +85,8 @@ export async function startedRows(name: string, template: string, levels: readon
   const index = (key: string) => type!.fields.findIndex(f => f.name === key);
   if (!type || ord < 0 || [...wanted, within, 'JLPT'].some(key => index(key) < 0)) return [];
   const result = await rows<[string, ...string[]]>(
-    `select cast(n.id as text), ${wanted.map(() => 'field_at_index(n.flds, ?)').join(', ')} from notes n join cards c on c.nid=n.id
-     where n.mid=(select id from notetypes where name=?) and c.ord=? and c.type!=0
+    `select cast(n.id as text), ${wanted.map(() => 'field_at_index(n.flds, ?)').join(', ')} from cards c cross join notes n
+     where c.type!=0 and n.id=c.nid and n.mid=(select id from notetypes where name=?) and c.ord=?
        and field_at_index(n.flds, ?) in (${levels.map(() => '?').join(',')}) and instr(field_at_index(n.flds, ?), ?)>0`,
     [...wanted.map(index), name, ord, index('JLPT'), ...levels, index(within), part], signal);
   return result.map(([id, ...values]) => ({ id, fields: Object.fromEntries(wanted.map((key, i) => [key, values[i] ?? ''])) }));

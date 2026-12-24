@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useApp } from '../../context/AppContext';
 import { waitingSave } from '../../context/waitingSaves';
 import { drillCopy as copy, drillReason } from '../../copy/drill';
@@ -6,6 +6,7 @@ import { studyDayKey } from '../../components/decks/deckListLogic';
 import { host } from '../../host';
 import { resolveFontScale } from '../../studyPrefs';
 import { SheetOrDialog, useToast } from '../../ui';
+import { SETTLE_MS } from '../../ui/useSteadyTaps';
 import { InlineRetry } from '../InlineRetry';
 import { optionalRead } from '../optionalRead';
 import { shuffle } from '../questions/logic';
@@ -26,21 +27,37 @@ interface Round {
   queue: DrillQuestion[]; first: number; at: number; chosen?: string; stamp: string;
 }
 
-export function useDrill(plan: Plan) {
+// A plan read again at the end of the day takes the page away for a moment. The open round comes back with it.
+let interrupted: { round: Round; source?: DrillSource; level: string; at: number } | undefined;
+function resume(level: string) {
+  const last = interrupted;
+  interrupted = undefined;
+  return last && last.level === level && Date.now() - last.at < 15_000 ? last : undefined;
+}
+
+/** `hold`: a card session is about to start, and it comes first. */
+export function useDrill(plan: Plan, hold = false) {
   const { collectionVersion, prefs, setPrefs, markLocalActivity } = useApp();
   const { showToast } = useToast();
   const { level } = plan.goal;
   const source = useMemo(() => optionalRead(s => loadDrill(level, s)), [level, collectionVersion]);
-  const data = useOptional(source, true);
+  const data = useOptional(hold ? undefined : source, true);
+  const [before] = useState(() => resume(level));
   // Every sync reads the verbs again. Until then the last ones serve.
-  const kept = useRef<DrillSource>(undefined);
+  const kept = useRef(before?.source);
   if (data?.value) kept.current = data.value;
   const value = data?.value ?? kept.current;
-  const [round, setRound] = useState<Round>();
+  const [round, setRound] = useState(before?.round);
+  const shown = useRef(round);
+  shown.current = round;
+  useEffect(() => () => {
+    if (shown.current) interrupted = { round: shown.current, source: kept.current, level, at: Date.now() };
+  }, [level]);
+  const [answers, setAnswers] = useState(0);
   const lastAt = useRef(0);
   const device = useMemo(() => ({ read: host.prefsGet, write: setPrefs, dirty: markLocalActivity }), [setPrefs, markLocalActivity]);
   const log = value?.log;
-  const rows = useMemo(() => log ? drillRows(log, prefs) : [], [log, prefs]);
+  const rows = useMemo(() => log ? drillRows(log, prefs) : [], [log, prefs, answers]);
   const today = answeredOn(rows, plan.day);
 
   useEffect(() => { if (data?.value) void repairDrill(data.value.log, device).catch(() => { /* Tried again after the next read. */ }); }, [data?.value, device]);
@@ -67,7 +84,9 @@ export function useDrill(plan: Plan) {
     // The time is the answer's identity.
     const at = lastAt.current = Math.max(Date.now(), lastAt.current + 1);
     void waitingSave(saveDrill(value.log, { at, day: studyDayKey(new Date(at), plan.rollover), form: item.form, id: item.id, correct }, device))
-      .catch(() => showToast(copy.unsaved, 'error'));
+      // A failed write has said so already.
+      .catch(error => { if (error?.message !== 'Local write failed') showToast(copy.unsaved, 'error'); });
+    setAnswers(n => n + 1);
   }
   const next = () => setRound(r => r && { ...r, at: r.at + 1, chosen: undefined });
 
@@ -118,15 +137,17 @@ function Question({ item, chosen, again, choose }: { item: DrillQuestion; chosen
   const reason = useRef<HTMLDivElement>(null);
   // On a short screen or with large text it is below the edge.
   useEffect(() => { if (chosen !== undefined) reason.current?.scrollIntoView({ block: 'nearest' }); }, [chosen]);
+  const ask = useRef<HTMLDivElement>(null);
+  useEffect(() => { ask.current?.focus({ preventScroll: true }); }, []);
   return <>
-    <div className="jlpt-drill-ask">
+    <div ref={ask} className="jlpt-drill-ask" tabIndex={-1}>
       <div className="jlpt-drill-word">
         <strong lang="ja">{item.word}</strong>
         {item.reading !== item.word && <span lang="ja">{item.reading}</span>}
         <span>{item.meaning}</span>
       </div>
       <div className="jlpt-muted">{again ? copy.again : copy.ask}</div>
-      <div className="jlpt-drill-cue"><strong>“{item.cue}”</strong> <span className="jlpt-optional">{item.polite ? copy.polite : copy.casual}</span></div>
+      <div className="jlpt-drill-cue"><strong>“{item.cue}”</strong> {item.polite !== undefined && <span className="jlpt-optional">{item.polite ? copy.polite : copy.casual}</span>}</div>
     </div>
     <div className="jlpt-q-list" role="group" aria-label={copy.choices}>
       {item.choices.map((text, i) => (
@@ -147,7 +168,11 @@ function Question({ item, chosen, again, choose }: { item: DrillQuestion; chosen
 }
 
 export function DrillSheet({ drill }: { drill: Drill }) {
-  const { round, choose, next } = drill;
+  const { round, next } = drill;
+  // A tap this soon was aimed at what was here before: the second half of a double tap.
+  const since = useRef(0);
+  useLayoutEffect(() => { since.current = performance.now(); }, [round?.at, !!round]);
+  const steady = <T extends unknown[]>(act: (...args: T) => void) => (...args: T) => { if (performance.now() - since.current >= SETTLE_MS) act(...args); };
   const button = useRef<HTMLButtonElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const item = round?.queue[round.at];
@@ -159,9 +184,11 @@ export function DrillSheet({ drill }: { drill: Drill }) {
     if (!item || answered) return;
     function key(event: KeyboardEvent) {
       const text = item!.choices[Number(event.key) - 1];
-      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || !text) return;
+      if (event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !text) return;
+      // Another dialog can be on top.
+      if (event.target !== document.body && !top.current?.closest('[role="dialog"]')?.contains(event.target as Node)) return;
       event.preventDefault();
-      choose(text);
+      drill.choose(text);
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -171,12 +198,13 @@ export function DrillSheet({ drill }: { drill: Drill }) {
   const before = round.results.length - Math.min(round.at + (answered ? 1 : 0), round.first);
   const total = before + round.first;
   return (
-    <SheetOrDialog open title={copy.name} onClose={drill.close} footer={item
-      ? <button ref={button} type="button" className="amgi-btn amgi-btn-blue" disabled={!answered} onClick={next}>
+    <SheetOrDialog open title={copy.name} onClose={steady(drill.close)} footer={item
+      ? <button ref={button} type="button" className="amgi-btn amgi-btn-blue" disabled={!answered} onClick={next}
+          onKeyDown={event => { if (event.repeat) event.preventDefault(); }}>
           {round.at + 1 === round.queue.length && answered ? copy.result : copy.next}</button>
       : <>
-        <button type="button" className="amgi-btn amgi-btn-secondary" onClick={drill.open}>{copy.moreTen}</button>
-        <button type="button" className="amgi-btn amgi-btn-primary" onClick={drill.close}>{copy.close}</button>
+        <button type="button" className="amgi-btn amgi-btn-secondary" onClick={steady(drill.open)}>{copy.moreTen}</button>
+        <button type="button" className="amgi-btn amgi-btn-primary" onClick={steady(drill.close)}>{copy.close}</button>
       </>}>
       <div className="jlpt-section jlpt-drill" style={{ '--jlpt-scale': drill.scale } as CSSProperties}>
         <div ref={top} className="jlpt-drill-bar">
@@ -185,7 +213,7 @@ export function DrillSheet({ drill }: { drill: Drill }) {
           {item && <span className="jlpt-muted tabular" aria-live="polite">{again ? copy.countAgain(round.at - round.first + 1, round.queue.length - round.first)
             : copy.count(before + round.at + 1, total)}</span>}
         </div>
-        {item ? <Question key={round.at} item={item} chosen={round.chosen} again={again} choose={choose} /> : <End round={round} />}
+        {item ? <Question key={round.at} item={item} chosen={round.chosen} again={again} choose={steady(drill.choose)} /> : <End round={round} />}
       </div>
     </SheetOrDialog>
   );

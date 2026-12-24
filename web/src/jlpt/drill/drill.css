@@ -5,7 +5,7 @@
 .jlpt-drill-bar i[data-now] { background: var(--blue); }
 .jlpt-drill-bar i[data-correct="true"] { background: var(--green); }
 .jlpt-drill-bar i[data-correct="false"] { background: var(--orange); }
-.jlpt-drill-ask { display: grid; gap: 6px; }
+.jlpt-drill-ask { display: grid; gap: 6px; outline: none; }
 .jlpt-drill-word { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .jlpt-drill-word strong { font-size: 1.5rem; }
 .jlpt-drill-cue strong { font-size: 1.25rem; }

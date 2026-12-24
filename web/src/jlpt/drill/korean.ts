@@ -102,7 +102,8 @@ export function cue(meaning: string, form: Form, word: string): string | undefin
     case 'mashou': return attach(T.ㅂ) + '시다';
     case 'ta': return was(open);
     case 'te': return `${stem}고, ${open}서`;
-    case 'teKudasai': return open + ' 주세요';
+    // 돌려주세요, not 돌려줘 주세요.
+    case 'teKudasai': return /주$/.test(stem) ? stem + '세요' : open + ' 주세요';
     case 'teMoIi': return open + '도 돼';
     case 'nakereba': return open + '야 해';
     case 'teWaIkenai': return soft + '면 안 돼';

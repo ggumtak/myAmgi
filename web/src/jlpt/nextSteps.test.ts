@@ -2,13 +2,15 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { skillMinutes, type Session } from './companion';
 import { readRecords } from './companionStorage';
 import { dailyQuestions } from './dailyExtras';
-import { nextSteps, readNextSteps } from './nextSteps';
+import { drillStep, nextSteps, readNextSteps } from './nextSteps';
+import { loadDrill } from './drill/drillData';
 import { checklist } from './plan';
 import { loadQuestions } from './questions/catalog';
 import { questionSlot } from './questions/logic';
 import { DEFAULT_DAILY, DEFAULT_GOAL, readGoal } from './settings';
 
 let answered: { ms: number; day: string }[] = [];
+vi.mock(import('./drill/drillData'), async original => ({ ...await original(), loadDrill: vi.fn() }));
 vi.mock('./dailyExtras', () => ({ dailyQuestions: vi.fn() }));
 vi.mock('./companionStorage', async load => ({ ...await load<object>(), readRecords: vi.fn() }));
 vi.mock('./settings', async load => ({ ...await load<object>(), readGoal: vi.fn() }));
@@ -60,10 +62,24 @@ const pool = (ids: number[]) => ({ ids, excluded: new Set(),
 
 beforeEach(() => {
   answered = [];
+  vi.mocked(loadDrill).mockReset().mockRejectedValue(Error('no such deck'));
   vi.mocked(dailyQuestions).mockResolvedValue({ available: true, log: { collection: 'c', shards: {} } });
   vi.mocked(loadQuestions).mockReset().mockResolvedValue(pool([1]));
   vi.mocked(readGoal).mockResolvedValue(DEFAULT_GOAL);
   vi.mocked(readRecords).mockImplementation(async domain => read(domain));
+});
+
+it('puts the short verb practice first until its ten answers are in', async () => {
+  const labels = async () => (await readNextSteps('N2', day, {}, new AbortController().signal)).map(s => s.label);
+  const source = (answers: number, verbs = 12) => ({ verbs: Array(verbs).fill({}), log: { stamp: '1',
+    parts: new Map([['w', Array.from({ length: answers }, (_, i) => [i + 1, Number(day.replaceAll('-', '')), 0, '1', 1])]]) } }) as never;
+  vi.mocked(loadDrill).mockResolvedValue(source(9));
+  expect(await labels()).toEqual([drillStep.label, '덱 문제', '독해']);
+  vi.mocked(loadDrill).mockResolvedValue(source(10));
+  expect(await labels()).toEqual(['덱 문제', '독해']);
+  // Too few verbs to ask.
+  vi.mocked(loadDrill).mockResolvedValue(source(0, 9));
+  expect(await labels()).toEqual(['덱 문제', '독해']);
 });
 
 it('finds the same steps at the end of a session as on Today', async () => {

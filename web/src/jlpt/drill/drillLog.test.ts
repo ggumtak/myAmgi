@@ -1,13 +1,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { HostPrefs } from '../../host';
 
-const store = { config: {} as Record<string, unknown>, stamp: '100', fail: false };
+const store = { config: {} as Record<string, unknown>, stamp: '100', fail: false, writes: 0, busy: undefined as Promise<void> | undefined };
 vi.mock('../../anki/config', () => ({
   configByPrefix: async (prefix: string) => Object.fromEntries(Object.entries(structuredClone(store.config)).filter(([k]) => k.startsWith(prefix))),
-  setConfigJson: async (key: string, value: unknown) => { if (store.fail) throw Error('offline'); store.config[key] = structuredClone(value); },
+  setConfigJson: async (key: string, value: unknown) => { store.writes++; await store.busy; if (store.fail) throw Error('offline'); store.config[key] = structuredClone(value); },
 }));
 vi.mock('../../anki/noteFields', () => ({ collectionStamp: async () => store.stamp }));
-const { drillRows, readDrillLog, repairDrill, saveDrill } = await import('./drillLog');
+const { drillRows, drillStored, readDrillLog, repairDrill, saveDrill: hand } = await import('./drillLog');
+const saveDrill = async (...args: Parameters<typeof hand>) => { await hand(...args); await drillStored(); };
 
 function phone() {
   let prefs: HostPrefs = {};
@@ -18,7 +19,7 @@ function phone() {
 const row = (at: number, correct = true) => ({ at, day: '2026-12-24', form: 3, id: '1700000000000000001', correct });
 const ats = async (p: ReturnType<typeof phone>) => drillRows(await readDrillLog(), p.prefs()).map(r => r.at);
 
-beforeEach(() => { store.config = {}; store.fail = false; store.stamp = '100' + Math.random(); });
+beforeEach(() => { store.config = {}; store.fail = false; store.writes = 0; store.busy = undefined; store.stamp = '100' + Math.random(); });
 
 it('keeps answers of two devices apart and shows both', async () => {
   const a = phone(), b = phone();
@@ -50,6 +51,32 @@ it('takes a failed answer along with the next one', async () => {
   expect(await ats(a)).toEqual([1, 2]);
   await repairDrill(await readDrillLog(), a.device);
   expect(Object.values(store.config)).toEqual([[[1, 20261224, 3, '1700000000000000001', 1], [2, 20261224, 3, '1700000000000000001', 1]]]);
+});
+
+it('keeps every answer on the device while a sync holds the collection', async () => {
+  const a = phone();
+  const log = await readDrillLog();
+  let free = () => {};
+  store.busy = new Promise(done => { free = done; });
+  for (let i = 1; i <= 10; i++) await hand(log, row(i), a.device);
+  expect((a.prefs()['jlpt.drill.v1'] as { rows: unknown[] }).rows).toHaveLength(10);
+  expect(store.config).toEqual({});
+  free();
+  await drillStored();
+  expect(Object.values(store.config)[0]).toHaveLength(10);
+  // The first and the newest. Those between went out with the newest.
+  expect(store.writes).toBe(2);
+});
+
+it('stores the last answer of the day on the next visit when the device refused it', async () => {
+  const a = phone();
+  const log = await readDrillLog();
+  a.device.broken = true;
+  await expect(hand(log, row(1), a.device)).rejects.toThrow();
+  a.device.broken = false;
+  await repairDrill(await readDrillLog(), a.device);
+  expect(Object.values(store.config)).toHaveLength(1);
+  expect((a.prefs()['jlpt.drill.v1'] as { rows: unknown[] }).rows).toHaveLength(1);
 });
 
 it('never writes into a collection that took the place of the first', async () => {
