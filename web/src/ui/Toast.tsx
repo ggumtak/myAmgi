@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { IconCheck, IconClose, IconShield, IconSpark } from './Icons';
+import { readable } from './noReply';
 
 export type ToastKind = 'info' | 'success' | 'error';
 
@@ -49,7 +50,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const showToast = useCallback(
-    (message: string, kind: ToastKind = 'info', action?: ToastAction) => {
+    (text: string, kind: ToastKind = 'info', action?: ToastAction) => {
+      const message = readable(text);
       const id = nextId.current++;
       const toast = { id, message, kind, action };
       setToasts((prev) => [...prev.filter((item) => !isBriefToast(item)).slice(-2), toast]);
