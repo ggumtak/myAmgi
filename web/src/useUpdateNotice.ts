@@ -85,8 +85,8 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
   if (studied) used.current = true;
   useEffect(() => {
     const use = () => { used.current = true; };
-    for (const name of ['pointerdown', 'keydown']) document.addEventListener(name, use, true);
-    return () => { for (const name of ['pointerdown', 'keydown']) document.removeEventListener(name, use, true); };
+    for (const name of ['pointerdown', 'keydown', 'click', 'wheel']) document.addEventListener(name, use, true);
+    return () => { for (const name of ['pointerdown', 'keydown', 'click', 'wheel']) document.removeEventListener(name, use, true); };
   }, []);
   const route = useRef(activeHash);
   route.current = activeHash;

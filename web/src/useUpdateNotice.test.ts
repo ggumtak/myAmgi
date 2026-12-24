@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { inTurn } from './collectionTurn';
 import { onlyInMemory } from './pendingOperations';
 import { markTransferPicker } from './transferSession';
@@ -9,7 +9,7 @@ import { useUpdateNotice, UPDATE_AUTO_PREF, UPDATE_DISMISSED_PREF, UPDATE_LAST_A
 const mock = vi.hoisted(() => ({
   check: vi.fn(), apply: vi.fn(), status: vi.fn(), set: vi.fn(), prefs: {} as Record<string, unknown>,
   info: {} as Record<string, unknown>, sync: undefined as object | undefined, modal: false,
-  cleanup: [] as Array<() => void>, visible: () => {}, touch: {} as Record<string, () => void>, initial: [] as unknown[], toast: vi.fn(),
+  cleanup: [] as Array<() => void>, visible: () => {}, touch: {} as Record<string, (event: { target: null }) => void>, initial: [] as unknown[], toast: vi.fn(),
 }));
 vi.mock('react', () => ({
   useCallback: (fn: unknown) => fn,
@@ -41,7 +41,10 @@ afterEach(() => {
 });
 const listen = (name: string, fn: () => void) => {
   if (name === 'visibilitychange') mock.visible = fn;
-  else mock.touch[name] = fn;
+  else {
+    const others = mock.touch[name];
+    mock.touch[name] = event => { others?.(event); (fn as (event: { target: null }) => void)(event); };
+  }
 };
 let held = false;
 onlyInMemory(() => held);
@@ -123,7 +126,8 @@ it('uses a pending bundle at safe launch only', async () => {
 });
 
 describe.each(['ready', 'downloading'])('a slow launch check (%s)', how => {
-  it.each(['nothing', 'pointerdown', 'keydown', 'unstored', 'message', 'studied'])('reloads only a page nobody used (%s)', async use => {
+  beforeEach(() => { mock.touch = {}; vi.stubGlobal('HTMLInputElement', class {}); });
+  it.each(['nothing', 'pointerdown', 'keydown', 'click', 'wheel', 'unstored', 'message', 'studied'])('reloads only a page nobody used (%s)', async use => {
     let finish!: () => void;
     const slow = new Promise<void>(resolve => { finish = resolve; });
     if (how === 'ready') mock.check.mockReturnValueOnce(slow.then(() => pending));
@@ -133,7 +137,7 @@ describe.each(['ready', 'downloading'])('a slow launch check (%s)', how => {
     await flush();
     if (use === 'unstored') held = true;
     else if (use === 'message') page.toast = true;
-    else mock.touch[use]?.();
+    else mock.touch[use]?.({ target: null });
     finish();
     await flush();
     expect(location.reload).toHaveBeenCalledTimes(use === 'nothing' ? 1 : 0);
