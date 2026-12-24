@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { paceLabel } from './PaceSummary';
+import { paceLabel, PaceSummary } from './PaceSummary';
 import { forecast } from './plan';
 import { ReadinessWait } from './Readiness';
 import { QuestionAccuracy } from './questions/QuestionAccuracy';
@@ -16,6 +16,19 @@ it('says how many days are left until the pace shows', () => {
   expect(paceLabel(forecast([], day, 30, 6, 6))).toBe('속도 계산 중 · 1일 후');
   expect(forecast([], day, 30, 7, 7).status).not.toBe('측정 중');
   expect(paceLabel(forecast([], day, 30, 7, 7))).toBe('속도 알 수 없음');
+});
+
+it('leaves the advice out while the pace is measured, but never a notice about the exam', () => {
+  const show = (status: string, pause = '') => {
+    const course = { started: 1, remaining: 9, gap: 0, required: 1 };
+    const plan = { goal: { level: 'N2' }, reviews: { total: 1 }, daily: { minutes: 60 }, time: { pause, studyDays: 9, deadline: '2027-06-06' },
+      pace: { status, window: 3, gap: 0, words: course, grammar: course } } as unknown as Plan;
+    return renderToStaticMarkup(<PaceSummary plan={plan} amounts={{ kanji: 0, words: 1, grammar: 1 }}>{null}</PaceSummary>);
+  };
+  expect(show('측정 중')).toContain('속도 계산 중');
+  expect(show('측정 중')).not.toContain('jlpt-guidance');
+  expect(show('측정 중', '오늘은 시험일이에요.')).toContain('<div class="jlpt-guidance">오늘은 시험일이에요.</div>');
+  for (const status of ['측정 필요', '순조로움', '주의', '지연']) expect(show(status), status).toMatch(/jlpt-guidance">[^<]+</);
 });
 
 it('keeps the same rows on the statistics card while it loads and when it failed', () => {
