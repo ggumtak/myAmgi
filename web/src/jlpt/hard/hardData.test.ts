@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { answerRound, mark, pickRound, plain, practised, startRound, type HardCard, type HardSource } from './hardData';
+import { answerRound, mark, pickRound, plain, practised, skipRound, startRound, type HardCard, type HardSource } from './hardData';
 
 vi.mock('../../anki/noteFields', () => ({ rows: vi.fn() }));
 vi.mock('../reviewQueue', () => ({ timing: vi.fn() }));
@@ -19,14 +19,14 @@ it('reads a field as plain text, also when it was cut inside a tag', () => {
 it('takes the most missed cards that rested and are not in the reviews of today', () => {
   const all = source(card(1, { days: 6, waiting: true }), card(2, { days: 5 }), card(3), card(4), card(5), card(6), card(7, { days: 9 }));
   const prefs = mark(all, {}, '7', '2026-12-23', now - DAY);
-  expect(ids(pickRound(all, prefs, now))).toBe('2 6 5 4 3');
+  expect(ids(pickRound(all, practised(all, prefs), now))).toBe('2 6 5 4 3');
   // Three days later it is back on top.
-  expect(ids(pickRound(all, prefs, now + 2 * DAY))).toBe('7 2 6 5 4');
+  expect(ids(pickRound(all, practised(all, prefs), now + 2 * DAY))).toBe('7 2 6 5 4');
   // With nothing else left, a waiting card comes before one that has not rested, then the oldest practice.
   const few = source(card(1, { waiting: true }), card(2), card(3));
   let kept = mark(few, {}, '3', 'd', now - DAY);
   kept = mark(few, kept, '2', 'd', now - 5);
-  expect(ids(pickRound(few, kept, now))).toBe('1 3 2');
+  expect(ids(pickRound(few, practised(few, kept), now))).toBe('1 3 2');
 });
 
 it('forgets marks of another collection and of cards long gone', () => {
@@ -52,6 +52,7 @@ it('brings a missed card back after the others and ends when all are known', () 
   expect(round.queue).toEqual([]);
   expect(ids(round.cleared)).toBe('2 3 1');
   expect(round.size).toBe(3);
+  expect(skipRound(startRound([card(1), card(2)]))).toMatchObject({ queue: [card(2)], cleared: [], size: 1 });
   // The only card there is comes straight back.
   expect(ids(answerRound(startRound([card(1)]), false).queue)).toBe('1');
 });

@@ -29,7 +29,8 @@ export function plain(html: string) {
     .replace(/\s+/g, ' ').trim();
 }
 
-const field = (names: string[]) => `(select f.ord from fields f where f.ntid=n.mid and f.name in (${names.map(() => '?').join(',')}) order by f.ord limit 1)`;
+// The engine fails on a null index, and past the last field it returns nothing.
+const field = (names: string[]) => `coalesce((select f.ord from fields f where f.ntid=n.mid and f.name in (${names.map(() => '?').join(',')}) order by f.ord limit 1),65535)`;
 const text = ['Word', 'Expression', 'Front', 'PromptJP', 'FrontHTML', 'katakana'];
 const meaning = ['Meaning', 'Back', 'PromptKO', 'hangul'];
 
@@ -39,14 +40,14 @@ export async function loadHard(signal?: AbortSignal): Promise<HardSource> {
   // Study days, counted back from the end of today. A suspended card was set aside on purpose.
   const found = await rows<[stamp: string, id: string, note: string, days: number, last: number, waiting: number, text: string | null, sort: string, reading: string | null, meaning: string | null]>(
     `select (select cast(crt as text) from col), cast(c.id as text), cast(n.id as text), h.days, h.last,
-       c.queue in (1,3) or (c.queue=2 and c.due<=?),
+       c.queue=1 or (c.queue in (2,3) and c.due<=?),
        substr(field_at_index(n.flds, ${field(text)}), 1, 1500), substr(cast(n.sfld as text), 1, 1500),
        substr(field_at_index(n.flds, ${field(['Reading'])}), 1, 200), substr(field_at_index(n.flds, ${field(meaning)}), 1, 1500)
      from (select cid, count(distinct (?-id)/${DAY}) as days, max(id) as last from revlog
-       where id>=? and ease=1 and type in (0,1,2,3) group by +cid having days>=${hardDays}) h
+       where id>=? and id<? and ease=1 and type in (0,1,2,3) group by +cid having days>=${hardDays}) h
      cross join cards c on c.id=h.cid cross join notes n on n.id=c.nid
      where c.queue!=-1 and c.type!=0 order by h.days desc, h.last desc, c.id`,
-    [today, ...text, 'Reading', ...meaning, end - 1, end - windowDays * DAY], signal);
+    [today, ...text, 'Reading', ...meaning, end - 1, end - windowDays * DAY, end], signal);
   return { stamp: found[0]?.[0] ?? '', cards: found.map(([, id, note, days, last, waiting, front, sort, reading, back]) => {
     const shown = plain(front ?? '') || plain(sort);
     const kana = plain(reading ?? '');
@@ -54,7 +55,7 @@ export async function loadHard(signal?: AbortSignal): Promise<HardSource> {
   }) };
 }
 
-interface Practised { stamp: string; at: Record<string, [day: string, at: number]> }
+export interface Practised { stamp: string; at: Record<string, [day: string, at: number]> }
 export function practised(source: HardSource, prefs: HostPrefs): Practised['at'] {
   const kept = prefs[pref] as Practised | undefined;
   return kept?.stamp === source.stamp && kept.at && typeof kept.at === 'object' ? kept.at : {};
@@ -66,8 +67,7 @@ export function mark(source: HardSource, prefs: HostPrefs, id: string, day: stri
 }
 
 /** Rested cards first, those not waiting in today's reviews before the others, the most missed on top. */
-export function pickRound(source: HardSource, prefs: HostPrefs, now: number) {
-  const seen = practised(source, prefs);
+export function pickRound(source: HardSource, seen: Practised['at'], now: number) {
   const time = (card: HardCard) => seen[card.id]?.[1] ?? 0;
   const rested = (card: HardCard) => now - time(card) >= restDays * DAY;
   const rank = (card: HardCard) => (rested(card) ? 0 : 2) + (card.waiting ? 1 : 0);
@@ -76,6 +76,9 @@ export function pickRound(source: HardSource, prefs: HostPrefs, now: number) {
 
 export interface Round { queue: HardCard[]; cleared: HardCard[]; size: number; again: string[] }
 export const startRound = (cards: HardCard[]): Round => ({ queue: cards, cleared: [], size: cards.length, again: [] });
+
+/** A card that could not be shown leaves the round without a mark. */
+export const skipRound = (round: Round): Round => ({ ...round, queue: round.queue.slice(1), size: round.size - 1 });
 
 /** A missed card comes back after the others. Alone, it comes back after one that is already known. */
 export function answerRound(round: Round, known: boolean): Round {

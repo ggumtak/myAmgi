@@ -22,7 +22,7 @@ import { previewFields, previewNote } from '../components/notetypes/notetypePrev
 import { otherLevels } from '../jlpt/Milestones';
 import { gloss, linkedWords, prepareEar } from '../jlpt/earData';
 import { readRetention } from '../jlpt/readinessLogic';
-import { seedEar, seedGrammar, seedJlpt, seedKanji, seedQuestions, seedVerbs } from './jlptFixture';
+import { seedEar, seedGrammar, seedJlpt, seedKanji, seedPlain, seedQuestions, seedVerbs } from './jlptFixture';
 
 import { fastFixture } from './fastFixture';
 import { createElement } from 'react';
@@ -2146,9 +2146,10 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
   it('gathers the cards that failed on three days and leaves them as they are', { timeout: 60000 }, async ctx => {
     if (!proc) return ctx.skip();
     const { deck, notetypeId, ids } = await seedVerbs();
+    const plain = await seedPlain();
     ctx.onTestFinished(async () => {
-      await decks.removeDecks([deck]);
-      await notetypes.removeNotetype(notetypeId);
+      await decks.removeDecks([deck, plain.deck]);
+      for (const id of [notetypeId, ...plain.types]) await notetypes.removeNotetype(id);
     });
     const write = (sql: string, args: (string | number)[]) => rpc('runDbCommand', anki.generic.Json, anki.generic.Json,
       { json: encodeJsonBytes({ kind: 'query', sql, args, first_row_only: false }) });
@@ -2168,8 +2169,18 @@ describe.each([false, true])('Today study reconciliation, engine order=%s', engi
     await fail(5, [1, 2, 3], 1, 4);
     await fail(6, [1, 2, 3]);
     await write('update cards set queue=-1 where id=?', [cards[6][0]]);
+    const others = await rows<[string]>('select cast(id as text) from cards where did=? order by id', [String(plain.deck)]);
+    for (const [id] of others) {
+      for (const day of [0, 1, 2]) await write('insert into revlog(id,cid,usn,ease,ivl,lastIvl,factor,time,type) values (?,?,-1,1,1,1,2500,1000,1)', [at(day, n++), id]);
+      await write('update cards set type=2,queue=2,due=100000 where id=?', [id]);
+    }
+    // A clock that ran ahead on another device adds no days, and a learning card due tomorrow is not waiting.
+    await fail(7, [0, 1, -2, -3]);
+    await write('update cards set queue=3,due=(select due from cards where id=?)+100000 where id=?', [cards[0][0], cards[0][0]]);
     const found = await loadHard();
+    expect(others.map(([id]) => found.cards.find(card => card.id === id))).toMatchObject([{ days: 3, reading: '', text: 'x0' }, { days: 3, meaning: '', text: '11' }]);
     const mine = found.cards.filter(card => cards.some(([id]) => id === card.id));
+    expect(mine.find(card => card.id === cards[0][0])!.waiting).toBe(false);
     expect(mine.map(card => [card.id, card.days])).toEqual([[cards[1][0], 4], [cards[0][0], 3]]);
     expect(mine[0].text).toBeTruthy();
     expect(mine[0].meaning).toBeTruthy();

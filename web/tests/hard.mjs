@@ -43,8 +43,23 @@ export async function hard({ baseUrl, headers }, total) {
     await lines.first().waitFor();
     await settle();
 
+    // A card that cannot be read is neither answered nor called missing. It can be read again or left out.
+    await page.route(baseUrl + '/_anki/renderExistingCard', r => r.fulfill({ status: 409, body: 'busy' }));
     // The rest of a double tap does not show the answer.
     await button('연습하기').dblclick({ delay: 20 });
+    await sheet.getByText(`0/${size} 완료`).waitFor();
+    await sheet.getByText('카드를 불러오지 못했어요.').waitFor();
+    await settle();
+    assert.equal(await button('답 보기').count(), 0);
+    await button('건너뛰기').click();
+    await sheet.getByText(`0/${size - 1} 완료`).waitFor();
+    await page.unroute(baseUrl + '/_anki/renderExistingCard');
+    await sheet.getByText('카드를 불러오지 못했어요.').waitFor();
+    await button('다시 시도').click();
+    await button('답 보기').waitFor();
+    await settle();
+    await sheet.getByRole('button', { name: '닫기' }).click();
+    await row.getByRole('button', { name: '자주 틀리는 카드 연습하기' }).click();
     await sheet.getByText(`0/${size} 완료`).waitFor();
     await page.waitForTimeout(200);
     await settle();
@@ -59,6 +74,8 @@ export async function hard({ baseUrl, headers }, total) {
       await sheet.getByText(`${i}/${size} 완료`).waitFor();
     }
     await sheet.getByText('다시 나온 카드').waitFor();
+    // A mark that could not be saved still counts in this sitting.
+    await page.route(baseUrl + '/api/host/prefs.set', r => r.fulfill({ status: 500, body: '{}' }));
     // Enter alone goes on: show, know.
     await settle();
     await page.keyboard.press('Enter');

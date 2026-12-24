@@ -18,6 +18,6 @@ export const hardCopy = {
   back: '목록으로',
   frame: '카드 내용',
   failed: '카드를 불러오지 못했어요.',
-  missing: '카드를 찾을 수 없어요.',
+  skip: '건너뛰기',
   unsaved: '연습 기록을 이 기기에 저장하지 못했어요.',
 };
