@@ -72,6 +72,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     for (let i = 0; i < 2; i++) {
       await startFromHome();
       await kanjiFailed.waitFor();
+      assert.equal(await page.locator('.amgi-study-wait, .jlpt-page[inert]').count(), 0);
       await page.waitForTimeout(350);
       await page.getByRole('button', { name: '뒤로 가기' }).click();
       await at('#/decks');
@@ -95,6 +96,15 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await at('#/decks');
     await page.waitForTimeout(600);
     assert.equal(await page.evaluate(() => location.hash), '#/decks');
+    // Questions opened meanwhile are not left under the dots.
+    await startFromHome();
+    await page.locator('.amgi-study-wait').waitFor();
+    await page.evaluate(() => { location.replace('#/jlpt/questions?set=daily'); });
+    await page.locator('.jlpt-page:not([inert])').waitFor();
+    assert.equal(await page.locator('.amgi-study-wait').count(), 0);
+    await page.goBack();
+    await page.locator('.jlpt-page').waitFor({ state: 'detached' });
+    await page.evaluate(() => { window.seen = []; });
     await startFromHome();
     await at('#/study/');
     await page.unroute(baseUrl + '/_anki/*', behind);

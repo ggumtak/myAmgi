@@ -36,6 +36,7 @@ import {
 } from './ui';
 import { StreakDetails } from './components/study/StreakDetails';
 import { invalidatePlan, useTodayView } from './jlpt/availability';
+import { START_HASH } from './jlpt/startOnce';
 import { DeckListView } from './components/decks/DeckListView';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
 import { AddActionSheet } from './components/decks/AddActionSheet';
@@ -910,7 +911,7 @@ function AppShell() {
   // page, and navigating elsewhere clears it.
   const renderRouteContent = () => (
     <AppErrorBoundary resetOnHashChange routeHash={visitedStudy.current ? undefined : hash}>
-      <Suspense fallback={isStudy ? studyWait : <LoadingState fill />}>{renderRouteSwitch()}</Suspense>
+      <Suspense fallback={isStudy || hash === START_HASH ? studyWait : <LoadingState fill />}>{renderRouteSwitch()}</Suspense>
     </AppErrorBoundary>
   );
 

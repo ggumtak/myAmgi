@@ -59,12 +59,14 @@ export default function JlptView({ questions = false, practice, progress }: { pr
 
   const { plan, error, stale, refreshing, retry, retryClock } = usePlan(hour === undefined ? '' : studyDayKey(now, hour), undefined, questions ? '문제' : section);
   const start = useStartOnce(!!error || stale || plan === null);
+  // The questions can be opened over it, from the command palette.
+  const covered = start.covered && !questions;
   // The second half of a double tap on Home must not press a button that just appeared here.
   const page = useRef<HTMLDivElement | null>(null);
   // Only the first plan of a visit counts, never a refresh, a question set or the way back from one.
   const [guard, setGuard] = useState<'wait' | 'on' | 'off'>(questions ? 'off' : 'wait');
   if (questions && guard !== 'off') setGuard('off');
-  else if (plan && !start.covered && guard === 'wait') setGuard('on');
+  else if (plan && !covered && guard === 'wait') setGuard('on');
   useSteadyTaps(page, guard);
   const { history, celebration, retry: retryHistory } = useMilestones(plan, plan?.attempts ?? [],
     !refreshing && !questions && section === '진도' && !!plan && completeHistory(plan));
@@ -84,14 +86,14 @@ export default function JlptView({ questions = false, practice, progress }: { pr
   return (
     <KanjiProvider level={plan?.goal.level ?? 'N3'}>
     {/* Going straight to the cards: this page only shows itself when that start is given up. */}
-    {start.covered && createPortal(
+    {covered && createPortal(
       <div className="amgi-study-wait">
         <button type="button" className="amgi-btn amgi-btn-ghost amgi-btn-icon" aria-label="뒤로 가기" onClick={leave}>
           <IconArrowLeft />
         </button>
         <LoadingState fill />
       </div>, document.body)}
-    <div ref={page} className="jlpt-page tabular" inert={start.covered} onClick={e => {
+    <div ref={page} className="jlpt-page tabular" inert={covered} onClick={e => {
       // Whoever opens or writes something here is no longer waiting for it to start. Sheets bubble up to here too.
       if ((start.on || start.skill) && (e.target as Element).closest('button, a, summary, label, input, select, textarea')) start.cancel();
     }}>
