@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { getNotetype, notetypeLong, updateNotetype } from '../../anki/notetypes';
 import { ReadTimeoutError } from '../../anki/readDeadline';
+import { isStoring } from '../../pendingOperations';
 import { editorBack, readForSave, saveAndReadBack } from './notetypeSave';
 
 vi.mock(import('../../anki/notetypes'), async original => ({
@@ -57,7 +58,9 @@ it('leaving during a write cancels only the follow-up read', async () => {
 it('waits for a busy engine before a save, and stops at a real answer', async () => {
   const id = notetypeLong('9007199254740995');
   vi.mocked(getNotetype).mockRejectedValueOnce(new ReadTimeoutError()).mockResolvedValueOnce({ name: 'now' } as never);
-  expect(await readForSave(id)).toEqual({ name: 'now' });
+  const read = readForSave(id);
+  expect(isStoring()).toBe(true);
+  expect(await read).toEqual({ name: 'now' });
   vi.mocked(getNotetype).mockRejectedValueOnce(Error('gone'));
   await expect(readForSave(id)).rejects.toThrow('gone');
 });

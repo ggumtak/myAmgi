@@ -1,4 +1,5 @@
 import { ReadTimeoutError } from '../../anki/readDeadline';
+import { observeOperation } from '../../pendingOperations';
 import { getNotetype, notetypeKey, notetypeLong, updateNotetype } from '../../anki/notetypes';
 
 // Back can leave during readback. Until the engine accepts a write the draft
@@ -11,14 +12,17 @@ export function editorBack(dirty: boolean, saving: boolean, confirmDiscard: () =
 
 // A save waits for an engine that is busy with a sync, however long. So does the read before it:
 // giving up there would drop the save of someone who has already left the editor.
-export async function readForSave(id: Parameters<typeof getNotetype>[0]) {
-  for (;;) {
-    try {
-      return await getNotetype(id);
-    } catch (error) {
-      if (!(error instanceof ReadTimeoutError)) throw error;
+// It counts as a pending save, so an app update does not reload the page meanwhile.
+export function readForSave(id: Parameters<typeof getNotetype>[0]) {
+  return observeOperation((async () => {
+    for (;;) {
+      try {
+        return await getNotetype(id);
+      } catch (error) {
+        if (!(error instanceof ReadTimeoutError)) throw error;
+      }
     }
-  }
+  })());
 }
 
 // A successful structural update consumes the original ordinals. Never
