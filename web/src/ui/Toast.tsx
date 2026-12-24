@@ -8,7 +8,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { copy } from '../copy/edits';
 import { IconCheck, IconClose, IconShield, IconSpark } from './Icons';
+import { noReply } from './noReply';
 
 export type ToastKind = 'info' | 'success' | 'error';
 
@@ -49,7 +51,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const showToast = useCallback(
-    (message: string, kind: ToastKind = 'info', action?: ToastAction) => {
+    (text: string, kind: ToastKind = 'info', action?: ToastAction) => {
+      const message = noReply(text) ? copy['engine.noReply'] : text;
       const id = nextId.current++;
       const toast = { id, message, kind, action };
       setToasts((prev) => [...prev.filter((item) => !isBriefToast(item)).slice(-2), toast]);

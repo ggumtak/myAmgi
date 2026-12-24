@@ -26,7 +26,9 @@ import {
 } from '../shared/cardPreview';
 import { ChunkedCodeEditor, type ChunkedCodeEditorHandle } from './ChunkedCodeEditor';
 import { copy } from '../../copy/remaining';
+import { copy as edits } from '../../copy/edits';
 import { editorBack, saveAndReadBack } from './notetypeSave';
+import { mergeNotetype } from './notetypeMerge';
 import { previewFields, previewNote } from './notetypePreview';
 import { optionalDeadline } from '../../jlpt/optionalRead';
 import {
@@ -94,6 +96,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
 
   // Discard confirm
   const [discardOpen, setDiscardOpen] = useState(false);
+  // The type changed elsewhere while it was edited here
+  const [conflict, setConflict] = useState<'same' | 'structure'>();
   // Full-sync warning before a structural save
   const [schemaWarnOpen, setSchemaWarnOpen] = useState(false);
 
@@ -316,7 +320,7 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
     });
   }, [rendered, cssText, previewSide, resolvedTheme]);
 
-  const handleSave = async () => {
+  const handleSave = async (mine = false) => {
     if (!notetype || !dirtyRef.current || saveRef.current) return;
     const controller = new AbortController();
     saveRef.current = controller;
@@ -324,8 +328,8 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
     try {
       let nextCss = cssText;
       let nextTemplates = templates;
-      if (codeEditorRef.current) {
-        const live = codeEditorRef.current.getFullText();
+      const live = codeEditorRef.current?.getFullText();
+      if (live !== undefined) {
         if (activeTab === 'css') {
           nextCss = live;
           setCssText(live);
@@ -341,43 +345,49 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         }
       }
 
+      // A sync may have brought a newer version of this type since the editor opened.
+      const now = await anki.getNotetype(notetype.id, controller.signal);
+      if (controller.signal.aborted) return;
+      const merged = mergeNotetype(notetype, { fields, templates: nextTemplates, css: nextCss }, now, mine);
+      if (merged.conflict) {
+        setConflict(merged.conflict);
+        return;
+      }
       const payload: AnkiTypes.notetypes.Notetype.$Properties = {
-        id: notetype.id,
-        name: notetype.name,
-        mtimeSecs: notetype.mtimeSecs,
-        usn: notetype.usn,
+        id: now.id,
+        name: now.name,
+        mtimeSecs: now.mtimeSecs,
+        usn: now.usn,
         config: {
-          ...(notetype.config ?? {}),
-          css: nextCss,
+          ...(now.config ?? {}),
+          css: merged.css,
         },
-        fields: toPayloadItems(fields),
-        templates: toPayloadItems(nextTemplates),
+        fields: toPayloadItems(merged.fields),
+        templates: toPayloadItems(merged.templates),
       };
       // Refresh mtime/usn and the engine-assigned ords quietly, keeping the selected
       // template, the code editor's caret/scroll and the current tab.
-      const fresh = await saveAndReadBack(payload, () => {
+      const accepted = () => {
         bumpCollection();
         if (!controller.signal.aborted) setDirty(false);
-      }, controller.signal);
+      };
+      if (merged.stored) accepted();
+      const fresh = merged.stored ? now : await saveAndReadBack(payload, accepted, controller.signal);
       if (controller.signal.aborted) return;
       if (!fresh) {
         setError(copy['notetype.savedReloadFailed']);
         return;
       }
-      showToast('노트 유형 변경 사항을 저장했습니다.', 'success');
-      const nextFields = adoptSavedOrds(fields, fresh.fields ?? []);
-      const savedTemplates = adoptSavedOrds(nextTemplates, fresh.templates ?? []);
+      showToast(merged.joined ? edits['notetype.joined'] : '노트 유형 변경 사항을 저장했습니다.', 'success');
+      const nextFields = adoptSavedOrds(merged.fields, fresh.fields ?? []);
+      const savedTemplates = adoptSavedOrds(merged.templates, fresh.templates ?? []);
       if (nextFields && savedTemplates) {
         const freshCss = fresh.config?.css ?? '';
-        const sentTpl = nextTemplates[selectedTplIdx]?.config;
         const savedTpl = savedTemplates[selectedTplIdx]?.config;
-        // Reload the code editor only if the engine changed the text it shows.
-        const editorChanged =
-          (activeTab === 'css' && freshCss !== nextCss) ||
-          (activeTab === 'templates' &&
-            (templateSide === 'q'
-              ? sentTpl?.qFormat !== savedTpl?.qFormat
-              : sentTpl?.aFormat !== savedTpl?.aFormat));
+        // Reload the code editor only if the text it shows is no longer the saved one.
+        const editorChanged = live !== undefined && live !== (activeTab === 'css' ? freshCss
+          : (templateSide === 'q' ? savedTpl?.qFormat : savedTpl?.aFormat) ?? '');
+        if (!savedTpl) setSelectedTplIdx(0);
         if (changesSchema(notetype.fields ?? [], fields)) setSampleNote(null);
         setNotetype(fresh);
         setFields(nextFields);
@@ -1240,6 +1250,46 @@ export const NoteTypeEditorView: React.FC<{ notetypeId: string }> = ({
         }
       >
         <p className="amgi-prose amgi-sheet-text">{copy['notetype.schemaWarnBody']}</p>
+      </SheetOrDialog>
+
+      {/* Changed elsewhere while it was edited here */}
+      <SheetOrDialog
+        open={!!conflict}
+        onClose={() => setConflict(undefined)}
+        title={edits['notetype.changedTitle']}
+        footer={
+          <div className="amgi-nt-conflict-actions">
+            <button type="button" className="amgi-btn amgi-btn-primary" onClick={() => setConflict(undefined)}>
+              {edits['notetype.backToEdit']}
+            </button>
+            {conflict === 'same' && (
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-secondary"
+                onClick={() => {
+                  setConflict(undefined);
+                  void handleSave(true);
+                }}
+              >
+                {edits['notetype.keepMine']}
+              </button>
+            )}
+            <button
+              type="button"
+              className="amgi-btn amgi-btn-danger"
+              onClick={() => {
+                setConflict(undefined);
+                void loadNotetype();
+              }}
+            >
+              {edits['notetype.loadNewer']}
+            </button>
+          </div>
+        }
+      >
+        <p className="amgi-prose amgi-sheet-text">
+          {edits[conflict === 'structure' ? 'notetype.movedBody' : 'notetype.changedBody']}
+        </p>
       </SheetOrDialog>
 
       {/* Discard Changes Confirm */}

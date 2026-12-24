@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { buildErrorReport, copyText } from '../clipboard';
+import { copy } from '../copy/remaining';
 import { IconCheck, IconCopy, IconRefresh, IconShield } from './Icons';
+import { noReply } from './noReply';
 
 export interface ErrorStateProps {
   title?: string;
@@ -41,7 +43,7 @@ export function ErrorState({
         <IconShield size={34} />
       </span>
       <h2 className="amgi-error-head">{title}</h2>
-      <p className="amgi-error-msg">{message}</p>
+      <p className="amgi-error-msg">{noReply(message) ? copy['read.timeout'] : message}</p>
       {showLog && errorLog && <pre className="amgi-error-detail">{errorLog}</pre>}
       <div className="amgi-error-actions">
         {onRetry && (

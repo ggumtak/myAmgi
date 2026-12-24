@@ -348,3 +348,11 @@
   gap: 2px;
   min-width: 0;
 }
+
+/* Three long labels: one under another at every width. */
+.amgi-nt-conflict-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}

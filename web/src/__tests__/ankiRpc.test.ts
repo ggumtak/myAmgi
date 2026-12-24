@@ -1,3 +1,5 @@
+import { mergeNotetype } from '../components/notetypes/notetypeMerge';
+import { toPayloadItems, withKeys, type FieldItem, type TemplateItem } from '../components/notetypes/notetypeItems';
 import { checkedStates, TodayStudy } from '../jlpt/TodayStudy';
 import { studyPlan, type Stage } from '../jlpt/studyPlan';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -1519,6 +1521,32 @@ describe('Live desktop host RPC integration', () => {
       await notetypes.updateNotetype(renamed);
     }
     expect((await notetypeByName(other.name!))!.fields[0].name).toBe(firstField);
+    // Writing an older copy would undo what came in since. The merge keeps both.
+    const opened = await notetypes.getNotetype(other.id!);
+    const newer = await notetypes.getNotetype(other.id!);
+    newer.config!.css = '.card { color: teal }';
+    await notetypes.updateNotetype(newer);
+    try {
+      const draft = { fields: withKeys(opened.fields as FieldItem[]), templates: withKeys(opened.templates as TemplateItem[]), css: opened.config!.css! };
+      draft.fields[0] = { ...draft.fields[0], name: 'Merged field' };
+      const now = await notetypes.getNotetype(other.id!);
+      const merged = mergeNotetype(opened, draft, now);
+      if (merged.conflict) throw Error(merged.conflict);
+      expect(merged).toMatchObject({ joined: true, stored: false });
+      await notetypes.updateNotetype({ ...now, config: { ...now.config, css: merged.css },
+        fields: toPayloadItems(merged.fields), templates: toPayloadItems(merged.templates) });
+      const stored = await notetypes.getNotetype(other.id!);
+      expect([stored.fields[0].name, stored.config!.css]).toEqual(['Merged field', '.card { color: teal }']);
+      // The engine also renames the field inside the templates. Saving once more, after a lost
+      // reply, takes its templates instead of writing the old name back.
+      const again = mergeNotetype(opened, draft, stored);
+      if (again.conflict) throw Error(again.conflict);
+      expect(again.templates[0].config!.qFormat).toBe(stored.templates[0].config!.qFormat);
+      expect([again.fields[0].name, again.css]).toEqual(['Merged field', '.card { color: teal }']);
+      expect(await schema()).toBe(scm);
+    } finally {
+      await notetypes.updateNotetype({ ...await notetypes.getNotetype(other.id!), ...opened });
+    }
     const lookup = vi.spyOn(notetypes, 'getNotetypeNames');
     const get = vi.spyOn(notetypes, 'getNotetype');
     try {
