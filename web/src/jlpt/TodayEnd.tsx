@@ -26,7 +26,7 @@ export default function TodayEnd({ flow, leave, summary }: { flow: TodayStudy; l
   return <>
     <TodayEndView limits={flow.work.limits} blocked={flow.work.blocked} rollover={rollover} next={next} summary={summary}
       leave={leave} restart={restart} extend={setDeck}
-      options={id => navigate(`#/deck-options/${id}`)} open={({ skill, path }) => skill ? leaveToPlan(path) : leaveFromPlan(path)} />
+      options={id => navigate(`#/deck-options/${id}`)} open={({ skill, drill, path }) => skill || drill ? leaveToPlan(path) : leaveFromPlan(path)} />
     {deck && <CustomStudySheet deckId={deck} reviewerMode="jlpt" onClose={() => setDeck(undefined)}
       onExpanded={async () => restart()} />}
   </>;
