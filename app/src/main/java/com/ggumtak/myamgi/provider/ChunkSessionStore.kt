@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * Chunked transfer of one note type text (CSS, front or back template) through [MyAmgiProvider.call], for texts
  * larger than one Binder transaction (about 1MB, i.e. about 500,000 characters as UTF-16). Pure JVM-testable.
  *
- * A session that is never committed (the caller crashed) is dropped after [ttlMillis], on the next begin.
+ * A session that is never committed (the caller crashed) is dropped [ttlMillis] after its last chunk.
  */
 class ChunkSessionStore(
     private val readTarget: (notetypeId: Long, target: String, ord: Int) -> String,
@@ -22,7 +22,7 @@ class ChunkSessionStore(
         val target: String,
         val ord: Int,
         val buffer: StringBuilder = StringBuilder(),
-        val startedAt: Long = 0L,
+        @Volatile var usedAt: Long = 0L,
     )
 
     data class ReadChunkResult(
@@ -39,7 +39,7 @@ class ChunkSessionStore(
         val now = clock()
         dropAbandoned()
         val sessionId = UUID.randomUUID().toString()
-        sessions[sessionId] = Session(sessionId, notetypeId, normalizedTarget, ord, startedAt = now)
+        sessions[sessionId] = Session(sessionId, notetypeId, normalizedTarget, ord, usedAt = now)
         return sessionId
     }
 
@@ -48,6 +48,7 @@ class ChunkSessionStore(
             ?: throw IllegalArgumentException("Unknown chunk session: $sessionId")
         synchronized(session.buffer) {
             session.buffer.append(chunk)
+            session.usedAt = clock()
             return session.buffer.length
         }
     }
@@ -71,12 +72,14 @@ class ChunkSessionStore(
     /** Also the ones being written. */
     fun openSessions(): Int {
         dropAbandoned()
-        return writing.get() + sessions.size
+        // A commit counts itself before it leaves the sessions, so this order cannot miss it.
+        val open = sessions.size
+        return open + writing.get()
     }
 
     private fun dropAbandoned() {
         val now = clock()
-        sessions.values.removeIf { now - it.startedAt > ttlMillis }
+        sessions.values.removeIf { now - it.usedAt > ttlMillis }
     }
 
     fun readChunk(

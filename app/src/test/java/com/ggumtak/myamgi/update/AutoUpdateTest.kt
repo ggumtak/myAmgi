@@ -146,7 +146,21 @@ class AutoUpdateTest {
             count()
             assertEquals("kept if the process ends here", Record(101, 1), AutoUpdate.record(phone))
         }
-        assertEquals("the older version is not forgotten", Record(100, 2), AutoUpdate.record(phone))
+        assertEquals(Record(101, 0, stops = 1), AutoUpdate.record(phone))
+        // Android's wish for a tap stays, also when somebody comes back at that moment.
+        AutoUpdate.attempt(phone, 101, { true }) { count ->
+            count()
+            AutoUpdate.finished(phone, PackageInstaller.STATUS_PENDING_USER_ACTION, 7)
+            AutoUpdate.finished(phone, PackageInstaller.STATUS_FAILURE_ABORTED, 7)
+        }
+        assertTrue(AutoUpdate.record(phone).refused)
+        // A phone that never lets a download finish does not start it over every night for good.
+        var nights = 0
+        while (step(latest = 102, record = AutoUpdate.record(phone), downloaded = false) == Step.DOWNLOAD && nights < 50) {
+            AutoUpdate.attempt(phone, 102, { true }) { count -> count() }
+            nights++
+        }
+        assertEquals(AutoUpdate.STOPS + AutoUpdate.TRIES, nights)
     }
 
     @Test fun theHoldEndsWithAnAnswerWhenTakenBackOrInTheEnd() {
@@ -190,10 +204,11 @@ class AutoUpdateTest {
     }
 
     @Test fun commitsOnlyWhileNothingCanBegin() {
+        assertTrue("val back = { stopped() || inFront() }" in source("update/AutoUpdate.kt"))
         val install = source("update/AutoUpdate.kt").substringAfter("private fun install(").substringBefore("\n    }")
         var at = -1
         for (next in listOf("unused(app)", "api.ifIdle", "AppUpdater.stage(", "tryExclusive", "api.ifIdle", "installing = true",
-            "unused(app)", "count()", "!stopped() && !inFront()", "AppUpdater.send(", "hold(")) {
+            "unused(app)", "count()", "!back()", "AppUpdater.send(", "hold(done, back")) {
             at = install.indexOf(next, at + 1)
             assertTrue(next, at >= 0)
         }

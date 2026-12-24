@@ -131,8 +131,14 @@ class MyAmgiProviderContractTest {
         now = 5_000
         store.beginSession(1, "css", 0)
         assertEquals(1, store.openSessions())
+        // One that keeps sending is still at work, however long it takes.
+        val slow = store.beginSession(1, "css", 0)
+        repeat(3) { now += 900; store.appendChunk(slow, "a") }
+        assertEquals(1, store.openSessions())
+        assertEquals(3, store.commitSession(slow))
+        store.beginSession(1, "css", 0)
         // An app that never came back does not hold up an update either.
-        now = 10_000
+        now += 5_000
         assertEquals(0, store.openSessions())
     }
 

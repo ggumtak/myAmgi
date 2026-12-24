@@ -31,14 +31,16 @@ internal object AutoUpdate {
     /** Written by the page. */
     const val PREF = "update.auto"
     const val TRIES = 3
+    /** Nights that may end before Android has answered without counting as a try. A download starts over each time. */
+    const val STOPS = 7
 
     private const val JOB = 4103
     private const val DAY_MS = 24L * 60 * 60 * 1000
     private const val WAIT_SECONDS = 60
     private const val INSTALL_SECONDS = 120
 
-    /** What was tried for [build]. [refused]: Android asked for a tap. */
-    data class Record(val build: Int = 0, val tries: Int = 0, val refused: Boolean = false)
+    /** What was tried for [build]. [refused]: Android asked for a tap. [stops]: tries given back. */
+    data class Record(val build: Int = 0, val tries: Int = 0, val refused: Boolean = false, val stops: Int = 0)
 
     enum class Step { NOTHING, DOWNLOAD, INSTALL }
 
@@ -73,11 +75,13 @@ internal object AutoUpdate {
         val api = app.hostServer?.api ?: return
         if (!api.prefs.bool(PREF, true) || !app.packageManager.canRequestPackageInstalls()) return
         val latest = runCatching { AppUpdater.fetchLatestBlocking() }.getOrNull() ?: return
+        // Android can be slow to stop the job.
+        val back = { stopped() || inFront() }
         AppUpdater.alone {
             val step = step(latest.build, AppUpdater.current, record(app),
                 AppUpdater.downloaded(app, latest) != null, Build.VERSION.SDK_INT)
             if (step == Step.NOTHING) return@alone
-            attempt(app, latest.build, stopped) { count ->
+            attempt(app, latest.build, back) { count ->
                 if (step == Step.DOWNLOAD) {
                     count()
                     AppUpdater.fetch(app, latest) { check(!stopped()) }
@@ -91,7 +95,7 @@ internal object AutoUpdate {
                 if (Build.VERSION.SDK_INT < SILENT_SDK) return@attempt
                 repeat(TRIES) {
                     if (stopped()) return@attempt
-                    if (install(app, api, file, latest.build, stopped, count)) return@attempt
+                    if (install(app, api, file, latest.build, back, count)) return@attempt
                     // The banner cannot install while this waits, so give way as soon as someone is back.
                     for (second in 1..WAIT_SECONDS) if (!stopped()) Thread.sleep(1000)
                 }
@@ -103,7 +107,7 @@ internal object AutoUpdate {
      * Runs [work], which counts one try at most. Counted before the work, because an install ends the
      * process, and given back when someone came back before Android had answered.
      */
-    internal fun attempt(context: Context, build: Int, stopped: () -> Boolean, work: (count: () -> Unit) -> Unit) {
+    internal fun attempt(context: Context, build: Int, back: () -> Boolean, work: (count: () -> Unit) -> Unit) {
         val before = record(context)
         var counted = false
         answer = null
@@ -114,14 +118,15 @@ internal object AutoUpdate {
             }
         } finally {
             val undecided = answer.let { it == null || it == PackageInstaller.STATUS_FAILURE_ABORTED }
-            if (counted && stopped() && undecided) save(context, before)
+            val now = record(context)
+            if (counted && undecided && !now.refused && now.stops < STOPS && back()) save(context, now.copy(tries = now.tries - 1, stops = now.stops + 1))
         }
     }
 
     /** False when something was under way. True once Android has the update, whatever comes of it. */
     private fun install(
         app: MyAmgiApp, api: HostApi, file: File, build: Int,
-        stopped: () -> Boolean, count: () -> Unit
+        back: () -> Boolean, count: () -> Unit
     ): Boolean {
         // Ask before the whole app is copied. What counts is the same question below.
         if (!unused(app) || api.ifIdle { true } == null) return false
@@ -131,16 +136,16 @@ internal object AutoUpdate {
             app.hostPlatform.updates.tryExclusive {
                 api.ifIdle {
                     installing = true
-                    if (!stopped() && unused(app)) {
+                    if (!back() && unused(app)) {
                         count()
                         prefs(app).edit().putInt("installing", build).commit()
                         val done = CountDownLatch(1)
                         waiting = done
-                        if (!stopped() && !inFront()) {
+                        if (!back()) {
                             AppUpdater.send(app, session, auto = true)
                             sent = true
                             // The process normally ends here, with no write under way.
-                            hold(done, stopped, { AppUpdater.cancel(app, session) })
+                            hold(done, back, { AppUpdater.cancel(app, session) })
                         }
                     }
                     true
@@ -217,11 +222,11 @@ internal object AutoUpdate {
         context.applicationContext.getSharedPreferences("auto-update", Context.MODE_PRIVATE)
 
     internal fun record(context: Context) = prefs(context).run {
-        Record(getInt("build", 0), getInt("tries", 0), getBoolean("refused", false))
+        Record(getInt("build", 0), getInt("tries", 0), getBoolean("refused", false), getInt("stops", 0))
     }
 
     private fun save(context: Context, record: Record) {
         prefs(context).edit().putInt("build", record.build).putInt("tries", record.tries)
-            .putBoolean("refused", record.refused).commit()
+            .putBoolean("refused", record.refused).putInt("stops", record.stops).commit()
     }
 }
