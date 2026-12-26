@@ -358,6 +358,12 @@ async function fetchHost<TReq extends object | undefined, TRes>(
     );
   }
 
+  if (fn.startsWith('update.')) {
+    const status = parsed as UpdateStatusResponse | null;
+    // Refused admission only returns inProgress. An idle updater reports availability.
+    if (!status?.inProgress && status?.supported !== false && !status?.error &&
+        typeof status?.available !== 'boolean') throw new TypeError();
+  }
   return parsed as TRes;
 }
 

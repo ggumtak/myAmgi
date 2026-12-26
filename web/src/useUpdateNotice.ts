@@ -6,7 +6,7 @@ import { copy } from './copy/edits';
 import { carryScroll } from './components/decks/useKeptScroll';
 import { hasUnstored, isStoring, storingDone } from './pendingOperations';
 import { consumeTransferPicker, markFileFields, transferReload } from './transferSession';
-import { AWAY_LONG_MS, AWAY_SETTLE_MS, busyUpdateMessage, checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, readUpdateStatus, uiApplyResult, waitReason, type UpdateNotice } from './updateNotice';
+import { AWAY_LONG_MS, AWAY_SETTLE_MS, busyUpdateMessage, checkSucceeded, isCheckDue, noticeFromCheck, noticeKey, readUpdateStatus, uiApplyResult, waitReason, type UpdateNotice, type WaitReason } from './updateNotice';
 
 /** Pref key holding the time (ms) of the last automatic update check. */
 export const UPDATE_LAST_AUTO_CHECK_PREF = 'update.lastAutoCheck';
@@ -161,7 +161,7 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
     carryScroll();
     reloadUi(version, true);
   };
-  const applyAway = async () => {
+  const applyAway = async (): Promise<WaitReason | null> => {
     const found = waiting.current;
     if (!found || document.visibilityState !== 'hidden') return null;
     const reason = waitsFor(found.version, false);
@@ -174,6 +174,9 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
     // `update.apply` prefers a new app, and that opens Android's own screens.
     const now = await host.updateStatus().catch(() => null);
     if (!now?.uiAvailable || now.apkAvailable || now.inProgress) return null;
+    if (!mounted.current || document.visibilityState !== 'hidden' || waiting.current !== found) return null;
+    const blocked = latest.current.waitsFor(found.version, false);
+    if (blocked) return blocked;
     return await fetchAhead(found.version) ? 'storing' : null;
   };
 
@@ -184,7 +187,7 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
         applied = await host.updateApply();
       } catch (err) {
         if (mounted.current && !silent) {
-          showToast(err instanceof Error ? err.message : '업데이트를 적용하지 못했습니다.', 'error');
+          showToast(err instanceof Error && err.message ? err.message : '업데이트를 적용하지 못했습니다.', 'error');
         }
         return false;
       }
@@ -418,7 +421,7 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
             res.message || "'출처를 알 수 없는 앱 설치' 권한을 허용한 뒤 다시 눌러 주세요.",
             'info'
           );
-        } else if (res?.available === false) {
+        } else if (res?.available === false && !res.error) {
           setNotice(null);
           showToast('이미 최신 버전을 사용 중입니다.', 'success');
         } else {
@@ -432,7 +435,7 @@ export function useUpdateNotice(activeHash: string | null, studied = false): Upd
         if (!mounted.current) return;
         setBusy(false);
         setStatus(null);
-        showToast(err instanceof Error ? err.message : '업데이트를 시작하지 못했습니다.', 'error');
+        showToast(err instanceof Error && err.message ? err.message : '업데이트를 시작하지 못했습니다.', 'error');
       });
   }, [notice, busy, applyUi, canReload, isPageFree, reloadUi, showToast]);
 
