@@ -327,6 +327,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const prefsRef = useRef<HostPrefs>({});
   const syncStatusRef = useRef<SyncStatus | null>(null);
   syncStatusRef.current = syncStatus;
+  const autoSyncErrorShownRef = useRef(false);
   const deferredHide = useRef(false);
   /** A network failure of an automatic sync that still has to be made up for. */
   const autoSyncRetryRef = useRef<{
@@ -416,6 +417,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     if (cur !== null && (prev === null || cur > prev)) {
       deferredHide.current = false;
+      autoSyncErrorShownRef.current = false;
       lastSyncSeenRef.current = cur;
       localActivityRef.current = false;
       collectionChanged();
@@ -439,6 +441,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       syncStatusRef.current = st;
       setSyncStatus(st);
+      // A missed progress end event must not leak counters into the next run.
+      if (!st.running) setSyncProgress(null);
+      if (!st.mediaRunning) setMediaSyncProgress(null);
       observeLastSync(st.lastSync);
       // A sync this page did not start (it was reopened meanwhile) is followed by its events.
       const work = workRef.current;
@@ -706,36 +711,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [refreshSyncStatus, showToast]);
 
-  // When returning from another Android app, refresh syncStatus & collection if sync finished in background
-  const wasRunningRef = useRef(false);
-  const wasMediaRunningRef = useRef(false);
-  const reconcileSyncTransition = useCallback((st: SyncStatus) => {
-    // Collection refresh after a finished sync is handled by observeLastSync.
-    if (wasRunningRef.current && !st.running) {
-      wasRunningRef.current = false;
-    } else if (st.running) {
-      wasRunningRef.current = true;
-    }
-
-    if (wasMediaRunningRef.current && !st.mediaRunning) {
-      wasMediaRunningRef.current = false;
-      setMediaSyncProgress(null);
-    } else if (st.mediaRunning) {
-      wasMediaRunningRef.current = true;
-    }
-  }, []);
-
-  useEffect(() => {
-    wasRunningRef.current = Boolean(syncStatus?.running);
-    wasMediaRunningRef.current = Boolean(syncStatus?.mediaRunning);
-  }, [syncStatus?.running, syncStatus?.mediaRunning]);
-
   const lastResumeAtRef = useRef(0);
   useEffect(() => {
     let hadDeferredHide = false;
     const reader = resumeStatusReader(() => syncStatusRef.current, (st, seq) => {
       applySyncStatus(st, seq);
-      reconcileSyncTransition(st);
       // A replacement or equivalent sync may have consumed the hide during the read.
       if (!document.hidden && (!hadDeferredHide || deferredHide.current)) resumeSyncRef.current(st);
     }, () => ++statusSeqRef.current);
@@ -760,7 +740,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };
-  }, [applySyncStatus, reconcileSyncTransition, recheckDeferred]);
+  }, [applySyncStatus, recheckDeferred]);
 
   const openSyncSheet = useCallback(() => setSyncSheetOpen(true), []);
   const closeSyncSheet = useCallback(() => setSyncSheetOpen(false), []);
@@ -859,7 +839,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * login) shows one toast until a sync succeeds again.
    */
   const lastAutoSyncAtRef = useRef(0);
-  const autoSyncErrorShownRef = useRef(false);
   /** The automatic run in flight. `yielded`: it was stopped for study or for a waiting save. */
   const autoRunRef = useRef<{ yielded?: 'study' | 'save' } | null>(null);
   const watchStallRef = useRef<(restart?: boolean) => void>(() => undefined);
@@ -1214,13 +1193,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Subscribe to host SSE stream
   useEffect(() => {
     const unsubscribe = subscribeHostEvents({
-      syncState: (ev) => {
-        applySyncStatus(ev);
-        reconcileSyncTransition(ev);
-        if (!ev.mediaRunning) {
-          setMediaSyncProgress(null);
-        }
-      },
+      syncState: (ev) => applySyncStatus(ev),
       progress: (ev) => {
         if (ev.op === 'sync') {
           if (ev.phase === 'done' || ev.phase === 'error') {
@@ -1302,7 +1275,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     applySyncStatus,
     goBack,
     navigate,
-    reconcileSyncTransition,
     refreshSyncStatus,
     deckOptions,
   ]);

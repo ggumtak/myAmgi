@@ -735,7 +735,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
         setUpdateMessage('최신 버전은 GitHub 릴리스에서 확인할 수 있습니다.');
       } else {
         setUpdateMessage(
-          err instanceof Error ? err.message : '업데이트를 확인하지 못했습니다.'
+          err instanceof Error && err.message ? err.message : '업데이트를 확인하지 못했습니다.'
         );
       }
     } finally {
@@ -823,7 +823,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
         setUpdateMessage('최신 버전은 GitHub 릴리스에서 확인할 수 있습니다.');
       } else {
         setUpdateMessage(
-          err instanceof Error ? err.message : '업데이트를 적용하지 못했습니다.'
+          err instanceof Error && err.message ? err.message : '업데이트를 적용하지 못했습니다.'
         );
       }
     } finally {
