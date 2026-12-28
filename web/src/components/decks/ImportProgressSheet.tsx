@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import * as host from '../../host';
+import { importOutcome, type ImportFileOutcome } from '../../importFile';
 import { SheetOrDialog } from '../../ui';
 
 export interface ImportProgressState {
@@ -30,13 +31,18 @@ export function importErrorMessage(err: unknown): string {
  * to the importer. Large `.apkg` files can take minutes; the menu that started the
  * import has already closed, so this is the only feedback.
  */
-export function ImportProgressSheet({ state }: { state: ImportProgressState | null }) {
+export function ImportProgressSheet({ state, onCancel }: { state: ImportProgressState | null; onCancel?: () => void }) {
   const size = state ? formatSize(state.size) : '';
   return (
     <SheetOrDialog
       open={state !== null}
-      onClose={() => undefined}
-      dismissible={false}
+      onClose={() => onCancel?.()}
+      dismissible={!!onCancel}
+      footer={onCancel && (
+        <button type="button" className="amgi-btn amgi-btn-secondary" onClick={onCancel}>
+          취소
+        </button>
+      )}
       title={state?.stage === 'prepare' ? '가져오기 준비 중' : '파일 올리는 중'}
       subtitle={state ? `${state.fileName}${size ? ` · ${size}` : ''}` : undefined}
     >
@@ -54,11 +60,6 @@ export function ImportProgressSheet({ state }: { state: ImportProgressState | nu
   );
 }
 
-export type ImportFileOutcome =
-  | { kind: 'route'; route: string }
-  | { kind: 'colpkgConfirm'; path: string; name: string }
-  | { kind: 'none' };
-
 /**
  * Uploads `file` and asks the host how to import it, with a progress state for
  * `ImportProgressSheet`. Throws on failure (use `importErrorMessage`).
@@ -74,18 +75,7 @@ export function useFileImport() {
     try {
       const uploaded = await host.uploadHostFile(file, file.name);
       setProgress({ fileName: file.name, size: file.size, stage: 'prepare' });
-      const res = await host.host.importFile({ path: uploaded.path, name: file.name });
-      if (res.kind === 'colpkg' && res.needsConfirm) {
-        return { kind: 'colpkgConfirm', path: res.path, name: file.name };
-      }
-      if (res.route) return { kind: 'route', route: res.route };
-      if (res.kind === 'apkg') {
-        return { kind: 'route', route: `/import-anki-package/${encodeURIComponent(res.path)}` };
-      }
-      if (res.kind === 'csv') {
-        return { kind: 'route', route: `/import-csv/${encodeURIComponent(res.path)}` };
-      }
-      return { kind: 'none' };
+      return await importOutcome(uploaded.path, file.name);
     } finally {
       busyRef.current = false;
       setProgress(null);

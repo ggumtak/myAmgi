@@ -23,7 +23,9 @@ import {
   type ProgressEvent,
   type SyncStatus,
 } from '../host';
-import { closeTopModal, SheetOrDialog, useToast } from '../ui';
+import { importErrorMessage, ImportProgressSheet, type ImportProgressState } from '../components/decks/ImportProgressSheet';
+import { leavesNothingBehind, openedFileOutcome } from '../importFile';
+import { closeTopModal, hasOpenModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs, deckOptionsSync } from './autoSyncRetry';
 import { backStep } from './backStep';
@@ -31,7 +33,7 @@ import { GameContext, mergeSettings, useGameState } from '../gameGate';
 import { createPrefsQueue } from './prefsQueue';
 import { decideHidden, shouldFlush } from './studySync';
 import { useUnsynced } from './unsynced';
-import { hasWaitingSave, subscribeWaitingSaves } from './waitingSaves';
+import { hasWaitingSave, subscribeWaitingSaves, waitingSave } from './waitingSaves';
 
 export type ResolvedTheme = 'light' | 'dark' | 'eink';
 export type PrefTheme = 'auto' | 'light' | 'dark' | 'eink';
@@ -252,6 +254,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
   const [pendingColpkg, setPendingColpkg] = useState<OpenFileEvent | null>(null);
   const [colpkgReplacing, setColpkgReplacing] = useState(false);
+  // A file opened with the app from outside: being looked at, and waiting for a yes to leave a screen.
+  const [openedFile, setOpenedFile] = useState<ImportProgressState | null>(null);
+  const [askImport, setAskImport] = useState<{ route: string; name: string } | null>(null);
+  const openedRef = useRef(0);
 
   const volumeKeyStudy = prefs['study.volumeKeys'] === true;
   const volumeKeyStudyRef = useRef(volumeKeyStudy);
@@ -1190,6 +1196,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const showImport = useCallback((route: string) => {
+    // A finished import page has no file any more, so Back must not lead there.
+    if (/^#\/import-/.test(window.location.hash || '')) window.location.replace(`#${route}`);
+    else navigate(route);
+  }, [navigate]);
+
+  const openImport = useCallback(async (ev: OpenFileEvent) => {
+    const mine = ++openedRef.current;
+    const current = () => mine === openedRef.current;
+    setAskImport(null);
+    const fileName = ev.name ?? '';
+    const covered = hasOpenModal();
+    // Usually instant. Right after the app starts it waits for the first reads and the sync.
+    const slow = window.setTimeout(() => {
+      if (current()) setOpenedFile({ fileName, size: 0, stage: 'prepare' });
+    }, 400);
+    try {
+      const outcome = await waitingSave(openedFileOutcome(ev, current));
+      if (!current()) return;
+      setOpenedFile(null);
+      if (outcome.kind === 'colpkgConfirm') {
+        setPendingColpkg({ path: outcome.path, name: outcome.name });
+      } else if (outcome.kind === 'route') {
+        if (leavesNothingBehind(window.location.hash || '') && !covered) showImport(outcome.route);
+        else setAskImport({ route: outcome.route, name: fileName });
+      }
+    } catch (err) {
+      if (current()) showToast(importErrorMessage(err), 'error');
+    } finally {
+      window.clearTimeout(slow);
+      if (current()) setOpenedFile(null);
+    }
+  }, [showImport, showToast]);
+
   // Subscribe to host SSE stream
   useEffect(() => {
     const unsubscribe = subscribeHostEvents({
@@ -1235,13 +1275,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       back: () => {
         goBack();
       },
-      openFile: (ev) => {
-        if (ev.route) {
-          navigate(ev.route);
-        } else if (ev.kind === 'colpkg') {
-          setPendingColpkg(ev);
-        }
-      },
+      openFile: (ev) => void openImport(ev),
       ankiPage: (ev) => {
         if (ev.close) {
           bumpCollection();
@@ -1274,7 +1308,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [
     applySyncStatus,
     goBack,
-    navigate,
+    openImport,
     refreshSyncStatus,
     deckOptions,
   ]);
@@ -1424,6 +1458,43 @@ export function AppProvider({ children }: { children: ReactNode }) {
             교체합니다. 교체하기 전에 현재 컬렉션의 안전 백업이 자동으로 생성됩니다.
           </p>
         </SheetOrDialog>
+        <SheetOrDialog
+          open={askImport !== null}
+          onClose={() => setAskImport(null)}
+          title="이 파일을 가져올까요?"
+          subtitle={askImport?.name}
+          footer={
+            <>
+              <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => setAskImport(null)}>
+                취소
+              </button>
+              <button
+                type="button"
+                className="amgi-btn amgi-btn-primary"
+                onClick={() => {
+                  if (!askImport) return;
+                  setAskImport(null);
+                  if (!colpkgReplacing) setPendingColpkg(null);
+                  showImport(askImport.route);
+                }}
+              >
+                가져오기 화면 열기
+              </button>
+            </>
+          }
+        >
+          <p className="amgi-prose" style={{ margin: 0 }}>
+            가져오기 화면이 열리면 현재 화면(학습, 편집, 진행 중인 가져오기)에서 나가며 저장되지 않은 내용이
+            사라질 수 있습니다. 취소하고 하던 작업을 마친 뒤 파일을 다시 열 수 있습니다.
+          </p>
+        </SheetOrDialog>
+        <ImportProgressSheet
+          state={openedFile}
+          onCancel={() => {
+            openedRef.current++;
+            setOpenedFile(null);
+          }}
+        />
       </AppSyncContext.Provider>
     </AppContext.Provider>
   );
