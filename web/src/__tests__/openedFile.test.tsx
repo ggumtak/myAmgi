@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { failed, screen, step } from './screenHost';
+import { deferred, failed, screen, step, success } from './screenHost';
 import { leavesNothingBehind } from '../importFile';
 
 // What MainActivity publishes for a file opened from another app: no kind and no route.
@@ -68,6 +68,46 @@ it('says why a file cannot be opened', async () => {
   await step(undefined, 5000);
   expect(s.classify).toHaveBeenCalledTimes(tries);
   expect(s.location.hash).toBe('#/decks');
+});
+
+it('can be given up while a long sync holds the collection', async () => {
+  const s = app();
+  const sync = deferred<unknown>();
+  s.replies['sync.run'] = () => sync.promise;
+  await s.render();
+  await step(() => s.app.startBackgroundSync('download'));
+  await s.emit('open-file', opened('덱.apkg'));
+  await step(undefined, 180_000);
+  expect(s.body.textContent).toContain('가져오기 준비 중');
+  expect(s.classify).not.toHaveBeenCalled();
+  await s.click('취소');
+  expect(s.body.textContent).not.toContain('가져오기 준비 중');
+  await step(() => sync.resolve(success));
+  expect(s.location.hash).toBe('#/decks');
+});
+
+it('still opens after a long sync when the first try is refused', async () => {
+  const s = app();
+  const sync = deferred<unknown>();
+  s.replies['sync.run'] = () => sync.promise;
+  s.classify.mockImplementationOnce(() => failed(409));
+  await s.render();
+  await step(() => s.app.startBackgroundSync('download'));
+  await s.emit('open-file', opened('덱.apkg'));
+  await step(undefined, 180_000);
+  await step(() => sync.resolve(success));
+  await step(undefined, 1000);
+  expect(s.location.hash).toBe('#' + apkg);
+});
+
+it('replaces a finished import page', async () => {
+  const s = app('#/import-anki-package/old.apkg');
+  const replace = vi.fn();
+  Object.assign(s.location, { replace });
+  await s.render();
+  await s.emit('open-file', opened('덱.apkg'));
+  await s.click('가져오기 화면 열기');
+  expect(replace).toHaveBeenCalledExactlyOnceWith('#' + apkg);
 });
 
 it('asks before it leaves unfinished work', async () => {

@@ -31,13 +31,18 @@ export function importErrorMessage(err: unknown): string {
  * to the importer. Large `.apkg` files can take minutes; the menu that started the
  * import has already closed, so this is the only feedback.
  */
-export function ImportProgressSheet({ state }: { state: ImportProgressState | null }) {
+export function ImportProgressSheet({ state, onCancel }: { state: ImportProgressState | null; onCancel?: () => void }) {
   const size = state ? formatSize(state.size) : '';
   return (
     <SheetOrDialog
       open={state !== null}
-      onClose={() => undefined}
-      dismissible={false}
+      onClose={() => onCancel?.()}
+      dismissible={!!onCancel}
+      footer={onCancel && (
+        <button type="button" className="amgi-btn amgi-btn-secondary" onClick={onCancel}>
+          취소
+        </button>
+      )}
       title={state?.stage === 'prepare' ? '가져오기 준비 중' : '파일 올리는 중'}
       subtitle={state ? `${state.fileName}${size ? ` · ${size}` : ''}` : undefined}
     >

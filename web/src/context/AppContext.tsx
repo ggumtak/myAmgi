@@ -1196,6 +1196,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const showImport = useCallback((route: string) => {
+    // A finished import page has no file any more, so Back must not lead there.
+    if (/^#\/import-/.test(window.location.hash || '')) window.location.replace(`#${route}`);
+    else navigate(route);
+  }, [navigate]);
+
   const openImport = useCallback(async (ev: OpenFileEvent) => {
     const mine = ++openedRef.current;
     const current = () => mine === openedRef.current;
@@ -1207,13 +1213,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (current()) setOpenedFile({ fileName, size: 0, stage: 'prepare' });
     }, 400);
     try {
-      const outcome = await waitingSave(openedFileOutcome(ev));
+      const outcome = await waitingSave(openedFileOutcome(ev, current));
       if (!current()) return;
       setOpenedFile(null);
       if (outcome.kind === 'colpkgConfirm') {
         setPendingColpkg({ path: outcome.path, name: outcome.name });
       } else if (outcome.kind === 'route') {
-        if (leavesNothingBehind(window.location.hash || '') && !covered) navigate(outcome.route);
+        if (leavesNothingBehind(window.location.hash || '') && !covered) showImport(outcome.route);
         else setAskImport({ route: outcome.route, name: fileName });
       }
     } catch (err) {
@@ -1222,7 +1228,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(slow);
       if (current()) setOpenedFile(null);
     }
-  }, [navigate, showToast]);
+  }, [showImport, showToast]);
 
   // Subscribe to host SSE stream
   useEffect(() => {
@@ -1469,7 +1475,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   if (!askImport) return;
                   setAskImport(null);
                   if (!colpkgReplacing) setPendingColpkg(null);
-                  navigate(askImport.route);
+                  showImport(askImport.route);
                 }}
               >
                 가져오기 화면 열기
@@ -1482,7 +1488,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
             사라질 수 있습니다. 취소하고 하던 작업을 마친 뒤 파일을 다시 열 수 있습니다.
           </p>
         </SheetOrDialog>
-        <ImportProgressSheet state={openedFile} />
+        <ImportProgressSheet
+          state={openedFile}
+          onCancel={() => {
+            openedRef.current++;
+            setOpenedFile(null);
+          }}
+        />
       </AppSyncContext.Provider>
     </AppContext.Provider>
   );
