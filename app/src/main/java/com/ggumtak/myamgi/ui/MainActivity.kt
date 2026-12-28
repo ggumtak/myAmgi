@@ -214,8 +214,8 @@ class MainActivity : AppCompatActivity() {
         // A restored activity gets its first intent again, not the last one. Only a file that was lost with
         // the process is opened once more; in the same process its copy goes on.
         if (savedInstanceState != null) {
-            val lost = BundleCompat.getParcelable(savedInstanceState, "openedFile", Uri::class.java)
-                ?.takeIf { savedInstanceState.getInt("pid") != Process.myPid() || server == null }
+            openedUri = BundleCompat.getParcelable(savedInstanceState, "openedFile", Uri::class.java)
+            val lost = openedUri?.takeIf { savedInstanceState.getInt("pid") != Process.myPid() || server == null }
             intent = if (lost != null) Intent(Intent.ACTION_VIEW, lost) else Intent(Intent.ACTION_MAIN)
         }
 
