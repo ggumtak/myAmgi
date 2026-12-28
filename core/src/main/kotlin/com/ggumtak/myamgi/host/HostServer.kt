@@ -492,7 +492,7 @@ class HostServer(
             val bytes = frontendCall(method, body)
             return NanoHTTPD.newFixedLengthResponse(status(200), PROTO_MIME, ByteArrayInputStream(bytes), bytes.size.toLong())
         }
-        val importedUpload = importUploadPath(method, body)
+        var importedUpload = importUploadPath(method, body)
         return try {
             val out = api.ankiCall(method, body)
             if (method == "updateDeckConfigs") {
@@ -501,6 +501,8 @@ class HostServer(
             }
             NanoHTTPD.newFixedLengthResponse(status(200), PROTO_MIME, ByteArrayInputStream(out), out.size.toLong())
         } catch (e: HostError) {
+            // Refused before it began: the page can try again with the same file.
+            if (e.status == 409) importedUpload = null
             text(e.status, e.message)
         } catch (e: NoSuchMethodException) {
             text(404, "Unknown method: $method")
@@ -569,7 +571,7 @@ class HostServer(
     }
 
     private fun sse(): NanoHTTPD.Response {
-        val stream = events.subscribe(listOf("sync-state" to api.sync.status()))
+        val stream = events.subscribe(listOfNotNull("sync-state" to api.sync.status(), api.opened.event()?.let { "open-file" to it }))
         return NanoHTTPD.newChunkedResponse(status(200), "text/event-stream; charset=utf-8", stream).apply {
             addHeader("Cache-Control", "no-cache")
             addHeader("X-Accel-Buffering", "no")

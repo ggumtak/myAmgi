@@ -45,6 +45,7 @@ class HostApi(
     )
 
     private val transfer by lazy { OfflineTransfer(this) }
+    val opened = OpenedFile(this)
     private val collectionAccess = ReentrantReadWriteLock()
     val collectionExclusive: Boolean get() = collectionAccess.isWriteLocked
     // Downloads run under the shared lock of sync.run, so they need a gate of their own.
@@ -148,6 +149,7 @@ class HostApi(
             jsonOf("ok" to true, "safetyBackup" to safety.name)
         },
         "import.file" to { a -> importFile(a) },
+        "import.discard" to { a -> a.requireStr("path").let { opened.taken(it); discardUpload(it) }; ok() },
         "export.package" to { a -> exportPackage(a) },
         "export.collection" to { a -> exportCollection(a) },
         "transfer.export" to {
@@ -193,7 +195,8 @@ class HostApi(
             "backup.restore", "import.file" -> collectionAccess.writeLock()
             "sync.run", "profile.snapshot", "prefs.get",
             "sync.login", "sync.mediaRun", "sync.logout", "prefs.set", "profile.commit",
-            "export.package", "export.collection", "backup.create" ->
+            // A running import holds the write lock and deletes its file itself.
+            "export.package", "export.collection", "backup.create", "import.discard" ->
                 collectionAccess.readLock()
             else -> return h(args)
         }
@@ -329,6 +332,7 @@ class HostApi(
      * `replace: true` (after an automatic backup), otherwise `needsConfirm` is returned.
      */
     fun importFile(a: JsonObject): JsonObject {
+        opened.taken(a.requireStr("path"))
         val file = hostTempFile(a.requireStr("path"))
         val name = a.str("name") ?: file.name
         val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp, useAppSync } from '../../context/AppContext';
+import { useDroppedImport } from '../../useDroppedImport';
 import { InlineRetry } from '../../jlpt/InlineRetry';
 import { copy } from '../../copy/remaining';
 import { useStudyGame } from '../../gameGate';
@@ -258,6 +259,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const [colpkgConfirm, setColpkgConfirm] = useState<{ path: string; name: string } | null>(
     null
   );
+  useDroppedImport(colpkgConfirm?.path);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
