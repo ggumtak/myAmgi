@@ -218,7 +218,10 @@ class AutoUpdateTest {
 
     @Test fun anOpenAppOrAFileOnItsWayIsInUse() {
         val ask = source("ui/MainActivity.kt").substringAfter("fun askUnused(").substringBefore("\n    }")
-        for (use in listOf("foreground", "pendingFileCallback", "pendingDownloadUrl", "pendingFocusAccess", "pendingOpenFileEvent", "copying"))
+        for (use in listOf("foreground", "pendingFileCallback", "pendingDownloadUrl", "pendingFocusAccess", "copying"))
             assertTrue(use, use in ask.substringBefore("return answer(false)"))
+        // Its copy outlives the activity, so it is asked before the screens are.
+        val unused = source("update/AutoUpdate.kt").substringAfter("private fun unused(").substringBefore("activeActivity()")
+        assertTrue("opened?.busy == true) return false" in unused)
     }
 }
