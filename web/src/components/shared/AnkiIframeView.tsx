@@ -46,6 +46,26 @@ function applyThemeToFrame(frame: HTMLIFrameElement | null, theme: ResolvedTheme
   }
 }
 
+/**
+ * Anki's pages keep asking for progress while they work and show a refusal as an error. Up to APK 99
+ * the host refuses it during a package import, so a large import looked failed while it went on.
+ */
+function answerRefusedProgress(frame: HTMLIFrameElement | null) {
+  let page: (Window & typeof globalThis) | null = null;
+  try {
+    page = frame?.contentDocument?.defaultView ?? null;
+  } catch {
+    page = null; // cross-origin (should not happen)
+  }
+  if (!page?.fetch) return;
+  const send = page.fetch.bind(page);
+  page.fetch = async (input, init) => {
+    const response = await send(input, init);
+    // An empty message is a progress without news.
+    return response.status === 409 && input === '/_anki/latestProgress' ? new Response(new Uint8Array()) : response;
+  };
+}
+
 export function AnkiIframeView({
   path,
   title,
@@ -68,6 +88,7 @@ export function AnkiIframeView({
 
   const handleFrameLoad = useCallback(() => {
     applyThemeToFrame(frameRef.current, themeRef.current);
+    answerRefusedProgress(frameRef.current);
   }, []);
 
   const handleClose = useMemo(

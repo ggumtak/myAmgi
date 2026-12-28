@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { deferred, failed, screen, step, success } from './screenHost';
 import { leavesNothingBehind } from '../importFile';
+import { AnkiIframeView } from '../components/shared/AnkiIframeView';
 
 // What MainActivity publishes for a file opened from another app: no kind and no route.
 const opened = (name: string) => ({ path: `/data/tmp/upload/upload-1.${name.split('.').pop()}`, name });
@@ -141,4 +142,20 @@ it('knows the screens with unfinished work', () => {
     '#' + apkg, '#' + csv, '#/image-occlusion/1']) {
     expect([hash, leavesNothingBehind(hash)]).toEqual([hash, false]);
   }
+});
+
+// Anki's page asks every 0.1 s and stops with an alert at the first refusal.
+it('gives the running import page an empty progress instead of a refusal', async () => {
+  const s = app('#' + apkg);
+  await s.render(<AnkiIframeView path={apkg} title="" />);
+  const frame = s.body.all.find(n => n.tagName === 'IFRAME')!;
+  const host = vi.fn(async (_url: string, _init: object) => new Response('파일 이전이 진행 중입니다.', { status: 409 }));
+  const page = { fetch: host };
+  Object.assign(frame, { contentDocument: { defaultView: page } });
+  await step(() => frame.dispatchEvent(new Event('load')));
+  const progress = await page.fetch('/_anki/latestProgress', { method: 'POST' });
+  expect(progress.status).toBe(200);
+  expect((await progress.arrayBuffer()).byteLength).toBe(0);
+  expect((await page.fetch('/_anki/importAnkiPackage', { method: 'POST' })).status).toBe(409);
+  expect(host).toHaveBeenCalledTimes(2);
 });
