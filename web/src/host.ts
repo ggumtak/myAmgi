@@ -536,6 +536,10 @@ export const host = {
     signal?: AbortSignal
   ) => postHost<typeof args, ImportFileResult>('import.file', args, signal),
 
+  /** Deletes the app's copy of a file that will not be imported. Apps before 100 clean up by themselves later. */
+  importDiscard: (path: string) =>
+    postHost<{ path: string }, { ok: boolean }>('import.discard', { path }).then(() => undefined, () => undefined),
+
   exportPackage: (
     args: {
       deckId?: number;

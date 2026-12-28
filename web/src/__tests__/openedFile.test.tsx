@@ -15,7 +15,9 @@ function app(hash = '#/decks') {
     return String(name).endsWith('.csv') ? { kind: 'csv', path, route: csv } : { kind: 'apkg', path, route: apkg };
   });
   s.replies['import.file'] = classify;
-  return Object.assign(s, { classify });
+  const dropped: unknown[] = [];
+  s.replies['import.discard'] = ({ path }) => { dropped.push(path); return { ok: true }; };
+  return Object.assign(s, { classify, dropped });
 }
 
 it.each([['덱.apkg', apkg], ['단어.csv', csv]])('opens the import screen for %s', async (name, route) => {
@@ -83,6 +85,7 @@ it('can be given up while a long sync holds the collection', async () => {
   expect(s.classify).not.toHaveBeenCalled();
   await s.click('취소');
   expect(s.body.textContent).not.toContain('가져오기 준비 중');
+  expect(s.dropped).toEqual([opened('덱.apkg').path]);
   await step(() => sync.resolve(success));
   expect(s.location.hash).toBe('#/decks');
 });
@@ -132,6 +135,69 @@ it('follows only the newest file', async () => {
   await step(undefined, 1000);
   expect(s.location.hash).toBe('#' + apkg);
   expect(s.body.textContent).not.toContain('컬렉션 바꾸기 (.colpkg)');
+});
+
+it('shows how far the copy is and never keeps the sheet open', async () => {
+  const s = app();
+  await s.render();
+  const copy = (phase: string, transferred = 0) =>
+    s.emit('progress', { op: 'open-file', phase, text: '덱.apkg', transferred, total: 1.17 * 2 ** 30 });
+  await copy('start');
+  expect(s.body.textContent).toContain('덱.apkg · 1.17GB');
+  await copy('running', 2 ** 29);
+  expect(s.body.textContent).toContain('512.0MB / 1.17GB 옮기는 중');
+  await copy('done');
+  expect(s.body.textContent).not.toContain('옮기는 중');
+  await copy('running', 2 ** 29);
+  await step(undefined, 15_000);
+  expect(s.body.textContent).not.toContain('옮기는 중');
+});
+
+it('does not take its own copy sheet for unfinished work', async () => {
+  const s = app();
+  await s.render();
+  await s.emit('progress', { op: 'open-file', phase: 'running', text: '덱.apkg', transferred: 1, total: 2 });
+  // Both arrive before the page is drawn again.
+  await step(() => {
+    void s.emit('progress', { op: 'open-file', phase: 'done', text: '덱.apkg', transferred: 2, total: 2 });
+    void s.emit('open-file', opened('덱.apkg'));
+  });
+  expect(s.location.hash).toBe('#' + apkg);
+});
+
+it('deletes a refused copy and one a newer file replaced', async () => {
+  const s = app('#/note/42');
+  await s.render();
+  const first = opened('덱.apkg'), second = { ...first, path: '/data/tmp/upload/upload-2.apkg' };
+  await s.emit('open-file', first);
+  await s.emit('open-file', first);
+  expect(s.dropped).toEqual([]);
+  await s.emit('open-file', second);
+  expect(s.dropped).toEqual([first.path]);
+  await s.click('취소');
+  s.classify.mockImplementation(() => failed(400));
+  await s.emit('open-file', first);
+  expect(s.dropped).toEqual([first.path, second.path, first.path]);
+});
+
+it('deletes the copy of a file that is not imported', async () => {
+  const s = app('#/note/42');
+  await s.render();
+  const deck = opened('덱.apkg'), all = opened('전체.colpkg');
+  await s.emit('open-file', deck);
+  expect(s.dropped).toEqual([]);
+  await s.click('취소');
+  expect(s.dropped).toEqual([deck.path]);
+  await s.emit('open-file', all);
+  await s.click('취소');
+  expect(s.dropped).toEqual([deck.path, all.path]);
+  // An accepted file stays until its import page is left.
+  await s.emit('open-file', deck);
+  await s.click('가져오기 화면 열기');
+  await s.route('#/import-anki-package/' + encodeURIComponent(deck.path));
+  expect(s.dropped).toHaveLength(2);
+  await s.route('#/decks');
+  expect(s.dropped).toEqual([deck.path, all.path, deck.path]);
 });
 
 it('knows the screens with unfinished work', () => {

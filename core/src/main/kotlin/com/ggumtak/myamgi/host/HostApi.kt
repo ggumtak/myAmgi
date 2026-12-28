@@ -1,5 +1,6 @@
 package com.ggumtak.myamgi.host
 
+import anki.collection.Progress
 import com.ggumtak.myamgi.engine.AnkiEngine
 import com.ggumtak.myamgi.engine.EngineHealth
 import com.ggumtak.myamgi.engine.TodayStale
@@ -45,6 +46,10 @@ class HostApi(
     )
 
     private val transfer by lazy { OfflineTransfer(this) }
+    val opened = OpenedFile(this)
+    private val importing = mutableListOf<String>()
+    internal fun startImport(path: String) { synchronized(importing) { importing += path } }
+    internal fun endImport(path: String) { synchronized(importing) { importing -= path } }
     private val collectionAccess = ReentrantReadWriteLock()
     val collectionExclusive: Boolean get() = collectionAccess.isWriteLocked
     // Downloads run under the shared lock of sync.run, so they need a gate of their own.
@@ -148,6 +153,13 @@ class HostApi(
             jsonOf("ok" to true, "safetyBackup" to safety.name)
         },
         "import.file" to { a -> importFile(a) },
+        "import.discard" to { a ->
+            val path = a.requireStr("path")
+            opened.taken(path)
+            // A running import deletes its file itself.
+            synchronized(importing) { if (path !in importing) discardUpload(path) }
+            ok()
+        },
         "export.package" to { a -> exportPackage(a) },
         "export.collection" to { a -> exportCollection(a) },
         "transfer.export" to {
@@ -193,7 +205,8 @@ class HostApi(
             "backup.restore", "import.file" -> collectionAccess.writeLock()
             "sync.run", "profile.snapshot", "prefs.get",
             "sync.login", "sync.mediaRun", "sync.logout", "prefs.set", "profile.commit",
-            "export.package", "export.collection", "backup.create" ->
+            // Replacing the collection with a .colpkg holds the write lock.
+            "export.package", "export.collection", "backup.create", "import.discard" ->
                 collectionAccess.readLock()
             else -> return h(args)
         }
@@ -217,9 +230,11 @@ class HostApi(
     // The editor, reviewer and official Anki pages call the protobuf API directly.
     internal fun ankiCall(method: String, body: ByteArray): ByteArray {
         dailyBackup?.used()
+        // Never refused. Anki's pages ask for it all the time while they work and show a refusal as an error.
+        if (method == "latestProgress") return (AnkiEngine.latestProgress() ?: Progress.getDefaultInstance()).toByteArray()
         val importing = method == "importAnkiPackage"
         val lock = if (importing) collectionAccess.writeLock() else collectionAccess.readLock()
-        // Progress and abort requests never touch the collection.
+        // Abort requests never touch the collection.
         val gate = if (method in AnkiEngine.LOCK_FREE_METHODS) null else replaceGate.readLock()
         if (gate != null && (replacing || !gate.tryLock())) throw HostError(409, "동기화가 끝난 뒤 다시 시도해 주세요.", "busy")
         if (!lock.tryLock()) {
@@ -329,6 +344,7 @@ class HostApi(
      * `replace: true` (after an automatic backup), otherwise `needsConfirm` is returned.
      */
     fun importFile(a: JsonObject): JsonObject {
+        opened.taken(a.requireStr("path"))
         val file = hostTempFile(a.requireStr("path"))
         val name = a.str("name") ?: file.name
         val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -366,7 +382,7 @@ class HostApi(
                     "detectedEncoding" to detectedEncoding
                 )
             }
-            else -> throw HostError.badRequest("가져올 수 없는 파일 형식입니다: $name (.apkg, .colpkg, .txt, .csv, .tsv)", "unsupported-type")
+            else -> throw unsupportedFile(name)
         }
     }
 
@@ -444,6 +460,12 @@ class HostApi(
     }
 
     companion object {
+        /** What [importFile] knows. */
+        val IMPORTABLE = setOf("apkg", "zip", "colpkg", "txt", "csv", "tsv")
+
+        fun unsupportedFile(name: String) =
+            HostError.badRequest("가져올 수 없는 파일 형식입니다: $name (.apkg, .colpkg, .txt, .csv, .tsv)", "unsupported-type")
+
         /** Temp uploads/exports live at most this long (an export must stay until saved or shared). */
         const val TEMP_MAX_AGE_MILLIS: Long = 60 * 60 * 1000L
 

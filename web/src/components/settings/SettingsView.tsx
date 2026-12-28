@@ -3,6 +3,7 @@ import React from 'react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp, useAppSync, type PrefTheme } from '../../context/AppContext';
+import { useDroppedImport } from '../../useDroppedImport';
 import { useMaterial } from '../../jlpt/availability';
 import { HOME_PREF } from '../../jlpt/constants';
 import { useStudyGame } from '../../gameGate';
@@ -199,6 +200,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
   // .colpkg full Anki settings + collection import
   const colpkgInputRef = useRef<HTMLInputElement | null>(null);
   const [colpkgPending, setColpkgPending] = useState<{ path: string; name: string } | null>(null);
+  useDroppedImport(colpkgPending?.path);
   const [colpkgBusy, setColpkgBusy] = useState(false);
 
   // Action busy flags & sub-sheets
@@ -443,6 +445,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
       if (res.kind === 'colpkg' && res.needsConfirm) {
         setColpkgPending({ path: res.path, name: file.name });
       } else {
+        void host.importDiscard(uploaded.path);
         showToast('Anki 전체 백업(.colpkg) 파일을 선택해 주세요.', 'info');
       }
     } catch (err) {

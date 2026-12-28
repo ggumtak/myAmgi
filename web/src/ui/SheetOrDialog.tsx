@@ -109,9 +109,9 @@ function removeModal(entry: ModalEntry) {
   }
 }
 
-/** True while any SheetOrDialog/ActionMenu is open. */
-export function hasOpenModal(): boolean {
-  return modalStack.length > 0;
+/** True while any SheetOrDialog/ActionMenu is open, not counting `own` of the caller's. */
+export function hasOpenModal(own = 0): boolean {
+  return modalStack.length > own;
 }
 
 /**

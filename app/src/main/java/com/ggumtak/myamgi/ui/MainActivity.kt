@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -48,6 +49,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.ColorInt
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.IntentCompat
+import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -78,7 +81,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
-import java.util.UUID
 
 // Survives configuration changes, never a finished Activity's next launch.
 internal class UiLaunch : androidx.lifecycle.ViewModel() {
@@ -111,11 +113,6 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var isWebLoaded: Boolean = false
-
-    private val openFileLock = Any()
-    private var openFileFlushJob: Job? = null
-    @Volatile
-    private var pendingOpenFileEvent: JsonObject? = null
 
     /** Last colours applied to the system bars; reused when the WebView is recreated. */
     @ColorInt
@@ -181,6 +178,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Files on their way in or out. Main thread. */
     private var copying = 0
+
+    /** The file opened last, and how many are being read. Main thread. */
+    private var openedUri: Uri? = null
+    private var opening = 0
     private var pendingDownloadUrl: String? = null
     private var pendingDownloadName: String = "export.apkg"
     private val saveExportLauncher = registerForActivityResult(
@@ -210,6 +211,13 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (server?.api?.applyingTransfer == true) uiLaunch.restartAfterTransfer = true
         pendingFocusAccess = savedInstanceState?.getBoolean("pendingFocusAccess") == true
+        // A restored activity gets its first intent again, not the last one. Only a file that was lost with
+        // the process is opened once more; in the same process its copy goes on.
+        if (savedInstanceState != null) {
+            openedUri = BundleCompat.getParcelable(savedInstanceState, "openedFile", Uri::class.java)
+            val lost = openedUri?.takeIf { savedInstanceState.getInt("pid") != Process.myPid() || server == null }
+            intent = if (lost != null) Intent(Intent.ACTION_VIEW, lost) else Intent(Intent.ACTION_MAIN)
+        }
 
         isVolumeKeyStudyEnabled = server?.api?.prefs?.bool("study.volumeKeys", false) == true
 
@@ -335,7 +343,7 @@ class MainActivity : AppCompatActivity() {
     /** Main thread. Whether closing the app now loses nothing. A stuck page never answers. */
     fun askUnused(answer: (Boolean) -> Unit) {
         if (foreground || pendingFileCallback != null || pendingDownloadUrl != null || pendingFocusAccess ||
-            pendingOpenFileEvent != null || copying > 0) return answer(false)
+            copying > 0) return answer(false)
         val view = webView ?: return answer(rendererLost)
         view.evaluateJavascript("window.amgiUnused?.() === true") { answer(it == "true") }
     }
@@ -358,6 +366,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("pendingFocusAccess", pendingFocusAccess)
+        val opened = app.hostServer?.api?.opened
+        val file = if (opened == null) fileOf(intent) else openedUri.takeIf { opening > 0 || opened.busy }
+        outState.putParcelable("openedFile", file)
+        outState.putInt("pid", Process.myPid())
         super.onSaveInstanceState(outState)
     }
 
@@ -655,7 +667,6 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 if (view !== webView) return
                 isWebLoaded = true
-                flushPendingOpenFileEvent(server)
                 uiPage = isUiPage(server, url)
                 if (uiPage && watchdogJob?.isActive != true) armWatchdog()
             }
@@ -842,88 +853,58 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun fileOf(intent: Intent?): Uri? = when (intent?.action) {
+        Intent.ACTION_VIEW -> intent.data
+        Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        else -> null
+    }
+
+    /** A deck or backup file opened or shared from another app. The UI continues from `open-file`. */
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
-        val uri = intent.data ?: return
-        intent.data = null
+        val uri = fileOf(intent) ?: return
+        // Android repeats the first intent when the app comes back from the recent apps.
+        if (intent!!.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val server = app.hostServer ?: return
+        intent.data = null
+        intent.removeExtra(Intent.EXTRA_STREAM)
 
         copying++
+        opening++
+        openedUri = uri
+        val turn = server.api.opened.nextTurn()
         uiScope.launch {
-            val staged = withContext(Dispatchers.IO) {
+            val received = withContext(Dispatchers.IO) {
                 runCatching {
-                    val displayName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "import.apkg"
-                    val safeName = HostApi.safeFileName(File(displayName).name)
-                    val ext = safeName.substringAfterLast('.', "")
-                        .lowercase(Locale.ROOT)
-                        .filter { it in 'a'..'z' || it in '0'..'9' }
-                        .take(10)
-                    server.api.uploadDir.mkdirs()
-                    runCatching { server.api.cleanTemp() }
-                    val target = File(
-                        server.api.uploadDir,
-                        "upload-${UUID.randomUUID().toString().take(12)}" + if (ext.isEmpty()) "" else ".$ext"
-                    )
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        target.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
-                    } ?: error("파일을 읽을 수 없습니다.")
-
-                    JsonObject(
-                        mapOf(
-                            "path" to JsonPrimitive(target.absolutePath),
-                            "name" to JsonPrimitive(safeName)
-                        )
-                    )
+                    val (name, size) = queryFile(uri)
+                    server.api.opened.receive(name ?: uri.lastPathSegment ?: "import.apkg", size, turn) {
+                        contentResolver.openInputStream(uri)
+                    }
                 }
             }
             copying--
-            staged.onSuccess { payload ->
-                synchronized(openFileLock) {
-                    pendingOpenFileEvent = payload
-                }
-                flushPendingOpenFileEvent(server)
-            }.onFailure { err ->
-                Toast.makeText(this@MainActivity, "파일을 열지 못했습니다: ${err.message}", Toast.LENGTH_LONG).show()
+            opening--
+            received.onFailure { err ->
+                if (isFinishing || isDestroyed) return@onFailure
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("파일을 열지 못했습니다")
+                    .setMessage(err.message)
+                    .setPositiveButton("확인", null)
+                    .show()
             }
         }
     }
 
-    private fun flushPendingOpenFileEvent(server: HostServer) {
-        synchronized(openFileLock) {
-            if (pendingOpenFileEvent == null || openFileFlushJob?.isActive == true) return
-            openFileFlushJob = uiScope.launch(Dispatchers.IO) {
-                try {
-                    var attempts = 0
-                    while (attempts < 50) {
-                        val toPublish = synchronized(openFileLock) {
-                            val current = pendingOpenFileEvent
-                            if (current == null) {
-                                openFileFlushJob = null
-                                return@launch
-                            }
-                            if (server.events.subscriberCount > 0) {
-                                pendingOpenFileEvent = null
-                                current
-                            } else {
-                                null
-                            }
-                        }
-                        if (toPublish != null) {
-                            server.publish("open-file", toPublish)
-                            continue
-                        }
-                        attempts++
-                        delay(200)
-                    }
-                } finally {
-                    synchronized(openFileLock) {
-                        if (openFileFlushJob === coroutineContext[Job]) {
-                            openFileFlushJob = null
-                        }
-                    }
-                }
+    /** Display name and size, as far as the other app tells them. */
+    private fun queryFile(uri: Uri): Pair<String?, Long> {
+        val name = queryDisplayName(uri)
+        val size = runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
             }
-        }
+        }.getOrNull() ?: runCatching {
+            contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+        }.getOrNull() ?: 0L
+        return name to size
     }
 
     private fun queryDisplayName(uri: Uri): String? {

@@ -7,6 +7,8 @@ export interface ImportProgressState {
   fileName: string;
   size: number;
   stage: 'upload' | 'prepare';
+  /** Bytes already here, when known. */
+  loaded?: number;
 }
 
 function formatSize(bytes: number): string {
@@ -33,6 +35,7 @@ export function importErrorMessage(err: unknown): string {
  */
 export function ImportProgressSheet({ state, onCancel }: { state: ImportProgressState | null; onCancel?: () => void }) {
   const size = state ? formatSize(state.size) : '';
+  const loaded = state?.stage === 'upload' && state.size > 0 ? state.loaded : undefined;
   return (
     <SheetOrDialog
       open={state !== null}
@@ -48,8 +51,12 @@ export function ImportProgressSheet({ state, onCancel }: { state: ImportProgress
     >
       <div className="amgi-import-progress" role="status" aria-live="polite">
         <span className="amgi-import-progress-bar" aria-hidden="true">
-          <span className="amgi-import-progress-bar-fill" />
+          <span
+            className={`amgi-import-progress-bar-fill ${loaded === undefined ? '' : 'is-known'}`}
+            style={loaded === undefined ? undefined : { width: `${Math.min(100, (loaded / state!.size) * 100)}%` }}
+          />
         </span>
+        {!!loaded && <p className="amgi-prose amgi-sheet-text" aria-live="off">{formatSize(loaded)} / {size} 옮기는 중</p>}
         <p className="amgi-prose amgi-sheet-text">
           {state?.stage === 'prepare'
             ? '파일 내용을 확인하고 있습니다.'

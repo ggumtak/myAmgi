@@ -1147,6 +1147,11 @@
   animation: amgi-import-indeterminate 1.2s ease-in-out infinite;
 }
 
+.amgi-import-progress-bar-fill.is-known {
+  left: 0;
+  animation: none;
+}
+
 @keyframes amgi-import-indeterminate {
   from { left: -35%; }
   to { left: 100%; }

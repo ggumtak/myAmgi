@@ -21,12 +21,18 @@ class EventBus(private val keepAliveMillis: Long = 15_000) {
         for (s in subscribers) s.offer(frame)
     }
 
-    /** A blocking stream of SSE frames; closing it unsubscribes. */
-    fun subscribe(initial: List<Pair<String, JsonElement>> = emptyList()): InputStream {
+    /**
+     * A blocking stream of SSE frames; closing it unsubscribes. [kept] is read once events already
+     * reach the stream, so nothing stored and published meanwhile is missed. It may come twice.
+     */
+    fun subscribe(
+        initial: List<Pair<String, JsonElement>> = emptyList(), kept: () -> Pair<String, JsonElement>? = { null }
+    ): InputStream {
         val s = Subscriber()
         s.offer(RETRY_BYTES)
         for ((name, data) in initial) s.offer("event: $name\ndata: $data\n\n".toByteArray(Charsets.UTF_8))
         subscribers.add(s)
+        kept()?.let { (name, data) -> s.offer("event: $name\ndata: $data\n\n".toByteArray(Charsets.UTF_8)) }
         return s
     }
 

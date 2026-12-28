@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import * as host from '../../host';
 import { useApp } from '../../context/AppContext';
+import { useDroppedImport } from '../../useDroppedImport';
 import {
   ActionMenu,
   IconEdit,
@@ -67,6 +68,7 @@ export const AddActionSheet: React.FC<AddActionSheetProps> = ({
     path: string;
     name: string;
   } | null>(null);
+  useDroppedImport(colpkgConfirm?.path);
   const [importingColpkg, setImportingColpkg] = useState(false);
 
   const closeFilteredDialog = () => {

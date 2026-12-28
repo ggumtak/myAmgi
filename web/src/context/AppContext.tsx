@@ -32,6 +32,7 @@ import { backStep } from './backStep';
 import { GameContext, mergeSettings, useGameState } from '../gameGate';
 import { createPrefsQueue } from './prefsQueue';
 import { decideHidden, shouldFlush } from './studySync';
+import { useDroppedImport, useLeftImportPage } from '../useDroppedImport';
 import { useUnsynced } from './unsynced';
 import { hasWaitingSave, subscribeWaitingSaves, waitingSave } from './waitingSaves';
 
@@ -137,6 +138,8 @@ const UNSENT_WORK_DELAY_MS = 3_000;
 const STUDY_SYNC_GRACE_MS = 10_000;
 /** Coming back to the app fetches what other devices changed, at most this often. */
 const RESUME_SYNC_MIN_INTERVAL_MS = 60_000;
+/** The copy of an opened file reports several times a second. */
+const COPY_SILENT_MS = 15_000;
 const deferStudySync = (prefs: HostPrefs) => prefs['sync.deferWhileStudying'] === true;
 
 /**
@@ -256,8 +259,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [colpkgReplacing, setColpkgReplacing] = useState(false);
   // A file opened with the app from outside: being looked at, and waiting for a yes to leave a screen.
   const [openedFile, setOpenedFile] = useState<ImportProgressState | null>(null);
-  const [askImport, setAskImport] = useState<{ route: string; name: string } | null>(null);
+  const [askImport, setAskImport] = useState<{ path: string; route: string; name: string } | null>(null);
   const openedRef = useRef(0);
+  const openedPathRef = useRef('');
+  const askPathRef = useRef<string | undefined>(undefined);
+  // The copy sheet is still in the stack when the file arrives right behind the last progress event.
+  const ownSheetsRef = useRef(0);
+  useEffect(() => {
+    ownSheetsRef.current = (openedFile ? 1 : 0) + (askImport ? 1 : 0);
+  }, [openedFile, askImport]);
+  useDroppedImport(pendingColpkg?.path);
+  useLeftImportPage();
+  const cancelAsk = () => {
+    if (askImport) void host.importDiscard(askImport.path);
+    askPathRef.current = undefined;
+    setAskImport(null);
+  };
+  const copyTimerRef = useRef<number | undefined>(undefined);
 
   const volumeKeyStudy = prefs['study.volumeKeys'] === true;
   const volumeKeyStudyRef = useRef(volumeKeyStudy);
@@ -1204,10 +1222,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const openImport = useCallback(async (ev: OpenFileEvent) => {
     const mine = ++openedRef.current;
+    openedPathRef.current = ev.path;
     const current = () => mine === openedRef.current;
     setAskImport(null);
     const fileName = ev.name ?? '';
-    const covered = hasOpenModal();
+    const covered = hasOpenModal(ownSheetsRef.current);
+    const left = askPathRef.current;
+    if (left && left !== ev.path) void host.importDiscard(left);
+    askPathRef.current = undefined;
     // Usually instant. Right after the app starts it waits for the first reads and the sync.
     const slow = window.setTimeout(() => {
       if (current()) setOpenedFile({ fileName, size: 0, stage: 'prepare' });
@@ -1220,10 +1242,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setPendingColpkg({ path: outcome.path, name: outcome.name });
       } else if (outcome.kind === 'route') {
         if (leavesNothingBehind(window.location.hash || '') && !covered) showImport(outcome.route);
-        else setAskImport({ route: outcome.route, name: fileName });
+        else {
+          askPathRef.current = ev.path;
+          setAskImport({ path: ev.path, route: outcome.route, name: fileName });
+        }
       }
     } catch (err) {
-      if (current()) showToast(importErrorMessage(err), 'error');
+      if (current()) {
+        void host.importDiscard(ev.path);
+        showToast(importErrorMessage(err), 'error');
+      }
     } finally {
       window.clearTimeout(slow);
       if (current()) setOpenedFile(null);
@@ -1265,6 +1293,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         } else if (ev.op === 'update') {
           setUpdateProgress(ev);
+        } else if (ev.op === 'open-file') {
+          window.clearTimeout(copyTimerRef.current);
+          const copying = ev.phase === 'start' || ev.phase === 'running';
+          setOpenedFile(copying
+            ? { fileName: ev.text ?? '', size: ev.total ?? 0, stage: 'upload', loaded: ev.transferred } : null);
+          // The end can get lost with the connection. The sheet has no close button.
+          if (copying) copyTimerRef.current = window.setTimeout(() => setOpenedFile(null), COPY_SILENT_MS);
         } else if (ev.op === 'import' || ev.op === 'restore') {
           if (ev.phase === 'done') {
             deferredHide.current = false;
@@ -1460,12 +1495,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         </SheetOrDialog>
         <SheetOrDialog
           open={askImport !== null}
-          onClose={() => setAskImport(null)}
+          onClose={cancelAsk}
           title="이 파일을 가져올까요?"
           subtitle={askImport?.name}
           footer={
             <>
-              <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => setAskImport(null)}>
+              <button type="button" className="amgi-btn amgi-btn-secondary" onClick={cancelAsk}>
                 취소
               </button>
               <button
@@ -1473,6 +1508,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 className="amgi-btn amgi-btn-primary"
                 onClick={() => {
                   if (!askImport) return;
+                  askPathRef.current = undefined;
                   setAskImport(null);
                   if (!colpkgReplacing) setPendingColpkg(null);
                   showImport(askImport.route);
@@ -1490,10 +1526,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         </SheetOrDialog>
         <ImportProgressSheet
           state={openedFile}
-          onCancel={() => {
+          onCancel={openedFile?.stage === 'prepare' ? () => {
             openedRef.current++;
             setOpenedFile(null);
-          }}
+            if (openedPathRef.current) void host.importDiscard(openedPathRef.current);
+          } : undefined}
         />
       </AppSyncContext.Provider>
     </AppContext.Provider>
