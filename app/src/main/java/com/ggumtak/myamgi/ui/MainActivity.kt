@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -49,6 +50,7 @@ import androidx.annotation.ColorInt
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
+import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -176,6 +178,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Files on their way in or out. Main thread. */
     private var copying = 0
+
+    /** The file opened last, and how many are being read. Main thread. */
+    private var openedUri: Uri? = null
+    private var opening = 0
     private var pendingDownloadUrl: String? = null
     private var pendingDownloadName: String = "export.apkg"
     private val saveExportLauncher = registerForActivityResult(
@@ -205,8 +211,13 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (server?.api?.applyingTransfer == true) uiLaunch.restartAfterTransfer = true
         pendingFocusAccess = savedInstanceState?.getBoolean("pendingFocusAccess") == true
-        // A restored activity gets its first intent again. Its file is opened once more only if it was lost on the way.
-        if (savedInstanceState?.getBoolean("fileTaken") == true) intent = Intent(Intent.ACTION_MAIN)
+        // A restored activity gets its first intent again, not the last one. Only a file that was lost with
+        // the process is opened once more; in the same process its copy goes on.
+        if (savedInstanceState != null) {
+            val lost = BundleCompat.getParcelable(savedInstanceState, "openedFile", Uri::class.java)
+                ?.takeIf { savedInstanceState.getInt("pid") != Process.myPid() || server == null }
+            intent = if (lost != null) Intent(Intent.ACTION_VIEW, lost) else Intent(Intent.ACTION_MAIN)
+        }
 
         isVolumeKeyStudyEnabled = server?.api?.prefs?.bool("study.volumeKeys", false) == true
 
@@ -355,7 +366,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("pendingFocusAccess", pendingFocusAccess)
-        outState.putBoolean("fileTaken", app.hostServer?.api?.opened?.busy == false)
+        val opened = app.hostServer?.api?.opened
+        val file = if (opened == null) fileOf(intent) else openedUri.takeIf { opening > 0 || opened.busy }
+        outState.putParcelable("openedFile", file)
+        outState.putInt("pid", Process.myPid())
         super.onSaveInstanceState(outState)
     }
 
@@ -839,13 +853,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun fileOf(intent: Intent?): Uri? = when (intent?.action) {
+        Intent.ACTION_VIEW -> intent.data
+        Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        else -> null
+    }
+
     /** A deck or backup file opened or shared from another app. The UI continues from `open-file`. */
     private fun handleIncomingIntent(intent: Intent?) {
-        val uri = when (intent?.action) {
-            Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-            else -> null
-        } ?: return
+        val uri = fileOf(intent) ?: return
         // Android repeats the first intent when the app comes back from the recent apps.
         if (intent!!.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val server = app.hostServer ?: return
@@ -853,16 +869,20 @@ class MainActivity : AppCompatActivity() {
         intent.removeExtra(Intent.EXTRA_STREAM)
 
         copying++
+        opening++
+        openedUri = uri
+        val turn = server.api.opened.nextTurn()
         uiScope.launch {
             val received = withContext(Dispatchers.IO) {
                 runCatching {
                     val (name, size) = queryFile(uri)
-                    server.api.opened.receive(name ?: uri.lastPathSegment ?: "import.apkg", size) {
+                    server.api.opened.receive(name ?: uri.lastPathSegment ?: "import.apkg", size, turn) {
                         contentResolver.openInputStream(uri)
                     }
                 }
             }
             copying--
+            opening--
             received.onFailure { err ->
                 if (isFinishing || isDestroyed) return@onFailure
                 AlertDialog.Builder(this@MainActivity)

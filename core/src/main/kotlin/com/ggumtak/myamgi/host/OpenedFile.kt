@@ -33,11 +33,15 @@ class OpenedFile internal constructor(
         if (waiting?.str("path") == path) waiting = null
     }
 
+    /** Taken when the owner opens a file, so that the last one wins however slowly its app answers. */
+    @Synchronized
+    fun nextTurn(): Int = ++last
+
     /** Copies the file and tells the UI. [size] is what the other app claims, 0 or less if unknown. */
-    fun receive(name: String, size: Long, open: () -> InputStream?) {
+    fun receive(name: String, size: Long, turn: Int = nextTurn(), open: () -> InputStream?) {
         copies.incrementAndGet()
         try {
-            copy(name, size, synchronized(this) { ++last }, open)
+            copy(name, size, turn, open)
         } finally {
             copies.decrementAndGet()
         }

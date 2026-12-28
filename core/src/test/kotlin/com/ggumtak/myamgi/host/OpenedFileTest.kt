@@ -108,6 +108,10 @@ class OpenedFileTest {
         }
         assertEquals("quick.apkg", api.opened.event()!!.str("name"))
         assertEquals(listOf("quick"), copies().map { it.readText() })
+        val first = api.opened.nextTurn()
+        api.opened.receive("last.apkg", 0) { "last".byteInputStream() }
+        api.opened.receive("first.apkg", 0, first) { "first".byteInputStream() }
+        assertEquals("last.apkg", api.opened.event()!!.str("name"))
     }
 
     @Test
@@ -165,7 +169,7 @@ class OpenedFileTest {
             }
         })) {
             val told = events {
-                val failed = assertThrows(HostError::class.java) { api.opened.receive("a.apkg", 0, open) }
+                val failed = assertThrows(HostError::class.java) { api.opened.receive("a.apkg", 0, open = open) }
                 assertEquals("open-read", failed.detail)
             }
             assertEquals("error", told.last().second.str("phase"))
