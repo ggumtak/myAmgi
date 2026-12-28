@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import * as host from '../../host';
+import { importOutcome, type ImportFileOutcome } from '../../importFile';
 import { SheetOrDialog } from '../../ui';
 
 export interface ImportProgressState {
@@ -54,11 +55,6 @@ export function ImportProgressSheet({ state }: { state: ImportProgressState | nu
   );
 }
 
-export type ImportFileOutcome =
-  | { kind: 'route'; route: string }
-  | { kind: 'colpkgConfirm'; path: string; name: string }
-  | { kind: 'none' };
-
 /**
  * Uploads `file` and asks the host how to import it, with a progress state for
  * `ImportProgressSheet`. Throws on failure (use `importErrorMessage`).
@@ -74,18 +70,7 @@ export function useFileImport() {
     try {
       const uploaded = await host.uploadHostFile(file, file.name);
       setProgress({ fileName: file.name, size: file.size, stage: 'prepare' });
-      const res = await host.host.importFile({ path: uploaded.path, name: file.name });
-      if (res.kind === 'colpkg' && res.needsConfirm) {
-        return { kind: 'colpkgConfirm', path: res.path, name: file.name };
-      }
-      if (res.route) return { kind: 'route', route: res.route };
-      if (res.kind === 'apkg') {
-        return { kind: 'route', route: `/import-anki-package/${encodeURIComponent(res.path)}` };
-      }
-      if (res.kind === 'csv') {
-        return { kind: 'route', route: `/import-csv/${encodeURIComponent(res.path)}` };
-      }
-      return { kind: 'none' };
+      return await importOutcome(uploaded.path, file.name);
     } finally {
       busyRef.current = false;
       setProgress(null);
