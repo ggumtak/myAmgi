@@ -5,6 +5,7 @@ import java.io.File
 import java.io.InputStream
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A file another app opened with this one. It is copied into [HostApi.uploadDir] and told to the UI as
@@ -17,7 +18,12 @@ class OpenedFile internal constructor(
 ) {
     /** Not taken by the UI yet. A page that connects later (cold start, reload) gets it then. */
     @Volatile private var waiting: JsonObject? = null
-    val isWaiting: Boolean get() = event() != null
+    private val copies = AtomicInteger()
+    private var last = 0
+    private var offered = 0
+
+    /** A copy runs or the UI has not taken the file: closing the app now would lose it. */
+    val busy: Boolean get() = copies.get() > 0 || event() != null
 
     internal fun event(): JsonObject? = waiting?.takeIf { File(it.str("path").orEmpty()).isFile }
 
@@ -29,9 +35,20 @@ class OpenedFile internal constructor(
 
     /** Copies the file and tells the UI. [size] is what the other app claims, 0 or less if unknown. */
     fun receive(name: String, size: Long, open: () -> InputStream?) {
+        copies.incrementAndGet()
+        try {
+            copy(name, size, synchronized(this) { ++last }, open)
+        } finally {
+            copies.decrementAndGet()
+        }
+    }
+
+    private fun copy(name: String, size: Long, turn: Int, open: () -> InputStream?) {
         val safeName = HostApi.safeFileName(File(name).name)
         val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
             .filter { it in 'a'..'z' || it in '0'..'9' }.take(10)
+        // The share menu offers any file. Do not copy a film to refuse it afterwards.
+        if (ext !in HostApi.IMPORTABLE) throw HostApi.unsupportedFile(safeName)
         host.uploadDir.mkdirs()
         runCatching { host.cleanTemp() }
         val target = File(
@@ -68,11 +85,13 @@ class OpenedFile internal constructor(
                 }
             }
             val event = jsonOf("path" to target.absolutePath, "name" to safeName)
-            val before = synchronized(this) { waiting.also { waiting = event } }
-            // Only the newest file is offered.
-            before?.str("path")?.let(host::discardUpload)
+            // Only the file opened last is offered, whichever copy ends first.
+            val dropped = synchronized(this) {
+                if (turn < offered) event else waiting.also { waiting = event; offered = turn }
+            }
+            dropped?.str("path")?.let(host::discardUpload)
             tell("done", done)
-            host.events.publish("open-file", event)
+            if (dropped !== event) host.events.publish("open-file", event)
         } catch (e: Exception) {
             target.delete()
             tell("error")

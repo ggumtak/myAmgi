@@ -46,6 +46,9 @@ class HostApi(
 
     private val transfer by lazy { OfflineTransfer(this) }
     val opened = OpenedFile(this)
+    private val importing = mutableListOf<String>()
+    internal fun startImport(path: String) { synchronized(importing) { importing += path } }
+    internal fun endImport(path: String) { synchronized(importing) { importing -= path } }
     private val collectionAccess = ReentrantReadWriteLock()
     val collectionExclusive: Boolean get() = collectionAccess.isWriteLocked
     // Downloads run under the shared lock of sync.run, so they need a gate of their own.
@@ -149,7 +152,13 @@ class HostApi(
             jsonOf("ok" to true, "safetyBackup" to safety.name)
         },
         "import.file" to { a -> importFile(a) },
-        "import.discard" to { a -> a.requireStr("path").let { opened.taken(it); discardUpload(it) }; ok() },
+        "import.discard" to { a ->
+            val path = a.requireStr("path")
+            opened.taken(path)
+            // A running import deletes its file itself.
+            synchronized(importing) { if (path !in importing) discardUpload(path) }
+            ok()
+        },
         "export.package" to { a -> exportPackage(a) },
         "export.collection" to { a -> exportCollection(a) },
         "transfer.export" to {
@@ -195,7 +204,7 @@ class HostApi(
             "backup.restore", "import.file" -> collectionAccess.writeLock()
             "sync.run", "profile.snapshot", "prefs.get",
             "sync.login", "sync.mediaRun", "sync.logout", "prefs.set", "profile.commit",
-            // A running import holds the write lock and deletes its file itself.
+            // Replacing the collection with a .colpkg holds the write lock.
             "export.package", "export.collection", "backup.create", "import.discard" ->
                 collectionAccess.readLock()
             else -> return h(args)
@@ -370,7 +379,7 @@ class HostApi(
                     "detectedEncoding" to detectedEncoding
                 )
             }
-            else -> throw HostError.badRequest("가져올 수 없는 파일 형식입니다: $name (.apkg, .colpkg, .txt, .csv, .tsv)", "unsupported-type")
+            else -> throw unsupportedFile(name)
         }
     }
 
@@ -448,6 +457,12 @@ class HostApi(
     }
 
     companion object {
+        /** What [importFile] knows. */
+        val IMPORTABLE = setOf("apkg", "zip", "colpkg", "txt", "csv", "tsv")
+
+        fun unsupportedFile(name: String) =
+            HostError.badRequest("가져올 수 없는 파일 형식입니다: $name (.apkg, .colpkg, .txt, .csv, .tsv)", "unsupported-type")
+
         /** Temp uploads/exports live at most this long (an export must stay until saved or shared). */
         const val TEMP_MAX_AGE_MILLIS: Long = 60 * 60 * 1000L
 

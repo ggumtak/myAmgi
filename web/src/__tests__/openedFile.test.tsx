@@ -153,6 +153,33 @@ it('shows how far the copy is and never keeps the sheet open', async () => {
   expect(s.body.textContent).not.toContain('옮기는 중');
 });
 
+it('does not take its own copy sheet for unfinished work', async () => {
+  const s = app();
+  await s.render();
+  await s.emit('progress', { op: 'open-file', phase: 'running', text: '덱.apkg', transferred: 1, total: 2 });
+  // Both arrive before the page is drawn again.
+  await step(() => {
+    void s.emit('progress', { op: 'open-file', phase: 'done', text: '덱.apkg', transferred: 2, total: 2 });
+    void s.emit('open-file', opened('덱.apkg'));
+  });
+  expect(s.location.hash).toBe('#' + apkg);
+});
+
+it('deletes a refused copy and one a newer file replaced', async () => {
+  const s = app('#/note/42');
+  await s.render();
+  const first = opened('덱.apkg'), second = { ...first, path: '/data/tmp/upload/upload-2.apkg' };
+  await s.emit('open-file', first);
+  await s.emit('open-file', first);
+  expect(s.dropped).toEqual([]);
+  await s.emit('open-file', second);
+  expect(s.dropped).toEqual([first.path]);
+  await s.click('취소');
+  s.classify.mockImplementation(() => failed(400));
+  await s.emit('open-file', first);
+  expect(s.dropped).toEqual([first.path, second.path, first.path]);
+});
+
 it('deletes the copy of a file that is not imported', async () => {
   const s = app('#/note/42');
   await s.render();

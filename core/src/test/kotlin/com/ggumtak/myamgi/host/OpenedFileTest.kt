@@ -83,9 +83,10 @@ class OpenedFileTest {
         api.opened.receive("a.apkg", 0) { "a".byteInputStream() }
         val event = api.opened.event()
         assertNotNull(event)
-        assertTrue(api.opened.isWaiting)
+        assertTrue(api.opened.busy)
         api.importFile(event!!)
         assertNull(api.opened.event())
+        assertFalse(api.opened.busy)
         assertEquals("the import page still needs the copy", 1, copies().size)
         api.call("import.discard", jsonOf("path" to event.str("path")))
         assertTrue(copies().isEmpty())
@@ -96,6 +97,38 @@ class OpenedFileTest {
         for (name in listOf("a.apkg", "b.apkg")) api.opened.receive(name, 0) { name.byteInputStream() }
         assertEquals("b.apkg", api.opened.event()!!.str("name"))
         assertEquals(listOf("b.apkg"), copies().map { it.readText() })
+    }
+
+    @Test
+    fun theFileOpenedLastWinsWhicheverCopyEndsFirst() {
+        api.opened.receive("slow.apkg", 0) {
+            assertTrue(api.opened.busy)
+            api.opened.receive("quick.apkg", 0) { "quick".byteInputStream() }
+            "slow".byteInputStream()
+        }
+        assertEquals("quick.apkg", api.opened.event()!!.str("name"))
+        assertEquals(listOf("quick"), copies().map { it.readText() })
+    }
+
+    @Test
+    fun refusesOtherFilesWithoutCopyingThem() {
+        val refused = assertThrows(HostError::class.java) {
+            api.opened.receive("film.mp4", 1) { error("must not be read") }
+        }
+        assertEquals("unsupported-type", refused.detail)
+        assertFalse(api.opened.busy)
+    }
+
+    @Test
+    fun aRunningImportKeepsItsFile() {
+        api.opened.receive("a.csv", 0) { "a".byteInputStream() }
+        val path = api.opened.event()!!.str("path")!!
+        api.startImport(path)
+        api.call("import.discard", jsonOf("path" to path))
+        assertTrue(File(path).exists())
+        api.endImport(path)
+        api.call("import.discard", jsonOf("path" to path))
+        assertFalse(File(path).exists())
     }
 
     @Test

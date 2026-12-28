@@ -493,6 +493,7 @@ class HostServer(
             return NanoHTTPD.newFixedLengthResponse(status(200), PROTO_MIME, ByteArrayInputStream(bytes), bytes.size.toLong())
         }
         var importedUpload = importUploadPath(method, body)
+        val endImport = importedUpload?.also(api::startImport)
         return try {
             val out = api.ankiCall(method, body)
             if (method == "updateDeckConfigs") {
@@ -511,6 +512,7 @@ class HostServer(
             text(500, t.message ?: t.toString())
         } finally {
             // The official import pages are done with the uploaded file once the import ran.
+            endImport?.let(api::endImport)
             if (importedUpload != null) api.discardUpload(importedUpload)
         }
     }
@@ -571,7 +573,7 @@ class HostServer(
     }
 
     private fun sse(): NanoHTTPD.Response {
-        val stream = events.subscribe(listOfNotNull("sync-state" to api.sync.status(), api.opened.event()?.let { "open-file" to it }))
+        val stream = events.subscribe(listOf("sync-state" to api.sync.status())) { api.opened.event()?.let { "open-file" to it } }
         return NanoHTTPD.newChunkedResponse(status(200), "text/event-stream; charset=utf-8", stream).apply {
             addHeader("Cache-Control", "no-cache")
             addHeader("X-Accel-Buffering", "no")

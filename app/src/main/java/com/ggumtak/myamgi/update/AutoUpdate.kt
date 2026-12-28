@@ -191,6 +191,8 @@ internal object AutoUpdate {
     /** Whether closing the app loses nothing on its screens. */
     private fun unused(app: MyAmgiApp): Boolean {
         if (SyncForegroundService.active || MyAmgiProvider.receiving || inFront()) return false
+        // A file another app opened. Its copy outlives the activity.
+        if (app.hostServer?.api?.opened?.busy == true) return false
         val answer = CompletableFuture<Boolean>()
         Handler(Looper.getMainLooper()).post {
             val activity = app.hostPlatform.activeActivity() as? MainActivity

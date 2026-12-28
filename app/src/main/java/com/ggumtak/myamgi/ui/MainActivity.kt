@@ -205,6 +205,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (server?.api?.applyingTransfer == true) uiLaunch.restartAfterTransfer = true
         pendingFocusAccess = savedInstanceState?.getBoolean("pendingFocusAccess") == true
+        // A restored activity gets its first intent again. Its file is opened once more only if it was lost on the way.
+        if (savedInstanceState?.getBoolean("fileTaken") == true) intent = Intent(Intent.ACTION_MAIN)
 
         isVolumeKeyStudyEnabled = server?.api?.prefs?.bool("study.volumeKeys", false) == true
 
@@ -252,8 +254,7 @@ class MainActivity : AppCompatActivity() {
 
         if (server != null) {
             setupWebView(server, initialBgHex, initialLightBars)
-            // A restored activity gets its old intent again.
-            if (savedInstanceState == null) handleIncomingIntent(intent)
+            handleIncomingIntent(intent)
         } else {
             applySystemBars(initialBgHex, initialLightBars)
             showStartupErrorOverlay(app.hostStartError)
@@ -331,7 +332,7 @@ class MainActivity : AppCompatActivity() {
     /** Main thread. Whether closing the app now loses nothing. A stuck page never answers. */
     fun askUnused(answer: (Boolean) -> Unit) {
         if (foreground || pendingFileCallback != null || pendingDownloadUrl != null || pendingFocusAccess ||
-            app.hostServer?.api?.opened?.isWaiting == true || copying > 0) return answer(false)
+            copying > 0) return answer(false)
         val view = webView ?: return answer(rendererLost)
         view.evaluateJavascript("window.amgiUnused?.() === true") { answer(it == "true") }
     }
@@ -354,6 +355,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("pendingFocusAccess", pendingFocusAccess)
+        outState.putBoolean("fileTaken", app.hostServer?.api?.opened?.busy == false)
         super.onSaveInstanceState(outState)
     }
 

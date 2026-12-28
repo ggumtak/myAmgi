@@ -262,10 +262,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [askImport, setAskImport] = useState<{ path: string; route: string; name: string } | null>(null);
   const openedRef = useRef(0);
   const openedPathRef = useRef('');
+  const askPathRef = useRef<string | undefined>(undefined);
+  // The copy sheet is still in the stack when the file arrives right behind the last progress event.
+  const ownSheetsRef = useRef(0);
+  useEffect(() => {
+    ownSheetsRef.current = (openedFile ? 1 : 0) + (askImport ? 1 : 0);
+  }, [openedFile, askImport]);
   useDroppedImport(pendingColpkg?.path);
   useLeftImportPage();
   const cancelAsk = () => {
     if (askImport) void host.importDiscard(askImport.path);
+    askPathRef.current = undefined;
     setAskImport(null);
   };
   const copyTimerRef = useRef<number | undefined>(undefined);
@@ -1219,7 +1226,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const current = () => mine === openedRef.current;
     setAskImport(null);
     const fileName = ev.name ?? '';
-    const covered = hasOpenModal();
+    const covered = hasOpenModal(ownSheetsRef.current);
+    const left = askPathRef.current;
+    if (left && left !== ev.path) void host.importDiscard(left);
+    askPathRef.current = undefined;
     // Usually instant. Right after the app starts it waits for the first reads and the sync.
     const slow = window.setTimeout(() => {
       if (current()) setOpenedFile({ fileName, size: 0, stage: 'prepare' });
@@ -1232,10 +1242,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setPendingColpkg({ path: outcome.path, name: outcome.name });
       } else if (outcome.kind === 'route') {
         if (leavesNothingBehind(window.location.hash || '') && !covered) showImport(outcome.route);
-        else setAskImport({ path: ev.path, route: outcome.route, name: fileName });
+        else {
+          askPathRef.current = ev.path;
+          setAskImport({ path: ev.path, route: outcome.route, name: fileName });
+        }
       }
     } catch (err) {
-      if (current()) showToast(importErrorMessage(err), 'error');
+      if (current()) {
+        void host.importDiscard(ev.path);
+        showToast(importErrorMessage(err), 'error');
+      }
     } finally {
       window.clearTimeout(slow);
       if (current()) setOpenedFile(null);
@@ -1492,6 +1508,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 className="amgi-btn amgi-btn-primary"
                 onClick={() => {
                   if (!askImport) return;
+                  askPathRef.current = undefined;
                   setAskImport(null);
                   if (!colpkgReplacing) setPendingColpkg(null);
                   showImport(askImport.route);
