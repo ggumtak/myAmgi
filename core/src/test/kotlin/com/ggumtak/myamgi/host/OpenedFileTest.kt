@@ -192,6 +192,16 @@ class OpenedFileTest {
     }
 
     @Test
+    fun progressIsAnsweredWhileTheCollectionIsHeld() {
+        AnkiEngine.ensureOpen()
+        val http = TestHttp(server.port).apply { cookie = "${HostServer.COOKIE}=t" }
+        assertNotNull(api.ifIdle {
+            assertEquals(200, http.post("/_anki/latestProgress", byteArrayOf()).status)
+            assertEquals(409, http.post("/_anki/getDeckNames", byteArrayOf()).status)
+        })
+    }
+
+    @Test
     fun discardStaysInsideTheUploadFolder() {
         val other = File(api.dataDir, "prefs.json").apply { writeText("{}") }
         api.call("import.discard", jsonOf("path" to other.absolutePath))

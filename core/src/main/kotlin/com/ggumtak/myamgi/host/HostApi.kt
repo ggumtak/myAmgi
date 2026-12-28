@@ -1,5 +1,6 @@
 package com.ggumtak.myamgi.host
 
+import anki.collection.Progress
 import com.ggumtak.myamgi.engine.AnkiEngine
 import com.ggumtak.myamgi.engine.EngineHealth
 import com.ggumtak.myamgi.engine.TodayStale
@@ -229,9 +230,11 @@ class HostApi(
     // The editor, reviewer and official Anki pages call the protobuf API directly.
     internal fun ankiCall(method: String, body: ByteArray): ByteArray {
         dailyBackup?.used()
+        // Never refused. Anki's pages ask for it all the time while they work and show a refusal as an error.
+        if (method == "latestProgress") return (AnkiEngine.latestProgress() ?: Progress.getDefaultInstance()).toByteArray()
         val importing = method == "importAnkiPackage"
         val lock = if (importing) collectionAccess.writeLock() else collectionAccess.readLock()
-        // Progress and abort requests never touch the collection.
+        // Abort requests never touch the collection.
         val gate = if (method in AnkiEngine.LOCK_FREE_METHODS) null else replaceGate.readLock()
         if (gate != null && (replacing || !gate.tryLock())) throw HostError(409, "동기화가 끝난 뒤 다시 시도해 주세요.", "busy")
         if (!lock.tryLock()) {
