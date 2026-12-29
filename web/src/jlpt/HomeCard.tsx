@@ -146,7 +146,7 @@ export default function HomeCard({ day, tree, prepared, onDeadline, onResting }:
     {view.stale && view.retry && <InlineRetry message={copy['read.stale']} retry={view.retry} />}
     <div className="jlpt-next jlpt-home-actions">
       {end ? <strong className="jlpt-done">{end === 'order' ? copy['loop.order']
-        : end === 'limit' ? copy['jlpt.session.endLimit'](next) : copy['jlpt.today.allDone']}</strong>
+        : end === 'limit' && !shown.rest ? copy['jlpt.session.endLimit'](next) : copy['jlpt.today.allDone']}</strong>
         : <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate(START_HASH)}>
           <IconPlay size={18} />오늘의 JLPT 시작하기
         </button>}

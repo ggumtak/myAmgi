@@ -79,10 +79,10 @@ export function TodayEndView({ limits, blocked, rollover, next, summary, leave, 
   // instead of pushing them from under a finger.
   return <EmptyState fill className="amgi-review-end" title={copy['jlpt.session.endTitle']}
     body={<>
-      {!blocked.size && !limits.length && copy[portion?.rest ? 'jlpt.portion.done' : portion && !portion.limited ? 'jlpt.portion.cleared' : 'jlpt.session.endDone']}
+      {!blocked.size && (portion?.rest || !limits.length) && copy[portion?.rest ? 'jlpt.portion.done' : portion && !portion.limited ? 'jlpt.portion.cleared' : 'jlpt.session.endDone']}
       {!!blocked.size && copy['loop.orderHelp']}
       {!!blocked.size && !!limits.length && <br />}
-      {!!limits.length && copy['jlpt.session.endLimits']}
+      {!!limits.length && (!!blocked.size || !portion?.rest) && copy['jlpt.session.endLimits']}
     </>}
     actions={<>
       {next.map(step => <button type="button" key={step.path} className="amgi-btn amgi-btn-secondary"

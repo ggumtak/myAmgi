@@ -217,7 +217,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
             onClick={() => void more('back')}>{copy['jlpt.portion.back']}</button>}
         </> : <>
           <strong className="jlpt-done">{work.blocked.size ? copy['loop.order'] :
-            work.limits.length ? copy['jlpt.session.endLimit'](work.limits[0].label)
+            work.limits.length && !portion?.rest ? copy['jlpt.session.endLimit'](work.limits[0].label)
               : finished ? copy['jlpt.today.everything'] : copy['jlpt.today.allDone']}</strong>
           {after && !(after.skill && session.timer) && (
             <button type="button" className="amgi-btn amgi-btn-blue" disabled={session.pending}
