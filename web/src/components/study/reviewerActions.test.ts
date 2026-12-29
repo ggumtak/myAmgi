@@ -47,17 +47,17 @@ it('leaves history and edits to Anki in regular study', async () => {
   regular.end();
 });
 
-it('counts every press of its own on a grade button, and never the touch that opened the answer', () => {
-  const show = {} as Element, good = {} as Element;
-  const press = (on: Element | null, gap: number, sinceAuto = Infinity) => ownPress({ on, gap, sinceAuto }, good);
-  expect([BOUNCE_MS, 40, 300, Infinity].every(gap => press(good, gap))).toBe(true);
+it('counts every press of its own on the grades, and never the touch that opened the answer', () => {
+  const show = {} as Element, grades = {} as Element;
+  const press = (on: Element | null, gap: number, sinceAuto = Infinity) => ownPress({ on, gap, sinceAuto }, grades);
+  expect([BOUNCE_MS, 40, 300, Infinity].every(gap => press(grades, gap))).toBe(true);
   // One touch the screen reported twice.
-  expect([0, 8, BOUNCE_MS - 1].some(gap => press(good, gap))).toBe(false);
-  // The finger was already down on 정답 보기, or beside the button.
+  expect([0, 8, BOUNCE_MS - 1].some(gap => press(grades, gap))).toBe(false);
+  // The finger was already down on 정답 보기, or beside the grades.
   expect(press(show, 5000)).toBe(false);
   expect(press(null, 5000)).toBe(false);
   // The answer opened by itself just before the finger came down.
-  expect([0, 299].some(ms => press(good, 5000, ms))).toBe(false);
-  expect(press(good, 5000, 300)).toBe(true);
-  expect(ownPress(null, good)).toBe(true);
+  expect([0, 299].some(ms => press(grades, 5000, ms))).toBe(false);
+  expect(press(grades, 5000, 300)).toBe(true);
+  expect(ownPress(null, grades)).toBe(true);
 });

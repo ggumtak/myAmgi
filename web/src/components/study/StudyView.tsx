@@ -13,7 +13,7 @@ import { computeHomeStreakMetrics } from '../decks/deckListLogic';
 import { useStudyRollover } from '../stats/useStudyRollover';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
 import { queueEndReads } from './queueEnd';
-import { ownPress, reviewerActions, type BarPress } from './reviewerActions';
+import { BOUNCE_PX, ownPress, reviewerActions, type BarPress } from './reviewerActions';
 import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
@@ -483,7 +483,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   // The last press on the answer bar, when a finger last left it, and when an answer last opened by itself.
   const barPressRef = useRef<BarPress | null>(null);
-  const barLiftRef = useRef(-Infinity);
+  const barLiftRef = useRef({ at: -Infinity, x: 0, y: 0 });
   const autoShownAtRef = useRef(-Infinity);
 
   // Keep clock updates local to the badge so they don't re-render the reviewer.
@@ -1459,10 +1459,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   );
 
   const revealAnswerNow = useCallback(
-    (data: PreparedCardData, answerHtml: string, silent = false) => {
+    (data: PreparedCardData, answerHtml: string, silent = false, auto = silent) => {
       // The card may have changed while we were waiting.
       if (currentCardIdRef.current !== data.cardId || showAnswerRef.current) return;
       setShowAnswerSync(true);
+      if (auto) autoShownAtRef.current = performance.now();
       setSpeedFocusTriggered(false);
       resetSwipeVisual();
 
@@ -1502,7 +1503,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   );
 
   const handleShowAnswer = useCallback(
-    (explicitTyped?: string) => {
+    (explicitTyped?: string, auto = false) => {
       if (!prepared || showAnswerRef.current || revealingRef.current) return;
       if (currentCardIdRef.current !== prepared.cardId) return;
       // The question is on its way with the new frame. Nothing to answer yet.
@@ -1519,7 +1520,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (!needsTypedAnswer(prepared)) {
         // Synchronous fast path: showAnswerRef.current flips immediately so a 0ms Space -> 1/2/3/4
         // Bluetooth keyboard sequence never drops the rating key on a microtask race.
-        revealAnswerNow(prepared, prepared.aHtmlTemplate);
+        revealAnswerNow(prepared, prepared.aHtmlTemplate, false, auto);
         return;
       }
 
@@ -1536,7 +1537,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           }
           typed ||= kept;
           const answerHtml = await resolveTypeAnswerHtml(data, typed ?? '');
-          revealAnswerNow(data, answerHtml);
+          revealAnswerNow(data, answerHtml, false, auto);
         } finally {
           if (currentCardIdRef.current === cardId) {
             revealingRef.current = false;
@@ -1576,10 +1577,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           elapsed >= speedFocusSecs * 1000 && !hasOpenModal() && document.visibilityState !== 'hidden') {
         speedFocusFiredRef.current = true;
         setSpeedFocusTriggered(true);
-        if (speedFocusAutoReveal) {
-          handleShowAnswer();
-          autoShownAtRef.current = performance.now();
-        }
+        if (speedFocusAutoReveal) handleShowAnswer(undefined, true);
       }
       if (!timer.frozen) {
         id = window.setTimeout(tick, Math.ceil(1000 - elapsed % 1000));
@@ -2737,7 +2735,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const rateTap = (event: React.MouseEvent, rating: anki.Rating) => {
     const press = barPressRef.current;
     barPressRef.current = null;
-    if (event.detail > 0 && !ownPress(press, event.currentTarget)) return;
+    if (event.detail > 0 && !ownPress(press, event.currentTarget.parentElement)) return;
     void handleRate(rating);
   };
 
@@ -3414,10 +3412,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
           {/* Bottom answer bar */}
           <footer className="amgi-answer-bar"
-            onPointerUpCapture={(event) => { barLiftRef.current = event.timeStamp; }}
+            onPointerUpCapture={(event) => { barLiftRef.current = { at: event.timeStamp, x: event.clientX, y: event.clientY }; }}
             onPointerDownCapture={(event) => {
-              barPressRef.current = { on: (event.target as Element).closest('button'),
-                gap: event.timeStamp - barLiftRef.current, sinceAuto: event.timeStamp - autoShownAtRef.current };
+              const lift = barLiftRef.current;
+              const near = Math.hypot(event.clientX - lift.x, event.clientY - lift.y) < BOUNCE_PX;
+              barPressRef.current = { on: (event.target as Element).closest('.amgi-answer-bar-inner > *'),
+                gap: near ? event.timeStamp - lift.at : Infinity, sinceAuto: event.timeStamp - autoShownAtRef.current };
             }}>
             <div className="amgi-answer-bar-inner">
               {!showAnswer ? (
