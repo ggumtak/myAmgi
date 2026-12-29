@@ -13,7 +13,7 @@ import { computeHomeStreakMetrics } from '../decks/deckListLogic';
 import { useStudyRollover } from '../stats/useStudyRollover';
 import { addDailyReview, reloadDailyReviews } from './dailyReviews';
 import { queueEndReads } from './queueEnd';
-import { aimedAtGrade, reviewerActions } from './reviewerActions';
+import { ownPress, reviewerActions, type BarPress } from './reviewerActions';
 import { useStrokeControls } from './StrokeControls';
 import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
@@ -481,13 +481,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     setShowAnswer(value);
   }, []);
 
-  // When the grade buttons came up, and when a finger last went down on the answer bar.
-  const answerShownAtRef = useRef(0);
-  const pressedAtRef = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (!showAnswer) return;
-    answerShownAtRef.current = performance.now();
-  }, [showAnswer]);
+  // The last press on the answer bar, when a finger last left it, and when an answer last opened by itself.
+  const barPressRef = useRef<BarPress | null>(null);
+  const barLiftRef = useRef(-Infinity);
+  const autoShownAtRef = useRef(-Infinity);
 
   // Keep clock updates local to the badge so they don't re-render the reviewer.
   const updateTimerDisplay = useCallback((ms: number) => {
@@ -1579,7 +1576,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           elapsed >= speedFocusSecs * 1000 && !hasOpenModal() && document.visibilityState !== 'hidden') {
         speedFocusFiredRef.current = true;
         setSpeedFocusTriggered(true);
-        if (speedFocusAutoReveal) handleShowAnswer();
+        if (speedFocusAutoReveal) {
+          handleShowAnswer();
+          autoShownAtRef.current = performance.now();
+        }
       }
       if (!timer.frozen) {
         id = window.setTimeout(tick, Math.ceil(1000 - elapsed % 1000));
@@ -2732,12 +2732,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     return first ? tokenLabel(first) : '';
   };
 
-  // The second half of a double tap lands where 정답 보기 just was. It is dropped before
-  // anything else runs, so it is neither queued nor timed.
+  // The grade buttons come up where 정답 보기 was. A quick second tap there is a grade the owner
+  // means. Only the touch that opened the answer is dropped, before anything else runs.
   const rateTap = (event: React.MouseEvent, rating: anki.Rating) => {
-    const pressed = pressedAtRef.current;
-    pressedAtRef.current = null;
-    if (event.detail > 0 && !aimedAtGrade(pressed, answerShownAtRef.current)) return;
+    const press = barPressRef.current;
+    barPressRef.current = null;
+    if (event.detail > 0 && !ownPress(press, event.currentTarget)) return;
     void handleRate(rating);
   };
 
@@ -3414,7 +3414,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
           {/* Bottom answer bar */}
           <footer className="amgi-answer-bar"
-            onPointerDownCapture={(event) => { pressedAtRef.current = event.timeStamp; }}>
+            onPointerUpCapture={(event) => { barLiftRef.current = event.timeStamp; }}
+            onPointerDownCapture={(event) => {
+              barPressRef.current = { on: (event.target as Element).closest('button'),
+                gap: event.timeStamp - barLiftRef.current, sinceAuto: event.timeStamp - autoShownAtRef.current };
+            }}>
             <div className="amgi-answer-bar-inner">
               {!showAnswer ? (
                 <button
