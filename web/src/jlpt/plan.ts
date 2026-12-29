@@ -26,6 +26,8 @@ export function timeline(today: string, examDate: string, weeks: number) {
 }
 
 export interface DeckTarget {
+  /** Every due review in front of the new cards: also of the subdecks, and of cards outside JLPT. */
+  before?: { ids: number[]; due: number };
   leaf?: boolean;
   deckId: number;
   label: string;
@@ -170,7 +172,7 @@ function newDecks(kanji?: ReturnType<typeof kanjiPlan>) {
   return (kanji?.targets ?? (kanji?.target ? [kanji.target] : [])).flatMap(target => {
     const given = Math.min(left, target.newCount, 'available' in target ? Number(target.available) : target.uncapped);
     left -= given;
-    return given ? [target.deckId] : [];
+    return given ? target.before?.ids ?? [target.deckId] : [];
   });
 }
 
@@ -276,6 +278,13 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const split = reviewOrder.some(kind => day.reviews[kind]?.steps?.some(s => s.blocked)) ? undefined
     : dailyPortion(day.reviews, daily.reviewCap, daily.more?.day === date ? daily.more.cards : 0, kanjiDecks);
   const portion = split?.portion;
+  // A deck whose reviews today's portion does not cover entirely cannot reach its new kanji.
+  for (const { deckId, before } of portion ? kanji?.targets ?? [] : []) {
+    if (!before || portion!.held.includes(deckId)) continue;
+    const given = reviewOrder.flatMap(kind => split!.rows[kind]?.steps ?? [])
+      .reduce((n, step) => before.ids.includes(step.deckId!) ? n + (step.greens ?? step.due) : n, 0);
+    if (before.due > given) portion!.held.push(deckId);
+  }
   const reviews = split ? reviewPlan(split.rows) : all;
   const sitting = kanji ? Math.min(kanji.block, kanji.studied + kanji.remaining) : 0;
   const stop = reviews.incomplete || kanjiPending ? undefined
@@ -287,7 +296,7 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, practiced(skills, minutes)].filter(Boolean).length;
   const open = openPractice(slot, skills, minutes, hasPractice, prioritizePractice);
   const next = reviews.current ? (reviews.target ? '오늘 복습' : null)
-    : kanji?.remaining && (!portion || kanjiDecks.some(id => !portion.held.includes(id))) ? '새 한자'
+    : kanji?.remaining && (!portion || (kanji.targets ?? []).some(t => t.newCount && !portion.held.includes(t.deckId))) ? '새 한자'
       : portion ? open[0] ?? null : words.target ? '새 단어' : grammar.target ? '기본 문법' : open[0] ?? null;
   return { time, reviews, backlog: day.reviews, portion, lifted: !!portion && portion.goal >= ALL_CARDS, stop, kanji, words, grammar, total, done, next, open, skills, pace, slot };
 }

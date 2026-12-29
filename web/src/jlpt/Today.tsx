@@ -147,6 +147,8 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
     setAdding(!saved || how === 'back' ? undefined : how === 'all' ? 'lifted' : 'saved');
     if (!saved) showToast(copy['jlpt.portion.failed'], 'error');
   }
+  // What was added belongs to its own day.
+  useEffect(() => setAdding(undefined), [plan.day]);
   // The session starts from the plan that holds the added reviews.
   useEffect(() => {
     if ((adding !== 'saved' && adding !== 'lifted') || !ready || (portion?.rest && (adding === 'lifted' || !work.stages.length))) return;

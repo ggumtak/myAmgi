@@ -1,7 +1,7 @@
 import { optionalRead } from './optionalRead';
 import { rows, questionSource } from '../anki/noteFields';
 import type { DeckTreeNode } from '../anki/decks';
-import { deckTarget } from './deckTarget';
+import { deckTarget, findDeck, subtree } from './deckTarget';
 import { glyphs, relatedWords, summarizeKanji, vocabularyIndex, type Character, type KanjiDay } from './kanji';
 import { grammar, questions, kanjiTypes, levelsThrough, words } from './scope';
 import { readLog } from './questions/storage';
@@ -38,7 +38,8 @@ export async function kanjiQuota(tree: DeckTreeNode, day: string, clock: Clock, 
       if (!choice) {
         const candidate = deckTarget(tree,did,basic ? '기초' : '상용');
         if (!candidate) continue;
-        choice = { ...candidate, available: 0 };
+        const deck = findDeck(tree, did);
+        choice = { ...candidate, available: 0, ...(deck && { before: subtree(deck) }) };
         choices.set(did, choice);
         if (!target || (!target.newCount && choice.newCount)) {
           target = candidate;

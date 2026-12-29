@@ -108,6 +108,10 @@ it('keeps new kanji coming after the portion, with the reviews in front of them 
   const deep = read({ ...rows, book: row(step(4, 130)) }, kanji([deck(4, '상용', 900, 40)]));
   expect(deep.portion).toMatchObject({ held: expect.arrayContaining([4]) });
   expect(studyPlan(deep).stages.some(s => s.course === 'kanji')).toBe(false);
+  // Cards outside JLPT stand in front of them too, and the portion never gives those.
+  const mixed = read(rows, kanji([Object.assign(deck(4, '상용', 900, 40), { before: { ids: [4], due: 46 } })]));
+  expect(mixed.portion!.held).toContain(4);
+  expect(studyPlan(mixed).stages.some(s => s.course === 'kanji')).toBe(false);
   // On a day without a sitting every deck gets its share.
   const rest = read(rows, kanji([deck(4, '상용', 900, 40)], 30));
   expect(rest.reviews.rows.book!.steps![0].greens).toBeLessThan(40);

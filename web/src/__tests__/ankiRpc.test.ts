@@ -49,6 +49,7 @@ import { timing } from '../jlpt/reviewQueue';
 import type { ReviewKind } from '../jlpt/plan';
 import type { Level } from '../jlpt/settings';
 
+import { findDeck, subtree } from '../jlpt/deckTarget';
 import { checklist } from '../jlpt/plan';
 import { DEFAULT_DAILY, DEFAULT_GOAL } from '../jlpt/settings';
 import { startCustomStudy, studyChoices } from '../components/decks/customStudy';
@@ -3725,6 +3726,29 @@ describe('Today with reviews first', () => {
     expect(queues).toEqual([...Array(10).fill(2), ...Array(5).fill(0)]);
   });
 
+  it.for([[4, 5], [20, 0]])('gives the kanji of a deck only when the %i reviews of its subdeck fit', { timeout: 60000 }, async ([under, given], ctx) => {
+    if (!proc) return ctx.skip();
+    const top = await wordDeck('Kanji top' + under, 1, 0, 6), sub = await wordDeck(`Kanji top${under}::Sub`, 1, under, 0), far = await wordDeck('Kanji away' + under, 1, 20, 0);
+    ctx.onTestFinished(async () => { await decks.removeDecks([top.deck, sub.deck, far.deck]); });
+    const cutoff = (await timing()).cutoff * 1000;
+    const { today, reviews, progress } = await loadSnapshot(undefined, undefined, DEFAULT_GOAL, undefined, undefined, true);
+    const before = subtree(findDeck(await decks.deckTree(), top.deck)!);
+    expect(before.due).toBe(under);
+    const target = { deckId: top.deck, label: 'K', newCount: 5, uncapped: 6, available: 6, before };
+    const kanji = { introduced: 0, target, targets: [target], available: 6, stats: { basic: 500, basicStarted: 0, bookRemaining: 0 },
+      history: { counts: Array(14).fill(0), carried: 0, oldest: 9 }, related: [], upcoming: 0, query: '' } as never;
+    const work = studyPlan(checklist({ ...today, reviews: reviews!, kanji }, '2027-01-01', DEFAULT_GOAL, { ...DEFAULT_DAILY, reviewCap: 10 }, 0, progress));
+    // What the plan promises is what the session gives.
+    expect(work.stages.reduce((n, s) => s.course === 'kanji' ? n + s.slots : n, 0)).toBe(given);
+    const flow = new TodayStudy(work, cutoff, 1, 'N2', true);
+    const queues: number[] = [];
+    for (let entry = await head(flow); entry; entry = await head(flow)) {
+      queues.push(entry.card!.queue!);
+      await answer(flow, entry);
+    }
+    expect(queues).toEqual([...Array(10).fill(2), ...Array(given).fill(0)]);
+  });
+
   it('fills the places of hidden cards, and never counts a step from yesterday as one of the due reviews', { timeout: 60000 }, async ctx => {
     if (!proc) return ctx.skip();
     const { deck, ids } = await wordDeck('Places', 1, 20, 3);
@@ -3745,9 +3769,9 @@ describe('Today with reviews first', () => {
     // A day of 17 reviews. The step answered now began yesterday and was no due review this morning.
     expect((await read(17)).portion).toBeUndefined();
     const start = cutoff - 86400000;
-    const log = (at: number, last: number, cid = ids[21]) => rpc('runDbCommand', anki.generic.Json, anki.generic.Json, {
+    const log = (at: number, last: number, cid = ids[21], ivl = -600) => rpc('runDbCommand', anki.generic.Json, anki.generic.Json, {
       json: new TextEncoder().encode(JSON.stringify({ kind: 'query', first_row_only: false, args: [],
-        sql: `insert into revlog(id,cid,usn,ease,ivl,lastIvl,factor,time,type) values(${at},${cid},-1,3,-600,${last},0,1000,0)` })),
+        sql: `insert into revlog(id,cid,usn,ease,ivl,lastIvl,factor,time,type) values(${at},${cid},-1,3,${ivl},${last},0,1000,0)` })),
     });
     await search.updateCards([{ ...await search.getCard(ids[21]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
     await log(start - 1200000, 0);
@@ -3761,9 +3785,14 @@ describe('Today with reviews first', () => {
     await log(start + 60002, -600, ids[20]);
     expect((await read(17)).portion).toMatchObject({ done: 11, rest: 1 });
     await search.updateCards([{ ...await search.getCard(ids[22]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
-    await log(start - 600001, 0, ids[22]);
+    await log(start - 600001, 0, ids[22], -86400);
     await log(start + 60001, -86400, ids[22]);
     expect((await read(17)).portion).toMatchObject({ done: 12, rest: 2 });
+    // The next answer writes the first step, whatever was given. After Hard the step really ended before the day did.
+    await search.updateCards([{ ...await search.getCard(ids[19]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
+    await log(start - 400000, 0, ids[19], -330);
+    await log(start + 60003, -600, ids[19]);
+    expect((await read(17)).portion).toMatchObject({ done: 12 });
   });
 
   it('asks the engine as often as ordinary study does', { timeout: 30000 }, async ctx => {

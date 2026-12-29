@@ -31,9 +31,10 @@ export function restingToday(prefs: HostPrefs, day: string | undefined, due: num
   // Nobody studied JLPT here yet, so there is nothing to wait for.
   if (!stored) return 0;
   if (!day || !record(stored) || typeof stored.id !== 'string' || !record(stored.summary) || stored.id.split('/')[1] !== day) return;
-  // More reviews were added since it was stored.
+  // Reviews were added, or taken back, since it was stored.
   const more = prefs['jlpt.reviewMore'];
-  if (record(more) && more.day === day && !stored.id.endsWith(`/${day}/${more.cards}`)) return;
+  const [, on, cards] = /\/([\d-]{10})\/(\d+)$/.exec(stored.id) ?? [];
+  if ((on === day ? cards : undefined) !== (record(more) && more.day === day ? String(more.cards) : undefined)) return;
   const { portion } = stored.summary;
   return typeof portion === 'number' ? portion : 0;
 }

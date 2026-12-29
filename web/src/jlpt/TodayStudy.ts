@@ -8,7 +8,7 @@ import { SessionProgress } from '../components/study/sessionProgress';
 import { isSameStudyCard, withRestoredTopCard } from '../components/study/shownCard';
 import { studyPath } from '../components/study/studyPath';
 import type { Level } from './settings';
-import { findDeck } from './deckTarget';
+import { findDeck, subtree } from './deckTarget';
 import { dailyPortion, reviewOrder } from './plan';
 import { refill, remaining, reviewStages, type Stage, type studyPlan } from './studyPlan';
 
@@ -393,7 +393,10 @@ export class TodayStudy {
     // Answers given on another device count toward the same portion.
     const portion = this.work.portion;
     const split = portion && dailyPortion(result.rows, portion.size, portion.goal - portion.size,
-      this.work.stages.filter(s => s.course === 'kanji' && s.slots).map(s => s.deckId));
+      this.work.stages.filter(s => s.course === 'kanji' && s.slots).flatMap(s => {
+        const deck = findDeck(root, s.deckId);
+        return deck ? subtree(deck).ids : [];
+      }));
     if (portion) this.work.portion = split?.portion ?? { ...portion, rest: 0, held: [] };
     const { stages: reviews, blocked } = reviewStages(split?.rows ?? result.rows);
     const previous = this.stage;

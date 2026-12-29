@@ -33,6 +33,8 @@ it('takes the cards of other days off the first number only for the day it was s
   const more = { 'jlpt.reviewMore': { day: '2026-12-29', cards: 100 } };
   expect(restingToday({ ...prefs(492), ...more }, '2026-12-29', 640)).toBeUndefined();
   expect(restingToday({ ...prefs(392, '1/2026-12-29/x/2026-12-29/100'), ...more }, '2026-12-29', 640)).toBe(392);
+  // Taken back since.
+  expect(restingToday(prefs(0, '1/2026-12-29/x/2026-12-29/1000000'), '2026-12-29', 640)).toBeUndefined();
   expect(restingToday(prefs(492), '2026-12-30', 90)).toBe(0);
   expect(restingToday({ 'jlpt.reviewCap': 0 }, '2026-12-30', 640)).toBe(0);
 });
