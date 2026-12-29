@@ -3751,7 +3751,7 @@ describe('Today with reviews first', () => {
 
   it('fills the places of hidden cards, and never counts a step from yesterday as one of the due reviews', { timeout: 60000 }, async ctx => {
     if (!proc) return ctx.skip();
-    const { deck, ids } = await wordDeck('Places', 1, 20, 3);
+    const { deck, ids } = await wordDeck('Places', 1, 20, 4);
     ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
     const cutoff = (await timing()).cutoff * 1000;
     const read = async (reviewCap: number) => {
@@ -3789,9 +3789,9 @@ describe('Today with reviews first', () => {
     await log(start + 60001, -86400, ids[22]);
     expect((await read(17)).portion).toMatchObject({ done: 12, rest: 2 });
     // The next answer writes the first step, whatever was given. After Hard the step really ended before the day did.
-    await search.updateCards([{ ...await search.getCard(ids[19]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
-    await log(start - 400000, 0, ids[19], -330);
-    await log(start + 60003, -600, ids[19]);
+    await search.updateCards([{ ...await search.getCard(ids[23]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
+    await log(start - 400000, 0, ids[23], -330);
+    await log(start + 60003, -600, ids[23]);
     expect((await read(17)).portion).toMatchObject({ done: 12 });
   });
 
