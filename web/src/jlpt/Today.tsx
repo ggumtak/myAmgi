@@ -3,7 +3,8 @@ import { CustomStudySheet } from '../components/decks/CustomStudySheet';
 import { Ear } from './Ear';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
-import { hasOpenModal, IconPlay } from '../ui';
+import { waitingSave } from '../context/waitingSaves';
+import { hasOpenModal, IconPlay, useToast } from '../ui';
 import { Check } from './Check';
 import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
@@ -24,6 +25,7 @@ import { copy } from '../copy/remaining';
 import { offer, studyPlan, type Course } from './studyPlan';
 import { markFromPlan, startStep, type useStartOnce } from './startOnce';
 import { startToday } from './TodayStudy';
+import { liftPatch, morePatch } from './settings';
 
 function Task({ title, done, detail, optional, children }: {
   title: string; done: boolean; detail: ReactNode; optional?: boolean; children?: ReactNode;
@@ -45,7 +47,7 @@ function Task({ title, done, detail, optional, children }: {
   );
 }
 
-function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { optional?: boolean }) {
+function Reviews({ reviews, portion, optional = false }: Pick<Plan, 'reviews'> & Partial<Pick<Plan, 'portion'>> & { optional?: boolean }) {
   const { navigate } = useApp();
   const { rows } = reviews;
   const due = reviews.total;
@@ -70,7 +72,7 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
             {!!step.tomorrow && step.tomorrow > (step.limited ?? 0) && ` · 내일 ${step.tomorrow - (step.limited ?? 0)}장`}
           </span>
           {count ? <strong>{count.toLocaleString()}장</strong>
-            : step.finished ? <strong>완료</strong> : null}
+            : step.finished && !portion?.rest ? <strong>완료</strong> : null}
           {!!step.blocked && <button type="button" className="amgi-btn amgi-btn-secondary"
             onClick={() => navigate(`#/deck-options/${step.deckId}`)}>덱 설정</button>}
           {optional && target && <button type="button" className="amgi-btn amgi-btn-secondary" aria-label={reviewTitle(target) + ' 복습 시작'}
@@ -84,7 +86,7 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
     <li className="jlpt-task jlpt-reviews">
       <div className="jlpt-task-name">
         <Check done={!incomplete && !due} />
-        <h3>복습{due ? ` ${due.toLocaleString()}장${incomplete ? '+' : ''}` : !incomplete && ' · 완료'}</h3>
+        <h3>{!due && portion?.rest ? copy['jlpt.portion.heading'] : <>복습{due ? ` ${due.toLocaleString()}장${incomplete ? '+' : ''}` : !incomplete && ' · 완료'}</>}</h3>
       </div>
       {reviewOrder.map(row)}
     </li>
@@ -102,10 +104,12 @@ export function retryFailed({ kanjiError, retryKanji, retryCourses, reviews }: P
 export function Today({ plan, questionRetry, stale, start, refreshing }: {
   plan: Plan; questionRetry?: ReactNode; stale?: () => void; start?: ReturnType<typeof useStartOnce>; refreshing?: boolean;
 }) {
-  const { navigate, collectionVersion, info } = useApp();
+  const { navigate, collectionVersion, info, patchPrefsFromLatest } = useApp();
+  const { showToast } = useToast();
+  const [adding, setAdding] = useState<'saving' | 'saved' | 'lifted'>();
   const first = info?.todayReviewsFirstV1 === true;
   const [customDeck, setCustomDeck] = useState<{ deckId: number; newCards: number }>();
-  const { reviews, kanji, words, grammar, time } = plan;
+  const { reviews, kanji, words, grammar, time, portion } = plan;
   const focus = useMemo(() => focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0], [plan.attempts, plan.goal.level]);
   const work = useMemo(() => studyPlan(plan), [plan]);
   const ready = plan.cutoff && !plan.kanjiError && !plan.kanjiPending && !plan.failedCourses &&
@@ -120,7 +124,8 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
   const offers = useMemo(() => ({ kanji: offer(plan, work, 'kanji'), words: offer(plan, work, 'words'), grammar: offer(plan, work, 'grammar') }), [plan, work]);
   const amounts = { kanji: offers.kanji.given, words: plan.failedCourses?.has('words') ? words.remaining : offers.words.given,
     grammar: plan.failedCourses?.has('grammar') ? grammar.remaining : offers.grammar.given };
-  const extra = kanji?.done && kanji.target?.newCount ? kanji.target : undefined;
+  // An ordinary session would serve the reviews held back in that deck first.
+  const extra = kanji?.done && kanji.target?.newCount && !portion?.held.includes(kanji.target.deckId) ? kanji.target : undefined;
   const optionalIncomplete = optionalKinds.some(kind => reviews.rows[kind]?.retry || reviews.rows[kind]?.pending);
   useEffect(() => {
     if (!start?.on || !start.settled) return;
@@ -129,6 +134,27 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
     if (step === 'retry') retryFailed(plan);
     if (step === 'start') start.go(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
   }, [start, ready, failed, work, plan, plan.cutoff, collectionVersion, plan.goal.level, first]);
+  function begin() {
+    if (Date.now() >= plan.cutoff) return;
+    navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+    markFromPlan();
+  }
+  async function more(how: 'more' | 'all' | 'back' = 'more') {
+    if (!portion || adding) return;
+    setAdding('saving');
+    const patch = how === 'more' ? morePatch(plan.day, portion) : liftPatch(plan.day, how === 'all');
+    const saved = await waitingSave(patchPrefsFromLatest(() => patch)).catch(() => false);
+    setAdding(!saved || how === 'back' ? undefined : how === 'all' ? 'lifted' : 'saved');
+    if (!saved) showToast(copy['jlpt.portion.failed'], 'error');
+  }
+  // What was added belongs to its own day.
+  useEffect(() => setAdding(undefined), [plan.day]);
+  // The session starts from the plan that holds the added reviews.
+  useEffect(() => {
+    if ((adding !== 'saved' && adding !== 'lifted') || !ready || (portion?.rest && (adding === 'lifted' || !work.stages.length))) return;
+    setAdding(undefined);
+    if (work.stages.length) begin();
+  });
   // The end of a session asks for reading or listening. Without the records there is nothing to start it on.
   useEffect(() => {
     if (!start?.skill || (!plan.practice && !plan.retryJournals)) return;
@@ -161,10 +187,10 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
       return <li className="jlpt-task"><InlineRetry message={title + ' 기록을 불러오지 못했어요.'} retry={plan.retryCourses} /></li>;
     }
     const { reason, target, introduced, limit, baseline } = quota;
-    const detail = reason || (target ? target.label + ' · ' : '') + `${introduced} / ${limit}개`;
+    const detail = reason || (portion && !quota.done ? copy['jlpt.portion.rest'] : '') || (target ? target.label + ' · ' : '') + `${introduced} / ${limit}개`;
     return (
       <Task title={title} done={quota.done} detail={detail}>
-        {!reason && limit !== baseline && (
+        {!reason && !portion && limit !== baseline && (
           <div className="jlpt-adjustment">
             {limit > baseline
               ? `남은 ${time.studyDays}일 동안 나누면 오늘은 ${limit}개예요. 평소 최소량은 ${baseline}개예요.`
@@ -185,35 +211,37 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
         {!ready && (stale || failed ? <InlineRetry message={copy['jlpt.today.failed']} retry={stale ?? (() => retryFailed(plan))} />
           : <button type="button" className="amgi-btn amgi-btn-blue" disabled>{copy['jlpt.today.loading']}</button>)}
         {!!ready && (work.stages.length ? <>
-          <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => {
-            if (Date.now() >= plan.cutoff) return;
-            navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
-            markFromPlan();
-          }}>
+          <button type="button" className="amgi-btn amgi-btn-blue" onClick={begin}>
             <IconPlay size={18} />
             {work.started ? copy['jlpt.today.resume'] : copy['jlpt.today.start']}
           </button>
+          {plan.lifted && <button type="button" className="amgi-btn amgi-btn-secondary" disabled={!!adding}
+            onClick={() => void more('back')}>{copy['jlpt.portion.back']}</button>}
         </> : <>
           <strong className="jlpt-done">{work.blocked.size ? copy['loop.order'] :
-            work.limits.length ? copy['jlpt.session.endLimit'](work.limits[0].label)
+            work.limits.length && !portion?.rest ? copy['jlpt.session.endLimit'](work.limits[0].label)
               : finished ? copy['jlpt.today.everything'] : copy['jlpt.today.allDone']}</strong>
           {after && !(after.skill && session.timer) && (
             <button type="button" className="amgi-btn amgi-btn-blue" disabled={session.pending}
               onClick={() => after.drill ? drill.open() : after.skill ? session.start(after.skill) : navigate(after.path)}>{copy['jlpt.today.next'](after.label)}</button>
           )}
+          {!!portion?.rest && <button type="button" className="amgi-btn amgi-btn-secondary" disabled={!!adding}
+            onClick={() => void more()}>{copy['jlpt.portion.more'](Math.min(portion.size, portion.rest))}</button>}
         </>)}
+        {!!ready && !!portion && (work.stages.length ? !!portion.rest : portion.rest > portion.size) && <button type="button" className="amgi-btn amgi-btn-secondary"
+          disabled={!!adding} onClick={() => void more('all')}>{copy['jlpt.portion.all']}</button>}
       </PaceSummary>
       <section className="amgi-card">
         <h2 className="jlpt-title">{copy['jlpt.today.cardsTitle']}</h2>
         <ul className="jlpt-tasks">
-          <Reviews reviews={reviews} />
+          <Reviews reviews={reviews} portion={portion} />
           {plan.kanjiError && (
             <li className="jlpt-task"><InlineRetry message={plan.kanjiError} retry={plan.retryKanji} /></li>
           )}
           {kanji && (
             <Task title="새 한자" done={kanji.done}
               optional={kanji.done && (!!kanji.target || !!kanji.stats.bookRemaining)}
-              detail={<>
+              detail={portion && !kanji.done && ready && !offers.kanji.given ? copy['jlpt.portion.rest'] : <>
                 {kanji.target && <span>{kanji.target.label} · </span>}
                 오늘 {kanji.studied} / {kanji.block}자
                 <div>최근 7일 {kanji.week.toLocaleString()} / {kanji.weekly.toLocaleString()}자</div>
@@ -224,7 +252,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
               {kanji.done && kanji.studied < kanji.block && (
                 <div className="jlpt-adjustment">{copy[kanji.onPace ? 'kanji.onPace' : 'kanji.noStock']}</div>
               )}
-              {kanji.nudge && <div className="jlpt-adjustment">오늘은 한자 {kanji.block}자를 이어서 공부해 봐요.</div>}
+              {kanji.nudge && (!portion || !!offers.kanji.given) && <div className="jlpt-adjustment">오늘은 한자 {kanji.block}자를 이어서 공부해 봐요.</div>}
               {kanji.history.carried > 0 && (
                 <div className="jlpt-adjustment">학습일이 바뀌기 전에 이어서 공부한 {kanji.history.carried}자도 포함했어요.</div>
               )}

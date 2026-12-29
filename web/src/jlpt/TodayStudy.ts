@@ -8,8 +8,8 @@ import { SessionProgress } from '../components/study/sessionProgress';
 import { isSameStudyCard, withRestoredTopCard } from '../components/study/shownCard';
 import { studyPath } from '../components/study/studyPath';
 import type { Level } from './settings';
-import { findDeck } from './deckTarget';
-import { reviewOrder } from './plan';
+import { findDeck, subtree } from './deckTarget';
+import { dailyPortion, reviewOrder } from './plan';
 import { refill, remaining, reviewStages, type Stage, type studyPlan } from './studyPlan';
 
 type Work = ReturnType<typeof studyPlan>;
@@ -70,7 +70,7 @@ async function snapshot(level: Level, cutoff: number, first: boolean, signal: Ab
     .map(([id]) => String(id)));
   const rows = reviewRows(root, buckets, level, first ? () => 1 : await readOrder(signal, root, query, needed));
   if (reviewOrder.some(kind => rows[kind]?.failed)) throw Error(copy['loop.unknown']);
-  return { root, ...reviewStages(rows) };
+  return { root, rows };
 }
 
 function pendingSnapshot(level: Level, cutoff: number, version: number, first: boolean, retry = false) {
@@ -151,6 +151,7 @@ export class TodayStudy {
   private session?: today.Session;
   private shown?: today.Session;
   private uncounted = false;
+  private checked = false;
   // With `first` the engine serves every due review before NEW, in a session of its own.
   constructor(public work: Work, public cutoff: number, public version: number, readonly level?: Level,
     readonly first = false) {
@@ -388,7 +389,16 @@ export class TodayStudy {
     if (pending !== this.pending) return;
     this.pending = undefined;
     if (!result) { this.rollover = true; return; }
-    const { root, stages: reviews, blocked } = result;
+    const { root } = result;
+    // Answers given on another device count toward the same portion.
+    const portion = this.work.portion;
+    const split = portion && dailyPortion(result.rows, portion.size, portion.goal - portion.size,
+      this.work.stages.filter(s => s.course === 'kanji' && s.slots).flatMap(s => {
+        const deck = findDeck(root, s.deckId);
+        return deck ? subtree(deck).ids : [];
+      }));
+    if (portion) this.work.portion = split?.portion ?? { ...portion, rest: 0, held: [] };
+    const { stages: reviews, blocked } = reviewStages(split?.rows ?? result.rows);
     const previous = this.stage;
     const fresh: Stage[] = [];
     for (const stage of this.work.stages) {
@@ -659,6 +669,7 @@ export class TodayStudy {
   private offer(q: anki.QueuedCards, start: Stage['course']) {
     if (this.expired()) return empty();
     this.shown = this.session;
+    this.checked = false;
     const card = q.cards[0].card!;
     const id = anki.toNumber(card.id);
     const did = anki.toNumber(card.deckId);
@@ -690,7 +701,8 @@ export class TodayStudy {
     this.goal = Math.max(this.goal, this.counts.total);
     this.notice = start === 'review' && stage.course !== 'review';
     let slots = stage.course === 'review' ? 0 : stage.slots;
-    const stop = q.cards.findIndex(c => c.card?.queue === 0 && --slots < 0);
+    let greens = this.work.portion?.rest ? stage.greens : Infinity;
+    const stop = q.cards.findIndex(c => c.card?.queue === 0 ? --slots < 0 : c.card?.queue !== 1 && --greens < 0);
     if (stop >= 0) q.cards = q.cards.slice(0, stop);
     return q;
   }
@@ -709,7 +721,15 @@ export class TodayStudy {
         await this.refresh(this.pending.version);
         continue;
       }
-      if (!this.stage) break;
+      if (!this.stage) {
+        // Hidden cards and optional ones of the same deck took places in the portion. Count once more
+        // and go on with what is left of it. Reading again would end the undo of an edit made just now.
+        const last = this.history.at(-1);
+        if (!this.work.portion?.rest || this.checked || !this.level || (last && !isGrade(last))) break;
+        this.checked = true;
+        void this.recount();
+        continue;
+      }
       const stage = this.stage;
       if (stage.standby && !stage.slots && !stage.greens && !stage.reds.size && !this.restored) {
         this.work.stages.shift();
@@ -783,7 +803,9 @@ export class TodayStudy {
       const normal = q.cards.findIndex(c => c.card?.queue !== 1);
       const card = q.cards[normal]?.card;
       const newBlocked = card?.queue === 0 && (stage.course === 'review' || !stage.slots);
-      const playable = card && !newBlocked && await this.belongs(card);
+      // The deck has more due reviews than its share of today's portion.
+      const held = !!this.work.portion?.rest && !stage.greens && (card?.queue === 2 || card?.queue === 3);
+      const playable = card && !newBlocked && !held && await this.belongs(card);
       // While a regular card is available only due steps may interrupt it.
       // Otherwise learn ahead to zero, even outside the engine's window.
       const candidates = new Map(stage.reds);

@@ -1,7 +1,9 @@
 import { getConfigJson, setConfigJson } from '../anki/config';
 import type { HostPrefs } from '../host';
+import type { Portion } from './plan';
 import { clockWriter, MAX_CLOCKS, readClock } from './homePrefs';
-import { HOME_PREF, LEVELS, type Level } from './constants';
+import { copy } from '../copy/remaining';
+import { ALL_CARDS, HOME_PREF, LEVELS, type Level } from './constants';
 
 export { HOME_PREF, LEVELS, type Level };
 export interface Goal {
@@ -16,13 +18,18 @@ export interface DailySettings {
   minutes: number;
   weeks: number;
   showHome: boolean;
+  /** Reviews a day while more than this many are due. Zero gives them all at once. */
+  reviewCap: number;
+  /** Reviews added to the portion of one study day. */
+  more?: { day: string; cards: number };
 }
 
 const GOAL_KEY = 'myamgi.jlpt.v1';
+const MORE_PREF = 'jlpt.reviewMore';
 const BOOK_PREF = 'jlpt.bookMinutes.v1';
 export const DEFAULT_GOAL: Goal = { level: 'N3', examDate: '2027-07-04' };
 export const DEFAULT_DAILY: DailySettings = {
-  kanjiWeekly: 105, words: 16, grammar: 2, minutes: 210, weeks: 4, showHome: true,
+  kanjiWeekly: 105, words: 16, grammar: 2, minutes: 210, weeks: 4, showHome: true, reviewCap: 100,
 };
 
 export function validDate(date: string) {
@@ -114,6 +121,7 @@ export async function saveSettings(goal: Goal, next: Goal, patch: HostPrefs,
 }
 
 export const dailyFields = [
+  { key: 'reviewCap', label: copy['jlpt.portion.setting'], min: 0, max: 9999 },
   { key: 'kanjiWeekly', label: '새 한자 7일 목표 (자)', min: 1, max: 9999 },
   { key: 'words', label: '하루 최소 새 단어 (개)', min: 0, max: 9999 },
   { key: 'grammar', label: '하루 최소 기본 문법 (개)', min: 0, max: 9999 },
@@ -129,6 +137,9 @@ export function readDaily(prefs: HostPrefs): DailySettings {
       daily[key] = value;
     }
   }
+  const more = prefs[MORE_PREF] as DailySettings['more'] | null | undefined;
+  if (more && typeof more === 'object' && typeof more.day === 'string' && validDate(more.day)
+    && Number.isSafeInteger(more.cards) && more.cards > 0) daily.more = { day: more.day, cards: more.cards };
   return daily;
 }
 
@@ -139,6 +150,16 @@ export function dailyPatch(before: DailySettings, after: Partial<DailySettings>)
   }
   if (after.showHome !== undefined && before.showHome !== after.showHome) patch[HOME_PREF] = after.showHome;
   return patch;
+}
+
+/** Gives every due review for the rest of this study day, or takes that back. */
+export function liftPatch(day: string, on = true): HostPrefs {
+  return { [MORE_PREF]: on ? { day, cards: ALL_CARDS } : null };
+}
+
+/** Adds another portion today. Writing it twice from the same screen adds it once. */
+export function morePatch(day: string, { goal, done }: Portion): HostPrefs {
+  return { [MORE_PREF]: { day, cards: Math.max(goal, done) } };
 }
 
 // Keep dated book checks separate from question attempts.

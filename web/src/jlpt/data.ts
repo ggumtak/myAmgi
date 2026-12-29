@@ -4,7 +4,7 @@ import { rows } from '../anki/noteFields';
 import { deckTarget } from './deckTarget';
 import { courses, readBuckets } from './counts';
 import { readOrder, reviewRows, timing } from './reviewQueue';
-import { checklist, coreKinds, reviewPlan, type Today } from './plan';
+import { checklist, coreKinds, dailyPortion, reviewOrder, reviewPlan, type Today } from './plan';
 import { readGoal, type DailySettings, type Level } from './settings';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { kanjiQuota } from './dailyExtras';
@@ -38,11 +38,17 @@ export function reviewBoundary(rows: Today['reviews'], deck: number) {
   return { ...reviewPlan(rows), blocked, later, readyAt };
 }
 
-export async function nextReview(deck: number, signal: AbortSignal, deferDeck = false, daily?: DailySettings) {
+/** Reviews due today and answered today. Unlike this read, the page puts all of them before the new cards. */
+const dueToday = (rows: Today['reviews']) => reviewOrder.flatMap(kind => rows[kind]?.steps ?? [])
+  .reduce((n, step) => n + (step.greens ?? step.due) + (step.blocked ?? 0) + (step.rated ?? 0), 0);
+
+export async function nextReview(deck: number, signal: AbortSignal, deferDeck = false, daily?: DailySettings, first = false) {
   const [goal, root, clock] = await Promise.all([readGoal(signal), deckTree(undefined, signal), timing(signal)]);
   const rows = await readReviews(goal.level, root, clock, signal, deferDeck ? deck : undefined);
   const result = reviewBoundary(rows, deck);
   const cutoff = clock.cutoff * 1000;
+  // This would open an ordinary session with every review of the deck. The JLPT page has today's portion.
+  if (daily && (dailyPortion(rows, daily.reviewCap) || (first && daily.reviewCap && dueToday(rows) > daily.reviewCap))) return { ...result, target: undefined, cutoff, work: undefined };
   if (result.target || !daily) return { ...result, cutoff, work: undefined };
 
   const hour = new Date(clock.start).getHours();

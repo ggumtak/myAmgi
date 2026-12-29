@@ -131,7 +131,7 @@ export function formatEstimatedMinutesKo(
 }
 
 // Each top-level cap already accounts for that deck's own cards and descendants.
-export function scheduledTotal(root: anki.DeckTreeNode): number {
+export function scheduledTotal(root: Pick<anki.DeckTreeNode, 'children'>): number {
   return root.children.reduce((n, d) => n + (d.newCount ?? 0) + (d.learnCount ?? 0) + (d.reviewCount ?? 0), 0);
 }
 

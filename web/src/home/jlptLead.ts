@@ -23,6 +23,22 @@ export function jlptMemory(prefs: HostPrefs, now = new Date()): 'none' | 'work' 
   return stored.id.split('/')[1] === today && typeof stored.summary.end === 'string' ? 'finished' : 'work';
 }
 
+/** Due cards today's portion leaves for another day, as the JLPT card stored them. Undefined when it has to be read first. */
+export function restingToday(prefs: HostPrefs, day: string | undefined, due: number): number | undefined {
+  const cap = prefs['jlpt.reviewCap'] ?? 100;
+  if (!cap || (typeof cap === 'number' && due <= cap)) return 0;
+  const stored = prefs[JLPT_SUMMARY];
+  // Nobody studied JLPT here yet, so there is nothing to wait for.
+  if (!stored) return 0;
+  if (!day || !record(stored) || typeof stored.id !== 'string' || !record(stored.summary) || stored.id.split('/')[1] !== day) return;
+  // Reviews were added, or taken back, since it was stored.
+  const more = prefs['jlpt.reviewMore'];
+  const [, on, cards] = /\/([\d-]{10})\/(\d+)$/.exec(stored.id) ?? [];
+  if ((on === day ? cards : undefined) !== (record(more) && more.day === day ? String(more.cards) : undefined)) return;
+  const { portion } = stored.summary;
+  return typeof portion === 'number' ? portion : 0;
+}
+
 /** A JLPT session leaves its last deck selected. Choosing that deck directly makes it an ordinary one again. */
 export function jlptDeckPatch(latest: HostPrefs, deckId: number, jlpt: boolean): HostPrefs {
   if (jlpt) return latest[JLPT_DECK] === deckId ? {} : { [JLPT_DECK]: deckId };

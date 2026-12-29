@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getConfigJson, setConfigJson } from '../anki/config';
 import {
-  goalClock, bookMinutes, bookPatch, dailyPatch, DEFAULT_DAILY, DEFAULT_GOAL, openGoalDraft, readDaily, readGoal, saveGoal,
+  goalClock, bookMinutes, bookPatch, dailyPatch, morePatch, DEFAULT_DAILY, DEFAULT_GOAL, openGoalDraft, readDaily, readGoal, saveGoal,
   saveSettings, syncGoalDraft,
 } from './settings';
 import { clockPatch, CLOCK_PREF, readClock } from './homePrefs';
@@ -206,8 +206,8 @@ describe('JLPT settings', () => {
   });
 
   it('keeps all editable daily defaults local, including hiding and restoring home', () => {
-    expect(readDaily({})).toEqual({ kanjiWeekly: 105, words: 16, grammar: 2, weeks: 4, minutes: 210, showHome: true });
-    const next = { kanjiWeekly: 140, words: 0, grammar: 3, weeks: 0, minutes: 160, showHome: false };
+    expect(readDaily({})).toEqual({ kanjiWeekly: 105, words: 16, grammar: 2, weeks: 4, minutes: 210, showHome: true, reviewCap: 100 });
+    const next = { kanjiWeekly: 140, words: 0, grammar: 3, weeks: 0, minutes: 160, showHome: false, reviewCap: 0 };
     const patch = dailyPatch(DEFAULT_DAILY, next);
     expect(readDaily(patch)).toEqual(next);
     expect(patch['jlpt.kanjiWeekly']).toBe(140);
@@ -217,6 +217,18 @@ describe('JLPT settings', () => {
       .toEqual(DEFAULT_DAILY);
     expect(dailyPatch(next, next)).toEqual({});
     expect(setConfigJson).not.toHaveBeenCalled();
+  });
+
+  it('adds a portion for one day, once however often the same screen writes it', () => {
+    const portion = { size: 100, goal: 100, done: 98, rest: 400, limited: 0, held: [1] };
+    const patch = morePatch('2026-12-29', portion);
+    expect(morePatch('2026-12-29', portion)).toEqual(patch);
+    expect(readDaily(patch).more).toEqual({ day: '2026-12-29', cards: 100 });
+    // Reviews answered elsewhere went past the portion, so 100 more start from there.
+    expect(readDaily(morePatch('2026-12-29', { ...portion, done: 150 })).more?.cards).toBe(150);
+    for (const more of [null, 3, { day: 'x', cards: 5 }, { day: '2026-12-29', cards: -1 }]) {
+      expect(readDaily({ 'jlpt.reviewMore': more } as never).more).toBeUndefined();
+    }
   });
 
   it('saves only edited device fields when a higher weekly pace arrives while the sheet is open', () => {

@@ -92,6 +92,7 @@ export function SettingsSheet({ goal, daily, close }: Props) {
             </label>
           ))}
         </div>
+        <div className="jlpt-muted">{copy['jlpt.portion.help']}</div>
         <div className="jlpt-muted">단어·문법 최소량이 0이면 필요한 양만 추천해요. 덱 한도는 바뀌지 않아요.</div>
         <div className="jlpt-line">
           <label htmlFor="jlpt-show-home">학습 홈에 오늘의 JLPT 표시</label>

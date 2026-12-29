@@ -497,12 +497,12 @@ describe('JLPT home entry', () => {
   });
 
   it('never pairs a delayed forecast with advice to stop and never marks untouched levels done', () => {
-    const reviews = { words: { due: 200, steps: [{label:'N5 어휘',due:0,finished:1},
-      {label:'N4 어휘',due:200},{label:'N3 어휘',due:0}],target:{ deckId:3,label:'N4 어휘',due:200,mixed:false } } };
+    const reviews = { words: { due: 90, steps: [{label:'N5 어휘',due:0,finished:1},
+      {label:'N4 어휘',due:90},{label:'N3 어휘',due:0}],target:{ deckId:3,label:'N4 어휘',due:90,mixed:false } } };
     const late = targetPlan('N3','2027-02-15',undefined,undefined,reviews);
     const html = renderToStaticMarkup(<ToastProvider><Today plan={late} /></ToastProvider>);
     expect(html).toContain('지연');
-    expect(html).toContain('복습 200장');
+    expect(html).toContain('복습 90장');
     expect(html).not.toContain('여유 있을 때');
     expect(html).not.toContain('jlpt-stop');
     expect(html).not.toContain('N3 어휘</span><strong>완료');
@@ -523,4 +523,20 @@ describe('JLPT home entry', () => {
     expect(later.words.limit).toBe(16);
     expect(later.pace.status).toBe('순조로움');
   });
+});
+
+it('counts for Home only what today asks for while the reviews are split', () => {
+  const node = (deckId: number, reviewCount: number, newCount: number, children: unknown[] = []) =>
+    ({ deckId, reviewCount, newCount, learnCount: 0, children });
+  const target = (deckId: number) => ({ deckId, label: 'N', newCount: 20, uncapped: 50, available: 50 });
+  const rows = (...greens: [number, number][]) => ({ words: { due: 0, steps: greens.map(([deckId, due]) => ({ deckId, label: 'N', due, greens: due, reds: [] })) } });
+  const plan = (backlog: object, left: object, total: number) => ({ ...targetPlan('N3'), reviews: { total, rows: left }, backlog,
+    portion: { size: 100, goal: 100, done: 0, rest: 1, limited: 0, held: [2] }, words: { targets: [target(2)] }, grammar: { targets: [target(3)] } }) as never;
+  // The parent lets 20 of its 40 new cards through. Deck 5 is not a part of JLPT.
+  const tree = node(0, 0, 0, [node(1, 592, 20, [node(2, 592, 20), node(3, 0, 20)]), node(5, 7, 9)]) as never;
+  // 592 + 20 + 7 + 9 are due in all, and 100 + 7 + 9 are left for today.
+  expect(withKanji(plan(rows([2, 592]), rows([2, 100]), 100), undefined, undefined, tree).portion).toBe(628 - 116);
+  // A limit of the parent shows 100 of 300. What it hides already is never taken from another deck.
+  const limited = node(0, 0, 0, [node(1, 100, 0, [node(2, 200, 0), node(3, 100, 0)]), node(5, 48, 0)]) as never;
+  expect(withKanji(plan(rows([2, 200], [3, 100]), rows([2, 0], [3, 0]), 0), undefined, undefined, limited).portion).toBe(100);
 });

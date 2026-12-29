@@ -1,5 +1,5 @@
 import { useHomeData } from '../../home/useHomeData';
-import { JLPT_DECK, jlptMemory } from '../../home/jlptLead';
+import { JLPT_DECK, jlptMemory, restingToday } from '../../home/jlptLead';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import * as host from '../../host';
@@ -175,7 +175,8 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const dueOnly = prefs['decks.dueOnly'] === true;
   const sortBy: DeckSortMode = prefs['decks.sort'] === 'due' ? 'due' : 'name';
 
-  const { tree: treeRoot, displayOnly, currentDeckId, pending: loading, refreshing, error, reload: loadDecks,
+  const [resting, setResting] = useState<number>();
+  const { tree: treeRoot, day, displayOnly, currentDeckId, pending: loading, refreshing, error, reload: loadDecks,
     updateTree, streak, avgMsPerCard, prepared, planPending, streakPending, streakHeld, planTree, onDeadline, planFailed, retryPlan,
     scheduled: totalDue, cachedRows, today, statsFailed, retryStats } = useHomeData(collectionVersion, prefs);
   const [deckFilterQuery, setDeckFilterQuery] = useState('');
@@ -451,6 +452,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   const onlyEmptyDefault = rows.length === 1 && rows[0].deckId === 1 && totalCardsAll === 0;
   const jlptShown = totalCardsAll > 0 && !!JlptCard && !!(prepared ? planTree : planPending && treeRoot);
+  // The number Home opens with is what today asks for. The rows below keep Anki's counts.
+  const held = jlptShown ? resting ?? restingToday(prefs, day, totalDue) : 0;
+  const dueToday = held === undefined ? undefined : Math.max(0, totalDue - held);
   // One strong start button: while the JLPT card has work left it is the one there.
   const quietStart = jlptShown && jlpt === 'work';
   const renderGoal = () => {
@@ -477,7 +481,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
       );
     }
     return (
-      <DailyGoal goal={dailyGoal} streak={streak} pending={streakPending} held={streakHeld} due={totalDue} pace={avgMsPerCard}
+      <DailyGoal goal={dailyGoal} streak={streak} pending={streakPending} held={streakHeld} due={dueToday} pace={avgMsPerCard}
         onEdit={openGoalSheet} onStreak={onShowStreak} scope={jlptShown && jlpt !== 'none' ? copy['home.allDecks'] : undefined}
         startAction={!isWide && heroTarget ? renderStart() : null} />
     );
@@ -501,7 +505,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         {name?.parent ? <span className="amgi-home-start-deck has-parent">
           <span className="amgi-home-start-parent">{name.parent}</span><span> › {name.name}</span>
         </span> : <span className="amgi-home-start-deck">{heroTarget.deck.shortName}</span>}
-        <span className="amgi-home-start-count tabular">{heroTarget.due.toLocaleString()}장</span>
+        {heroTarget.due <= (dueToday ?? 0) && <span className="amgi-home-start-count tabular">{heroTarget.due.toLocaleString()}장</span>}
       </button>
     ) : (
       <button
@@ -678,7 +682,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={retryPlan} />
       )}
       {jlptShown && JlptCard && (
-        <JlptCard day={prepared?.day ?? ''} tree={(prepared ? planTree : treeRoot)!} prepared={prepared} onDeadline={onDeadline} />
+        <JlptCard day={prepared?.day ?? ''} tree={(prepared ? planTree : treeRoot)!} prepared={prepared} onDeadline={onDeadline} onResting={setResting} />
       )}
     </React.Fragment>
   );

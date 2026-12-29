@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
-import { IconPlay } from '../ui';
+import { waitingSave } from '../context/waitingSaves';
+import { IconPlay, useToast } from '../ui';
 import { jlptMemory } from '../home/jlptLead';
 import { usePlan, type HomePlan } from './usePlan';
 import { prepareToday } from './availability';
@@ -12,7 +13,7 @@ import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
 import { dailyKey, heldBase, homeView, kanjiCount, lastSummary, readSummary, sameDaySummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary,
   withKanji, type HeldSummary, type Summary } from './homePrefs';
-import { DEFAULT_DAILY, readDaily } from './settings';
+import { DEFAULT_DAILY, liftPatch, readDaily } from './settings';
 import { START_HASH } from './startOnce';
 import './jlpt.css';
 import './homeCard.css';
@@ -39,7 +40,26 @@ function kanjiFor(id: string, tree: DeckTreeNode, { day, timingToday }: HomePlan
   return kanjiCache?.read;
 }
 
-export default function HomeCard({ day, tree, prepared, onDeadline }: { day: string; tree: DeckTreeNode; prepared?: HomePlan; onDeadline?: (at: number) => void }) {
+/** Gives every due review today and starts. Without a day the plan is still being read. */
+function Lift({ day }: { day?: string }) {
+  const { navigate, patchPrefsFromLatest } = useApp();
+  const { showToast } = useToast();
+  const [saving, setSaving] = useState(false);
+  async function lift() {
+    if (saving || !day) return;
+    setSaving(true);
+    const saved = await waitingSave(patchPrefsFromLatest(() => liftPatch(day))).catch(() => false);
+    setSaving(false);
+    if (saved) navigate(START_HASH);
+    else showToast(copy['jlpt.portion.failed'], 'error');
+  }
+  return <button type="button" className="amgi-btn amgi-btn-secondary" disabled={!day || saving}
+    onClick={() => void lift()}>{copy['jlpt.portion.all']}</button>;
+}
+
+export default function HomeCard({ day, tree, prepared, onDeadline, onResting }: { day: string; tree: DeckTreeNode; prepared?: HomePlan; onDeadline?: (at: number) => void;
+  /** Cards today's portion leaves for another day. Undefined until it is known. */
+  onResting?: (cards: number | undefined) => void }) {
   const { navigate, prefs, prefsHydrated, patchPrefsFromLatest } = useApp();
   const { id, plan, error, retry } = usePlan(day, tree, '오늘', prepared);
   const deadline = Math.min(...Object.values(plan?.reviews.rows ?? {}).map(row => row?.readyAt ?? Infinity));
@@ -61,8 +81,11 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
   const source = useMemo(() => complete && prepared ? kanjiFor(prepared.id, tree, prepared) : undefined, [complete, prepared, tree]);
   const kanji = useOptional(source, true);
   const counted = kanjiCount(kanji, cacheId ? sameDaySummary(prefs, cacheId) : undefined);
-  const fresh = view.fresh && plan ? withKanji(plan, counted.day, counted.last) : undefined;
+  const fresh = view.fresh && plan ? withKanji(plan, counted.day, counted.last, tree) : undefined;
   const item = fresh ?? view.item;
+  const settled = counted.day !== undefined || !!counted.last || !!kanji?.failed;
+  const resting = fresh ? settled ? fresh.portion ?? 0 : undefined : view.retry ? item?.portion ?? 0 : undefined;
+  useLayoutEffect(() => { onResting?.(resting); }, [resting, onResting]);
   // Written once the kanji are known too, never with an old or missing count.
   const written = fresh && counted.day !== undefined ? JSON.stringify(fresh) : undefined;
   useEffect(() => {
@@ -87,10 +110,10 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
   const shown = item ?? last;
   if (!shown) return view.retry ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
     <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={view.retry} /></section> : null;
-  const { level, date, countdown, status, due, words, grammar, started, count, next, kanji: characters } = shown;
+  const { level, date, countdown, status, due, words, grammar, started, count, next, kanji: characters, portion } = shown;
   const end = item || jlptMemory(prefs) === 'finished' ? shown.end : undefined;
   const percent = count ? started * 100 / count : 0;
-  return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={item && status}
+  return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={item && portion === undefined ? status : undefined}
     {...(!item && { 'data-waiting': true })}
     {...(view.stale && { 'data-stale': true })} {...(view.busy && { 'aria-busy': true })}>
     <div className="jlpt-line jlpt-summary-top">
@@ -98,7 +121,7 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
         <h2 className="jlpt-title">JLPT {level}</h2><strong>{countdown}</strong>
         <time className="jlpt-muted" dateTime={date}>{date}</time>
       </div>
-      <strong className="jlpt-status" data-pace={status}>{status}</strong>
+      {portion === undefined && <strong className="jlpt-status" data-pace={status}>{status}</strong>}
     </div>
     <div className="jlpt-work">
       <div className="jlpt-line"><strong>오늘 남은 양</strong>
@@ -123,11 +146,12 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
     {view.stale && view.retry && <InlineRetry message={copy['read.stale']} retry={view.retry} />}
     <div className="jlpt-next jlpt-home-actions">
       {end ? <strong className="jlpt-done">{end === 'order' ? copy['loop.order']
-        : end === 'limit' ? copy['jlpt.session.endLimit'](next) : copy['jlpt.today.allDone']}</strong>
+        : end === 'limit' && !shown.rest ? copy['jlpt.session.endLimit'](next) : copy['jlpt.today.allDone']}</strong>
         : <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate(START_HASH)}>
           <IconPlay size={18} />오늘의 JLPT 시작하기
         </button>}
       <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => navigate('#/jlpt')}>{copy['home.jlptPage']}</button>
+      {!!shown.rest && <Lift day={view.fresh && plan ? plan.day : undefined} />}
     </div>
   </section>;
 }

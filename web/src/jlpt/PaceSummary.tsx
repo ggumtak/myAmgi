@@ -82,10 +82,11 @@ export function PaceSummary({ plan, amounts, children }: {
   // Three digits and their unit need smaller type to stay on one line at a large text size.
   const long = Math.max(due, kanji, words, grammar) >= 100;
   return (
-    <section className="amgi-card jlpt-summary tabular jlpt-today" aria-label="오늘의 학습 계획" data-pace={pace.status}>
+    <section className="amgi-card jlpt-summary tabular jlpt-today" aria-label="오늘의 학습 계획" data-pace={plan.portion ? undefined : pace.status}>
       <div className="jlpt-line jlpt-summary-top">
         <h2 className="jlpt-title">{copy['jlpt.today.start']}</h2>
-        <Status pace={pace} />
+        {/* The app itself lets new cards rest, so it does not call the pace late meanwhile. */}
+        {!plan.portion && <Status pace={pace} />}
       </div>
       <div className="jlpt-muted">{needed !== undefined && `남은 학습 약 ${needed}분 · `}하루 목표 {plan.daily.minutes}분</div>
       <div className="jlpt-work">
@@ -114,12 +115,13 @@ export function PaceSummary({ plan, amounts, children }: {
           </div>
         </div>
       )}
-      {advice && <div className="jlpt-guidance">{advice}</div>}
+      {plan.portion ? <div className="jlpt-guidance">{copy[plan.lifted ? 'jlpt.portion.lifted' : 'jlpt.portion.active']}</div>
+        : advice && <div className="jlpt-guidance">{advice}</div>}
       <div className="jlpt-next">
-        <StoppingPoint stop={pace.status === '지연' ? undefined : plan.stop} />
+        <StoppingPoint stop={plan.portion || pace.status === '지연' ? undefined : plan.stop} />
         {children}
       </div>
-      <Budget plan={plan} warning={warning} />
+      {!plan.lifted && <Budget plan={plan} warning={warning} />}
     </section>
   );
 }
