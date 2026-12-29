@@ -129,7 +129,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await firstCard();
     async function grade(rating = 'easy') {
       await page.locator('.amgi-show-answer-btn').click();
-      // Without a press, like a screen reader: a tap this soon would be the rest of a double tap.
+      // This page has no styles, so a toast may lie over the button.
       await page.locator('.amgi-rate-' + rating).dispatchEvent('click');
     }
     const word = name => page.frameLocator('iframe').first().locator('body').filter({ hasText: name }).waitFor();
@@ -155,12 +155,13 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
       await counts.filter({ hasText: '학습1' }).waitFor();
       await progress(before + 1, total + 1);
     }
-    // A double tap on 정답 보기 opens the answer and grades nothing, and it leaves no lock behind.
+    // One touch reported twice opens the answer and grades nothing, and it leaves no lock behind.
     let grades = 0;
     const counted = r => { if (/\/(myamgiTodayAnswer|answerCard)$/.test(r.url())) grades++; };
     page.on('request', counted);
     await page.locator('.amgi-show-answer-btn').click();
     await page.locator('.amgi-rate-again').evaluate(button => {
+      button.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
       button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     });
@@ -188,6 +189,21 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.keyboard.press('4');
     await page.locator('.amgi-show-answer-btn').waitFor();
     assert.equal(grades, 2);
+    await page.getByRole('button', { name: '되돌리기', exact: true }).click();
+    await page.locator('.amgi-study-count--review.is-current').filter({ hasText: '복습2' }).waitFor();
+    // A quick second tap on the same place is a grade of its own, once.
+    await page.locator('.amgi-show-answer-btn').scrollIntoViewIfNeeded();
+    const now = await page.locator('.amgi-show-answer-btn').boundingBox();
+    const spot = { x: now.x + 30, y: now.y + now.height / 2 };
+    const tap = async () => {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [spot] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    await tap();
+    await page.waitForTimeout(40);
+    await tap();
+    await page.locator('.amgi-show-answer-btn').waitFor();
+    assert.equal(grades, 3);
     await page.getByRole('button', { name: '되돌리기', exact: true }).click();
     page.off('request', counted);
     await page.locator('.amgi-study-count--review.is-current').filter({ hasText: '복습2' }).waitFor();

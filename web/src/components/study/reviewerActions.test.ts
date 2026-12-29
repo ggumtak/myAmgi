@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { buildKeyIndex, eventToToken, resetToDefaults } from '../../keybindings';
-import { aimedAtGrade, reviewerActions } from './reviewerActions';
+import { BOUNCE_MS, ownPress, reviewerActions } from './reviewerActions';
 
 it('keeps the entry load alive on U, Ctrl+Z and redo shortcuts', () => {
   const index = buildKeyIndex(resetToDefaults());
@@ -47,8 +47,17 @@ it('leaves history and edits to Anki in regular study', async () => {
   regular.end();
 });
 
-it('drops a press that lands on the grade buttons as they appear, never a later one or a key', () => {
-  expect([-40, 0, 60, 299].map(ms => aimedAtGrade(1000 + ms, 1000))).toEqual([false, false, false, false]);
-  expect([300, 400, 5000].map(ms => aimedAtGrade(1000 + ms, 1000))).toEqual([true, true, true]);
-  expect(aimedAtGrade(null, 1000)).toBe(true);
+it('counts every press of its own on the grades, and never the touch that opened the answer', () => {
+  const show = {} as Element, grades = {} as Element;
+  const press = (on: Element | null, gap: number, sinceAuto = Infinity) => ownPress({ on, gap, sinceAuto }, grades);
+  expect([BOUNCE_MS, 40, 300, Infinity].every(gap => press(grades, gap))).toBe(true);
+  // One touch the screen reported twice.
+  expect([0, 8, BOUNCE_MS - 1].some(gap => press(grades, gap))).toBe(false);
+  // The finger was already down on 정답 보기, or beside the grades.
+  expect(press(show, 5000)).toBe(false);
+  expect(press(null, 5000)).toBe(false);
+  // The answer opened by itself just before the finger came down.
+  expect([0, 299].some(ms => press(grades, 5000, ms))).toBe(false);
+  expect(press(grades, 5000, 300)).toBe(true);
+  expect(ownPress(null, grades)).toBe(true);
 });
