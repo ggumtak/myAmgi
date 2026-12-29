@@ -222,7 +222,7 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         if (own || learn || tomorrow || sum(5) || sum(7) || reds.length) group.push({
           greens: accessible, reds,
           deckId: did, label, level, due, mixed, tomorrow, finished: sum(7), later: sum(5),
-          limited, blocked,
+          rated: local.reduce((n, b) => n + (b[9] ?? 0), 0) || undefined, limited, blocked,
         });
       }
       // A parent may contain cards of its own. Drain leaf decks first.

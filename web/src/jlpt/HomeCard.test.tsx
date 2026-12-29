@@ -497,12 +497,12 @@ describe('JLPT home entry', () => {
   });
 
   it('never pairs a delayed forecast with advice to stop and never marks untouched levels done', () => {
-    const reviews = { words: { due: 200, steps: [{label:'N5 어휘',due:0,finished:1},
-      {label:'N4 어휘',due:200},{label:'N3 어휘',due:0}],target:{ deckId:3,label:'N4 어휘',due:200,mixed:false } } };
+    const reviews = { words: { due: 90, steps: [{label:'N5 어휘',due:0,finished:1},
+      {label:'N4 어휘',due:90},{label:'N3 어휘',due:0}],target:{ deckId:3,label:'N4 어휘',due:90,mixed:false } } };
     const late = targetPlan('N3','2027-02-15',undefined,undefined,reviews);
     const html = renderToStaticMarkup(<ToastProvider><Today plan={late} /></ToastProvider>);
     expect(html).toContain('지연');
-    expect(html).toContain('복습 200장');
+    expect(html).toContain('복습 90장');
     expect(html).not.toContain('여유 있을 때');
     expect(html).not.toContain('jlpt-stop');
     expect(html).not.toContain('N3 어휘</span><strong>완료');

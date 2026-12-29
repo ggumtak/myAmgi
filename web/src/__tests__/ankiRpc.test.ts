@@ -3640,6 +3640,68 @@ describe('Today with reviews first', () => {
     expect(await presets()).toEqual(before);
   });
 
+  it('stops at the portion, finishes its steps, and leaves the other reviews as they were', { timeout: 60000 }, async ctx => {
+    if (!proc) return ctx.skip();
+    const a = await wordDeck('Portion A', 1, 14, 5), b = await wordDeck('Portion B', 1, 6, 0);
+    ctx.onTestFinished(async () => { await decks.removeDecks([a.deck, b.deck]); });
+    const before = await presets();
+    const all = [...a.ids, ...b.ids];
+    const read = () => rows<[number, number, number, number]>(
+      `select id,queue,due,reps from cards where id in (${all.join(',')}) order by id`, []);
+    const cards = await read();
+    const daily = async (more = 0) => {
+      const { today, reviews, progress } = await loadSnapshot(undefined, undefined, DEFAULT_GOAL, undefined, undefined, true);
+      return studyPlan(checklist({ ...today, reviews: reviews! }, '2027-01-01', DEFAULT_GOAL,
+        { ...DEFAULT_DAILY, reviewCap: 10, ...(more && { more: { day: '2027-01-01', cards: more } }) }, 0, progress));
+    };
+    const cutoff = (await timing()).cutoff * 1000;
+    const work = await daily();
+    expect(work.stages.map(s => [s.course, s.greens])).toEqual([['review', 7], ['review', 3]]);
+    const flow = new TodayStudy(work, cutoff, 1, 'N2', true);
+    const seen = new Set<number>();
+    const first = await head(flow);
+    await answer(flow, first, scheduler.Rating.AGAIN);
+    seen.add(toNumber(first.card!.id));
+    expect(flow.counts).toEqual({ reviews: 9, fresh: 0, learning: 1, total: 10 });
+    // A sync reads everything again. The answered card still counts.
+    await flow.refresh(2);
+    expect(flow.counts).toEqual({ reviews: 9, fresh: 0, learning: 1, total: 10 });
+    expect(flow.work.portion).toEqual({ size: 10, goal: 10, done: 1, rest: 10 });
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    expect(flow.counts).toEqual({ reviews: 10, fresh: 0, learning: 0, total: 10 });
+    seen.clear();
+    let answers = 0;
+    for (let q = await flow.next(); q.cards[0]; q = await flow.next()) {
+      expect(q.cards.filter(c => c.card!.queue === 2).length).toBeLessThanOrEqual(flow.stage.greens);
+      seen.add(toNumber(q.cards[0].card!.id));
+      await answer(flow, q.cards[0], answers++ === 4 ? scheduler.Rating.AGAIN : scheduler.Rating.EASY);
+    }
+    expect(seen.size).toBe(10);
+    expect(answers).toBeGreaterThan(10);
+    expect((await read()).filter(([id]) => !seen.has(id))).toEqual(cards.filter(([id]) => !seen.has(id)));
+    expect((await daily()).stages).toEqual([]);
+
+    // Undoing the last answer gives back exactly that card, also after the end.
+    expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
+    const last = await head(flow);
+    expect(seen.has(toNumber(last.card!.id))).toBe(true);
+    await answer(flow, last);
+    expect(await head(flow)).toBeUndefined();
+
+    const next = await daily(10);
+    expect(next.stages.reduce((n, s) => n + s.greens, 0)).toBe(10);
+    const second = new TodayStudy(next, cutoff, 1, 'N2', true);
+    for (let entry = await head(second); entry; entry = await head(second)) {
+      seen.add(toNumber(entry.card!.id));
+      await answer(second, entry);
+    }
+    expect(seen).toEqual(new Set([...a.ids.slice(0, 14), ...b.ids]));
+    expect(second.work.portion!.rest).toBe(0);
+    // Every review is done, so the new cards are back.
+    expect((await daily(10)).stages.map(s => s.course)).toEqual(['words']);
+    expect(await presets()).toEqual(before);
+  });
+
   it('asks the engine as often as ordinary study does', { timeout: 30000 }, async ctx => {
     if (!proc) return ctx.skip();
     const calls: Record<string, number>[] = [];

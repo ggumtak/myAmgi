@@ -173,7 +173,8 @@ export function sameDaySummary(prefs: HostPrefs, id: string): Summary | undefine
 
 /** Daily quotas change the remaining amounts, so they belong to the cache identity. */
 export function dailyKey(daily: DailySettings) {
-  return [daily.kanjiWeekly, daily.words, daily.grammar, daily.minutes, daily.weeks].join('/');
+  return [daily.kanjiWeekly, daily.words, daily.grammar, daily.minutes, daily.weeks, daily.reviewCap,
+    ...(daily.more ? [daily.more.day, daily.more.cards] : [])].join('/');
 }
 
 export function summaryId(planId: string | undefined, daily: DailySettings) {

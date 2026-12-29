@@ -114,9 +114,10 @@ export function PaceSummary({ plan, amounts, children }: {
           </div>
         </div>
       )}
-      {advice && <div className="jlpt-guidance">{advice}</div>}
+      {plan.portion ? <div className="jlpt-guidance">{copy['jlpt.portion.active']}</div>
+        : advice && <div className="jlpt-guidance">{advice}</div>}
       <div className="jlpt-next">
-        <StoppingPoint stop={pace.status === '지연' ? undefined : plan.stop} />
+        <StoppingPoint stop={plan.portion || pace.status === '지연' ? undefined : plan.stop} />
         {children}
       </div>
       <Budget plan={plan} warning={warning} />

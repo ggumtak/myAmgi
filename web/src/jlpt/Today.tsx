@@ -3,7 +3,8 @@ import { CustomStudySheet } from '../components/decks/CustomStudySheet';
 import { Ear } from './Ear';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
-import { hasOpenModal, IconPlay } from '../ui';
+import { waitingSave } from '../context/waitingSaves';
+import { hasOpenModal, IconPlay, useToast } from '../ui';
 import { Check } from './Check';
 import { PaceSummary } from './PaceSummary';
 import { RelatedWords } from './KanjiView';
@@ -24,6 +25,7 @@ import { copy } from '../copy/remaining';
 import { offer, studyPlan, type Course } from './studyPlan';
 import { markFromPlan, startStep, type useStartOnce } from './startOnce';
 import { startToday } from './TodayStudy';
+import { morePatch } from './settings';
 
 function Task({ title, done, detail, optional, children }: {
   title: string; done: boolean; detail: ReactNode; optional?: boolean; children?: ReactNode;
@@ -102,10 +104,12 @@ export function retryFailed({ kanjiError, retryKanji, retryCourses, reviews }: P
 export function Today({ plan, questionRetry, stale, start, refreshing }: {
   plan: Plan; questionRetry?: ReactNode; stale?: () => void; start?: ReturnType<typeof useStartOnce>; refreshing?: boolean;
 }) {
-  const { navigate, collectionVersion, info } = useApp();
+  const { navigate, collectionVersion, info, patchPrefsFromLatest } = useApp();
+  const { showToast } = useToast();
+  const [adding, setAdding] = useState<'saving' | 'saved'>();
   const first = info?.todayReviewsFirstV1 === true;
   const [customDeck, setCustomDeck] = useState<{ deckId: number; newCards: number }>();
-  const { reviews, kanji, words, grammar, time } = plan;
+  const { reviews, kanji, words, grammar, time, portion } = plan;
   const focus = useMemo(() => focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0], [plan.attempts, plan.goal.level]);
   const work = useMemo(() => studyPlan(plan), [plan]);
   const ready = plan.cutoff && !plan.kanjiError && !plan.kanjiPending && !plan.failedCourses &&
@@ -129,6 +133,24 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
     if (step === 'retry') retryFailed(plan);
     if (step === 'start') start.go(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
   }, [start, ready, failed, work, plan, plan.cutoff, collectionVersion, plan.goal.level, first]);
+  function begin() {
+    if (Date.now() >= plan.cutoff) return;
+    navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+    markFromPlan();
+  }
+  async function more() {
+    if (!portion || adding) return;
+    setAdding('saving');
+    const saved = await waitingSave(patchPrefsFromLatest(() => morePatch(plan.day, portion))).catch(() => false);
+    setAdding(saved ? 'saved' : undefined);
+    if (!saved) showToast(copy['jlpt.portion.failed'], 'error');
+  }
+  // The session starts from the plan that holds the added reviews.
+  useEffect(() => {
+    if (adding !== 'saved' || !ready || (portion?.rest && !work.stages.length)) return;
+    setAdding(undefined);
+    if (work.stages.length) begin();
+  });
   // The end of a session asks for reading or listening. Without the records there is nothing to start it on.
   useEffect(() => {
     if (!start?.skill || (!plan.practice && !plan.retryJournals)) return;
@@ -161,10 +183,10 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
       return <li className="jlpt-task"><InlineRetry message={title + ' 기록을 불러오지 못했어요.'} retry={plan.retryCourses} /></li>;
     }
     const { reason, target, introduced, limit, baseline } = quota;
-    const detail = reason || (target ? target.label + ' · ' : '') + `${introduced} / ${limit}개`;
+    const detail = reason || (portion && !quota.done ? copy['jlpt.portion.rest'] : '') || (target ? target.label + ' · ' : '') + `${introduced} / ${limit}개`;
     return (
       <Task title={title} done={quota.done} detail={detail}>
-        {!reason && limit !== baseline && (
+        {!reason && !portion && limit !== baseline && (
           <div className="jlpt-adjustment">
             {limit > baseline
               ? `남은 ${time.studyDays}일 동안 나누면 오늘은 ${limit}개예요. 평소 최소량은 ${baseline}개예요.`
@@ -185,11 +207,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
         {!ready && (stale || failed ? <InlineRetry message={copy['jlpt.today.failed']} retry={stale ?? (() => retryFailed(plan))} />
           : <button type="button" className="amgi-btn amgi-btn-blue" disabled>{copy['jlpt.today.loading']}</button>)}
         {!!ready && (work.stages.length ? <>
-          <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => {
-            if (Date.now() >= plan.cutoff) return;
-            navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
-            markFromPlan();
-          }}>
+          <button type="button" className="amgi-btn amgi-btn-blue" onClick={begin}>
             <IconPlay size={18} />
             {work.started ? copy['jlpt.today.resume'] : copy['jlpt.today.start']}
           </button>
@@ -201,6 +219,8 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
             <button type="button" className="amgi-btn amgi-btn-blue" disabled={session.pending}
               onClick={() => after.drill ? drill.open() : after.skill ? session.start(after.skill) : navigate(after.path)}>{copy['jlpt.today.next'](after.label)}</button>
           )}
+          {!!portion?.rest && <button type="button" className="amgi-btn amgi-btn-secondary" disabled={!!adding}
+            onClick={() => void more()}>{copy['jlpt.portion.more'](Math.min(portion.size, portion.rest))}</button>}
         </>)}
       </PaceSummary>
       <section className="amgi-card">
@@ -213,7 +233,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
           {kanji && (
             <Task title="새 한자" done={kanji.done}
               optional={kanji.done && (!!kanji.target || !!kanji.stats.bookRemaining)}
-              detail={<>
+              detail={portion && !kanji.done ? copy['jlpt.portion.rest'] : <>
                 {kanji.target && <span>{kanji.target.label} · </span>}
                 오늘 {kanji.studied} / {kanji.block}자
                 <div>최근 7일 {kanji.week.toLocaleString()} / {kanji.weekly.toLocaleString()}자</div>
@@ -224,7 +244,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
               {kanji.done && kanji.studied < kanji.block && (
                 <div className="jlpt-adjustment">{copy[kanji.onPace ? 'kanji.onPace' : 'kanji.noStock']}</div>
               )}
-              {kanji.nudge && <div className="jlpt-adjustment">오늘은 한자 {kanji.block}자를 이어서 공부해 봐요.</div>}
+              {kanji.nudge && !portion && <div className="jlpt-adjustment">오늘은 한자 {kanji.block}자를 이어서 공부해 봐요.</div>}
               {kanji.history.carried > 0 && (
                 <div className="jlpt-adjustment">학습일이 바뀌기 전에 이어서 공부한 {kanji.history.carried}자도 포함했어요.</div>
               )}

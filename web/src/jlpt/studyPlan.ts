@@ -58,7 +58,8 @@ export function studyPlan(plan: Plan) {
     const day = plan[course];
     if (!day) continue;
     if (day.introduced) started = true;
-    if (day.done || !day.remaining || !day.target) continue;
+    // New cards rest until the pile of reviews is down.
+    if (plan.portion || day.done || !day.remaining || !day.target) continue;
     let left = day.remaining;
     for (const target of day.targets ?? [day.target]) {
       const { deckId, label, newCount } = target;
@@ -75,7 +76,7 @@ export function studyPlan(plan: Plan) {
       if (left && available > newCount) limits.push({ ...target, course, spare: available - slots });
     }
   }
-  return { stages, started, limits, blocked };
+  return { stages, started, limits, blocked, ...(plan.portion && { portion: plan.portion }) };
 }
 
 /**

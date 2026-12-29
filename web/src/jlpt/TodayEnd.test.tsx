@@ -25,3 +25,12 @@ it('offers no daily task on the day that has ended', () => {
   expect(view(false, [])).toEqual(['오늘의 JLPT로']);
   expect(view(true)).toEqual(['새 오늘 공부 시작', '오늘의 JLPT로']);
 });
+
+it('says the portion is done, offers more without the full number, and brings new cards back at the end', () => {
+  const view = (rest: number) => renderToStaticMarkup(<TodayEndView {...nothing} rollover={false} blocked={new Set()} limits={[]} next={[]}
+    portion={{ size: 100, goal: 100, done: 0, rest }} more={vi.fn()} />);
+  expect(buttons(view(492))).toEqual(['복습 100장 더 하기', '오늘의 JLPT로']);
+  expect(view(492)).not.toContain('492');
+  expect(buttons(view(12))[0]).toBe('복습 12장 더 하기');
+  expect(buttons(view(0))).toEqual(['오늘 공부 이어하기', '오늘의 JLPT로']);
+});
