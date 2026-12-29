@@ -1411,8 +1411,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     return () => window.clearInterval(id);
   }, [loop, activeCard, loading, error, nextLearnTargetMs, loadQueueAndActiveCard]);
 
-  const showTimer = Boolean(prepared?.deckConfig?.showTimer);
-
   const resolveTypeAnswerHtml = useCallback(
     async (data: PreparedCardData, typedAnswer: string): Promise<string> => {
       const rawMatches = Array.from(data.aHtmlTemplate.matchAll(TYPEANS_REGEX));
@@ -1560,6 +1558,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     ]
   );
 
+  // The seconds show on every card: a deck file can bring options with the timer off.
   // One clock drives the visible seconds, Speed Focus and the Anki review log. The
   // deck's recording limit caps the logged duration, not the live stopwatch.
   const syncTimer = useCallback(() => {
@@ -1575,14 +1574,14 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     const tick = () => {
       if (timer.frozen) return;
       const elapsed = timer.elapsed();
-      if (showTimer) updateTimerDisplay(elapsed);
+      updateTimerDisplay(elapsed);
       if (!showAnswer && speedFocusSecs > 0 && !speedFocusFiredRef.current &&
           elapsed >= speedFocusSecs * 1000 && !hasOpenModal() && document.visibilityState !== 'hidden') {
         speedFocusFiredRef.current = true;
         setSpeedFocusTriggered(true);
         if (speedFocusAutoReveal) handleShowAnswer();
       }
-      if (!timer.frozen && (showTimer || (speedFocusSecs && !speedFocusFiredRef.current))) {
+      if (!timer.frozen) {
         id = window.setTimeout(tick, Math.ceil(1000 - elapsed % 1000));
       }
     };
@@ -1592,7 +1591,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       if (frameVisible && !onBreak && !answering && !timer.frozen &&
           !hasOpenModal() && document.visibilityState !== 'hidden') {
         tick();
-      } else if (showTimer) {
+      } else {
         updateTimerDisplay(timer.elapsed());
       }
     };
@@ -1605,7 +1604,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [
-    timer, syncTimer, prepared, frameVisible, onBreak, answering, showAnswer, showTimer, redraw,
+    timer, syncTimer, prepared, frameVisible, onBreak, answering, showAnswer, redraw,
     speedFocusSecs, speedFocusAutoReveal, updateTimerDisplay, handleShowAnswer,
   ]);
 
@@ -3257,16 +3256,14 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
                 {/* Recall time and the one-tap note tools, far from the grade buttons */}
                   <div className="amgi-study-card-top-right">
-                    {showTimer && (
-                      <span ref={timerBadgeRef} className="amgi-study-timer tabular" role="timer">
-                        {showAnswer ? (
-                          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-                            <path d="M5 3v10M11 3v10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-                          </svg>
-                        ) : <IconClock size={14} aria-hidden="true" />}
-                        <span ref={timerSpanRef} />
-                      </span>
-                    )}
+                    <span ref={timerBadgeRef} className="amgi-study-timer tabular" role="timer">
+                      {showAnswer ? (
+                        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                          <path d="M5 3v10M11 3v10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+                        </svg>
+                      ) : <IconClock size={14} aria-hidden="true" />}
+                      <span ref={timerSpanRef} />
+                    </span>
 
                     {activeFlag > 0 && (
                       <button
