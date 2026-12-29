@@ -58,11 +58,12 @@ export function studyPlan(plan: Plan) {
     const day = plan[course];
     if (!day) continue;
     if (day.introduced) started = true;
-    // New cards rest until the pile of reviews is down.
-    if (plan.portion || day.done || !day.remaining || !day.target) continue;
+    // New words and grammar rest until the pile of reviews is down. New kanji keep their pace.
+    if ((plan.portion && course !== 'kanji') || day.done || !day.remaining || !day.target) continue;
     let left = day.remaining;
     for (const target of day.targets ?? [day.target]) {
       const { deckId, label, newCount } = target;
+      if (plan.portion?.held.includes(deckId)) continue;
       const available = 'available' in target ? Number(target.available) : day.available ?? target.uncapped;
       const slots = allocate(budget, target, left, available);
       // Keep later eligible targets in course order without opening their decks.

@@ -392,8 +392,9 @@ export class TodayStudy {
     const { root } = result;
     // Answers given on another device count toward the same portion.
     const portion = this.work.portion;
-    const split = portion && dailyPortion(result.rows, portion.size, portion.goal - portion.size);
-    if (portion) this.work.portion = split?.portion ?? { ...portion, rest: 0 };
+    const split = portion && dailyPortion(result.rows, portion.size, portion.goal - portion.size,
+      this.work.stages.filter(s => s.course === 'kanji' && s.slots).map(s => s.deckId));
+    if (portion) this.work.portion = split?.portion ?? { ...portion, rest: 0, held: [] };
     const { stages: reviews, blocked } = reviewStages(split?.rows ?? result.rows);
     const previous = this.stage;
     const fresh: Stage[] = [];

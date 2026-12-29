@@ -29,7 +29,7 @@ it('takes the cards of other days off the first number only for the day it was s
   expect(restingToday(prefs(), '2026-12-29', 640)).toBe(0);
   // Not known yet: the whole pile must not show first.
   expect(restingToday(prefs(492), '2026-12-30', 640)).toBeUndefined();
-  expect(restingToday({}, '2026-12-30', 640)).toBeUndefined();
+  expect(restingToday({}, '2026-12-30', 640)).toBe(0);
   const more = { 'jlpt.reviewMore': { day: '2026-12-29', cards: 100 } };
   expect(restingToday({ ...prefs(492), ...more }, '2026-12-29', 640)).toBeUndefined();
   expect(restingToday({ ...prefs(392, '1/2026-12-29/x/2026-12-29/100'), ...more }, '2026-12-29', 640)).toBe(392);

@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
-import { IconPlay } from '../ui';
+import { waitingSave } from '../context/waitingSaves';
+import { IconPlay, useToast } from '../ui';
 import { jlptMemory } from '../home/jlptLead';
 import { usePlan, type HomePlan } from './usePlan';
 import { prepareToday } from './availability';
@@ -12,7 +13,7 @@ import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
 import { dailyKey, heldBase, homeView, kanjiCount, lastSummary, readSummary, sameDaySummary, summaryId, summaryWrite, SUMMARY_PREF, validSummary,
   withKanji, type HeldSummary, type Summary } from './homePrefs';
-import { DEFAULT_DAILY, readDaily } from './settings';
+import { DEFAULT_DAILY, liftPatch, readDaily } from './settings';
 import { START_HASH } from './startOnce';
 import './jlpt.css';
 import './homeCard.css';
@@ -37,6 +38,23 @@ function kanjiFor(id: string, tree: DeckTreeNode, { day, timingToday }: HomePlan
     kanjiCache = timingToday && { id, read: readKanji(tree, day, timingToday) };
   }
   return kanjiCache?.read;
+}
+
+/** Gives every due review today and starts. Without a day the plan is still being read. */
+function Lift({ day }: { day?: string }) {
+  const { navigate, patchPrefsFromLatest } = useApp();
+  const { showToast } = useToast();
+  const [saving, setSaving] = useState(false);
+  async function lift() {
+    if (saving || !day) return;
+    setSaving(true);
+    const saved = await waitingSave(patchPrefsFromLatest(() => liftPatch(day))).catch(() => false);
+    setSaving(false);
+    if (saved) navigate(START_HASH);
+    else showToast(copy['jlpt.portion.failed'], 'error');
+  }
+  return <button type="button" className="amgi-btn amgi-btn-secondary" disabled={!day || saving}
+    onClick={() => void lift()}>{copy['jlpt.portion.all']}</button>;
 }
 
 export default function HomeCard({ day, tree, prepared, onDeadline, onResting }: { day: string; tree: DeckTreeNode; prepared?: HomePlan; onDeadline?: (at: number) => void;
@@ -133,6 +151,7 @@ export default function HomeCard({ day, tree, prepared, onDeadline, onResting }:
           <IconPlay size={18} />오늘의 JLPT 시작하기
         </button>}
       <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => navigate('#/jlpt')}>{copy['home.jlptPage']}</button>
+      {!!shown.rest && <Lift day={view.fresh && plan ? plan.day : undefined} />}
     </div>
   </section>;
 }

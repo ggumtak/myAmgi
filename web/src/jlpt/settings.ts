@@ -3,7 +3,7 @@ import type { HostPrefs } from '../host';
 import type { Portion } from './plan';
 import { clockWriter, MAX_CLOCKS, readClock } from './homePrefs';
 import { copy } from '../copy/remaining';
-import { HOME_PREF, LEVELS, type Level } from './constants';
+import { ALL_CARDS, HOME_PREF, LEVELS, type Level } from './constants';
 
 export { HOME_PREF, LEVELS, type Level };
 export interface Goal {
@@ -150,6 +150,11 @@ export function dailyPatch(before: DailySettings, after: Partial<DailySettings>)
   }
   if (after.showHome !== undefined && before.showHome !== after.showHome) patch[HOME_PREF] = after.showHome;
   return patch;
+}
+
+/** Gives every due review for the rest of this study day, or takes that back. */
+export function liftPatch(day: string, on = true): HostPrefs {
+  return { [MORE_PREF]: on ? { day, cards: ALL_CARDS } : null };
 }
 
 /** Adds another portion today. Writing it twice from the same screen adds it once. */

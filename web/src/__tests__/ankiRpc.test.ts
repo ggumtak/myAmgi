@@ -3666,7 +3666,7 @@ describe('Today with reviews first', () => {
     // A sync reads everything again. The answered card still counts.
     await flow.refresh(2);
     expect(flow.counts).toEqual({ reviews: 9, fresh: 0, learning: 1, total: 10 });
-    expect(flow.work.portion).toEqual({ size: 10, goal: 10, done: 1, rest: 10, limited: 0 });
+    expect(flow.work.portion).toEqual({ size: 10, goal: 10, done: 1, rest: 10, limited: 0, held: [a.deck, b.deck] });
     expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
     expect(flow.counts).toEqual({ reviews: 10, fresh: 0, learning: 0, total: 10 });
     seen.clear();
@@ -3681,7 +3681,7 @@ describe('Today with reviews first', () => {
     expect((await read()).filter(([id]) => !seen.has(id))).toEqual(cards.filter(([id]) => !seen.has(id)));
     expect((await daily()).stages).toEqual([]);
 
-    expect(flow.work.portion).toEqual({ size: 10, goal: 10, done: 10, rest: 10, limited: 0 });
+    expect(flow.work.portion).toEqual({ size: 10, goal: 10, done: 10, rest: 10, limited: 0, held: [a.deck, b.deck] });
 
     // Undoing the last answer gives back exactly that card, also after the end.
     expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
@@ -3702,6 +3702,27 @@ describe('Today with reviews first', () => {
     // Every review is done, so the new cards are back.
     expect((await daily(10)).stages.map(s => s.course)).toEqual(['words']);
     expect(await presets()).toEqual(before);
+  });
+
+  it('gives new kanji after the portion from a deck whose reviews all fit, and never more than the portion', { timeout: 60000 }, async ctx => {
+    if (!proc) return ctx.skip();
+    const near = await wordDeck('Kanji near', 1, 4, 6), far = await wordDeck('Kanji far', 1, 20, 0);
+    ctx.onTestFinished(async () => { await decks.removeDecks([near.deck, far.deck]); });
+    const cutoff = (await timing()).cutoff * 1000;
+    const { today, reviews, progress } = await loadSnapshot(undefined, undefined, DEFAULT_GOAL, undefined, undefined, true);
+    const target = { deckId: near.deck, label: 'K', newCount: 5, uncapped: 6, available: 6 };
+    const kanji = { introduced: 0, target, targets: [target], available: 6, stats: { basic: 500, basicStarted: 0, bookRemaining: 0 },
+      history: { counts: Array(14).fill(0), carried: 0, oldest: 9 }, related: [], upcoming: 0, query: '' } as never;
+    const plan = checklist({ ...today, reviews: reviews!, kanji }, '2027-01-01', DEFAULT_GOAL, { ...DEFAULT_DAILY, reviewCap: 10 }, 0, progress);
+    expect(plan.portion).toMatchObject({ rest: 14, held: [far.deck] });
+    const flow = new TodayStudy(studyPlan(plan), cutoff, 1, 'N2', true);
+    const queues: number[] = [];
+    for (let entry = await head(flow); entry; entry = await head(flow)) {
+      queues.push(entry.card!.queue!);
+      await answer(flow, entry);
+      if (queues.length === 3) await flow.refresh(2);
+    }
+    expect(queues).toEqual([...Array(10).fill(2), ...Array(5).fill(0)]);
   });
 
   it('fills the places of hidden cards, and never counts a step from yesterday as one of the due reviews', { timeout: 60000 }, async ctx => {
@@ -3729,16 +3750,20 @@ describe('Today with reviews first', () => {
         sql: `insert into revlog(id,cid,usn,ease,ivl,lastIvl,factor,time,type) values(${at},${cid},-1,3,-600,${last},0,1000,0)` })),
     });
     await search.updateCards([{ ...await search.getCard(ids[21]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
-    await log(start - 600000, 0);
+    await log(start - 1200000, 0);
     await log(start + 60000, -600);
     const carried = (await read(17)).reviews.rows.words!;
     expect(carried.finished).toBe(11);
     expect((await read(17)).portion).toBeUndefined();
-    // A step of a day or more waits among the due reviews, so it does count.
+    // One that ran past the end of yesterday was among the due reviews this morning, like a step of a day.
+    await search.updateCards([{ ...await search.getCard(ids[20]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
+    await log(start - 300000, 0, ids[20]);
+    await log(start + 60002, -600, ids[20]);
+    expect((await read(17)).portion).toMatchObject({ done: 11, rest: 1 });
     await search.updateCards([{ ...await search.getCard(ids[22]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
     await log(start - 600001, 0, ids[22]);
     await log(start + 60001, -86400, ids[22]);
-    expect((await read(17)).portion).toMatchObject({ done: 11, rest: 1 });
+    expect((await read(17)).portion).toMatchObject({ done: 12, rest: 2 });
   });
 
   it('asks the engine as often as ordinary study does', { timeout: 30000 }, async ctx => {

@@ -22,6 +22,7 @@ export const templateNames = 'tpl as materialized (select ntid,ord,name from tem
 // The engine treats commands without a leading SELECT as writes and clears
 // undo history. Keep the outer SELECT even when using a read-only CTE.
 // Steps carried over from yesterday were never among today's due reviews, so they are counted apart.
+// A step that ran past the end of its own day became a due review instead.
 // Only due or rated cards need a tier. Include non-JLPT cards in the deck
 // totals so the UI can disclose unavoidable mixed queues.
 export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
@@ -30,8 +31,10 @@ export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
     select cid from revlog where id>=? and ease>0 and type in (0,1,2)
     group by cid having min(type)>0 or exists(select 1 from revlog old where old.cid=revlog.cid and old.id<? and old.ease>0)
   ), carried as materialized (
-    select cid from rated where (select lastIvl from revlog f where f.cid=rated.cid and f.id>=? and f.ease>0
-      and f.type in (0,1,2) order by f.id limit 1) between -86399 and -1
+    select cid from (select cid,
+      (select -lastIvl*1000 from revlog f where f.cid=rated.cid and f.id>=? and f.ease>0 and f.type in (0,1,2) order by f.id limit 1) as step,
+      (select max(id) from revlog o where o.cid=rated.cid and o.id<? and o.ease>0) as last from rated)
+    where step between 1000 and 86399000 and last+step<? and (?-1-last)/86400000=(?-1-last-step)/86400000
   ), classified as materialized (
     select c.id, c.did, c.due, c.queue, case when nt.name=? then 'basic' when nt.name=? then 'book'
       when nt.name=? then 'questions'
@@ -56,7 +59,7 @@ export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
     sum(state=1 and queue=3),group_concat(case when state in (2,3) then id||':'||due end),
     sum(carriedToday)
     from classified where state is not null group by did,kind,level)`,
-    [clock.start,clock.start,clock.start,kanjiTypes.basic,kanjiTypes.book,questions,words,grammar,words,grammar,
+    [clock.start,clock.start,...Array<number>(5).fill(clock.start),kanjiTypes.basic,kanjiTypes.book,questions,words,grammar,words,grammar,
       kanjiTypes.basic,kanjiTypes.book,questions,clock.today,now,clock.cutoff,clock.today,clock.cutoff,clock.today,clock.cutoff],signal);
 }
 

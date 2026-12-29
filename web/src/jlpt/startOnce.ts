@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Skill } from './companion';
 
 export const PLAN_HASH = '#/jlpt';
@@ -27,7 +27,9 @@ export function useStartOnce(failed: boolean) {
   const [behind, setBehind] = useState<'no' | 'going' | 'there'>(() => on && marked() ? 'going' : 'no');
   const looked = useRef(false);
   const cancel = useCallback(() => setWish(undefined), []);
-  useEffect(() => {
+  // Before any effect of the page below: with a plan already read, that one opens the session at once,
+  // and this address written after it would lead back here.
+  useLayoutEffect(() => {
     if (wish) window.history.replaceState(window.history.state, '', PLAN_HASH);
   }, []);
   useEffect(() => {

@@ -60,7 +60,7 @@ export function DailyGoal({ goal, streak, pending = false, held = false, due: kn
           {detail && <span className="amgi-goal-detail" data-waiting={waiting || undefined}>{detail}</span>}
           {(waiting || (streak && !progress.restDay)) && (
             <span className="amgi-progress" aria-hidden="true">
-              <span className="amgi-progress-fill" style={{ width: (progress.value * 100) + '%' }} />
+              <span className="amgi-progress-fill" style={{ width: (known === undefined ? 0 : progress.value * 100) + '%' }} />
             </span>
           )}
         </span>
@@ -69,7 +69,7 @@ export function DailyGoal({ goal, streak, pending = false, held = false, due: kn
       {streak && (
         <button className="amgi-week-link" type="button" inert={held} onClick={onStreak}>
           <span className="amgi-week-heading">
-            {game ? <game.WeekHeading streak={streak} due={due} /> : <strong>최근 7일 학습 기록</strong>}
+            {game ? <game.WeekHeading streak={streak} due={known ?? 1} /> : <strong>최근 7일 학습 기록</strong>}
             <span>기록 보기<IconChevronRight size={15} /></span>
           </span>
           <StreakWeek days={streak.weekDays} />

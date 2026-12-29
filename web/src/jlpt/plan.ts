@@ -4,6 +4,7 @@ import type { KanjiDay } from './kanji';
 import { skillTarget, type Skill } from './companion';
 import type { questionSlot } from './questions/logic';
 import type { DailySettings, Goal } from './settings';
+import { ALL_CARDS } from './constants';
 
 const DAY = 86_400_000;
 export const WINDOW = 14;
@@ -163,17 +164,32 @@ export function reviewPlan(rows: Today['reviews']) {
   return { rows, due, remaining, total, finished, deferred, incomplete, grammar, optional, current, target, label };
 }
 
-/** Today's share of a review backlog. `rest` is what stays due beyond it, `limited` what a deck's daily limit holds back. */
-export interface Portion { size: number; goal: number; done: number; rest: number; limited: number }
+/** The decks a sitting takes its new cards from. */
+function newDecks(kanji?: ReturnType<typeof kanjiPlan>) {
+  let left = kanji?.remaining ?? 0;
+  return (kanji?.targets ?? (kanji?.target ? [kanji.target] : [])).flatMap(target => {
+    const given = Math.min(left, target.newCount, 'available' in target ? Number(target.available) : target.uncapped);
+    left -= given;
+    return given ? [target.deckId] : [];
+  });
+}
+
+/**
+ * Today's share of a review backlog. `rest` is what stays due beyond it, `limited` what a deck's daily limit holds back.
+ * `held` are the decks with a part of `rest`. The engine serves their reviews before their new cards.
+ */
+export interface Portion { size: number; goal: number; done: number; rest: number; limited: number; held: number[] }
 
 /**
  * Splits the due reviews when more than `size` were due today, counting those already answered.
  * Each deck gets its share of the whole day, so a new read after some answers keeps the same shares.
+ * Reviews of the decks in `first` come first, so that the new cards behind them can be reached.
  * Only the counts change: no card is moved, buried or rescheduled.
  */
-export function dailyPortion(rows: Today['reviews'], size: number, more = 0): { rows: Today['reviews']; portion: Portion } | undefined {
+export function dailyPortion(rows: Today['reviews'], size: number, more = 0, first: readonly number[] = []): { rows: Today['reviews']; portion: Portion } | undefined {
   const steps = reviewOrder.flatMap(kind => rows[kind]?.steps ?? []);
-  const shares = steps.map(step => ({ greens: step.greens ?? step.due, rated: step.rated ?? 0, given: 0 }));
+  const shares = steps.map(step => ({ greens: step.greens ?? step.due, rated: step.rated ?? 0, given: 0,
+    first: first.includes(step.deckId!) }));
   const due = shares.reduce((n, s) => n + s.greens, 0);
   const done = shares.reduce((n, s) => n + s.rated, 0);
   if (!size || !due || due + done <= size) return;
@@ -183,7 +199,7 @@ export function dailyPortion(rows: Today['reviews'], size: number, more = 0): { 
   if (left === due) for (const s of shares) s.given = s.greens;
   else for (let i = 0; i < left; i++) {
     let next: typeof shares[number] | undefined;
-    for (const s of shares) if (s.given < s.greens && (!next || filled(s) < filled(next))) next = s;
+    for (const s of shares) if (s.given < s.greens && (!next || (s.first === next.first ? filled(s) < filled(next) : s.first))) next = s;
     next!.given++;
   }
   const split: Today['reviews'] = { ...rows };
@@ -203,7 +219,8 @@ export function dailyPortion(rows: Today['reviews'], size: number, more = 0): { 
       target: first && { ...first, deckId: first.deckId!, mixed: !!first.mixed } };
   }
   return { rows: split, portion: { size, goal, done, rest: due - left,
-    limited: steps.reduce((n, s) => n + (s.limited ?? 0), 0) } };
+    limited: steps.reduce((n, s) => n + (s.limited ?? 0), 0),
+    held: [...new Set(steps.flatMap((s, i) => shares[i].given < shares[i].greens && s.deckId ? [s.deckId] : []))] } };
 }
 
 export function reviewTitle(target: NonNullable<ReviewRow['target']>) {
@@ -254,9 +271,10 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const grammar = quota(day.grammar, daily.grammar, pace.grammar.remaining, time);
   const kanji = day.kanji && kanjiPlan(day.kanji, daily.kanjiWeekly);
   const all = reviewPlan(day.reviews);
+  const kanjiDecks = newDecks(kanji);
   // Where a preset puts reviews behind NEW, resting the new cards would hold those reviews back too.
   const split = reviewOrder.some(kind => day.reviews[kind]?.steps?.some(s => s.blocked)) ? undefined
-    : dailyPortion(day.reviews, daily.reviewCap, daily.more?.day === date ? daily.more.cards : 0);
+    : dailyPortion(day.reviews, daily.reviewCap, daily.more?.day === date ? daily.more.cards : 0, kanjiDecks);
   const portion = split?.portion;
   const reviews = split ? reviewPlan(split.rows) : all;
   const sitting = kanji ? Math.min(kanji.block, kanji.studied + kanji.remaining) : 0;
@@ -269,8 +287,9 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const done = [!reviews.incomplete && !reviews.due, kanji?.done, words.done, grammar.done, slot?.done, practiced(skills, minutes)].filter(Boolean).length;
   const open = openPractice(slot, skills, minutes, hasPractice, prioritizePractice);
   const next = reviews.current ? (reviews.target ? '오늘 복습' : null)
-    : portion ? open[0] ?? null : kanji?.remaining ? '새 한자' : words.target ? '새 단어' : grammar.target ? '기본 문법' : open[0] ?? null;
-  return { time, reviews, portion, stop, kanji, words, grammar, total, done, next, open, skills, pace, slot };
+    : kanji?.remaining && (!portion || kanjiDecks.some(id => !portion.held.includes(id))) ? '새 한자'
+      : portion ? open[0] ?? null : words.target ? '새 단어' : grammar.target ? '기본 문법' : open[0] ?? null;
+  return { time, reviews, backlog: day.reviews, portion, lifted: !!portion && portion.goal >= ALL_CARDS, stop, kanji, words, grammar, total, done, next, open, skills, pace, slot };
 }
 
 export const breakdown = {

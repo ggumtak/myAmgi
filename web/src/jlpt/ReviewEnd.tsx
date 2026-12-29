@@ -12,10 +12,10 @@ type Result = Awaited<ReturnType<typeof nextReview>>;
 type Props = { deckId: number; atNew: boolean; capReached?: boolean; leave: () => void;
   resume: (work?: NewWork) => Promise<boolean> };
 
-export function reviewEndRead(deckId: number, daily?: ReturnType<typeof readDaily>) {
+export function reviewEndRead(deckId: number, daily?: ReturnType<typeof readDaily>, first = false) {
   let deferDeck = false;
   const read = optionalRead(async signal => {
-    const result = await nextReview(deckId, signal, deferDeck, daily);
+    const result = await nextReview(deckId, signal, deferDeck, daily, first);
     signal.throwIfAborted();
     deferDeck = false;
     return result;
@@ -50,12 +50,13 @@ export function watchBoundary(at: number, refresh: () => void, expire = snapshot
 }
 
 export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: Props) {
-  const { collectionVersion, prefs, prefsHydrated } = useApp();
+  const { collectionVersion, prefs, prefsHydrated, info } = useApp();
+  const first = info?.todayReviewsFirstV1 === true;
   const busy = useRef(false);
   // Only changes to daily settings affect the recommendation.
   const dailyKey = prefsHydrated ? JSON.stringify(readDaily(prefs)) : '';
-  const source = useMemo(() => reviewEndRead(deckId, dailyKey ? JSON.parse(dailyKey) : undefined),
-    [collectionVersion, deckId, dailyKey]);
+  const source = useMemo(() => reviewEndRead(deckId, dailyKey ? JSON.parse(dailyKey) : undefined, first),
+    [collectionVersion, deckId, dailyKey, first]);
   const state = useSyncExternalStore(source.subscribe, source.get, source.get);
   const result = state.pending ? undefined : state.failed ? null : state.value;
   const current = useRef<typeof source | null>(null);

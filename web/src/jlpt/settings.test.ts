@@ -220,7 +220,7 @@ describe('JLPT settings', () => {
   });
 
   it('adds a portion for one day, once however often the same screen writes it', () => {
-    const portion = { size: 100, goal: 100, done: 98, rest: 400, limited: 0 };
+    const portion = { size: 100, goal: 100, done: 98, rest: 400, limited: 0, held: [1] };
     const patch = morePatch('2026-12-29', portion);
     expect(morePatch('2026-12-29', portion)).toEqual(patch);
     expect(readDaily(patch).more).toEqual({ day: '2026-12-29', cards: 100 });

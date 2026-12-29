@@ -28,6 +28,8 @@ export function restingToday(prefs: HostPrefs, day: string | undefined, due: num
   const cap = prefs['jlpt.reviewCap'] ?? 100;
   if (!cap || (typeof cap === 'number' && due <= cap)) return 0;
   const stored = prefs[JLPT_SUMMARY];
+  // Nobody studied JLPT here yet, so there is nothing to wait for.
+  if (!stored) return 0;
   if (!day || !record(stored) || typeof stored.id !== 'string' || !record(stored.summary) || stored.id.split('/')[1] !== day) return;
   // More reviews were added since it was stored.
   const more = prefs['jlpt.reviewMore'];

@@ -528,11 +528,15 @@ describe('JLPT home entry', () => {
 it('counts for Home only what today asks for while the reviews are split', () => {
   const node = (deckId: number, reviewCount: number, newCount: number, children: unknown[] = []) =>
     ({ deckId, reviewCount, newCount, learnCount: 0, children });
+  const target = (deckId: number) => ({ deckId, label: 'N', newCount: 20, uncapped: 50, available: 50 });
+  const rows = (...greens: [number, number][]) => ({ words: { due: 0, steps: greens.map(([deckId, due]) => ({ deckId, label: 'N', due, greens: due, reds: [] })) } });
+  const plan = (backlog: object, left: object, total: number) => ({ ...targetPlan('N3'), reviews: { total, rows: left }, backlog,
+    portion: { size: 100, goal: 100, done: 0, rest: 1, limited: 0, held: [2] }, words: { targets: [target(2)] }, grammar: { targets: [target(3)] } }) as never;
   // The parent lets 20 of its 40 new cards through. Deck 5 is not a part of JLPT.
   const tree = node(0, 0, 0, [node(1, 592, 20, [node(2, 592, 20), node(3, 0, 20)]), node(5, 7, 9)]) as never;
-  const target = (deckId: number) => ({ deckId, label: 'N', newCount: 20, uncapped: 50, available: 50 });
-  const plan = { ...targetPlan('N3'), reviews: { total: 100, rows: {} }, portion: { size: 100, goal: 100, done: 0, rest: 492, limited: 0 },
-    words: { targets: [target(2)] }, grammar: { targets: [target(3)] } } as never;
   // 592 + 20 + 7 + 9 are due in all, and 100 + 7 + 9 are left for today.
-  expect(withKanji(plan, undefined, undefined, tree).portion).toBe(628 - 116);
+  expect(withKanji(plan(rows([2, 592]), rows([2, 100]), 100), undefined, undefined, tree).portion).toBe(628 - 116);
+  // A limit of the parent shows 100 of 300. What it hides already is never taken from another deck.
+  const limited = node(0, 0, 0, [node(1, 100, 0, [node(2, 200, 0), node(3, 100, 0)]), node(5, 48, 0)]) as never;
+  expect(withKanji(plan(rows([2, 200], [3, 100]), rows([2, 0], [3, 0]), 0), undefined, undefined, limited).portion).toBe(100);
 });
