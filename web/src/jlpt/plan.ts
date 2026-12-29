@@ -55,7 +55,7 @@ export interface ReviewStep {
   later?: number;
   tomorrow?: number;
   finished?: number;
-  // Reviews answered today, also those that need another step.
+  // Due reviews answered today, also those that need another step.
   rated?: number;
   limited?: number;
   blocked?: number;
@@ -163,8 +163,8 @@ export function reviewPlan(rows: Today['reviews']) {
   return { rows, due, remaining, total, finished, deferred, incomplete, grammar, optional, current, target, label };
 }
 
-/** Today's share of a review backlog. `rest` is what stays due beyond it. */
-export interface Portion { size: number; goal: number; done: number; rest: number }
+/** Today's share of a review backlog. `rest` is what stays due beyond it, `limited` what a deck's daily limit holds back. */
+export interface Portion { size: number; goal: number; done: number; rest: number; limited: number }
 
 /**
  * Splits the due reviews when more than `size` were due today, counting those already answered.
@@ -202,7 +202,8 @@ export function dailyPortion(rows: Today['reviews'], size: number, more = 0): { 
     split[kind] = { ...row, steps: parts, due: Math.max(0, row.due - held),
       target: first && { ...first, deckId: first.deckId!, mixed: !!first.mixed } };
   }
-  return { rows: split, portion: { size, goal, done, rest: due - left } };
+  return { rows: split, portion: { size, goal, done, rest: due - left,
+    limited: steps.reduce((n, s) => n + (s.limited ?? 0), 0) } };
 }
 
 export function reviewTitle(target: NonNullable<ReviewRow['target']>) {
@@ -259,7 +260,8 @@ export function checklist(day: Today, date: string, goal: Goal, daily: DailySett
   const portion = split?.portion;
   const reviews = split ? reviewPlan(split.rows) : all;
   const sitting = kanji ? Math.min(kanji.block, kanji.studied + kanji.remaining) : 0;
-  const stop = reviews.incomplete || kanjiPending ? undefined : stoppingPoint(all.remaining, all.finished,
+  const stop = reviews.incomplete || kanjiPending ? undefined
+    : portion ? { limit: portion.size, finished: all.finished, days: null } : stoppingPoint(all.remaining, all.finished,
     daily.minutes, sitting, words.active ? words.limit : 0, grammar.active ? grammar.limit : 0,
     slot?.available || slot?.done ? 15 : 0, all.total - all.remaining);
   const total = Number(hasPractice) + Number(!reviews.incomplete) + Number(words.active) + Number(grammar.active) + Number(!!kanji?.active)

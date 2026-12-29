@@ -1,4 +1,7 @@
+import type { DeckTreeNode } from '../anki/decks';
+import { scheduledTotal } from '../components/decks/deckListLogic';
 import type { HostPrefs } from '../host';
+import { findDeck } from './deckTarget';
 import { DEFAULT_DAILY, LEVELS, readDaily, validDate, type DailySettings, type Goal, type Level } from './settings';
 import { checklist, paceStatus, timeline } from './plan';
 import { offer, studyPlan } from './studyPlan';
@@ -91,6 +94,20 @@ export function clockWriter(stamp: string, goal: Goal, at: number) {
   };
 }
 
+/**
+ * Due cards the session leaves for another day. Home takes them off the number it opens with, while the
+ * deck list keeps Anki's counts. That number caps each top-level deck, so its limits hold here too.
+ */
+function restingCards({ portion, kanji, words, grammar, reviews }: Pick<Plan, 'portion' | 'kanji' | 'words' | 'grammar' | 'reviews'>,
+  tree?: DeckTreeNode) {
+  if (!portion) return;
+  if (!tree) return portion.rest;
+  const decks = new Set([kanji, words, grammar].flatMap(day => day?.targets ?? (day?.target ? [day.target] : [])).map(t => t.deckId));
+  const fresh = tree.children.reduce((n, top) => n + Math.min(top.newCount ?? 0,
+    [...decks].reduce((sum, id) => sum + (findDeck(top as DeckTreeNode, id)?.newCount ?? 0), 0)), 0);
+  return Math.max(0, Math.min(portion.rest + fresh, scheduledTotal(tree) - reviews.total));
+}
+
 /** Counts the new cards a session gives, like Today, not the ones a deck limit holds back. */
 export function summary(plan: Plan, work = studyPlan(plan)) {
   const { goal, pace, time, reviews } = plan;
@@ -99,6 +116,7 @@ export function summary(plan: Plan, work = studyPlan(plan)) {
     due: reviews.total, words: offer(plan, work, 'words').given, grammar: offer(plan, work, 'grammar').given,
     started: pace.words.started, count: pace.words.started + pace.words.remaining,
     next: reviews.label || '',
+    ...(plan.portion && { portion: restingCards(plan) }),
   };
 }
 /** `kanji` and `end` need their own read after the first paint. Both are absent until it is done. */
@@ -111,7 +129,7 @@ export type Summary = ReturnType<typeof summary> & {
 const ends = ['done', 'order', 'limit'];
 
 /** Adds the new kanji and the end of the day. Until they are read (undefined), `last` from the same day stands in. */
-export function withKanji(plan: Plan, day: KanjiDay | null | undefined, last?: Summary): Summary {
+export function withKanji(plan: Plan, day: KanjiDay | null | undefined, last?: Summary, tree?: DeckTreeNode): Summary {
   const none = { introduced: 0 };
   const kanji = day ? checklist({ reviews: {}, kanji: day, words: none, grammar: none }, plan.day, plan.goal,
     plan.daily, 0, plan.progress).kanji : undefined;
@@ -120,16 +138,18 @@ export function withKanji(plan: Plan, day: KanjiDay | null | undefined, last?: S
   const { stages, blocked, limits } = work;
   const known = day === undefined ? last?.kanji : !kanji ? 'none' : kanji.done && kanji.target ? 'optional' : offer(counted, work, 'kanji').given;
   const end = stages.length ? undefined : day === undefined ? last?.end : blocked.size ? 'order' : limits.length ? 'limit' : 'done';
-  return { ...summary(plan, work), ...(known !== undefined && { kanji: known }), ...(end && { end }),
+  const portion = day === undefined ? last?.portion ?? restingCards(plan, tree) : restingCards(counted, tree);
+  return { ...summary(plan, work), ...(plan.portion && { portion }), ...(known !== undefined && { kanji: known }), ...(end && { end }),
     ...(end === 'limit' && { next: (day === undefined ? last!.next : limits[0].label).slice(0, MAX_LABEL) }) };
 }
 const summaryKeys: (keyof Summary)[] = ['level', 'date', 'countdown', 'status', 'due', 'words', 'grammar', 'started', 'count', 'next'];
 
 export function validSummary(value: unknown, id: string): value is Summary {
   if (!isObject(value)) return false;
-  const { kanji, end, ...amounts } = value;
+  const { kanji, end, portion, ...amounts } = value;
   if (!exactKeys(amounts, summaryKeys)) return false;
   if ('kanji' in value && kanji !== 'optional' && kanji !== 'none' && !(Number.isSafeInteger(kanji) && Number(kanji) >= 0)) return false;
+  if ('portion' in value && !(Number.isSafeInteger(portion) && Number(portion) >= 0)) return false;
   if ('end' in value && !ends.includes(end as string)) return false;
   const s = value as Summary;
   const [, day, , level, date] = id.split('/');
@@ -187,7 +207,7 @@ export function summaryWrite(latest: HostPrefs, id: string, value: Summary): Hos
   const daily = readDaily(latest);
   if (!daily.showHome || !id.endsWith('/' + dailyKey(daily)) || !validSummary(value, id)) return {};
   const stored = readSummary(latest, id);
-  return stored && [...summaryKeys, 'kanji' as const, 'end' as const].every(k => stored[k] === value[k]) ? {} : summaryPatch(id, value);
+  return stored && [...summaryKeys, 'kanji' as const, 'end' as const, 'portion' as const].every(k => stored[k] === value[k]) ? {} : summaryPatch(id, value);
 }
 
 /** The last summary this Home card showed, kept so a reload after study does not unmount it. */

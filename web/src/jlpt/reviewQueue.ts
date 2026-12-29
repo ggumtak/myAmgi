@@ -109,7 +109,7 @@ export async function readOrder(signal?: AbortSignal, root?: DeckTreeNode, query
 
 export type Bucket = [deck: string | number, kind: ReviewKind | '', level: string, review: number,
   learning: number, later: number, buried: number, finished: number, readyAt?: number | null, rated?: number,
-  dayLearning?: number, intraday?: string | null];
+  dayLearning?: number, intraday?: string | null, carried?: number];
 
 export function beforeNew(reviews: number, fresh: number, mix: number) {
   if (!fresh || mix === 1) return reviews;
@@ -222,7 +222,7 @@ export function reviewRows(root: DeckTreeNode, buckets: Bucket[], goal: Level,
         if (own || learn || tomorrow || sum(5) || sum(7) || reds.length) group.push({
           greens: accessible, reds,
           deckId: did, label, level, due, mixed, tomorrow, finished: sum(7), later: sum(5),
-          rated: local.reduce((n, b) => n + (b[9] ?? 0), 0) || undefined, limited, blocked,
+          rated: local.reduce((n, b) => n + (b[9] ?? 0) - (b[12] ?? 0), 0) || undefined, limited, blocked,
         });
       }
       // A parent may contain cards of its own. Drain leaf decks first.

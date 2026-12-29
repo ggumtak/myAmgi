@@ -47,7 +47,7 @@ function Task({ title, done, detail, optional, children }: {
   );
 }
 
-function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { optional?: boolean }) {
+function Reviews({ reviews, portion, optional = false }: Pick<Plan, 'reviews'> & Partial<Pick<Plan, 'portion'>> & { optional?: boolean }) {
   const { navigate } = useApp();
   const { rows } = reviews;
   const due = reviews.total;
@@ -72,7 +72,7 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
             {!!step.tomorrow && step.tomorrow > (step.limited ?? 0) && ` · 내일 ${step.tomorrow - (step.limited ?? 0)}장`}
           </span>
           {count ? <strong>{count.toLocaleString()}장</strong>
-            : step.finished ? <strong>완료</strong> : null}
+            : step.finished && !portion?.rest ? <strong>완료</strong> : null}
           {!!step.blocked && <button type="button" className="amgi-btn amgi-btn-secondary"
             onClick={() => navigate(`#/deck-options/${step.deckId}`)}>덱 설정</button>}
           {optional && target && <button type="button" className="amgi-btn amgi-btn-secondary" aria-label={reviewTitle(target) + ' 복습 시작'}
@@ -86,7 +86,7 @@ function Reviews({ reviews, optional = false }: Pick<Plan, 'reviews'> & { option
     <li className="jlpt-task jlpt-reviews">
       <div className="jlpt-task-name">
         <Check done={!incomplete && !due} />
-        <h3>복습{due ? ` ${due.toLocaleString()}장${incomplete ? '+' : ''}` : !incomplete && ' · 완료'}</h3>
+        <h3>{!due && portion?.rest ? copy['jlpt.portion.heading'] : <>복습{due ? ` ${due.toLocaleString()}장${incomplete ? '+' : ''}` : !incomplete && ' · 완료'}</>}</h3>
       </div>
       {reviewOrder.map(row)}
     </li>
@@ -124,7 +124,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
   const offers = useMemo(() => ({ kanji: offer(plan, work, 'kanji'), words: offer(plan, work, 'words'), grammar: offer(plan, work, 'grammar') }), [plan, work]);
   const amounts = { kanji: offers.kanji.given, words: plan.failedCourses?.has('words') ? words.remaining : offers.words.given,
     grammar: plan.failedCourses?.has('grammar') ? grammar.remaining : offers.grammar.given };
-  const extra = kanji?.done && kanji.target?.newCount ? kanji.target : undefined;
+  const extra = !portion && kanji?.done && kanji.target?.newCount ? kanji.target : undefined;
   const optionalIncomplete = optionalKinds.some(kind => reviews.rows[kind]?.retry || reviews.rows[kind]?.pending);
   useEffect(() => {
     if (!start?.on || !start.settled) return;
@@ -226,7 +226,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
       <section className="amgi-card">
         <h2 className="jlpt-title">{copy['jlpt.today.cardsTitle']}</h2>
         <ul className="jlpt-tasks">
-          <Reviews reviews={reviews} />
+          <Reviews reviews={reviews} portion={portion} />
           {plan.kanjiError && (
             <li className="jlpt-task"><InlineRetry message={plan.kanjiError} retry={plan.retryKanji} /></li>
           )}

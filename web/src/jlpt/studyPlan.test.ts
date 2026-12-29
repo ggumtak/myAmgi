@@ -49,7 +49,7 @@ const planned = (reviews: Today['reviews'], daily = {}) => checklist({ reviews, 
 
 it('gives 100 of 592 reviews, shared by the decks, and no new cards', () => {
   const plan = planned({ words: row(step(1, 392), step(2, 100)), basic: row(step(3, 100)) });
-  expect(plan.portion).toEqual({ size: 100, goal: 100, done: 0, rest: 492 });
+  expect(plan.portion).toEqual({ size: 100, goal: 100, done: 0, rest: 492, limited: 0 });
   expect(plan.reviews.total).toBe(100);
   const work = studyPlan(plan);
   expect(work.stages.map(s => [s.course, s.deckId, s.greens])).toEqual([['review', 1, 66], ['review', 2, 17], ['review', 3, 17]]);
@@ -69,18 +69,18 @@ it('leaves a day of 100 reviews and its new cards alone, and turns off at zero',
 it('counts the answers of the day and keeps the shares after a new read', () => {
   // A lapse is answered too, though its next step is still to come.
   const split = dailyPortion({ words: row(step(1, 340, 52, [[7, 1]]), step(2, 100)), basic: row(step(3, 100)) }, 100);
-  expect(split!.portion).toEqual({ size: 100, goal: 100, done: 52, rest: 492 });
+  expect(split!.portion).toEqual({ size: 100, goal: 100, done: 52, rest: 492, limited: 0 });
   expect(greens(split)).toEqual([14, 17, 17]);
   const done = dailyPortion({ words: row(step(1, 326, 66), step(2, 83, 17)), basic: row(step(3, 83, 17)) }, 100);
   expect(greens(done)).toEqual([0, 0, 0]);
-  expect(done!.portion).toEqual({ size: 100, goal: 100, done: 100, rest: 492 });
+  expect(done!.portion).toEqual({ size: 100, goal: 100, done: 100, rest: 492, limited: 0 });
   expect(done!.rows.words).toMatchObject({ due: 0, target: undefined });
 });
 
 it('adds 100 more today only, until every review is done and new cards return', () => {
   const rows = { words: row(step(1, 492, 100)) };
   expect(studyPlan(planned(rows)).stages).toEqual([]);
-  expect(planned(rows, { more: { day: today, cards: 100 } }).portion).toEqual({ size: 100, goal: 200, done: 100, rest: 392 });
+  expect(planned(rows, { more: { day: today, cards: 100 } }).portion).toEqual({ size: 100, goal: 200, done: 100, rest: 392, limited: 0 });
   expect(planned(rows, { more: { day: '2026-12-28', cards: 100 } }).reviews.total).toBe(0);
   expect(planned({ words: row(step(1, 92, 500)) }, { more: { day: today, cards: 500 } }).portion).toMatchObject({ goal: 600, rest: 0 });
   const cleared = planned({ words: row(step(1, 0, 592)) }, { more: { day: today, cards: 500 } });

@@ -38,7 +38,9 @@ export const copy = {
   // Neon. A daily portion of reviews while many are due.
   'jlpt.portion.done': '오늘 분량의 복습을 마쳤어요. 남은 복습은 다음 날 이어지니 여기까지 해도 괜찮아요.',
   'jlpt.portion.more': (count: number) => `복습 ${count.toLocaleString()}장 더 하기`,
-  'jlpt.portion.cleared': '쌓여 있던 복습을 모두 마쳤어요. 이제 새 카드도 다시 공부할 수 있어요.',
+  'jlpt.portion.cleared': '쌓인 복습을 모두 마쳤어요. 오늘 새 카드가 있다면 이어서 볼 수 있어요.',
+  'jlpt.portion.heading': '복습 · 오늘 분량 완료',
+  'jlpt.portion.week': '이번 주에는 하루 분량 복습만 해도 충분해요.',
   'jlpt.portion.rest': '복습을 먼저 하는 동안 잠시 쉬어요',
   'jlpt.portion.active': '쌓인 복습을 하루 분량씩 나눠서 보여드려요',
   'jlpt.portion.setting': '하루 복습 분량 (장)',
@@ -84,6 +86,7 @@ export const copy = {
   'loop.orderHelp': '남은 복습을 먼저 보려면 덱 설정 › 고급 설정 › 카드 표시 순서 › 새 카드와 복습 순서에서 \'복습 완료 후 새 카드 표시\'로 바꿔 주세요.',
   'loop.options': '덱 설정',
   'read.stale': '이전에 불러온 내용이에요.',
+  'home.scheduledWait': '예정된 카드 …',
   'home.scheduled': (count: number) => `예정된 카드 ${count.toLocaleString()}장`,
   'home.answers': (count: number, duration: string) => `오늘 ${count.toLocaleString()}번 답했어요 · ${duration}`,
   // Neon. The goal card counts every deck, so its number is not added to the one on the JLPT card.

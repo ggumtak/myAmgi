@@ -5,7 +5,7 @@ import type { checklist } from './plan';
 export type NewWork = { course: 'kanji' | 'words' | 'grammar'; deckId: number; cap: number; cutoff: number };
 
 export function plannedNew(plan: ReturnType<typeof checklist>, cutoff: number): NewWork | undefined {
-  if (plan.reviews.target || plan.reviews.incomplete || plan.reviews.rows.grammar?.pending ||
+  if (plan.portion || plan.reviews.target || plan.reviews.incomplete || plan.reviews.rows.grammar?.pending ||
       plan.reviews.rows.grammar?.retry) return;
   for (const course of ['kanji', 'words', 'grammar'] as const) {
     const day = plan[course];

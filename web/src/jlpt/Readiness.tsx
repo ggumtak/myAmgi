@@ -33,7 +33,7 @@ export function useRetention(plan: Plan) {
 function guidance(plan: Plan, action: ReturnType<typeof weekly>) {
   const type = focusTypes(plan.attempts, levelsThrough(plan.goal.level))[0];
   switch (action) {
-    case 'core': return plan.time.studyDays ? '새 단어와 문법은 기본량만 보고 핵심 복습부터 정리해요.' : '핵심 복습부터 정리해요.';
+    case 'core': return plan.portion ? copy['jlpt.portion.week'] : plan.time.studyDays ? '새 단어와 문법은 기본량만 보고 핵심 복습부터 정리해요.' : '핵심 복습부터 정리해요.';
     case 'mock': return '처음 보는 모의고사 한 회를 시간 재고 풀어 봐요.';
     case 'section': return copy['advice.week'](weakest(plan)!);
     case 'questions': return copy['advice.week'](typeLabels[type]);

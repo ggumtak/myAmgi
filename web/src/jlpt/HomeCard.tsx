@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { IconPlay } from '../ui';
@@ -39,7 +39,9 @@ function kanjiFor(id: string, tree: DeckTreeNode, { day, timingToday }: HomePlan
   return kanjiCache?.read;
 }
 
-export default function HomeCard({ day, tree, prepared, onDeadline }: { day: string; tree: DeckTreeNode; prepared?: HomePlan; onDeadline?: (at: number) => void }) {
+export default function HomeCard({ day, tree, prepared, onDeadline, onResting }: { day: string; tree: DeckTreeNode; prepared?: HomePlan; onDeadline?: (at: number) => void;
+  /** Cards today's portion leaves for another day. Undefined until it is known. */
+  onResting?: (cards: number | undefined) => void }) {
   const { navigate, prefs, prefsHydrated, patchPrefsFromLatest } = useApp();
   const { id, plan, error, retry } = usePlan(day, tree, '오늘', prepared);
   const deadline = Math.min(...Object.values(plan?.reviews.rows ?? {}).map(row => row?.readyAt ?? Infinity));
@@ -61,8 +63,11 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
   const source = useMemo(() => complete && prepared ? kanjiFor(prepared.id, tree, prepared) : undefined, [complete, prepared, tree]);
   const kanji = useOptional(source, true);
   const counted = kanjiCount(kanji, cacheId ? sameDaySummary(prefs, cacheId) : undefined);
-  const fresh = view.fresh && plan ? withKanji(plan, counted.day, counted.last) : undefined;
+  const fresh = view.fresh && plan ? withKanji(plan, counted.day, counted.last, tree) : undefined;
   const item = fresh ?? view.item;
+  const settled = counted.day !== undefined || !!counted.last || !!kanji?.failed;
+  const resting = fresh ? settled ? fresh.portion ?? 0 : undefined : view.retry ? item?.portion ?? 0 : undefined;
+  useLayoutEffect(() => { onResting?.(resting); }, [resting, onResting]);
   // Written once the kanji are known too, never with an old or missing count.
   const written = fresh && counted.day !== undefined ? JSON.stringify(fresh) : undefined;
   useEffect(() => {
@@ -87,10 +92,10 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
   const shown = item ?? last;
   if (!shown) return view.retry ? <section className="amgi-card jlpt-summary jlpt-home" aria-label="오늘의 JLPT">
     <InlineRetry message={prefsHydrated === false ? copy['jlpt.prefsFailed'] : copy['jlpt.readFailed']} retry={view.retry} /></section> : null;
-  const { level, date, countdown, status, due, words, grammar, started, count, next, kanji: characters } = shown;
+  const { level, date, countdown, status, due, words, grammar, started, count, next, kanji: characters, portion } = shown;
   const end = item || jlptMemory(prefs) === 'finished' ? shown.end : undefined;
   const percent = count ? started * 100 / count : 0;
-  return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={item && status}
+  return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={item && portion === undefined ? status : undefined}
     {...(!item && { 'data-waiting': true })}
     {...(view.stale && { 'data-stale': true })} {...(view.busy && { 'aria-busy': true })}>
     <div className="jlpt-line jlpt-summary-top">
@@ -98,7 +103,7 @@ export default function HomeCard({ day, tree, prepared, onDeadline }: { day: str
         <h2 className="jlpt-title">JLPT {level}</h2><strong>{countdown}</strong>
         <time className="jlpt-muted" dateTime={date}>{date}</time>
       </div>
-      <strong className="jlpt-status" data-pace={status}>{status}</strong>
+      {portion === undefined && <strong className="jlpt-status" data-pace={status}>{status}</strong>}
     </div>
     <div className="jlpt-work">
       <div className="jlpt-line"><strong>오늘 남은 양</strong>

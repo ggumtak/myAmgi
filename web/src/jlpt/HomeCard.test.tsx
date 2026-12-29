@@ -524,3 +524,15 @@ describe('JLPT home entry', () => {
     expect(later.pace.status).toBe('순조로움');
   });
 });
+
+it('counts for Home only what today asks for while the reviews are split', () => {
+  const node = (deckId: number, reviewCount: number, newCount: number, children: unknown[] = []) =>
+    ({ deckId, reviewCount, newCount, learnCount: 0, children });
+  // The parent lets 20 of its 40 new cards through. Deck 5 is not a part of JLPT.
+  const tree = node(0, 0, 0, [node(1, 592, 20, [node(2, 592, 20), node(3, 0, 20)]), node(5, 7, 9)]) as never;
+  const target = (deckId: number) => ({ deckId, label: 'N', newCount: 20, uncapped: 50, available: 50 });
+  const plan = { ...targetPlan('N3'), reviews: { total: 100, rows: {} }, portion: { size: 100, goal: 100, done: 0, rest: 492, limited: 0 },
+    words: { targets: [target(2)] }, grammar: { targets: [target(3)] } } as never;
+  // 592 + 20 + 7 + 9 are due in all, and 100 + 7 + 9 are left for today.
+  expect(withKanji(plan, undefined, undefined, tree).portion).toBe(628 - 116);
+});

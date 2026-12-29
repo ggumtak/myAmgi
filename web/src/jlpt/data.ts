@@ -4,7 +4,7 @@ import { rows } from '../anki/noteFields';
 import { deckTarget } from './deckTarget';
 import { courses, readBuckets } from './counts';
 import { readOrder, reviewRows, timing } from './reviewQueue';
-import { checklist, coreKinds, reviewPlan, type Today } from './plan';
+import { checklist, coreKinds, dailyPortion, reviewPlan, type Today } from './plan';
 import { readGoal, type DailySettings, type Level } from './settings';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { kanjiQuota } from './dailyExtras';
@@ -43,6 +43,8 @@ export async function nextReview(deck: number, signal: AbortSignal, deferDeck = 
   const rows = await readReviews(goal.level, root, clock, signal, deferDeck ? deck : undefined);
   const result = reviewBoundary(rows, deck);
   const cutoff = clock.cutoff * 1000;
+  // This would open an ordinary session with every review of the deck. The JLPT page has today's portion.
+  if (daily && dailyPortion(rows, daily.reviewCap)) return { ...result, target: undefined, cutoff, work: undefined };
   if (result.target || !daily) return { ...result, cutoff, work: undefined };
 
   const hour = new Date(clock.start).getHours();

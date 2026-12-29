@@ -151,6 +151,7 @@ export class TodayStudy {
   private session?: today.Session;
   private shown?: today.Session;
   private uncounted = false;
+  private checked = false;
   // With `first` the engine serves every due review before NEW, in a session of its own.
   constructor(public work: Work, public cutoff: number, public version: number, readonly level?: Level,
     readonly first = false) {
@@ -664,6 +665,7 @@ export class TodayStudy {
   private offer(q: anki.QueuedCards, start: Stage['course']) {
     if (this.expired()) return empty();
     this.shown = this.session;
+    this.checked = false;
     const card = q.cards[0].card!;
     const id = anki.toNumber(card.id);
     const did = anki.toNumber(card.deckId);
@@ -715,7 +717,15 @@ export class TodayStudy {
         await this.refresh(this.pending.version);
         continue;
       }
-      if (!this.stage) break;
+      if (!this.stage) {
+        // Hidden cards and optional ones of the same deck took places in the portion. Count once more
+        // and go on with what is left of it. Reading again would end the undo of an edit made just now.
+        const last = this.history.at(-1);
+        if (!this.work.portion?.rest || this.checked || !this.level || (last && !isGrade(last))) break;
+        this.checked = true;
+        void this.recount();
+        continue;
+      }
       const stage = this.stage;
       if (stage.standby && !stage.slots && !stage.greens && !stage.reds.size && !this.restored) {
         this.work.stages.shift();

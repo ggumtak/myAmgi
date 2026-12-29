@@ -21,6 +21,7 @@ export const templateNames = 'tpl as materialized (select ntid,ord,name from tem
 
 // The engine treats commands without a leading SELECT as writes and clears
 // undo history. Keep the outer SELECT even when using a read-only CTE.
+// Steps carried over from yesterday were never among today's due reviews, so they are counted apart.
 // Only due or rated cards need a tier. Include non-JLPT cards in the deck
 // totals so the UI can disclose unavoidable mixed queues.
 export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
@@ -28,6 +29,9 @@ export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
   return query<Bucket>(`select * from (with ${templateNames}, rated as materialized (
     select cid from revlog where id>=? and ease>0 and type in (0,1,2)
     group by cid having min(type)>0 or exists(select 1 from revlog old where old.cid=revlog.cid and old.id<? and old.ease>0)
+  ), carried as materialized (
+    select cid from rated where (select lastIvl from revlog f where f.cid=rated.cid and f.id>=? and f.ease>0
+      and f.type in (0,1,2) order by f.id limit 1) between -86399 and -1
   ), classified as materialized (
     select c.id, c.did, c.due, c.queue, case when nt.name=? then 'basic' when nt.name=? then 'book'
       when nt.name=? then 'questions'
@@ -39,7 +43,7 @@ export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
         when nt.name=? and (${levelSql})='' then upper(field_at_index(n.flds,
           (select ord from fields where ntid=n.mid and name='JLPT')))
         else ${levelSql} end as level,
-      c.id in rated as ratedToday, case when c.queue in (2,3) and c.due<=? then 1
+      c.id in rated as ratedToday, c.id in carried as carriedToday, case when c.queue in (2,3) and c.due<=? then 1
         when c.queue=1 and c.due<=? then 2
         when c.queue=1 and c.due<? then 3
         when c.queue in (-2,-3) and c.type!=0 and (c.due<=? or (c.due>100000000 and c.due<?)) then 4
@@ -49,9 +53,10 @@ export function readBuckets(clock: Clock, signal?: AbortSignal, query = rows) {
     where c.odid=0 and c.queue!=-1 and
       ((c.queue in (2,3,-2,-3) and c.due<=?) or (c.queue in (1,-2,-3) and c.due<?) or c.id in rated)
   ) select cast(did as text),kind,level,sum(state=1),sum(state=2),sum(state=3),sum(state=4),sum(state=5),min(case when state=3 then due end),sum(ratedToday),
-    sum(state=1 and queue=3),group_concat(case when state in (2,3) then id||':'||due end)
+    sum(state=1 and queue=3),group_concat(case when state in (2,3) then id||':'||due end),
+    sum(carriedToday)
     from classified where state is not null group by did,kind,level)`,
-    [clock.start,clock.start,kanjiTypes.basic,kanjiTypes.book,questions,words,grammar,words,grammar,
+    [clock.start,clock.start,clock.start,kanjiTypes.basic,kanjiTypes.book,questions,words,grammar,words,grammar,
       kanjiTypes.basic,kanjiTypes.book,questions,clock.today,now,clock.cutoff,clock.today,clock.cutoff,clock.today,clock.cutoff],signal);
 }
 

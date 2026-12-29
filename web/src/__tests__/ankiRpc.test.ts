@@ -3666,7 +3666,7 @@ describe('Today with reviews first', () => {
     // A sync reads everything again. The answered card still counts.
     await flow.refresh(2);
     expect(flow.counts).toEqual({ reviews: 9, fresh: 0, learning: 1, total: 10 });
-    expect(flow.work.portion).toEqual({ size: 10, goal: 10, done: 1, rest: 10 });
+    expect(flow.work.portion).toEqual({ size: 10, goal: 10, done: 1, rest: 10, limited: 0 });
     expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
     expect(flow.counts).toEqual({ reviews: 10, fresh: 0, learning: 0, total: 10 });
     seen.clear();
@@ -3680,6 +3680,8 @@ describe('Today with reviews first', () => {
     expect(answers).toBeGreaterThan(10);
     expect((await read()).filter(([id]) => !seen.has(id))).toEqual(cards.filter(([id]) => !seen.has(id)));
     expect((await daily()).stages).toEqual([]);
+
+    expect(flow.work.portion).toEqual({ size: 10, goal: 10, done: 10, rest: 10, limited: 0 });
 
     // Undoing the last answer gives back exactly that card, also after the end.
     expect(await flow.undo(await scheduler.undoStatus())).toBeTruthy();
@@ -3700,6 +3702,43 @@ describe('Today with reviews first', () => {
     // Every review is done, so the new cards are back.
     expect((await daily(10)).stages.map(s => s.course)).toEqual(['words']);
     expect(await presets()).toEqual(before);
+  });
+
+  it('fills the places of hidden cards, and never counts a step from yesterday as one of the due reviews', { timeout: 60000 }, async ctx => {
+    if (!proc) return ctx.skip();
+    const { deck, ids } = await wordDeck('Places', 1, 20, 3);
+    ctx.onTestFinished(async () => { await decks.removeDecks([deck]); });
+    const cutoff = (await timing()).cutoff * 1000;
+    const read = async (reviewCap: number) => {
+      const { today, reviews, progress } = await loadSnapshot(undefined, undefined, DEFAULT_GOAL, undefined, undefined, true);
+      return checklist({ ...today, reviews: reviews! }, '2027-01-01', DEFAULT_GOAL, { ...DEFAULT_DAILY, reviewCap }, 0, progress);
+    };
+    const flow = new TodayStudy(studyPlan(await read(10)), cutoff, 1, 'N2', true);
+    for (let i = 0; i < 3; i++) await flow.hide((await head(flow)).card!, false, scheduler.BuryOrSuspendMode.BURY_USER);
+    let answered = 0;
+    for (let entry = await head(flow); entry; entry = await head(flow)) { await answer(flow, entry); answered++; }
+    expect(answered).toBe(10);
+    expect(flow.work.portion).toMatchObject({ done: 10, rest: 7 });
+    expect((await read(10)).reviews.total).toBe(0);
+
+    // A day of 17 reviews. The step answered now began yesterday and was no due review this morning.
+    expect((await read(17)).portion).toBeUndefined();
+    const start = cutoff - 86400000;
+    const log = (at: number, last: number, cid = ids[21]) => rpc('runDbCommand', anki.generic.Json, anki.generic.Json, {
+      json: new TextEncoder().encode(JSON.stringify({ kind: 'query', first_row_only: false, args: [],
+        sql: `insert into revlog(id,cid,usn,ease,ivl,lastIvl,factor,time,type) values(${at},${cid},-1,3,-600,${last},0,1000,0)` })),
+    });
+    await search.updateCards([{ ...await search.getCard(ids[21]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
+    await log(start - 600000, 0);
+    await log(start + 60000, -600);
+    const carried = (await read(17)).reviews.rows.words!;
+    expect(carried.finished).toBe(11);
+    expect((await read(17)).portion).toBeUndefined();
+    // A step of a day or more waits among the due reviews, so it does count.
+    await search.updateCards([{ ...await search.getCard(ids[22]), ctype: 2, queue: 2, reps: 2, interval: 3, due: 9999 }]);
+    await log(start - 600001, 0, ids[22]);
+    await log(start + 60001, -86400, ids[22]);
+    expect((await read(17)).portion).toMatchObject({ done: 11, rest: 1 });
   });
 
   it('asks the engine as often as ordinary study does', { timeout: 30000 }, async ctx => {
