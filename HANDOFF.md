@@ -1,5 +1,9 @@
 # myAmgi 인수인계
 
+## 2026-12-29 · 카드 초를 어느 덱에서든 보이기 (화면)
+
+- `StudyView`가 덱 설정의 `showTimer`를 보지 않고 항상 초를 보인다. `showTimer` 값은 그대로 저장하고 동기화한다. 기록되는 시간, 자동 공개, 채점은 바뀌지 않는다. 네이티브 변경 없음(`apkBuild` 100).
+
 ## 2026-12-28 · 받은 파일 옮기기와 공유 메뉴 (APK 100)
 
 - **옮기기**. `host/OpenedFile.kt`. 크기를 알면 옮기기 전에 남은 공간(64MiB 여유)을 본다. 0.2초마다 `progress {op: "open-file", phase, text, transferred, total}`를 보내고, 끝나면 `open-file {path, name}`을 보낸다. 오류는 화면이 아직 없을 수 있어서 `MainActivity`가 안드로이드 창으로 알린다.

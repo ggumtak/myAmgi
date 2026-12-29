@@ -1475,8 +1475,8 @@ export const DeckOptionsView: React.FC<{ deckId: number }> = ({ deckId }) => {
                     }
                   />
                   <SettingRow
-                    label="카드 타이머 표시"
-                    description="정답을 열면 멈춰요. 4초 이상 걸리면 시간을 강조해요."
+                    label="다른 Anki 앱에서 카드 타이머 표시"
+                    description="동기화할 덱 설정이에요. myAmgi에서는 항상 카드마다 걸린 시간을 표시해요."
                     htmlFor="opt-show-timer"
                     control={
                       <Switch
