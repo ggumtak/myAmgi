@@ -1,5 +1,5 @@
 import { deckTree, type DeckTreeNode } from '../anki/decks';
-import { singleRead, scheduleRead, nextGeneration } from '../anki/readScheduler';
+import { singleRead, scheduleRead, nextGeneration, type Priority } from '../anki/readScheduler';
 import { rows } from '../anki/noteFields';
 import { deckTarget } from './deckTarget';
 import { courses, readBuckets } from './counts';
@@ -9,17 +9,57 @@ import { readGoal, type DailySettings, type Level } from './settings';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { kanjiQuota } from './dailyExtras';
 import { plannedNew } from './continuation';
+import { DeadlineError, optionalDeadline } from './optionalRead';
 
 export { deckTarget } from './deckTarget';
 
 // Only the plan's audited SELECTs use this path. Queue each actual query,
 // including the two independent reads used to isolate a malformed course.
-export function planQueries(identity?: string): typeof rows {
+export function planQueries(identity?: string, priority: Priority = 'background'): typeof rows {
   const generation = nextGeneration();
   return <T>(sql: string, args: (string | number)[], signal?: AbortSignal) =>
     scheduleRead({ key: JSON.stringify(['runDbCommand', sql, args, identity ?? generation]),
-      generation, priority: 'background', signal: signal ?? new AbortController().signal,
+      generation, priority, signal: signal ?? new AbortController().signal,
       read: s => rows<T>(sql, args, s) });
+}
+
+type Counted = { key: string; callers: number; running: boolean; stop: () => void; rows: Promise<unknown[]> };
+let counted: Counted | undefined;
+
+function countCourses(key: string, sql: string, args: (string | number)[], priority: Priority) {
+  const controller = new AbortController();
+  const generation = nextGeneration();
+  const entry: Counted = { key, callers: 0, running: false, stop: () => controller.abort(),
+    rows: scheduleRead({ key: 'courses/' + generation, generation, priority, optional: false, signal: controller.signal,
+      read: signal => { entry.running = true; return rows<unknown>(sql, args, signal); } }) };
+  entry.rows.catch(() => { if (counted === entry) counted = undefined; });
+  return counted = entry;
+}
+
+/**
+ * The course counts read every JLPT note, the slowest part of the plan, and the engine finishes a read
+ * nobody waits for any more. They depend only on the collection, the day and the goal, all part of
+ * `identity`. The next reader of the same ones takes over the last read, running or done.
+ */
+export function courseQuery(identity: string, priority: Priority = 'background'): typeof rows {
+  return async <T>(sql: string, args: (string | number)[], signal?: AbortSignal) => {
+    const key = JSON.stringify([sql, args, identity]);
+    const wait = (entry: Counted) => {
+      entry.callers++;
+      return optionalDeadline(() => entry.rows as Promise<T[]>, signal).finally(() => {
+        // Still in the queue: nothing is lost by leaving it.
+        if (!--entry.callers && !entry.running) entry.stop();
+      });
+    };
+    // One still queued behind the background reads would hold up a study read.
+    const last = counted?.key === key && (counted.running || priority === 'background') ? counted : undefined;
+    if (!last) return wait(countCourses(key, sql, args, priority));
+    return wait(last).catch(error => {
+      // Its failure belongs to an earlier screen. This one has not tried yet.
+      if (signal?.aborted || error instanceof DeadlineError) throw error;
+      return wait(countCourses(key, sql, args, priority));
+    });
+  };
 }
 
 export async function readReviews(level: Level, root: DeckTreeNode, clock: Awaited<ReturnType<typeof timing>>,
@@ -66,8 +106,8 @@ export async function nextReview(deck: number, signal: AbortSignal, deferDeck = 
 export type PlanClock = Awaited<ReturnType<typeof timing>>;
 
 export async function loadSnapshot(tree?: DeckTreeNode, signal?: AbortSignal, knownGoal?: Awaited<ReturnType<typeof readGoal>>,
-  knownClock?: PlanClock, identity?: string, first = false) {
-  const query = planQueries(identity);
+  knownClock?: PlanClock, identity?: string, first = false, collection = identity, priority: Priority = 'background') {
+  const query = planQueries(identity, priority);
   const [goal, root, clock] = await Promise.all([
     knownGoal ?? singleRead('getConfigJson', 'background', signal, readGoal),
     tree ?? singleRead('deckTree', 'visible', signal, s => deckTree(undefined, s)),
@@ -75,7 +115,7 @@ export async function loadSnapshot(tree?: DeckTreeNode, signal?: AbortSignal, kn
   ]);
   signal?.throwIfAborted();
   const [base, reviews] = await Promise.all([
-    courses(goal.level, clock, root, deckTarget, signal, goal.savedAt, query),
+    courses(goal.level, clock, root, deckTarget, signal, goal.savedAt, collection ? courseQuery(collection, priority) : query),
     readReviews(goal.level, root, clock, signal, undefined, query, first).catch(() => undefined),
   ]);
   signal?.throwIfAborted();

@@ -22,7 +22,7 @@ import { Progress } from './Progress';
 import { SettingsSheet } from './SettingsSheet';
 import { useStartOnce } from './startOnce';
 import { Today } from './Today';
-import { recentPlanHour, usePlan, type Plan } from './usePlan';
+import { aheadHour, recentPlanHour, usePlan, type Plan } from './usePlan';
 import { useSteadyTaps } from '../ui/useSteadyTaps';
 import './jlpt.css';
 
@@ -50,9 +50,11 @@ export default function JlptView({ questions = false, practice, progress }: { pr
     // Direct links have no home statistics. A sync can change the rollover time.
     void Promise.resolve().then(() => {
       controller.signal.throwIfAborted();
-      return optionalDeadline(s => getPreferences(s), controller.signal);
-    }).then(prefs => {
-      if (!controller.signal.aborted) setHour(prefs.scheduling?.rollover ?? 4);
+      return aheadHour(collectionVersion);
+    }).then(async known => {
+      controller.signal.throwIfAborted();
+      const hour = known ?? (await optionalDeadline(s => getPreferences(s), controller.signal)).scheduling?.rollover ?? 4;
+      if (!controller.signal.aborted) setHour(hour);
     }).catch(() => { if (!controller.signal.aborted) setHour(h => h ?? 4); });
     return () => controller.abort();
   }, [collectionVersion]);

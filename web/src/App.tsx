@@ -607,6 +607,11 @@ function AppShell() {
     if (route.kind === 'study' || (route.kind === 'jlpt' && route.questions)) visitedStudy.current = true;
   }, [route]);
 
+  // The session opens as soon as the plan is read.
+  useEffect(() => {
+    if (hash === START_HASH && !prefetchedStudy) void loadStudyView().catch(() => undefined);
+  }, [hash]);
+
   // Don't compete with the initial deck tree and graph requests for the home screen.
   const canPrefetchStudy = route.kind === 'deck' || (route.kind === 'decks' && homeStreak !== null);
   useEffect(() => {
