@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { DeckTreeNode } from '../anki/decks';
+import { deckTree, type DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { waitingSave } from '../context/waitingSaves';
 import { host, type HostPrefs } from '../host';
 import { heldBase } from './homePrefs';
 import { invalidatePlan, planRevision } from './availability';
-import { loadSnapshot, planQueries, readReviews } from './data';
-import { singleRead } from '../anki/readScheduler';
+import { loadSnapshot, planQueries, readReviews, type PlanClock } from './data';
+import { singleRead, type Priority } from '../anki/readScheduler';
 import { timing } from './reviewQueue';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { rows } from '../anki/noteFields';
@@ -16,7 +16,7 @@ import { levelSql } from './counts';
 import { readiness, skillMinutes } from './companion';
 import { records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
-import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS, snapshotExpiry } from './optionalRead';
+import { DeadlineError, duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS, snapshotExpiry } from './optionalRead';
 import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
 import { planJournals } from './planJournals';
@@ -25,10 +25,12 @@ import { questionSlot } from './questions/logic';
 import { allAttempts, journalKey, repairLog } from './questions/storage';
 import { bookMinutes, readDaily, readGoal, goalClock } from './settings';
 
-async function identity(day: string | undefined, signal: AbortSignal, prefs?: HostPrefs) {
+async function identity(day: string | undefined, signal: AbortSignal, prefs?: HostPrefs, priority: Priority = 'background') {
+  const hurried = priority === 'study' && !day ? singleRead('schedTimingToday', priority, signal, timing) : undefined;
+  hurried?.catch(() => {});
   const [goal, [source]] = await Promise.all([
-    singleRead('getConfigJson', 'background', signal, readGoal),
-    singleRead('runDbCommand', 'background', signal, s => rows<[string, string]>(
+    singleRead('getConfigJson', priority, signal, readGoal),
+    singleRead('runDbCommand', priority, signal, s => rows<[string, string]>(
     `select cast(crt as text),mod||'/'||usn from col where exists(
       select 1 from notetypes nt join notes n on n.mid=nt.id join cards c on c.nid=n.id join decks d on d.id=c.did
       where nt.name in (?,?,?) and ((${levelSql})!='' or (nt.name=? and field_at_index(n.flds,
@@ -37,7 +39,7 @@ async function identity(day: string | undefined, signal: AbortSignal, prefs?: Ho
   if (!source) return null;
   // Absent material needs no day RPC. On Home get the scheduler boundary
   // here and carry it through to loadSnapshot, independently of graphs.
-  const timingToday = day ? undefined : await singleRead('schedTimingToday', 'background', signal, timing);
+  const timingToday = day ? undefined : await (hurried ?? singleRead('schedTimingToday', priority, signal, timing));
   if (timingToday) {
     const start = new Date(timingToday.start);
     day = studyDayKey(start, start.getHours());
@@ -58,14 +60,23 @@ export function prepareHomePlan(signal: AbortSignal, prefs: HostPrefs) {
 type ClockWriter = ReturnType<typeof goalClock>['writer'];
 
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
-  source: NonNullable<Awaited<ReturnType<typeof identity>>>, first: boolean, signal: AbortSignal) {
-  const base = await loadSnapshot(tree, signal, source.goal, source.timingToday, planKey(version, day) + '/' + source.id, first);
+  source: NonNullable<Awaited<ReturnType<typeof identity>>>, first: boolean, today: boolean, signal: AbortSignal, priority?: Priority) {
+  const quota = (root: DeckTreeNode, clock: PlanClock) => optionalRead(s => dailyKanji(root, day, clock, source.goal.level, s));
+  const snapshot = loadSnapshot(tree, signal, source.goal, source.timingToday, planKey(version, day) + '/' + source.id, first, source.id, priority);
+  // The start waits for the kanji too, not for the page to be drawn and idle first.
+  const early = today && tree && source.timingToday ? quota(tree, source.timingToday) : undefined;
+  if (early) {
+    signal.addEventListener('abort', early.cancel, { once: true });
+    void early.load();
+  }
+  const base = await snapshot;
   const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, base.clock, s);
   // loadSnapshot already submitted both review reads. Publish even a failed
   // result immediately and only dispatch another pair on explicit retry.
   const reviews = optionalRead(s => readReviews(base.goal.level, base.root, base.clock, s, undefined, planQueries(), first), base.reviews ?? null);
-  return { ...base, reviews, kanji: optionalRead(detailed),
-    dailyKanji: optionalRead(s => dailyKanji(base.root, day, base.clock, base.goal.level, s)),
+  const daily = early ?? quota(base.root, base.clock);
+  if (today) void daily.load();
+  return { ...base, reviews, kanji: optionalRead(detailed), dailyKanji: daily,
     journals: planJournals(source.stamp, base.goal.level) };
 }
 
@@ -73,6 +84,63 @@ type Result = Awaited<ReturnType<typeof load>>;
 type State<T = Result> = { key: string; id?: string; data?: T | null; error?: string; at?: number; clock?: ClockWriter };
 let cache: State | undefined;
 const planKey = (version: number, day: string) => [version, planRevision, day].join('/');
+
+type Ahead = { version: number; revision: number; controller: AbortController; timer: ReturnType<typeof setTimeout>;
+  source: ReturnType<typeof identity>; data: Promise<Result | null> };
+let ahead: Ahead | undefined;
+// Only for a read no page ever takes over.
+const AHEAD_MS = 10_000;
+
+function dropAhead() {
+  clearTimeout(ahead?.timer);
+  ahead?.controller.abort();
+  ahead = undefined;
+}
+
+/**
+ * The start button on Home reads the plan while the screens change, and the page takes that read over.
+ * The owner is waiting for it, so its reads leave together and not one after another.
+ */
+export function readAhead(version: number, prefs: HostPrefs, first: boolean) {
+  dropAhead();
+  if (cache?.data && cache.key.startsWith([version, planRevision, ''].join('/'))) return;
+  const controller = new AbortController();
+  const source = optionalDeadline(s => identity(undefined, s, prefs, 'study'), controller.signal);
+  const tree = singleRead('deckTree', 'study', controller.signal, s => deckTree(undefined, s));
+  // The plan gets its own time, not what a busy engine left of the first reads'.
+  const data = source.then(found => found && optionalDeadline(async s => {
+    const root = await tree;
+    s.throwIfAborted();
+    return load(version, found.day, root, found, first, true, s, 'study');
+  }, controller.signal));
+  // Whoever takes it over handles the failure.
+  for (const read of [source, tree, data]) read.catch(() => {});
+  ahead = { version, revision: planRevision, controller, source, data, timer: setTimeout(dropAhead, AHEAD_MS) };
+}
+
+const aheadOf = (version: number) => ahead?.version === version && ahead.revision === planRevision ? ahead : undefined;
+
+/** The rollover hour as the engine told that read. */
+export async function aheadHour(version: number) {
+  const source = await aheadOf(version)?.source.catch(() => undefined);
+  return source?.timingToday && new Date(source.timingToday.start).getHours();
+}
+
+/** A read out of time has had its turn: show the retry. Anything else is worth one read of the page's own. */
+const again = (error: unknown) => { if (error instanceof DeadlineError) throw error; };
+
+/** The plan read since the start button, once. Undefined when there is none for this day or it failed. */
+async function takeAhead(version: number, day: string, signal: AbortSignal) {
+  const taken = aheadOf(version);
+  if (!taken) return;
+  clearTimeout(taken.timer);
+  ahead = undefined;
+  const stop = () => taken.controller.abort();
+  signal.addEventListener('abort', stop, { once: true });
+  const source = await taken.source.catch(again);
+  if (source === undefined || (source && source.day !== day)) return stop();
+  return { source, data: taken.data };
+}
 
 // On the common Home -> Today transition, the all-deck graph and Anki's
 // scheduler have just agreed on this boundary. Direct links and sync recheck it.
@@ -143,6 +211,8 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
   const { collectionVersion, prefs, info, markLocalActivity, prefsHydrated, retryPrefs, patchPrefsFromLatest } = useApp();
   const latestPrefs = useRef(prefs);
   latestPrefs.current = prefs;
+  const latestSection = useRef(section);
+  latestSection.current = section;
   // Known before prefsHydrated and fixed while the page lives, so not part of the key.
   const first = info?.todayReviewsFirstV1 === true;
   const key = planKey(collectionVersion, day);
@@ -162,7 +232,9 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
     // Each read gets the optional deadline. A failure keeps the proven identity so a
     // matching cached summary can stay visible as stale.
     async function refresh() {
-      const source = (request ? undefined : prepared) ?? await optionalDeadline(s => identity(day, s, latestPrefs.current), signal);
+      const early = request || tree ? undefined : await takeAhead(collectionVersion, day, signal);
+      if (signal.aborted) return;
+      const source = early ? early.source : (request ? undefined : prepared) ?? await optionalDeadline(s => identity(day, s, latestPrefs.current), signal);
       if (signal.aborted) return;
       id = source?.id;
       clock = source?.clock;
@@ -170,7 +242,8 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
       if (source && (tree || (previous.current?.id && previous.current.id.split('/')[0] !== source.stamp))) {
         setResult({ key, id, clock });
       }
-      const data = source && await optionalDeadline(s => load(collectionVersion, day, tree, source, first, s), signal);
+      const own = () => source && optionalDeadline(s => load(collectionVersion, day, tree, source, first, !tree && latestSection.current === '오늘', s), signal);
+      const data = await (early ? early.data.catch(error => { again(error); return own(); }) : own());
       if (signal.aborted) return;
       cache = { key, data, id, clock, at: Date.now() };
       setResult(cache);

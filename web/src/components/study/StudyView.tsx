@@ -53,6 +53,7 @@ import {
   SheetOrDialog,
   Switch,
   hasOpenModal,
+  getHomeStreak,
   useHomeStreak,
   setHomeStreak,
   useToast,
@@ -1231,7 +1232,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       ankiPrefsCacheRef.current = null;
       loadedVersionRef.current = collectionVersion;
       loadedDeckIdRef.current = deckId;
-      if (!homeStreak) void reloadDailyReviews();
       hadActiveCardRef.current = false;
       const snap = session.snapshot();
       reviewBatch.current = loop && !flow && !planned ? new ReviewBatch() : null;
@@ -1244,7 +1244,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       currentCardIdRef.current = null;
       lastAnswerPayloadRef.current = null;
       setLoading(true);
-      void loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true, entering: true });
+      // The streak reads the whole history. The first card must not wait behind it.
+      void loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true, entering: true })
+        .finally(() => { if (loadedDeckIdRef.current === deckId && !getHomeStreak()) void reloadDailyReviews(); });
     } else if (loadedVersionRef.current !== collectionVersion && !answeringRef.current) {
       if (loop && !flow) {
         session.stopNew();

@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { waitingSave } from '../context/waitingSaves';
 import { IconPlay, useToast } from '../ui';
 import { jlptMemory } from '../home/jlptLead';
-import { usePlan, type HomePlan } from './usePlan';
+import { readAhead, usePlan, type HomePlan } from './usePlan';
 import { prepareToday } from './availability';
 import { InlineRetry } from './InlineRetry';
 import { kanjiQuota } from './dailyExtras';
@@ -60,7 +60,7 @@ function Lift({ day }: { day?: string }) {
 export default function HomeCard({ day, tree, prepared, onDeadline, onResting }: { day: string; tree: DeckTreeNode; prepared?: HomePlan; onDeadline?: (at: number) => void;
   /** Cards today's portion leaves for another day. Undefined until it is known. */
   onResting?: (cards: number | undefined) => void }) {
-  const { navigate, prefs, prefsHydrated, patchPrefsFromLatest } = useApp();
+  const { navigate, prefs, prefsHydrated, patchPrefsFromLatest, collectionVersion, info } = useApp();
   const { id, plan, error, retry } = usePlan(day, tree, '오늘', prepared);
   const deadline = Math.min(...Object.values(plan?.reviews.rows ?? {}).map(row => row?.readyAt ?? Infinity));
   useEffect(() => { onDeadline?.(deadline); }, [deadline, onDeadline]);
@@ -98,11 +98,13 @@ export default function HomeCard({ day, tree, prepared, onDeadline, onResting }:
     void patchPrefsFromLatest(latest => live ? summaryWrite(latest, cacheId, JSON.parse(written)) : {});
     return () => { live = false; };
   }, [cacheId, prefsHydrated, written, patchPrefsFromLatest]);
+  // The last card already has its start button.
+  const startable = !!id || !!hosted;
   useEffect(() => {
-    if (!id) return;
+    if (!startable) return;
     const timer = setTimeout(() => { void prepareToday().catch(() => {}); }, 100);
     return () => clearTimeout(timer);
-  }, [id]);
+  }, [startable]);
   if (!daily.showHome || (plan && !plan.daily.showHome)) return null;
   // A failed or partial read never implies zero work: show the matching cached summary as stale, or no amounts at all.
   // The last known card keeps its size and its buttons, which read everything again themselves.
@@ -113,6 +115,10 @@ export default function HomeCard({ day, tree, prepared, onDeadline, onResting }:
   const { level, date, countdown, status, due, words, grammar, started, count, next, kanji: characters, portion } = shown;
   const end = item || jlptMemory(prefs) === 'finished' ? shown.end : undefined;
   const percent = count ? started * 100 / count : 0;
+  function start() {
+    if (prefsHydrated) readAhead(collectionVersion, prefs, info?.todayReviewsFirstV1 === true);
+    navigate(START_HASH);
+  }
   return <section className="amgi-card jlpt-summary tabular jlpt-home" aria-label="오늘의 JLPT" data-pace={item && portion === undefined ? status : undefined}
     {...(!item && { 'data-waiting': true })}
     {...(view.stale && { 'data-stale': true })} {...(view.busy && { 'aria-busy': true })}>
@@ -147,7 +153,7 @@ export default function HomeCard({ day, tree, prepared, onDeadline, onResting }:
     <div className="jlpt-next jlpt-home-actions">
       {end ? <strong className="jlpt-done">{end === 'order' ? copy['loop.order']
         : end === 'limit' && !shown.rest ? copy['jlpt.session.endLimit'](next) : copy['jlpt.today.allDone']}</strong>
-        : <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => navigate(START_HASH)}>
+        : <button type="button" className="amgi-btn amgi-btn-blue" onClick={start}>
           <IconPlay size={18} />오늘의 JLPT 시작하기
         </button>}
       <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => navigate('#/jlpt')}>{copy['home.jlptPage']}</button>

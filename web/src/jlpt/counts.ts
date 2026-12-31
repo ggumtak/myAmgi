@@ -9,10 +9,11 @@ type Clock = Awaited<ReturnType<typeof timing>>;
 export const levelSql = 'case ' + LEVELS.map(l =>
   `when instr(upper(n.tags),' JLPT::${l} ') or instr(upper(n.tags),' ${l} ')
     or instr(char(31)||upper(d.name)||char(31),char(31)||'${l}'||char(31)) then '${l}'`).join(' ') + " else '' end";
+// The field comes last: reading it loads the whole note.
 const basic = `(instr(lower(n.tags),' grammar::basic ') or
-  field_at_index(n.flds,(select ord from fields where ntid=n.mid and name='IsBasic'))='1' or
   (d.name like '%'||char(31)||'문법'||char(31)||'N_'||'%' and d.name not like '%종합%문법%'
-   and not instr(lower(n.tags),' grammar::')))`;
+   and not instr(lower(n.tags),' grammar::')) or
+  field_at_index(n.flds,(select ord from fields where ntid=n.mid and name='IsBasic'))='1')`;
 // Shared-deck templates carry megabytes of HTML and CSS in their config blob.
 // Joining the table per card reads those overflow pages for every row (over a
 // minute on a 40k-card collection, with the engine lock held), so copy the
@@ -74,26 +75,34 @@ export async function courses(level: Level, clock: Clock, tree: DeckTreeNode,
   since.setDate(since.getDate() - WINDOW + 1);
   // Unlike the due buckets this scan includes every new card. Build the two
   // eligible (type, ordinal) sets once, keeping both parts of the key in SQL.
+  // Thousands of cards share a few tags and decks. Count those together and work out
+  // the level of each group, not of each card.
   const read = (wordType: string, grammarType: string) => query<Totals>(`select * from (with ${templateNames}, recent as materialized (
     select cid,min(id) as first, group_concat(distinct cast((?-id)/86400000 as integer)) as days,
       min(type)=0 and not exists(select 1 from revlog old where old.cid=revlog.cid and old.id<? and old.ease>0) as introduced
     from revlog where id>=? and ease>0 and type in (0,1,2) group by cid
-  ), course as materialized (
-    select case when n.mid=(select id from notetypes where name=?) then 'words' else 'grammar' end as course,
-      ${levelSql} as level,
-      instr(char(31)||upper(d.name),char(31)||'N5'||char(31))>0 as extra,
-      c.did, c.type, c.queue, c.ivl, c.odid, r.introduced, r.first, r.days
+  ), grouped as materialized (
+    select n.mid, n.tags, c.did, count(*) as total, sum(type=0) as fresh, sum(queue=0 and odid=0) as available,
+      sum(queue=-1) as suspended, sum(queue=-1 and type=0) as suspendedNew,
+      sum(queue!=-1 and type in (1,3)) as learning, sum(queue!=-1 and type=2 and ivl>=21) as mature,
+      sum(introduced and first>=?) as introduced, sum(introduced and first>=?) as today, group_concat(distinct days) as days
     from cards c join notes n on n.id=c.nid join decks d on d.id=c.did left join recent r on r.cid=c.id
     where (n.mid,c.ord) in (select ntid,ord from tpl
         where ntid=(select id from notetypes where name=?) and name='어휘')
       or ((n.mid,c.ord) in (select ntid,ord from tpl
         where ntid=(select id from notetypes where name=?) and name!='음성' and name not like '%한국어%일본어%')
         and ${basic})
-  ) select course,level,extra,cast(did as text),count(*),sum(type=0),sum(queue=0 and odid=0),
-    sum(queue=-1),sum(queue=-1 and type=0),sum(queue!=-1 and type in (1,3)),sum(queue!=-1 and type=2 and ivl>=21),
-    total(introduced and first>=?),total(introduced and first>=?),group_concat(distinct days)
+    group by n.mid,n.tags,c.did
+  ), course as materialized (
+    select case when n.mid=(select id from notetypes where name=?) then 'words' else 'grammar' end as course,
+      ${levelSql} as level,
+      instr(char(31)||upper(d.name),char(31)||'N5'||char(31))>0 as extra, n.*
+    from grouped n join decks d on d.id=n.did
+  ) select course,level,extra,cast(did as text),sum(total),sum(fresh),sum(available),
+    sum(suspended),sum(suspendedNew),sum(learning),sum(mature),
+    total(introduced),total(today),group_concat(distinct days)
     from course where level!='' group by course,level,extra,did order by did)`,
-    [clock.cutoff*1000-1,since.getTime(),since.getTime(),words,wordType,grammarType,savedAt,clock.start],signal);
+    [clock.cutoff*1000-1,since.getTime(),since.getTime(),savedAt,clock.start,wordType,grammarType,words],signal);
   const failed = new Set<string>();
   const data = await read(words,grammar).catch(async error => {
     if (query !== rows && error instanceof Error && ['DeadlineError', 'ReadTimeoutError'].includes(error.name)) throw error;
