@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { renderLive, resetLive } from '../__tests__/liveHooks';
 import { invalidatePlan } from './availability';
+import { OPTIONAL_DEADLINE_MS } from './optionalRead';
 import { aheadHour, readAhead, usePlan } from './usePlan';
 
 vi.mock('react', async importOriginal => ({
@@ -55,14 +56,16 @@ it('opens with the plan read since the start button, without reading again', asy
 it('reads by itself when the plan is for another day, collection or revision', async () => {
   readAhead(version, {}, false);
   await opened('page', '2026-12-25');
-  // Stopped as soon as the day was known.
-  expect(engine.snapshot).toHaveBeenCalledOnce();
-  expect(engine.snapshot.mock.calls[0][4]).toContain('/2026-12-25/');
+  // The other day's read is stopped, and the page has its own.
+  const calls = engine.snapshot.mock.calls;
+  expect(calls.at(-1)![4]).toContain('/2026-12-25/');
+  expect(calls.slice(0, -1).every(call => (call[1] as AbortSignal).aborted)).toBe(true);
+  engine.snapshot.mockClear();
   resetLive();
   app.collectionVersion = ++version;
   engine.snapshot.mockResolvedValueOnce(snapshot('ahead'));
   readAhead(version, {}, false);
-  await vi.waitFor(() => expect(engine.snapshot).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(engine.snapshot).toHaveBeenCalledTimes(1));
   app.collectionVersion = ++version;
   expect(await aheadHour(version)).toBeUndefined();
   await opened('page');
@@ -70,7 +73,7 @@ it('reads by itself when the plan is for another day, collection or revision', a
   app.collectionVersion = ++version;
   engine.snapshot.mockResolvedValueOnce(snapshot('ahead'));
   readAhead(version, {}, false);
-  await vi.waitFor(() => expect(engine.snapshot).toHaveBeenCalledTimes(4));
+  await vi.waitFor(() => expect(engine.snapshot).toHaveBeenCalledTimes(3));
   invalidatePlan();
   await opened('page');
 });
@@ -99,4 +102,42 @@ it('stops a read no page takes over', async () => {
   expect(signal.aborted).toBe(true);
   expect(await aheadHour(version)).toBeUndefined();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('gives a slow plan its own time after slow first reads, then shows the retry instead of starting over', async () => {
+  vi.useFakeTimers();
+  let ready!: (value: unknown) => void;
+  engine.identity.mockImplementationOnce(() => new Promise(resolve => { ready = resolve; }));
+  engine.snapshot.mockImplementation(() => new Promise(() => {}));
+  readAhead(version, {}, false);
+  open();
+  await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS - 1000);
+  ready([['100', '1/1']]);
+  await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS - 1);
+  expect(open().error).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(open().error).toBeTruthy();
+  expect(engine.snapshot).toHaveBeenCalledOnce();
+  expect(engine.identity).toHaveBeenCalledOnce();
+});
+
+it('stops the plan and its kanji when the page is left', async () => {
+  engine.snapshot.mockImplementation(() => new Promise(() => {}));
+  engine.kanji.mockImplementationOnce(() => new Promise<null>(() => {}));
+  readAhead(version, {}, false);
+  open();
+  await vi.waitFor(() => expect(engine.kanji).toHaveBeenCalledOnce());
+  const signals = [engine.snapshot.mock.calls[0][1], (engine.kanji.mock.calls as unknown[][])[0][4]] as AbortSignal[];
+  expect(signals.map(s => s.aborted)).toEqual([false, false]);
+  resetLive();
+  await vi.waitFor(() => expect(signals.map(s => s.aborted)).toEqual([true, true]));
+});
+
+it('knows a day that starts at midnight', async () => {
+  const start = clock.start;
+  clock.start = Date.parse('2026-12-24T00:00');
+  try {
+    readAhead(version, {}, false);
+    expect(await aheadHour(version)).toBe(0);
+  } finally { clock.start = start; }
 });

@@ -16,7 +16,7 @@ import { levelSql } from './counts';
 import { readiness, skillMinutes } from './companion';
 import { records, repair, saveRecord, type Store } from './companionStorage';
 import { loadKanji } from './kanjiData';
-import { duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS, snapshotExpiry } from './optionalRead';
+import { DeadlineError, duringRefresh, optionalDeadline, optionalRead, returnRefresh, RETURN_REFRESH_GAP_MS, snapshotExpiry } from './optionalRead';
 import { useOptional } from './useOptional';
 import { copy } from '../copy/remaining';
 import { planJournals } from './planJournals';
@@ -65,7 +65,10 @@ async function load(version: number, day: string, tree: DeckTreeNode | undefined
   const snapshot = loadSnapshot(tree, signal, source.goal, source.timingToday, planKey(version, day) + '/' + source.id, first, source.id, priority);
   // The start waits for the kanji too, not for the page to be drawn and idle first.
   const early = today && tree && source.timingToday ? quota(tree, source.timingToday) : undefined;
-  void early?.load();
+  if (early) {
+    signal.addEventListener('abort', early.cancel, { once: true });
+    void early.load();
+  }
   const base = await snapshot;
   const detailed = (s: AbortSignal) => loadKanji(version, base.goal.level, day, base.root, base.clock, s);
   // loadSnapshot already submitted both review reads. Publish even a failed
@@ -103,13 +106,11 @@ export function readAhead(version: number, prefs: HostPrefs, first: boolean) {
   if (cache?.data && cache.key.startsWith([version, planRevision, ''].join('/'))) return;
   const controller = new AbortController();
   const source = optionalDeadline(s => identity(undefined, s, prefs, 'study'), controller.signal);
-  const tree = singleRead('deckTree', 'study', controller.signal, s => deckTree(undefined, s));
-  const data = optionalDeadline(async s => {
-    const [found, root] = await Promise.all([source, tree]);
-    s.throwIfAborted();
-    return found && load(version, found.day, root, found, first, true, s, 'study');
-  }, controller.signal);
-  // Whoever takes it over handles the failure by reading again.
+  const tree = singleRead('deckTree', 'study', controller.signal, s => deckTree(undefined, s), true);
+  // The plan gets its own time, not what a busy engine left of the first reads'.
+  const data = Promise.all([source, tree]).then(([found, root]) => found
+    && optionalDeadline(s => load(version, found.day, root, found, first, true, s, 'study'), controller.signal));
+  // Whoever takes it over handles the failure.
   for (const read of [source, tree, data]) read.catch(() => {});
   ahead = { version, revision: planRevision, controller, source, data, timer: setTimeout(dropAhead, AHEAD_MS) };
 }
@@ -122,6 +123,9 @@ export async function aheadHour(version: number) {
   return source?.timingToday && new Date(source.timingToday.start).getHours();
 }
 
+/** A read out of time has had its turn: show the retry. Anything else is worth one read of the page's own. */
+const again = (error: unknown) => { if (error instanceof DeadlineError) throw error; };
+
 /** The plan read since the start button, once. Undefined when there is none for this day or it failed. */
 async function takeAhead(version: number, day: string, signal: AbortSignal) {
   const taken = aheadOf(version);
@@ -130,12 +134,9 @@ async function takeAhead(version: number, day: string, signal: AbortSignal) {
   ahead = undefined;
   const stop = () => taken.controller.abort();
   signal.addEventListener('abort', stop, { once: true });
-  try {
-    const source = await taken.source;
-    if (source && source.day !== day) return stop();
-    return { source, data: await taken.data };
-  } catch { return; }
-  finally { signal.removeEventListener('abort', stop); }
+  const source = await taken.source.catch(again);
+  if (source === undefined || (source && source.day !== day)) return stop();
+  return { source, data: taken.data };
 }
 
 // On the common Home -> Today transition, the all-deck graph and Anki's
@@ -238,7 +239,8 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
       if (source && (tree || (previous.current?.id && previous.current.id.split('/')[0] !== source.stamp))) {
         setResult({ key, id, clock });
       }
-      const data = early ? early.data : source && await optionalDeadline(s => load(collectionVersion, day, tree, source, first, !tree && latestSection.current === '오늘', s), signal);
+      const own = () => source && optionalDeadline(s => load(collectionVersion, day, tree, source, first, !tree && latestSection.current === '오늘', s), signal);
+      const data = await (early ? early.data.catch(error => { again(error); return own(); }) : own());
       if (signal.aborted) return;
       cache = { key, data, id, clock, at: Date.now() };
       setResult(cache);
