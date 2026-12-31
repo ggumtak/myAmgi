@@ -12,9 +12,9 @@ vi.mock('./useOptional', () => ({ useOptional: () => undefined }));
 vi.mock('./planJournals', () => ({ planJournals: () => ({}) }));
 vi.mock('./plan', async importOriginal => ({ ...await importOriginal<typeof import('./plan')>(), checklist: () => ({}) }));
 const clock = { today: 0, start: Date.parse('2026-12-24T04:00'), cutoff: 2e9 };
-const engine = vi.hoisted(() => ({ snapshot: vi.fn(), kanji: vi.fn(async () => null), identity: vi.fn() }));
+const engine = vi.hoisted(() => ({ tree: vi.fn(async () => ({ children: [] })), snapshot: vi.fn(), kanji: vi.fn(async () => null), identity: vi.fn() }));
 vi.mock('../anki/noteFields', () => ({ rows: engine.identity }));
-vi.mock('../anki/decks', async importOriginal => ({ ...await importOriginal<typeof import('../anki/decks')>(), deckTree: async () => ({ children: [] }) }));
+vi.mock('../anki/decks', async importOriginal => ({ ...await importOriginal<typeof import('../anki/decks')>(), deckTree: engine.tree }));
 vi.mock('./settings', async importOriginal => ({ ...await importOriginal<typeof import('./settings')>(),
   readGoal: async () => ({ level: 'N2', examDate: '2027-07-04', savedAt: 5 }) }));
 vi.mock('./reviewQueue', async importOriginal => ({ ...await importOriginal<typeof import('./reviewQueue')>(), timing: async () => clock }));
@@ -119,6 +119,31 @@ it('gives a slow plan its own time after slow first reads, then shows the retry 
   expect(open().error).toBeTruthy();
   expect(engine.snapshot).toHaveBeenCalledOnce();
   expect(engine.identity).toHaveBeenCalledOnce();
+});
+
+it('waits for a slow tree within the time of the plan, and not at all without material', async () => {
+  vi.useFakeTimers();
+  let ready!: (value: unknown) => void;
+  let tree!: (value: { children: never[] }) => void;
+  engine.identity.mockImplementationOnce(() => new Promise(resolve => { ready = resolve; }));
+  engine.tree.mockImplementationOnce(() => new Promise(resolve => { tree = resolve; }));
+  engine.snapshot.mockResolvedValueOnce(snapshot('ahead'));
+  readAhead(version, {}, false);
+  open();
+  await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS - 1000);
+  ready([['100', '1/1']]);
+  await vi.advanceTimersByTimeAsync(2000);
+  tree({ children: [] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(open().plan).toMatchObject({ progress: { stamp: 'ahead' } });
+  resetLive();
+  app.collectionVersion = ++version;
+  engine.identity.mockResolvedValueOnce([]);
+  engine.tree.mockImplementationOnce(() => new Promise(() => {}));
+  readAhead(version, {}, false);
+  open();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(open().plan).toBeNull();
 });
 
 it('stops the plan and its kanji when the page is left', async () => {

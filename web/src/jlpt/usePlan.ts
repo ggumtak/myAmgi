@@ -106,10 +106,13 @@ export function readAhead(version: number, prefs: HostPrefs, first: boolean) {
   if (cache?.data && cache.key.startsWith([version, planRevision, ''].join('/'))) return;
   const controller = new AbortController();
   const source = optionalDeadline(s => identity(undefined, s, prefs, 'study'), controller.signal);
-  const tree = singleRead('deckTree', 'study', controller.signal, s => deckTree(undefined, s), true);
+  const tree = singleRead('deckTree', 'study', controller.signal, s => deckTree(undefined, s));
   // The plan gets its own time, not what a busy engine left of the first reads'.
-  const data = Promise.all([source, tree]).then(([found, root]) => found
-    && optionalDeadline(s => load(version, found.day, root, found, first, true, s, 'study'), controller.signal));
+  const data = source.then(found => found && optionalDeadline(async s => {
+    const root = await tree;
+    s.throwIfAborted();
+    return load(version, found.day, root, found, first, true, s, 'study');
+  }, controller.signal));
   // Whoever takes it over handles the failure.
   for (const read of [source, tree, data]) read.catch(() => {});
   ahead = { version, revision: planRevision, controller, source, data, timer: setTimeout(dropAhead, AHEAD_MS) };
