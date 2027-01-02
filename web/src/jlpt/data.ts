@@ -1,5 +1,5 @@
 import { deckTree, type DeckTreeNode } from '../anki/decks';
-import { singleRead, scheduleRead, nextGeneration, type Priority } from '../anki/readScheduler';
+import { singleRead, scheduleRead, nextGeneration, promoteGeneration, type Priority } from '../anki/readScheduler';
 import { rows } from '../anki/noteFields';
 import { deckTarget } from './deckTarget';
 import { courses, readBuckets } from './counts';
@@ -23,13 +23,13 @@ export function planQueries(identity?: string, priority: Priority = 'background'
       read: s => rows<T>(sql, args, s) });
 }
 
-type Counted = { key: string; callers: number; running: boolean; stop: () => void; rows: Promise<unknown[]> };
+type Counted = { key: string; generation: number; callers: number; running: boolean; stop: () => void; rows: Promise<unknown[]> };
 let counted: Counted | undefined;
 
 function countCourses(key: string, sql: string, args: (string | number)[], priority: Priority) {
   const controller = new AbortController();
   const generation = nextGeneration();
-  const entry: Counted = { key, callers: 0, running: false, stop: () => controller.abort(),
+  const entry: Counted = { key, generation, callers: 0, running: false, stop: () => controller.abort(),
     rows: scheduleRead({ key: 'courses/' + generation, generation, priority, optional: false, signal: controller.signal,
       read: signal => { entry.running = true; return rows<unknown>(sql, args, signal); } }) };
   entry.rows.catch(() => { if (counted === entry) counted = undefined; });
@@ -48,12 +48,15 @@ export function courseQuery(identity: string, priority: Priority = 'background')
       entry.callers++;
       return optionalDeadline(() => entry.rows as Promise<T[]>, signal).finally(() => {
         // Still in the queue: nothing is lost by leaving it.
-        if (!--entry.callers && !entry.running) entry.stop();
+        if (!--entry.callers && !entry.running) {
+          if (counted === entry) counted = undefined;
+          entry.stop();
+        }
       });
     };
-    // One still queued behind the background reads would hold up a study read.
-    const last = counted?.key === key && (counted.running || priority === 'background') ? counted : undefined;
+    const last = counted?.key === key ? counted : undefined;
     if (!last) return wait(countCourses(key, sql, args, priority));
+    if (!last.running && priority === 'study') promoteGeneration(last.generation);
     return wait(last).catch(error => {
       // Its failure belongs to an earlier screen. This one has not tried yet.
       if (signal?.aborted || error instanceof DeadlineError) throw error;
@@ -108,7 +111,9 @@ export type PlanClock = Awaited<ReturnType<typeof timing>>;
 export async function loadSnapshot(tree?: DeckTreeNode, signal?: AbortSignal, knownGoal?: Awaited<ReturnType<typeof readGoal>>,
   knownClock?: PlanClock, identity?: string, first = false, collection = identity, priority: Priority = 'background') {
   const query = planQueries(identity, priority);
-  const [goal, root, clock] = await Promise.all([
+  // Subscribe during the tap, before Home can detach its last reader. The
+  // scheduler still checks every SQL argument, including the current second.
+  const [goal, root, clock] = knownGoal && tree && knownClock ? [knownGoal, tree, knownClock] as const : await Promise.all([
     knownGoal ?? singleRead('getConfigJson', 'background', signal, readGoal),
     tree ?? singleRead('deckTree', 'visible', signal, s => deckTree(undefined, s)),
     knownClock ?? singleRead('schedTimingToday', 'background', signal, timing),

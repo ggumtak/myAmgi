@@ -46,8 +46,10 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
   let started = initial !== undefined;
   let generation = 0;
   let pending: AbortController | undefined;
+  let handingOff = false;
 
   function publish(next: ReadState<T>) {
+    if (!next.pending) handingOff = false;
     state = next;
     listeners.forEach(listener => listener());
   }
@@ -75,6 +77,7 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
 
   function cancel() {
     if (!pending) return;
+    handingOff = false;
     generation++;
     pending.abort();
     pending = undefined;
@@ -83,11 +86,20 @@ export function optionalRead<T>(read: (signal: AbortSignal) => Promise<T | null>
 
   return {
     get: () => state,
+    // Bridge the gap between Home's last subscriber and Today's first.
+    // With no taker the existing read deadline still releases the hold.
+    handOff() {
+      if (!state.pending && !state.failed) return;
+      handingOff = true;
+      if (state.failed) started = false;
+      void load();
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
+      handingOff = false;
       return () => {
         listeners.delete(listener);
-        if (!listeners.size && state.pending) cancel();
+        if (!listeners.size && !handingOff && state.pending) cancel();
       };
     },
     load,

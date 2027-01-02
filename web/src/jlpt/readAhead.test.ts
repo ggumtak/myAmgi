@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { renderLive, resetLive } from '../__tests__/liveHooks';
 import { invalidatePlan } from './availability';
 import { OPTIONAL_DEADLINE_MS } from './optionalRead';
-import { aheadHour, readAhead, usePlan } from './usePlan';
+import type { DeckTreeNode } from '../anki/decks';
+import { aheadHour, prepareHomePlan, readAhead, usePlan } from './usePlan';
 
 vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(), ...(await import('../__tests__/liveHooks')).liveHooks }));
@@ -12,7 +13,8 @@ vi.mock('./useOptional', () => ({ useOptional: () => undefined }));
 vi.mock('./planJournals', () => ({ planJournals: () => ({}) }));
 vi.mock('./plan', async importOriginal => ({ ...await importOriginal<typeof import('./plan')>(), checklist: () => ({}) }));
 const clock = { today: 0, start: Date.parse('2026-12-24T04:00'), cutoff: 2e9 };
-const engine = vi.hoisted(() => ({ tree: vi.fn(async () => ({ children: [] })), snapshot: vi.fn(), kanji: vi.fn(async () => null), identity: vi.fn() }));
+const engine = vi.hoisted(() => ({ tree: vi.fn(async () => ({ children: [] })), snapshot: vi.fn(),
+  kanji: vi.fn<typeof import('./dailyExtras').dailyKanji>(async () => undefined), identity: vi.fn() }));
 vi.mock('../anki/noteFields', () => ({ rows: engine.identity }));
 vi.mock('../anki/decks', async importOriginal => ({ ...await importOriginal<typeof import('../anki/decks')>(), deckTree: engine.tree }));
 vi.mock('./settings', async importOriginal => ({ ...await importOriginal<typeof import('./settings')>(),
@@ -34,10 +36,117 @@ beforeEach(() => {
   vi.stubGlobal('document', new EventTarget());
   app.collectionVersion = ++version;
   engine.identity.mockReset().mockResolvedValue([['100', '1/1']]);
+  engine.tree.mockClear();
   engine.kanji.mockClear();
   engine.snapshot.mockReset().mockResolvedValue(snapshot('page'));
 });
 afterEach(() => { resetLive(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+async function onHome() {
+  vi.useFakeTimers().setSystemTime(clock.start + 1);
+  const prepared = await prepareHomePlan(new AbortController().signal, {});
+  const tree = { children: [] } as unknown as DeckTreeNode;
+  const show = () => renderLive(() => usePlan(prepared!.day, tree, '오늘', prepared!));
+  show();
+  await vi.advanceTimersByTimeAsync(0);
+  return show();
+}
+
+it.each(['idle', 'running', 'done', 'failed'])('takes the %s Home quota at the tap, across the gap between subscribers', async stage => {
+  const { home, homeKanji } = await onHome();
+  const leave = homeKanji!.subscribe(() => {});
+  if (stage === 'failed') {
+    engine.kanji.mockRejectedValueOnce(Error());
+    await homeKanji!.load();
+  }
+  let finish!: () => void;
+  const result = new Promise<undefined>(resolve => { finish = () => resolve(undefined); });
+  engine.kanji.mockImplementationOnce(() => result);
+  if (stage === 'done') finish();
+  if (stage === 'running' || stage === 'done') void homeKanji!.load();
+  await vi.advanceTimersByTimeAsync(0);
+  readAhead(version, {}, false, home);
+  leave();
+  resetLive();
+  const count = stage === 'failed' ? 2 : 1;
+  expect(engine.kanji).toHaveBeenCalledTimes(count);
+  const signal = engine.kanji.mock.calls.at(-1)![4];
+  expect(signal.aborted).toBe(false);
+  expect(open().plan).toBeTruthy();
+  const stop = homeKanji!.subscribe(() => {});
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(homeKanji!.get()).toEqual({ pending: false, failed: false, value: undefined });
+  stop();
+  expect(engine.snapshot).toHaveBeenCalledOnce();
+  expect(engine.kanji).toHaveBeenCalledTimes(count);
+});
+
+it.each([false, true])('bounds a pending Home quota and restores last-reader cancellation, taken=%s', async taken => {
+  const { home, homeKanji } = await onHome();
+  engine.kanji.mockImplementationOnce(() => new Promise(() => {}));
+  const leave = homeKanji!.subscribe(() => {});
+  readAhead(version, {}, false, home);
+  const signal = engine.kanji.mock.calls[0][4];
+  leave();
+  resetLive();
+  await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS - 1);
+  expect(signal.aborted).toBe(false);
+  if (taken) {
+    const stop = homeKanji!.subscribe(() => {});
+    stop();
+  } else {
+    await vi.advanceTimersByTimeAsync(1);
+    expect(homeKanji!.get().reason).toBe('timeout');
+  }
+  expect(signal.aborted).toBe(true);
+  expect(engine.kanji).toHaveBeenCalledOnce();
+});
+
+it('does not let Home finish over the new reader between the tap and unmount', async () => {
+  let finish!: () => void;
+  engine.snapshot.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(snapshot('old')); }))
+    .mockResolvedValueOnce(snapshot('destination'));
+  const { home } = await onHome();
+  readAhead(version, {}, false, home);
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  resetLive();
+  open();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(open().plan?.progress).toMatchObject({ stamp: 'destination' });
+  expect(engine.snapshot).toHaveBeenCalledTimes(2);
+  expect(engine.kanji).toHaveBeenCalledOnce();
+});
+
+it('uses the proven tree immediately and gives the next page its own deadline and cancellation', async () => {
+  engine.snapshot.mockImplementation(() => new Promise(() => {}));
+  const { home } = await onHome();
+  await vi.advanceTimersByTimeAsync(OPTIONAL_DEADLINE_MS - 1);
+  readAhead(version, {}, false, home);
+  const [before, after] = engine.snapshot.mock.calls;
+  expect(after[0] === before[0] && after[4] === before[4]).toBe(true);
+  expect(after[7]).toBe('study');
+  expect(engine.tree).not.toHaveBeenCalled();
+  expect(engine.kanji).toHaveBeenCalledOnce();
+  resetLive();
+  open();
+  await vi.advanceTimersByTimeAsync(1);
+  expect([before[1].aborted, after[1].aborted]).toEqual([true, false]);
+  resetLive();
+  expect(after[1].aborted).toBe(true);
+});
+
+it.each(['revision', 'collection', 'cutoff'])('does not claim Home inputs after a change of %s', async change => {
+  const { home } = await onHome();
+  if (change === 'revision') invalidatePlan();
+  if (change === 'collection') app.collectionVersion = ++version;
+  if (change === 'cutoff') vi.setSystemTime(clock.cutoff * 1000);
+  readAhead(version, {}, false, home);
+  expect(engine.kanji).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(0);
+  if (change !== 'cutoff') expect(engine.tree).toHaveBeenCalledOnce();
+});
 
 it('opens with the plan read since the start button, without reading again', async () => {
   engine.snapshot.mockResolvedValueOnce(snapshot('ahead'));
@@ -148,11 +257,11 @@ it('waits for a slow tree within the time of the plan, and not at all without ma
 
 it('stops the plan and its kanji when the page is left', async () => {
   engine.snapshot.mockImplementation(() => new Promise(() => {}));
-  engine.kanji.mockImplementationOnce(() => new Promise<null>(() => {}));
+  engine.kanji.mockImplementationOnce(() => new Promise<undefined>(() => {}));
   readAhead(version, {}, false);
   open();
   await vi.waitFor(() => expect(engine.kanji).toHaveBeenCalledOnce());
-  const signals = [engine.snapshot.mock.calls[0][1], (engine.kanji.mock.calls as unknown[][])[0][4]] as AbortSignal[];
+  const signals = [engine.snapshot.mock.calls[0][1], engine.kanji.mock.calls[0][4]] as AbortSignal[];
   expect(signals.map(s => s.aborted)).toEqual([false, false]);
   resetLive();
   await vi.waitFor(() => expect(signals.map(s => s.aborted)).toEqual([true, true]));

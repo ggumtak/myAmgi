@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   type CSSProperties,
 } from 'react';
@@ -210,7 +211,7 @@ export const CardFrame = memo(
     const contentReady = useRef<((qa: HTMLElement) => void) | undefined>(undefined);
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
     const loadedRef = useRef(false);
-    const readyRef = useRef(false);
+    const readyRef = useRef<Document | null>(null);
     const queueRef = useRef<FrameOutboundMessage[]>([]);
     const typedAnswerResolversRef = useRef<Array<(val: string) => void>>([]);
     const lastSentRef = useRef<{
@@ -295,8 +296,8 @@ export const CardFrame = memo(
       [flushQueue]
     );
 
-    // Listen for messages coming from this iframe instance
-    useEffect(() => {
+    // Listen before a cached frame can announce itself, even on a busy page.
+    useLayoutEffect(() => {
       const onMessage = (event: MessageEvent) => {
         const win = iframeRef.current?.contentWindow;
         if (!win || event.source !== win) return;
@@ -307,7 +308,9 @@ export const CardFrame = memo(
 
         switch (data.type) {
           case 'frameReady': {
-            readyRef.current = true;
+            const doc = iframeRef.current?.contentDocument;
+            if (!doc || readyRef.current === doc) break;
+            readyRef.current = doc;
             const fontFaces = collectFontFaceCss();
             if (fontFaces) {
               win.postMessage({ type: 'setFontFaces', css: fontFaces }, window.location.origin);

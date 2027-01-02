@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { pendingReads, scheduleRead } from '../anki/readScheduler';
-import { courseQuery } from './data';
+import { courseQuery, loadSnapshot } from './data';
+import type { DeckTreeNode } from '../anki/decks';
 import { OPTIONAL_DEADLINE_MS } from './optionalRead';
 
 type Read = { sql: string; signal: AbortSignal; finish: (rows: unknown[]) => void; fail: (error: Error) => void };
@@ -15,6 +16,44 @@ beforeEach(() => { reads.length = 0; });
 afterEach(() => { expect(pendingReads()).toBe(0); vi.useRealTimers(); });
 const settle = () => new Promise(resolve => setTimeout(resolve));
 const leave = () => new DOMException('left', 'AbortError');
+
+it('promotes the queued course once even if both screens are still subscribed', async () => {
+  let release!: () => void;
+  const busy = scheduleRead({ key: 'busy', generation: 0, priority: 'background', signal: new AbortController().signal,
+    read: () => new Promise<void>(resolve => { release = resolve; }) });
+  const home = courseQuery('both')('select 1', []);
+  await settle();
+  const today = courseQuery('both', 'study')('select 1', []);
+  await settle();
+  expect(reads).toHaveLength(1);
+  release();
+  await busy;
+  await settle();
+  expect(reads).toHaveLength(1);
+  reads[0].finish([]);
+  await Promise.all([home, today]);
+});
+
+it.each([0, 1000])('takes over the running plan and promotes identical queued queries after %i ms', async delay => {
+  vi.useFakeTimers().setSystemTime(10000);
+  const tree = { deckId: 1, newCount: 1, reviewCount: 1, children: [] } as unknown as DeckTreeNode;
+  const home = new AbortController();
+  const scope = 'live/' + delay;
+  const read = (priority: 'background' | 'study', signal?: AbortSignal) => loadSnapshot(tree, signal,
+    { level: 'N2', examDate: '2027-07-04' }, { today: 1, start: 1, cutoff: 100000 }, scope, false, scope, priority);
+  const before = read('background', home.signal).catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(delay);
+  expect(reads).toHaveLength(1);
+  const after = read('study');
+  // A different second changes only the bucket arguments.
+  expect(pendingReads()).toBe(delay ? 4 : 3);
+  home.abort(leave());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reads).toHaveLength(3);
+  expect(reads.every(read => !read.signal.aborted)).toBe(true);
+  for (const read of reads) read.finish([]);
+  await Promise.all([before, after]);
+});
 
 it('hands the running and the finished read to the next page', async () => {
   const home = new AbortController();

@@ -16,7 +16,7 @@ const entry = `
 `;
 
 it.runIf(import.meta.env.TODAY_CHROME)('does not take the second tap of a double tap as the answer', async () => {
-  const [{ build }, { chromium }] = await Promise.all([import('esbuild'), import('playwright')]);
+  const [{ build }, { chromium }] = await Promise.all([import('../../__tests__/browserBuild'), import('playwright')]);
   const out = await build({ stdin: { contents: entry, loader: 'tsx', resolveDir: 'src/components/shared' }, bundle: true,
     write: false, jsx: 'automatic', loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"' } });
   const browser = await chromium.launch({ channel: 'chrome' });

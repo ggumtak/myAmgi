@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { lazyRoute } from '../ErrorBoundary';
 import { invalidateHome } from '../home/snapshot';
+import { loadOnce } from '../studyCode';
 import { detectMaterial } from './scope';
 
 let ready: typeof import('./JlptView').default | undefined;
-export async function prepareToday() {
+export const prepareToday = loadOnce(async () => {
   const view = await import('./JlptView');
   ready = view.default;
   return view;
-}
+});
 const lazyView = lazyRoute(prepareToday);
 export function useTodayView() {
   return useState(() => ready ?? lazyView)[0];

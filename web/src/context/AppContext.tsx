@@ -23,6 +23,7 @@ import {
   type ProgressEvent,
   type SyncStatus,
 } from '../host';
+import { prepareStudy } from '../studyCode';
 import { importErrorMessage, ImportProgressSheet, type ImportProgressState } from '../components/decks/ImportProgressSheet';
 import { leavesNothingBehind, openedFileOutcome } from '../importFile';
 import { closeTopModal, hasOpenModal, SheetOrDialog, useToast } from '../ui';
@@ -493,6 +494,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSyncSheetOpen(false);
     const next = normalizeHashTarget(hash);
     if (window.location.hash !== next) {
+      if (next.startsWith('#/study/')) prepareStudy();
       window.location.hash = next;
     }
   }, []);

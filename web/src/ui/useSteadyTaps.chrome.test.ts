@@ -19,7 +19,7 @@ const entry = `
 describe.runIf(import.meta.env.TODAY_CHROME)('tap guard in Chrome', () => {
   let browser: Browser, page: Page, touch: CDPSession, code: string;
   beforeAll(async () => {
-    const [{ build }, { chromium }] = await Promise.all([import('esbuild'), import('playwright')]);
+    const [{ build }, { chromium }] = await Promise.all([import('../__tests__/browserBuild'), import('playwright')]);
     const out = await build({ stdin: { contents: entry, loader: 'tsx', resolveDir: 'src/ui' }, bundle: true,
       write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } });
     code = out.outputFiles[0].text;
