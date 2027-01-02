@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { timings } from '../phoneTimings';
 import type { Skill } from './companion';
 
 export const PLAN_HASH = '#/jlpt';
@@ -35,7 +36,12 @@ export function useStartOnce(failed: boolean) {
   useEffect(() => {
     if (behind === 'going') return dropCopy(there => setBehind(there ? 'there' : 'no'));
   }, [behind]);
-  useEffect(() => { if (failed) cancel(); }, [failed, cancel]);
+  useEffect(() => {
+    if (failed) {
+      timings.cancel('F', true);
+      cancel();
+    }
+  }, [failed, cancel]);
   useEffect(() => {
     if (!wish) return;
     const hide = () => { if (document.hidden) cancel(); };

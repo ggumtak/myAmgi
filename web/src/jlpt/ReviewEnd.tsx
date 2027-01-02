@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { timings } from '../phoneTimings';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
 import { copy } from '../copy/remaining';
@@ -79,6 +80,7 @@ export default function ReviewEnd({ deckId, atNew, capReached, leave, resume }: 
       void source.refresh();
       return;
     }
+    timings.first('more');
     busy.current = true;
     if (next.deckId !== deckId) {
       window.location.replace(result.work ? plannedPath(result.work, collectionVersion) : studyPath(next.deckId, 'jlpt-review'));

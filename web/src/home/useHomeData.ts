@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { timings } from '../phoneTimings';
 import type { DeckTreeNode } from '../anki/decks';
 import type { HostPrefs } from '../host';
 import { useApp } from '../context/AppContext';
@@ -96,6 +97,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   latest.current = prefs;
 
   const cancel = useCallback(() => {
+    timings.cancel('H');
     frame.current?.();
     controller.current?.abort();
     stats.current?.abort();
@@ -135,6 +137,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   const reload = useCallback((mode: Mode = 'initial') => {
     cancel();
     if (document.hidden) return;
+    timings.home(mode);
     const started = Date.now();
     const epoch = homeGeneration();
     last.current = { started };
@@ -160,10 +163,12 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
           setDisplay(deckListCache);
         }
       };
+      timings.mark('H', 'read');
       void readHomeTree(signal, selection, prior?.currentDeckId).then(tree => {
         if (signal.aborted || epoch !== homeGeneration()) return;
         if (mode !== 'initial') invalidatePlan();
         committed = true;
+        timings.mark('H', 'tree');
         const previous = todayStreak(getHomeStreak());
         const reuse = previous && previous.dayKey === prior?.day;
         deckListCache = { version: collectionVersion, epoch: homeGeneration(), tree,
@@ -178,6 +183,9 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
           void retryStats();
       }).catch(err => {
         if (signal.aborted) return;
+        timings.cancel('H', true);
+        timings.cancel('L', true);
+        timings.cancel('B', true);
         owner.abort();
         const message = err instanceof Error ? err.message : '덱 목록을 불러오지 못했습니다.';
         setError(message);
@@ -199,6 +207,8 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   }, [reload, cancel]);
   const hour = prepared?.timingToday ? new Date(prepared.timingToday.start).getHours() : streak?.rolloverHour;
   const wake = useCallback(() => {
+    // Home's visibility listener may run before AppProvider's on the first wake.
+    timings.visibility(document.hidden);
     if (document.hidden) {
       cancel();
       setActive(undefined);
@@ -295,7 +305,7 @@ export function useHomeData(collectionVersion: number, prefs: HostPrefs) {
   if (streak) lastStreak.current = streak;
   const statsLost = statsFailed && !statsPending;
   const shownStreak = streak ?? (statsLost ? null : todayStreak(lastStreak.current));
-  return { tree, displayOnly, currentDeckId: kept?.currentDeckId, day, today,
+  return { tree, displayOnly, confirmedTree: fresh ? active : undefined, currentDeckId: kept?.currentDeckId, day, today,
     streak: shownStreak, streakHeld: !streak && !!shownStreak, streakPending: !shownStreak && !statsLost,
     // The JLPT card keeps its place while its plan is read again.
     planPending: !!enabled && !livePlan && !planFailed && !planAbsent && (!error || planned.current),

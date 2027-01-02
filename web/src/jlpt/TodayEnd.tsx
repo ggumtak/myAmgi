@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { timings } from '../phoneTimings';
 import { CustomStudySheet } from '../components/decks/CustomStudySheet';
 import { studyDayKey } from '../components/decks/deckListLogic';
 import { useApp } from '../context/AppContext';
@@ -31,18 +32,22 @@ export default function TodayEnd({ flow, leave, summary }: { flow: TodayStudy; l
   async function more(all: boolean) {
     const { portion } = flow.work;
     if (adding || !portion) return;
+    timings.first('more');
     // Past the day's end the new day starts with its own portion.
     if (flow.expired()) return restart();
     setAdding(true);
     const saved = await waitingSave(patchPrefsFromLatest(() => all ? liftPatch(today()) : morePatch(today(), portion))).catch(() => false);
     setAdding(false);
     if (saved) restart();
-    else showToast(copy['jlpt.portion.failed'], 'error');
+    else {
+      timings.cancel('F', true);
+      showToast(copy['jlpt.portion.failed'], 'error');
+    }
   }
   return <>
     <TodayEndView limits={flow.work.limits} blocked={flow.work.blocked} rollover={rollover} next={next} summary={summary}
       portion={flow.work.portion} more={all => void more(all)} adding={adding}
-      leave={leave} restart={restart} extend={setDeck}
+      leave={leave} restart={() => { timings.first('more'); restart(); }} extend={setDeck}
       options={id => navigate(`#/deck-options/${id}`)} open={({ skill, drill, path }) => skill || drill ? leaveToPlan(path) : leaveFromPlan(path)} />
     {deck && <CustomStudySheet deckId={deck} reviewerMode="jlpt" onClose={() => setDeck(undefined)}
       onExpanded={async () => restart()} />}

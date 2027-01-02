@@ -1,3 +1,4 @@
+import { timings } from '../phoneTimings';
 import * as $protobuf from 'protobufjs';
 import { observeOperation } from '../pendingOperations';
 import { requireCurrentSession } from '../transferSession';
@@ -94,33 +95,41 @@ async function fetchRaw(
     body.buffer instanceof ArrayBuffer
       ? body.buffer
       : new Uint8Array(body).buffer;
-  const response = await fetch(`${rpcBaseUrl}/_anki/${method}`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/binary',
-      ...rpcHeaders,
-    },
-    body: payload,
-    signal,
-  });
+  const end = timings.rpc(method);
+  let response: Response | undefined;
+  let ok = false;
+  try {
+    response = await fetch(`${rpcBaseUrl}/_anki/${method}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/binary',
+        ...rpcHeaders,
+      },
+      body: payload,
+      signal,
+    });
 
-  if (!response.ok) {
-    let message = '';
-    try {
-      message = (await response.text()).trim();
-    } catch {
-      message = '';
+    if (!response.ok) {
+      let message = '';
+      try {
+        message = (await response.text()).trim();
+      } catch {
+        message = '';
+      }
+      throw new AnkiError(
+        method,
+        response.status,
+        message || `Anki 백엔드 호출에 실패했습니다 (${method}, HTTP ${response.status}).`
+      );
     }
-    throw new AnkiError(
-      method,
-      response.status,
-      message || `Anki 백엔드 호출에 실패했습니다 (${method}, HTTP ${response.status}).`
-    );
-  }
 
-  const buffer = await response.arrayBuffer();
-  return new Uint8Array(buffer);
+    const buffer = await response.arrayBuffer();
+    ok = true;
+    return new Uint8Array(buffer);
+  } finally {
+    end?.(() => response?.headers.get('Server-Timing'), ok);
+  }
 }
 
 /**

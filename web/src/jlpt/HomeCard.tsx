@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DeckTreeNode } from '../anki/decks';
 import { useApp } from '../context/AppContext';
 import { waitingSave } from '../context/waitingSaves';
+import { timings } from '../phoneTimings';
 import { prepareStudy } from '../studyCode';
 import { afterPaint } from '../home/useHomeData';
 import { IconPlay, useToast } from '../ui';
@@ -35,11 +36,15 @@ function Lift({ day, start }: { day?: string; start: () => void }) {
   const [saving, setSaving] = useState(false);
   async function lift() {
     if (saving || !day) return;
+    timings.first('jlpt');
     setSaving(true);
     const saved = await waitingSave(patchPrefsFromLatest(() => liftPatch(day))).catch(() => false);
     setSaving(false);
     if (saved) start();
-    else showToast(copy['jlpt.portion.failed'], 'error');
+    else {
+      timings.cancel('F', true);
+      showToast(copy['jlpt.portion.failed'], 'error');
+    }
   }
   return <button type="button" className="amgi-btn amgi-btn-secondary" disabled={!day || saving}
     onClick={() => void lift()}>{copy['jlpt.portion.all']}</button>;
@@ -73,6 +78,11 @@ export default function HomeCard({ day, tree, prepared, onDeadline, onResting }:
   const settled = counted.day !== undefined || !!counted.last || !!kanji?.failed;
   const resting = fresh ? settled ? fresh.portion ?? 0 : undefined : view.retry ? item?.portion ?? 0 : undefined;
   useLayoutEffect(() => { onResting?.(resting); }, [resting, onResting]);
+  const reading = view.busy || !!kanji?.pending;
+  useLayoutEffect(() => {
+    timings.summaryBusy(reading);
+    return () => { timings.summaryBusy(false); };
+  }, [reading]);
   // Written once the kanji are known too, never with an old or missing count.
   const written = fresh && counted.day !== undefined ? JSON.stringify(fresh) : undefined;
   useEffect(() => {
@@ -142,7 +152,7 @@ export default function HomeCard({ day, tree, prepared, onDeadline, onResting }:
     <div className="jlpt-next jlpt-home-actions">
       {end ? <strong className="jlpt-done">{end === 'order' ? copy['loop.order']
         : end === 'limit' && !shown.rest ? copy['jlpt.session.endLimit'](next) : copy['jlpt.today.allDone']}</strong>
-        : <button type="button" className="amgi-btn amgi-btn-blue" onClick={start}>
+        : <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => { timings.first('jlpt'); start(); }}>
           <IconPlay size={18} />오늘의 JLPT 시작하기
         </button>}
       <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => openToday(false)}>{copy['home.jlptPage']}</button>

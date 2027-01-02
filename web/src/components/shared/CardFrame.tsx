@@ -8,6 +8,7 @@ import {
   useRef,
   type CSSProperties,
 } from 'react';
+import { timings } from '../../phoneTimings';
 import type { ResolvedTheme } from '../../context/AppContext';
 
 /** Theme token values (without the `--` prefix) handed to the frame as `--amgi-<name>`. */
@@ -122,6 +123,7 @@ export interface CardFrameProps {
   swipeEnabled?: boolean;
   bottomInset?: number;
   title?: string;
+  measureStudy?: boolean;
   onFrameReady?: () => void;
   onRendered?: (side: 'question' | 'answer') => void;
   onCardTap?: () => void;
@@ -192,6 +194,7 @@ export const CardFrame = memo(
       swipeEnabled,
       bottomInset,
       title = '카드 영역',
+      measureStudy,
       onFrameReady,
       onRendered,
       onCardTap,
@@ -208,6 +211,7 @@ export const CardFrame = memo(
     ref
   ) {
     const renderId = useRef(0);
+    const measured = useRef<((at?: number) => void) | undefined>(undefined);
     const contentReady = useRef<((qa: HTMLElement) => void) | undefined>(undefined);
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
     const loadedRef = useRef(false);
@@ -322,9 +326,13 @@ export const CardFrame = memo(
           case 'contentReady': {
             if (data.id !== renderId.current || !contentReady.current) break;
             const inspect = contentReady.current;
+            const complete = measured.current;
+            const at = complete && timings.stamp();
+            measured.current = undefined;
             contentReady.current = undefined;
             const qa = iframeRef.current?.contentDocument?.getElementById('qa');
             if (qa) inspect(qa);
+            complete?.(at);
             break;
           }
           case 'rendered':
@@ -417,6 +425,7 @@ export const CardFrame = memo(
       window.addEventListener('message', onMessage);
       return () => {
         contentReady.current = undefined;
+        measured.current = undefined;
         frame?.removeEventListener('amgi-card-key', onFrameKey);
         window.removeEventListener('message', onMessage);
         // The frame is going away with whatever had focus inside it.
@@ -523,6 +532,7 @@ export const CardFrame = memo(
             swipeEnabled: nextSwipeEnabled,
             bottomInset: nextBottomInset,
           });
+          if (measureStudy) measured.current = timings.sent(payload.side, onContent ? undefined : iframeRef.current);
         },
         setTheme(nextTheme: ResolvedTheme) {
           lastSentRef.current.theme = nextTheme;
@@ -570,7 +580,7 @@ export const CardFrame = memo(
           });
         },
       }),
-      [postToFrame]
+      [postToFrame, measureStudy]
     );
 
     const handleIframeLoad = useCallback(() => {

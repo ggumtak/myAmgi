@@ -4,6 +4,7 @@ import { AppProvider, useApp, useAppSync } from './context/AppContext';
 import { markTabEntry } from './context/backStep';
 import { copy } from './copy/remaining';
 import { SETTLE_MS } from './ui/useSteadyTaps';
+import { timings } from './phoneTimings';
 import { host, signalUiReady } from './host';
 import {
   ActionMenu,
@@ -538,11 +539,14 @@ function AppShell() {
   // Tell the native shell (watchdog) that the UI mounted. Once per page load.
   useEffect(() => {
     signalUiReady();
+    timings.mark('L', 'ui');
   }, []);
 
   useEffect(() => {
     const onHashChange = () => {
-      setHash(window.location.hash || '#/decks');
+      const next = window.location.hash || '#/decks';
+      setHash(next);
+      timings.route(next.startsWith('#/study/'), next === '#/decks', next === START_HASH || next === '#/jlpt');
       closeAddSheet();
       closeSyncSheet();
       setOverflowOpen(false);

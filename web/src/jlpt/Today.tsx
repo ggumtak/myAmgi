@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CustomStudySheet } from '../components/decks/CustomStudySheet';
 import { Ear } from './Ear';
+import { timings } from '../phoneTimings';
 import { studyPath } from '../components/study/studyPath';
 import { useApp } from '../context/AppContext';
 import { waitingSave } from '../context/waitingSaves';
@@ -76,7 +77,7 @@ function Reviews({ reviews, portion, optional = false }: Pick<Plan, 'reviews'> &
           {!!step.blocked && <button type="button" className="amgi-btn amgi-btn-secondary"
             onClick={() => navigate(`#/deck-options/${step.deckId}`)}>덱 설정</button>}
           {optional && target && <button type="button" className="amgi-btn amgi-btn-secondary" aria-label={reviewTitle(target) + ' 복습 시작'}
-            onClick={() => navigate(studyPath(target.deckId, 'jlpt-review'))}>시작</button>}
+            onClick={() => { timings.first('plan'); navigate(studyPath(target.deckId, 'jlpt-review')); }}>시작</button>}
         </div>
       );
     });
@@ -130,22 +131,33 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
   useEffect(() => {
     if (!start?.on || !start.settled) return;
     const step = startStep({ ready: !!ready, failed, first: start.firstLook(), work: !!work.stages.length, open: hasOpenModal(), late: Date.now() >= plan.cutoff });
-    if (step === 'cancel') start.cancel();
+    if (step === 'cancel') {
+      timings.cancel('F', failed);
+      start.cancel();
+    }
     if (step === 'retry') retryFailed(plan);
-    if (step === 'start') start.go(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+    if (step === 'start') {
+      timings.mark('F', 'plan');
+      start.go(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
+    }
   }, [start, ready, failed, work, plan, plan.cutoff, collectionVersion, plan.goal.level, first]);
   function begin() {
-    if (Date.now() >= plan.cutoff) return;
+    if (Date.now() >= plan.cutoff) return timings.cancel('F');
+    timings.mark('F', 'plan');
     navigate(startToday(work, plan.cutoff, collectionVersion, plan.goal.level, first));
     markFromPlan();
   }
   async function more(how: 'more' | 'all' | 'back' = 'more') {
     if (!portion || adding) return;
+    if (how !== 'back') timings.first('more');
     setAdding('saving');
     const patch = how === 'more' ? morePatch(plan.day, portion) : liftPatch(plan.day, how === 'all');
     const saved = await waitingSave(patchPrefsFromLatest(() => patch)).catch(() => false);
     setAdding(!saved || how === 'back' ? undefined : how === 'all' ? 'lifted' : 'saved');
-    if (!saved) showToast(copy['jlpt.portion.failed'], 'error');
+    if (!saved) {
+      timings.cancel('F', true);
+      showToast(copy['jlpt.portion.failed'], 'error');
+    }
   }
   // What was added belongs to its own day.
   useEffect(() => setAdding(undefined), [plan.day]);
@@ -154,6 +166,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
     if ((adding !== 'saved' && adding !== 'lifted') || !ready || (portion?.rest && (adding === 'lifted' || !work.stages.length))) return;
     setAdding(undefined);
     if (work.stages.length) begin();
+    else timings.cancel('F');
   });
   // The end of a session asks for reading or listening. Without the records there is nothing to start it on.
   useEffect(() => {
@@ -211,7 +224,7 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
         {!ready && (stale || failed ? <InlineRetry message={copy['jlpt.today.failed']} retry={stale ?? (() => retryFailed(plan))} />
           : <button type="button" className="amgi-btn amgi-btn-blue" disabled>{copy['jlpt.today.loading']}</button>)}
         {!!ready && (work.stages.length ? <>
-          <button type="button" className="amgi-btn amgi-btn-blue" onClick={begin}>
+          <button type="button" className="amgi-btn amgi-btn-blue" onClick={() => { timings.first('plan'); begin(); }}>
             <IconPlay size={18} />
             {work.started ? copy['jlpt.today.resume'] : copy['jlpt.today.start']}
           </button>
@@ -298,8 +311,10 @@ export function Today({ plan, questionRetry, stale, start, refreshing }: {
         <summary>시간 날 때 (선택){!optionalIncomplete && ` ${reviews.optional.toLocaleString()}장`}</summary>
         <div className="jlpt-muted">음성과 한국어→일본어 카드는 선택이에요. 진도에는 포함되지 않아요.</div>
         <Reviews reviews={reviews} optional />
-        {extra && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() =>
-          navigate(plannedPath({ course: 'kanji', cap: extra.newCount, deckId: extra.deckId, cutoff: plan.cutoff }, collectionVersion))}>
+        {extra && <button type="button" className="amgi-btn amgi-btn-secondary" onClick={() => {
+          timings.first('plan');
+          navigate(plannedPath({ course: 'kanji', cap: extra.newCount, deckId: extra.deckId, cutoff: plan.cutoff }, collectionVersion));
+        }}>
           {copy['jlpt.today.extraKanji'](extra.newCount)}
         </button>}
       </details>
