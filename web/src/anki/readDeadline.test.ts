@@ -74,7 +74,7 @@ describe('withReadTimeout', () => {
     expect(vi.getTimerCount()).toBe(0);
 
     // Unknown methods, unflagged database commands, writes, sync, import and export keep unbounded semantics.
-    // So does graphs: the all-history read before a sync must not fail on a slow phone.
+    // The callers of graphs choose their own deadlines.
     calls = hangingFetch('headers');
     const unbounded = [
       callRaw('graphs', new Uint8Array()),

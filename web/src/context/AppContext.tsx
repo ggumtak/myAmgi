@@ -29,7 +29,6 @@ import { closeTopModal, hasOpenModal, SheetOrDialog, useToast } from '../ui';
 import { transferReload } from '../transferSession';
 import { autoSyncRetryDelayMs, deckOptionsSync } from './autoSyncRetry';
 import { backStep } from './backStep';
-import { GameContext, mergeSettings, useGameState } from '../gameGate';
 import { createPrefsQueue } from './prefsQueue';
 import { decideHidden, shouldFlush } from './studySync';
 import { useDroppedImport, useLeftImportPage } from '../useDroppedImport';
@@ -551,7 +550,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [prefsQueue] = useState(() => createPrefsQueue((next, ready) => {
     if (!deferStudySync(next) || next['sync.auto'] !== true) deferredHide.current = false;
     prefsRef.current = next;
-    setPrefsState(prev => mergeSettings(prev, next));
+    setPrefsState(next);
     setPrefsReady(ready);
   }, err => {
     showToast(
@@ -562,8 +561,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
   }));
   const { setPrefs, patchPrefsFromLatest, retryPrefs } = prefsQueue;
-
-  const gameState = useGameState(prefsReady === undefined ? undefined : prefsReady ? info : null, setPrefsState);
 
   const setPref = useCallback(
     async (key: string, value: unknown) => {
@@ -1459,7 +1456,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return (
     <AppContext.Provider value={value}>
       <AppSyncContext.Provider value={syncValue}>
-        <GameContext.Provider value={gameState}>{children}</GameContext.Provider>
+        {children}
         <SheetOrDialog
           open={pendingColpkg !== null}
           onClose={() => {

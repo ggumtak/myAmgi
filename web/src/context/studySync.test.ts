@@ -2,6 +2,7 @@ import { createElement, type EffectCallback } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as api from '../host';
+import * as session from '../transferSession';
 import * as ui from '../ui';
 import { AppProvider, useApp, type AppContextValue } from './AppContext';
 import { decideHidden, shouldFlush } from './studySync';
@@ -397,7 +398,9 @@ it.each(['logout', 'account', 'full', 'import', 'restore', 'success', 'manual', 
   }
 );
 
-it('observes transfer promises without a history guard and excludes ordinary sync and imports', async () => {
+it('observes transfer promises and excludes ordinary sync and imports', async () => {
+  // A new document would take over after apply. Test retirement separately.
+  const retire = vi.spyOn(session, 'retireSession').mockImplementation(() => {});
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ok":true}')));
   const observe = vi.fn();
   const stop = api.watchCollectionTransfer(observe);
@@ -405,10 +408,12 @@ it('observes transfer promises without a history guard and excludes ordinary syn
     const { host } = api;
     const operations = [
       host.transferPreview({ path: 'test' }), host.transferExport(), host.transferCancel('test'),
-      host.transferApply({ id: 'test', replace: true }), host.backupRestore('test'),
+      host.backupRestore('test'),
       host.importFile({ path: 'test', replace: true }), host.syncRun('download'),
+      host.transferApply({ id: 'test', replace: true }),
     ];
     await Promise.all([...operations, host.syncRun('normal'), host.importFile({ path: 'test' })]);
+    expect(retire).toHaveBeenCalledExactlyOnceWith(true);
     expect(observe).toHaveBeenCalledTimes(operations.length);
     operations.forEach((operation, i) => {
       expect(observe.mock.calls[i][0]).toBe(operation);
@@ -419,23 +424,20 @@ it('observes transfer promises without a history guard and excludes ordinary syn
   }
 });
 
-it.each([undefined, false, true])('preserves guarded promises and unguarded cancel with pref %j', async pref => {
+it.each([undefined, false, true])('observes the original failures with pref %j', async pref => {
   await mount(pref);
-  let returned: Promise<unknown> | undefined;
-  const stop = api.watchHistory((_kind, run) => returned = run());
-  const error = new Error('synthetic failure');
+  const observer = vi.fn();
+  const stop = api.watchCollectionTransfer(observer);
+  const error = new TypeError('synthetic failure');
   vi.stubGlobal('fetch', vi.fn(async () => { throw error; }));
   try {
     const { host } = api;
-    await expect(host.transferCancel('test')).rejects.toBe(error);
-    expect(returned).toBeUndefined();
     for (const make of [
-      () => host.transferExport(), () => host.transferPreview({ path: 'test' }),
-      () => host.transferApply({ id: 'test', replace: true }), () => host.backupRestore('test'),
-      () => host.importFile({ path: 'test', replace: true }),
+      () => host.transferCancel('test'), () => host.transferExport(), () => host.transferPreview({ path: 'test' }),
+      () => host.backupRestore('test'), () => host.importFile({ path: 'test', replace: true }),
     ]) {
       const operation = make();
-      expect(operation).toBe(returned);
+      expect(observer.mock.lastCall?.[0]).toBe(operation);
       await expect(operation).rejects.toBe(error);
     }
   } finally {
@@ -598,6 +600,7 @@ it.each(['#study/1?jlpt=review', '#jlpt/questions?set=daily', '#note/42'])(
 );
 
 it('blocks deferred work during an offline transfer and drops it on replacement', async () => {
+  vi.spyOn(session, 'retireSession').mockImplementation(() => {});
   const { hide, route, run } = await mount(true);
   hide(true);
   hide(false);
@@ -695,7 +698,7 @@ for (const [kind, status] of [
         export: () => host.transferExport(),
         cancel: () => host.transferCancel('test'),
       }[kind]();
-      await settle(); // Let the history guard submit the first request before cancel.
+      await settle(); // Let the collection queue submit the first request before cancel.
       const cancel = timing === 'cancel last' ? host.transferCancel('other') : null;
       // The fourth retry is due at 76 s. Settle at 74 s or 78 s without navigating.
       const pending = timing === 'timer pending';

@@ -7,7 +7,6 @@ import { useApp, useAppSync } from '../../context/AppContext';
 import { useDroppedImport } from '../../useDroppedImport';
 import { InlineRetry } from '../../jlpt/InlineRetry';
 import { copy } from '../../copy/remaining';
-import { useStudyGame } from '../../gameGate';
 import {
   DAILY_GOAL_CARD_PRESETS,
   resolveDailyGoal,
@@ -168,7 +167,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     navigate,
     registerBackHandler,
   } = useApp();
-  const game = useStudyGame();
   const { showToast } = useToast();
 
   const dailyGoal = useMemo(() => resolveDailyGoal(prefs), [prefs]);
@@ -462,7 +460,6 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     if (onlyEmptyDefault) {
       return (
         <section className="amgi-welcome" inert={displayOnly}>
-          {game && <game.Companion />}
           <div>
             <strong className="tabular">{copy['home.scheduled'](totalDue)}</strong>
             <h2>첫 카드를 만들어 볼까요?</h2>

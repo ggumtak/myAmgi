@@ -81,17 +81,17 @@ Breakpoints (one source of truth: CSS custom media in comments + `web/src/ui/bre
 ## 3. App shell
 
 - Bottom tabs are labelled 학습 / 찾아보기 / 통계 / 설정 ("학습" is the deck list).
-- 홈 상단에는 앱 이름, 연속 학습, 동기화, 더보기 버튼이 있다. 0일에도 연속 일수를 눌러 기록과 알림 설정을 볼 수 있다. Pro에는 오늘의 친구와 불꽃도 표시한다.
+- 홈 상단에는 앱 이름, 연속 학습, 동기화, 더보기 버튼이 있다. 0일에도 연속 일수를 눌러 기록과 알림 설정을 볼 수 있다.
 - ≥840px: rail + content (max-width 720px single column, centred); ≥1024px list screens become two panes (list 400–440px + detail).
 - The reviewer, editor, note types, deck options and embedded Anki pages hide the tab bar / rail and have their own top bar with a back button.
 - Sync button states: idle, syncing (spinning icon; static "동기화 중" chip in `eink`), needs attention (orange dot), error (red `!` badge). The background-sync strip under the top bar is a `--blue-soft` bar with 13px/800 text and a "중단" ghost button.
 
-Routes are unchanged (see `App.tsx`).
+예전 동물키우기 주소로 들어오면 학습 탭을 연다. 뒤로 가기를 눌러도 없어진 탭으로 돌아가지 않는다.
 
 ## 4. Home / deck list (`#/decks`)
 
 1. **오늘의 목표**에서 예정 카드 전체 또는 고정 장수를 선택한다. 완료 수와 예상 소요 시간을 확인한다. 완료 화면은 확인 표시와 학습 수치를 보여 준다.
-2. 최근 7일의 체크 표시나 연속 일수를 누르면 연속 일수, 일별 채점 수, 최근 1년 최장 기록을 볼 수 있다. 배지는 Pro에서만 표시한다. 오늘 첫 채점 전에는 어제까지 이어진 기록을 유지한다.
+2. 최근 7일의 체크 표시나 연속 일수를 누르면 연속 일수, 일별 채점 수, 최근 1년 최장 기록을 볼 수 있다. 오늘 첫 채점 전에는 어제까지 이어진 기록을 유지한다.
 3. 휴대폰은 학습 시작 버튼에서 대상 덱과 수량을 확인한다. 1024px 이상에서는 왼쪽 목록에서 덱을 고르고 오른쪽 상세 화면에서 시작한다.
 4. 덱의 새 카드, 학습 중, 복습 수를 표시한다. 펼치기와 메뉴 버튼을 구분한다. 덱이 여섯 개 이상일 때 검색할 수 있다.
 5. 기본 덱이 비어 있는 첫 화면에서 노트를 추가하거나 파일을 가져올 수 있다.
@@ -122,12 +122,6 @@ Full window, no tab bar.
   - `eink`: buttons white with black outline + edge and black text; the "good" action (알맞음 / 암기 완료 / 정답 보기) is black-filled.
 - 학습이 끝나면 빈 덱, 대기 중, 이 덱 완료, 전체 완료, 맞춤 학습 완료를 구분한다. 실제로 대기 중인 학습 카드가 있는 경우에만 초를 센다. 다른 덱이 남았다면 바로 이어서 풀 수 있다.
 - Keyboard, volume keys, remote, tap zones, hanja taps: unchanged behaviour.
-
-- Pro에만 **동물키우기** 탭을 둔다. 홈의 **오늘의 친구**와 **내 도감**에서는 알을 열고 만난 친구를 보거나 옷과 홈 친구를 고른다. 복습에는 작은 알 버튼만 둔다.
-- 만난 친구와 지금 할 수 있는 일만 보여 준다. 내역에서는 실제로 공부한 장수와 새김콩을 보여 준다. 간략히 표시된 큰 잔액도 누르면 정확한 값을 읽을 수 있다.
-- 책방에서는 그림을 누르거나 쓸어 보고, 같은 행동을 **둘러보기**와 버튼으로도 고를 수 있다. **가게**에서는 놓아 본 뒤 값을 확인하고 구매한다. **꾸미기**에서 보관한 물건은 다시 꺼낼 수 있다. 바꾼 배치가 있다면 떠나기 전에 저장할지 묻는다.
-- **책 보내기**에서 책갈피로 길을 정한다. 힌트를 보거나 **같이 보기**로 친구에게 길 찾기를 맡길 수 있다. 마음에 드는 장면은 간직하고 다시 볼 수 있다.
-- 입체 화면을 열 수 없으면 같은 내용을 그림으로 보여 준다. 동작 줄이기에서는 이동을 생략하고 결과와 반응을 글로도 전한다. 그림 화면과 입체 화면의 조작 방법은 같다.
 - **맞춤 학습**은 덱 메뉴, 상세 화면, 완료 화면이 같은 선택지를 쓴다. 한도를 늘려 추가할 카드가 없다면 ‘일정 그대로 다시 풀기’를 우선 표시한다. 조건에 맞는 카드가 없으면 입력을 유지한다.
 
 ## 7. Card browser (`#/browse`)

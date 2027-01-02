@@ -52,14 +52,6 @@ export function resolveSwipeGrading(prefs: Record<string, unknown>): boolean {
   return prefs['study.swipeToGrade'] !== false;
 }
 
-export function resolveSoundEffects(prefs: Record<string, unknown>): boolean {
-  return prefs['study.soundEffects'] !== false;
-}
-
-export function resolveHaptics(prefs: Record<string, unknown>): boolean {
-  return prefs['study.haptics'] !== false;
-}
-
 export function resolveKeepScreenOn(prefs: Record<string, unknown>): boolean {
   return prefs['study.keepScreenOn'] !== false;
 }

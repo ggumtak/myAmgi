@@ -2,7 +2,6 @@ import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
 import { useMaterial } from '../../jlpt/availability';
-import { useStudyGame } from '../../gameGate';
 import { flattenDeckTree } from '../decks/deckTree';
 import {
   IconBook,
@@ -63,7 +62,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const hasJlpt = useMaterial(collectionVersion, open);
   const canMove = info?.offlineTransfer === true;
   const canRemind = info?.studyReminders === true;
-  const game = useStudyGame();
   const [query, setQuery] = useState('');
   const [decks, setDecks] = useState<PaletteDeck[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -290,7 +288,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'set-study',
         label: '학습 설정',
         hint: '버튼 · 목표',
-        keywords: '학습 복습 2버튼 스와이프 소리 목표 타이머 속도 오디오 ' + (game ? game.soundKeywords : ''),
+        keywords: '학습 복습 2버튼 스와이프 소리 목표 타이머 속도 오디오',
         group: '설정 바로가기',
         icon: <IconBook size={18} />,
         run: () => navigate('#/settings/study'),
@@ -364,7 +362,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       ...actions.filter(matches),
       ...settingsEntries.filter(matches),
     ];
-  }, [decks, query, navigate, onOpenTags, onRunSync, prefTheme, setPref, game, hasJlpt, canMove, canRemind]);
+  }, [decks, query, navigate, onOpenTags, onRunSync, prefTheme, setPref, hasJlpt, canMove, canRemind]);
 
   useEffect(() => {
     setActiveIdx(0);

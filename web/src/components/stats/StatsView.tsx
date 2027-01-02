@@ -4,7 +4,6 @@ import { withReadTimeout } from '../../anki/readDeadline';
 import * as anki from '../../anki';
 import { toNumber } from '../../anki';
 import { useApp } from '../../context/AppContext';
-import { useStudyGame } from '../../gameGate';
 import {
   ActionMenu,
   ErrorState,
@@ -139,7 +138,6 @@ const StatsHeatmapCard = memo(function StatsHeatmapCard({
   todayAnswerCount: number;
   studyTodayDate: Date;
 }) {
-  const game = useStudyGame();
   const [selectedHeatCell, setSelectedHeatCell] = useState<HeatCell | null>(null);
   const heatScrollRef = useRef<HTMLDivElement | null>(null);
   const heatGridRef = useRef<HTMLDivElement | null>(null);
@@ -272,12 +270,7 @@ const StatsHeatmapCard = memo(function StatsHeatmapCard({
               {heatmapInfo.todayTotal.toLocaleString('ko-KR')}회
             </span>
           </span>
-          <span
-            className={`amgi-chip amgi-heat-chip ${
-              game && heatmapInfo.currentStreak > 0 ? 'is-streak' : ''
-            }`.trim()}
-          >
-            {game && <game.Flame size={15} />}
+          <span className="amgi-chip amgi-heat-chip">
             <span className="amgi-heat-chip-label">연속</span>
             <span className="amgi-heat-chip-val tabular">
               {heatmapInfo.currentStreak}

@@ -6,9 +6,8 @@ import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import root from '../src/anki/generated/anki-json.js';
+import { pro, watchStudyOnly } from './study-only.mjs';
 
-// Bundle the current sources in memory. Desktop has no Pro ledger, so count
-// calls at the reviewer boundary and leave the production settlement path intact.
 export async function bundle() {
   const output = await build({
     entryPoints: ['../src/main.tsx'], bundle: true, write: false, jsx: 'automatic', format: 'esm',
@@ -24,10 +23,7 @@ export async function bundle() {
       });
       builder.onLoad({ filter: /.*/, namespace: 'test' }, ({ path }) => {
         if (path === 'empty') return { contents: '' };
-        let contents = readFileSync(path, 'utf8');
-        if (path.endsWith('StudyView.tsx')) contents = contents.replace('const game = useStudyGame();',
-          'const game = useStudyGame() ?? { settle: () => window.settlements++, FlameFilled: () => null };');
-        return { contents, loader: path.endsWith('.cjs') ? 'js' : path.split('.').at(-1) };
+        return { contents: readFileSync(path, 'utf8'), loader: path.endsWith('.cjs') ? 'js' : path.split('.').at(-1) };
       });
     } }],
   });
@@ -48,19 +44,25 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
       return r.fulfill({ body: Buffer.from(root.lookupType('anki.generic.Json').encode({ json }).finish()) });
     });
     // An engine without the patch reports no such flag. The app then keeps the preset's order.
-    if (!reviewsFirst) await page.route(baseUrl + '/api/host/info', async r => {
+    const assertStudyOnly = watchStudyOnly(page);
+    await page.route(baseUrl + '/api/host/info', async r => {
       const response = await r.fetch();
-      const { todayReviewsFirstV1: _, ...info } = await response.json();
-      await r.fulfill({ response, json: info });
+      const info = await response.json();
+      if (!reviewsFirst) delete info.todayReviewsFirstV1;
+      await r.fulfill({ response, json: { ...info, ...pro } });
     });
     const used = new Set();
     page.on('request', r => used.add(r.url().split('/').pop()));
     await page.route(baseUrl + '/index.html', r => r.fulfill({ contentType: 'text/html',
-      body: '<div id="root"></div><script>window.settlements=0</script><script type="module" src="/main.js"></script>' }));
+      body: '<div id="root"></div><script type="module" src="/main.js"></script>' }));
     await page.route(baseUrl + '/main.js', r => r.fulfill({ contentType: 'application/javascript', body: main }));
     const at = hash => page.waitForFunction(hash => location.hash.startsWith(hash), hash);
     // A tap within 300 ms of the first card is dropped, so that a double tap on a start button never shows its answer.
-    const firstCard = async () => { await page.locator('.amgi-show-answer-btn').waitFor(); await page.waitForTimeout(350); };
+    const firstCard = async () => {
+      await page.locator('.amgi-show-answer-btn').waitFor();
+      await page.waitForTimeout(350);
+      assertStudyOnly('study entry');
+    };
     const close = () => page.getByRole('button', { name: '학습 끝내기' }).click();
     // The start on Home reads a kanji list that had failed before once more, and gives up when it fails again.
     let broken = true;
@@ -314,7 +316,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await word('W26');
     done += left - 1;
     await progress(done, total);
-    assert.equal(await page.evaluate(() => window.settlements), 0);
+    assertStudyOnly('studying');
     // Back from the editor the answer is still open, with the time it took to recall.
     await page.locator('.amgi-show-answer-btn').click();
     const time = await page.locator('.amgi-study-timer').allTextContents();
@@ -343,14 +345,14 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     await page.locator('.amgi-show-answer-btn').waitFor();
     await page.waitForTimeout(500);
     assert.equal(await page.locator('.amgi-rate-again').count(), 0);
-    assert.equal(await page.evaluate(() => window.settlements), 0);
+    assertStudyOnly('back from editor');
     await grade();
     await page.getByText('오늘 끝', { exact: true }).waitFor();
     await page.getByLabel('이번 세션 요약').waitFor();
     const next = page.getByRole('button', { name: '독해 시작하기' });
     await next.waitFor();
     assert.equal(await page.getByRole('button', { name: /늘리기$/ }).count(), 0);
-    assert.equal(await page.evaluate(() => window.settlements), 1);
+    assertStudyOnly('study end');
     // The next step opens on the page the session came from, so the back key never finds a second copy of it.
     await page.waitForTimeout(350);
     await next.click();
@@ -376,7 +378,7 @@ export async function studyWords({ baseUrl, headers, reviewsFirst }) {
     assert.equal(await page.evaluate(() => location.hash), '#/jlpt');
     assert.match(await page.locator('[data-course="새 단어"]').innerText(), /25 \/ 25개/);
     assert.equal(await start.count(), 0);
-    assert.equal(await page.evaluate(() => window.settlements), 1);
+    assertStudyOnly('back to plan');
     assert.equal(used.has('myamgiTodayAnswer'), reviewsFirst);
     assert.equal(used.has('answerCard'), !reviewsFirst);
     // A clock just opened still goes at once, when meant.

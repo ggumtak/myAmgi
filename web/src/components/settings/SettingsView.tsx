@@ -6,7 +6,6 @@ import { useApp, useAppSync, type PrefTheme } from '../../context/AppContext';
 import { useDroppedImport } from '../../useDroppedImport';
 import { useMaterial } from '../../jlpt/availability';
 import { HOME_PREF } from '../../jlpt/constants';
-import { useStudyGame } from '../../gameGate';
 import {
   host,
   HostApiError,
@@ -160,7 +159,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     navigate,
     registerBackHandler,
   } = useApp();
-  const game = useStudyGame();
   const { syncStatus, updateProgress } = useAppSync();
   const { page, openUpdate } = parseSettingsSubPath(subPath);
   const hasJlpt = useMaterial(collectionVersion, page === 'study');
@@ -1170,7 +1168,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             />
           </SectionCard>
 
-          <SectionCard title={game ? game.soundTitle : '카드 소리'}>
+          <SectionCard title="카드 소리">
             {switchRow(
               'pref-study-autoplay',
               '소리 자동 재생',
@@ -1192,11 +1190,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
               onClick={() => setAudioRateMenuOpen(true)}
               control={valueTrigger(formatAudioRateLabel(audioRate))}
             />
-            {game && game.feedbackSettings(prefs, isEinkTheme).map(row => (
-              <React.Fragment key={row.id}>
-                {switchRow(row.id, row.label, row.checked, next => void setPref(row.key, next), row.description, isEinkTheme)}
-              </React.Fragment>
-            ))}
           </SectionCard>
 
           <SectionCard title="집중 · 타이머">
@@ -1542,7 +1535,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
             />
           </SectionCard>
           <p className="amgi-settings-footnote">
-            이 기기의 일반 백업에는 미디어와 myAmgi {game ? game.backupLabel : '설정'}이 포함되지 않아요.
+            이 기기의 일반 백업에는 미디어와 myAmgi 설정이 포함되지 않아요.
           </p>
         </>
       )}

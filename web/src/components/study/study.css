@@ -920,11 +920,6 @@
   color: var(--orange-text);
 }
 
-.amgi-study-summary-streak > svg {
-  color: var(--orange);
-  flex-shrink: 0;
-}
-
 .amgi-study-congrats-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1585,8 +1580,7 @@
   border: var(--outline) solid var(--line);
 }
 
-:root[data-theme="eink"] .amgi-study-summary-streak,
-:root[data-theme="eink"] .amgi-study-summary-streak > svg {
+:root[data-theme="eink"] .amgi-study-summary-streak {
   color: var(--text);
 }
 

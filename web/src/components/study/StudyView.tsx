@@ -19,7 +19,6 @@ import { CardTimer, recallDisplay } from './cardTimer';
 import { subscribeToModalChanges } from '../../ui/SheetOrDialog';
 import { SETTLE_MS } from '../../ui/useSteadyTaps';
 import { useApp } from '../../context/AppContext';
-import { useStudyGame } from '../../gameGate';
 import { CardFrame, type CardFrameHandle } from '../shared/CardFrame';
 import { WhiteboardOverlay, type WhiteboardOverlayHandle } from './WhiteboardOverlay';
 import { StudyQuickSettingsSheet } from './StudyQuickSettingsSheet';
@@ -307,7 +306,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     registerKeyHandler,
     setCardInputFocused,
   } = useApp();
-  const game = useStudyGame();
   const { showToast } = useToast();
   const homeStreak = useHomeStreak();
 
@@ -396,9 +394,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   // Visibility-aware active card timer (paused while hidden or on Pomodoro break)
   const [timer] = useState(() => new CardTimer());
   const speedFocusFiredRef = useRef<boolean>(false);
-
-  // Tracks whether we had an active card in this session before reaching Congrats
-  const hadActiveCardRef = useRef<boolean>(false);
 
   const deckConfigCacheRef = useRef<Map<number, Promise<anki.DeckConfig['config'] | null>>>(
     new Map()
@@ -1073,12 +1068,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
             return loadQueueAndActiveCard(false, 'reset');
           }
           applyCommon();
-          const completedNow = hadActiveCardRef.current && session.stats().answered > 0;
-          if (game && completedNow && !flow?.settled && !flow?.rollover) {
-            if (flow) flow.settled = true;
-            void game.settle();
-          }
-          hadActiveCardRef.current = false;
           currentCardIdRef.current = null;
           shownCardRef.current = null;
           lastAnswerPayloadRef.current = null;
@@ -1138,7 +1127,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         if (flow?.expired() || !allowed(cards).length) return stopAtHead();
 
         applyCommon();
-        hadActiveCardRef.current = true;
         currentCardIdRef.current = firstId;
         shownPreparedRef.current = firstPrepared;
         unseenRef.current = true;
@@ -1201,7 +1189,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       allowed,
       newSlots,
       reviewerMode,
-      game,
       session,
       syncSessionState,
       prepareQueuedCard,
@@ -1232,7 +1219,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       ankiPrefsCacheRef.current = null;
       loadedVersionRef.current = collectionVersion;
       loadedDeckIdRef.current = deckId;
-      hadActiveCardRef.current = false;
       const snap = session.snapshot();
       reviewBatch.current = loop && !flow && !planned ? new ReviewBatch() : null;
       if (!planned && !flow) session.stopNew();
@@ -1244,7 +1230,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       currentCardIdRef.current = null;
       lastAnswerPayloadRef.current = null;
       setLoading(true);
-      // The streak reads the whole history. The first card must not wait behind it.
+      // The streak reads a year of history. The first card must not wait behind it.
       void loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true, entering: true })
         .finally(() => { if (loadedDeckIdRef.current === deckId && !getHomeStreak()) void reloadDailyReviews(); });
     } else if (loadedVersionRef.current !== collectionVersion && !answeringRef.current) {
@@ -2802,7 +2788,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       </div>
       {congratsStreak && (
         <div className="amgi-study-summary-streak">
-          {game && <game.FlameFilled size={16} />}
           <span className="tabular">
             현재{' '}
             <strong>
@@ -3055,8 +3040,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               >
                 {isEmptyDeck ? (
                   <IconDeck size={48} strokeWidth={2.4} />
-                ) : game && completedToday && !isEink ? (
-                  <game.Companion celebrate={waitSecsLeft <= 0} />
                 ) : (
                   <IconCheck size={52} strokeWidth={3.2} />
                 )}
@@ -3093,8 +3076,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 다음 학습 카드가 <strong>{formatCountdownKo(waitSecsLeft)}</strong> 뒤에 자동으로 열립니다.
               </p>
             )}
-
-            {game && homeStreak && <game.Button key={homeStreak.dayKey} streak={homeStreak} />}
 
             {(congratsData?.haveSchedBuried || congratsData?.haveUserBuried) && (
               <button

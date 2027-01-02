@@ -145,7 +145,6 @@ export class TodayStudy {
   private hidden?: Hidden;
   private discardQueue = false;
   private epoch = 0;
-  settled = false;
   notice = false;
   rollover = false;
   private session?: today.Session;

@@ -57,7 +57,7 @@ UI state must not rely on `localStorage`: the port (and therefore the origin) ch
 - 알림은 기기별 SharedPreferences와 AlarmManager를 쓴다. 수신 시 다음 알림부터 예약하고 Anki의 `graphs("", 1)`과 최상위 덱별 잔여 수를 확인한다. 두 시간 이상 지연됐거나 Anki 날짜가 바뀐 알림은 생략한다. 재부팅과 시각·시간대 변경, 앱 교체 시 다시 예약한다.
 - `prefs.get`은 화면용 설정을 반환한다. `prefs.set`은 일반 설정만 병합하며 값이 `null`인 키를 삭제한다. 손상된 파일을 빈 설정으로 대체하지 않는다.
 - `context/prefsQueue.ts`는 호스트가 확인한 마지막 설정에 대기 중인 사용자 편집을 덧씌워 표시한다. 측정 시작일과 홈 요약은 각 쓰기 차례가 왔을 때 확인된 설정을 기준으로 계산한다. 늦은 초기 응답이나 복구 응답으로 이후의 저장 결과를 되돌리지 않는다. 초기 설정 확인에 실패하면 JLPT에서 다시 읽을 수 있다.
-- `profile.snapshot`은 설정, 교체 여부와 시계 기준을 함께 반환한다. 채점 근거는 정산 시에만 요청한다. `profile.commit`은 같은 프로필에서 같은 버전을 읽은 요청만 받는다.
+- 호스트는 구버전과 호환되도록 `profile.snapshot`과 `profile.commit`을 지원한다. 현재 화면에서는 두 메서드를 호출하지 않는다.
 - `collection.status` → open/closed, path, size, last error
 - `sync.status` → `{loggedIn, user, endpoint, running, phase, needsFullSync, lastSync, lastError}`, `sync.login {user, password, endpoint?}`, `sync.logout`, `sync.run {mode: "normal"|"upload"|"download"}` → `{ok, needsFullSync, serverMessage, lastSync}`, `sync.abort`
   (AnkiWeb protocol via the backend. "Full sync required" returns `needsFullSync: true` so the UI asks the owner for a direction — except that an empty local collection downloads and an empty server uploads automatically. A backup is taken before any download. Media sync follows unless pref `sync.media` is false. Progress over events. Errors: 401 not logged in / login expired, 409 busy or cancelled, 502 network.)
@@ -173,7 +173,7 @@ Anything not listed that needs the engine goes through `/_anki/<method>` directl
 - `questions/parser.tsx`는 마크업을 비활성 데이터로 읽고 텍스트와 허용한 루비·강조 요소만 React로 만든다. 앞뒤 보기 ID 집합이 같고 보기가 2개 이상이며 뒷면 정답 ID가 하나여야 한다. 표시 순서는 섞고 채점과 해설은 ID로 연결한다. 확인 중 제외한 수를 표시한다. 연습에서 제출한 뒤에만 덱의 로컬 녹음을 재생한다.
 - `questions/storage.ts`는 기기에서 난수로 만든 96비트 작성자 ID와 학습일의 월로 `myamgi.jlpt.q1.<작성자>.<01~12>` 키를 만든다. 같은 달은 새해 첫 기록 때 교체하며 월별 최신 1,024건을 유지한다. 각 행은 제출 시각, 학습일, 노트 ID, 유형, 등급, 보기 ID, 실전·정답·모름 표시, 풀이 시간(ms), 선택한 오답 이유와 실전 마지막 답의 세트 정답률이다. 원문과 파일명은 저장하지 않는다.
 - 제출할 때 해당 컬렉션 생성 시각과 노트 유형 ID에 연결한 기기별 `jlpt.attempts.v1`에 먼저 쓰고 자기 월별 키만 갱신한다. `getAllConfig`로 읽은 기록을 작성자와 제출 시각으로 합치고, 오답 이유 변경은 같은 행에 반영한다. AnkiWeb은 컬렉션 설정 전체를 교체할 수 있다. 집계를 다시 읽을 때 이 기기에서 빠진 기록만 복원하고 다음 동기화 대상으로 표시한다. 양쪽에서 오프라인으로 풀었다면 추가 동기화가 필요할 수 있다.
-- 오늘은 제출 전 문제 화면이 보인 시간만 15분에 합산한다. 목표 등급까지 같은 학습일·노트의 첫 답만 모아 유형별 최근 20개에서 5개 이상이고 75% 미만이면 최대 두 유형에 집중한다. 카드 진도 판정과 분리한다. 채점은 Anki 복습 이력, 일정, 노트와 게임 상태를 변경하지 않는다.
+- 오늘은 제출 전 문제 화면이 보인 시간만 15분에 합산한다. 목표 등급까지 같은 학습일·노트의 첫 답만 모아 유형별 최근 20개에서 5개 이상이고 75% 미만이면 최대 두 유형에 집중한다. 카드 진도 판정과 분리한다. 채점은 Anki 복습 이력, 일정과 노트를 변경하지 않는다.
 - `Milestones.tsx`는 인식 어휘와 기본 문법 시작 수, 목표 범위 어휘 시작률, 한자 학습을 포함한 전체 JLPT 복습일·풀이일·교재 학습일의 합집합과 완료한 실전 세트로 달성을 판정한다. 한자는 기초 덱 완주, 목표 등급별 50·75·100% 시작, 전체 고유 한자 100자 단위로 기록한다. 첫 방문 때 과거 기록을 한 번에 보여 준다. 이후에는 새 기록만 소리 없이 알린다. 표시한 기록과 목록은 기기별 `jlpt.milestones.v1`에 둔다. 달성 판정에 필요한 기록이 모두 있을 때만 저장한다. 문제 준비·풀이·준비 실패 중에는 전체 기간 통계를 다시 읽지 않는다.
 
 ### 노트 유형 편집
@@ -194,15 +194,10 @@ Anything not listed that needs the engine goes through `/_anki/<method>` directl
 - Pomodoro (`study/pomodoro.ts`, prefs `pomodoro.enabled`, `pomodoro.focusMin`, `pomodoro.breakMin`): focus time counts only while a card is on screen and the app is visible; the break starts at the next question, runs on the wall clock, and ends with a button. The round is module state, so it continues across decks. Shown as one faint "N분" beside the deck name; toggled with the `pomodoro` key action (default P) or the study menu.
 - 카드 타이머는 질문 프레임의 `rendered` 이벤트부터 `performance.now()`로 활성 시간을 누적한다. 앱이 숨겨지거나 시트가 열리거나 뽀모도로 휴식에 들어가면 일시 중단한다. `handleShowAnswer`는 오디오 정지와 주관식 답 비교 전에 `freezeOnReveal()`로 시간을 확정한다. 다음 출제에서 `reset()`할 때까지 재개할 수 없다.
 - 타이머는 덱 설정과 관계없이 항상 보인다. 가져온 덱 파일이 `showTimer`가 꺼진 설정을 가져올 수 있어서다. `recallDisplay`에서 완전히 지난 초만 표시하고 4초부터 강조한다. 이 기준은 자동 공개와 채점에 관여하지 않는다. `showTimer`와 `stopTimerOnAnswer`는 다른 Anki 앱과 동기화하기 위해 보존한다. Anki 기록과 세션 평균에는 확정한 밀리초 값에 `capAnswerTimeToSecs`를 적용한다. 필터 덱에서는 카드의 원래 덱 설정을 읽는다.
-- 홈의 목표·달력·연속 기록·통계는 Anki 기록을 쓴다. `web/src/gameGate.ts`는 설정과 호스트 정보를 확인한 뒤 `flavor`가 `pro`이고 `profileProtocol`이 2일 때만 `web/src/game/ProGame.tsx`를 불러온다. 흑백 테마 선택은 게임 로딩에 영향을 주지 않는다.
-- `friends.*`와 `room.*`은 `prefs.set`으로 덮어쓸 수 없다. 게임 기록은 `profile.commit`으로 저장하고 오프라인 이전 시 검증된 항목만 옮긴다.
-- `ProGame.tsx`가 홈과 복습에 필요한 기능과 탭 정보를 제공한다. `#/animals`에서만 `world/View.tsx`를 열고, 그림으로 조작할 수 있게 된 뒤에 입체 화면이 필요한 경우에만 `visual/Stage.ts`를 요청한다. 홈의 개봉은 기존 정지 그림과 도감만 사용한다. 검증 페이지와 합성 호스트는 별도 진입점에서만 빌드한다.
-- `studyGame.ts`는 정산과 구매 등 한 프로필의 쓰기를 순서대로 처리한다. 호스트의 최신 상태로 경과 시간과 가격을 계산하고 지갑과 소유권을 한 번에 저장한다. 응답을 잃으면 저장된 버전과 거래 식별자를 읽어 성공 여부를 판별한다. 다른 프로필로 바뀌면 기존 대기열을 폐기한다.
-- `settlement.ts`는 학습 시작 전 기준을 확보하고 학습을 마치거나 화면을 나가면 `graphs('', 0)`의 `buttons.allTime`을 확인한다. 학습 중 개별 채점에는 게임 처리가 없다. 이전 최고값보다 늘어난 실제 채점만 새 일감으로 받는다. 구버전에서 이미 지급한 기록은 첫 전환 때 최근 학습분만 한 번 일감으로 반영하며 지갑 잔액과 동물 기록을 그대로 옮긴다.
-- `work.ts`는 일감이 남아 있는 동안의 수입을 정수로 계산한다. 같은 부팅에서는 절전 시간을 포함하는 경과 시계를 쓰고 재시작과 이전 시에는 저장된 시간 기준을 함께 확인한다. `numbers.ts`의 표시 단위는 수입, 가격과 잔액에 똑같이 적용한다. `counter.ts`가 화면의 금액을 갱신할 때는 저장이나 장면 그리기를 요청하지 않는다.
-- `ProfileStore`는 컬렉션 교체 전후에 `room.history`로 채점 기준을 구분한다. 도중에 종료되면 기준부터 복구한다. 오프라인 이전은 컬렉션과 검증된 설정을 함께 교체한다. 이전 파일을 다시 가져와도 최초 전환 혜택을 중복 적용하지 않는다.
-- `room.ledger`와 `room.goal`의 형식 표시를 함께 저장하고 같은 쓰기에서 예전 `room.wallet`을 제거한다. `room.owned`, `room.layout`, `room.theme`, 도감과 의상 등 기존 기록을 유지한다. 저장값의 형식과 관계를 확인할 수 없으면 쓰기를 보류한다.
-- `useVisit.ts`가 입력과 저장을 맡고 `paths.ts`가 같은 장면의 자세와 위치를 계산한다. 두 화면 모두 이 값을 사용한다. 숨김과 화면 종료 시 프레임, 관찰자, 이미지, 그래픽 자원과 효과음을 정리한다. 제작 과정과 측정법은 [책방 문서](../web/art/world/README.md)에 있다.
+- 홈의 목표·달력·연속 기록·통계는 Anki 기록을 쓴다. 홈과 학습의 연속 기록은 최근 366일을 조회한다. 예전 `#/animals` 주소는 `#/decks`로 바꾼다.
+- `prefs.json`에 남은 `friends.*`와 `room.*`은 `prefs.set`으로 덮어쓸 수 없다. 화면은 예전 동물키우기 기록을 사용하지 않는다. 오프라인 이전 파일과 이전 전 안전 백업에는 호스트가 검증한 설정과 기록이 들어간다.
+- `ProfileStore`는 전체 다운로드, 백업 복원과 컬렉션 가져오기 전후에 `room.history`로 채점 기준을 구분한다. 화면에서 별도로 기록을 저장하지 않아도 이전 기준과 그 뒤에 쌓인 채점 수를 반영한다. 도중에 종료되면 다음 시작 때 기준을 복구한다.
+- `host.ts`는 동기화와 복원, 가져오기, 오프라인 이전 파일 만들기·확인·교체를 같은 대기열에서 처리한다. 이전으로 컬렉션과 설정을 교체하면 기존 화면에서 대기 중이던 요청을 막는다. 교체 응답을 받지 못하면 성공 안내 없이 오프라인으로 다시 연다.
 - 맞춤 학습은 `CustomStudySheet`를 공유한다. 한도 추가 가능 수는 하위 덱을 포함한 가용 수에서 이미 대기 중인 수를 뺀다. 연습은 Anki의 `CRAM_KIND_ALL` 미리 보기를 이용하며, 시작 전에 실제로 풀 수 있는 카드가 반환되는지 확인한다.
 - Card rendering uses the official `reviewer.js`/`reviewer.css` from the backend so templates, MathJax, cloze, type-in-answer and audio behave as in Anki.
 - The reviewer never replaces the card on screen because of a background refresh (a sync finished, an official page was saved). It re-reads that one card (`getCard`) and its scheduling states (`getSchedulingStates`) and leaves the study queue alone; only a card that was itself rescheduled, buried, suspended, moved or deleted elsewhere is given up for the queue's top card (`StudyView.refreshShownCard`, `study/shownCard.ts`). Reason (2026-11-29): the Hanja lookup card pauses the WebView, the page turns hidden, the hide-time auto-sync runs, and the backend rebuilds its queue after a sync; following the rebuilt queue showed another card every time a lookup was closed, and a card that is not the rebuilt queue's top cannot be answered ("not at top of queue").
@@ -225,7 +220,7 @@ Engine-backed, own UI: deck list with counts, deck create/rename/delete/move/col
 - Release `update-files` holds machine files for in-app updates (delta patches, OTA bundle, manifests). `apk-history` keeps older APKs for patch generation.
 - `applicationId`, provider authorities and the signing key never change.
 - `.github/workflows/build.yml`은 배포에 성공한 `latest` 이후 화면·문서 등 허용된 경로만 바뀌고 현재 APK가 최소 빌드를 충족하면 화면만 배포한다. 이때 APK·태그·패치·배포 이력은 유지한다. 확인 실패나 `force_apk` 지정 시에는 APK도 빌드한다.
-- `npm run build`가 `web/dist`를 만들고 Gradle이 `assets/ui`에 넣는다. Vite는 게임의 지연 로딩을 확인한다. `tools/ui_bundles.py`는 검증 전용 코드가 빠졌는지, 파일별 해시와 ZIP 크기(압축 25,000,000바이트, 해제 32,000,000바이트)를 검사한다. APK 배포 시 내장 파일도 바이트 단위로 대조한다.
+- `npm run build`가 `web/dist`를 만들고 Gradle이 `assets/ui`에 넣는다. Vite는 JLPT 화면의 지연 로딩을 확인한다. `tools/ui_bundles.py`는 검증 전용 코드가 빠졌는지, 파일별 해시와 ZIP 크기(압축 25,000,000바이트, 해제 32,000,000바이트)를 검사한다. APK 배포 시 내장 파일도 바이트 단위로 대조한다.
 - `update-files`에 `ui-bundle.zip`을 먼저 올리고 `ui-version.json`을 마지막에 올린다. 공지·압축 내부·기동 시 캐시의 `flavor`를 확인한다. 값이 있으면 `pro`만 허용하며 저장 규약과 최소 빌드도 확인한다.
 - `web/min-native-build.json`에서 `minBuild`가 `apk`이면 워크플로가 `UI_NATIVE_BUILD`를 정한다. 화면 버전은 `2.0.<실행 번호>`다. APK 번호는 `gradle.properties`의 `apkBuild`이며 네이티브 배포마다 1씩 올린다. 올리지 않으면 이미 게시된 번호를 덮어쓰지 않고 배포를 멈춘다. 같은 커밋을 다시 실행할 때만 같은 번호로 이어서 게시한다. 화면만 배포할 때는 `latest` 태그의 `apkBuild`(APK 96까지는 성공한 실행 번호)와 Pro APK의 번호가 일치하고 태그의 저장 규약도 같아야 한다. 확인할 수 없으면 전체 빌드를 실행한다. Vite와 배포 도구에서 같은 값을 검사한다.
 - Signing: secrets `SIGNING_KEYSTORE_BASE64` etc., else the key in the Actions cache `myamgi-signing-v1`. If neither exists the job fails; a new key is generated only with `workflow_dispatch` input `allow_new_signing_key`. Every APK build prints the certificate SHA-256 fingerprint in the log and job summary. A build whose certificate differs from the published APK stops before publishing.

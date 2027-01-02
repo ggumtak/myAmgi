@@ -6,11 +6,9 @@ import {
   resolveAudioRate,
   resolveDailyGoal,
   resolveFontScale,
-  resolveHaptics,
   resolveInterruptAudio,
   resolveKeepScreenOn,
   resolveLineHeight,
-  resolveSoundEffects,
   resolveSpeedFocusAutoReveal,
   resolveSpeedFocusSecs,
   resolveSwipeGrading,
@@ -18,7 +16,6 @@ import {
   resolveTwoButtonMode,
 } from '../studyPrefs';
 import { resolveVolumeKeysEnabled } from '../keybindings';
-import { comboPitchRatio } from '../ui/soundEffects';
 
 describe('studyPrefs resolvers', () => {
   it('uses Pro defaults and respects saved choices', () => {
@@ -28,10 +25,6 @@ describe('studyPrefs resolvers', () => {
     expect(resolveVolumeKeysEnabled({ 'study.volumeKeys': true })).toBe(true);
     expect(resolveSwipeGrading({})).toBe(true);
     expect(resolveSwipeGrading({ 'study.swipeToGrade': false })).toBe(false);
-    expect(resolveSoundEffects({})).toBe(true);
-    expect(resolveSoundEffects({ 'study.soundEffects': false })).toBe(false);
-    expect(resolveHaptics({})).toBe(true);
-    expect(resolveHaptics({ 'study.haptics': false })).toBe(false);
     expect(resolveKeepScreenOn({})).toBe(true);
     expect(resolveKeepScreenOn({ 'study.keepScreenOn': false })).toBe(false);
     expect(resolveTapToFlip({})).toBe(true);
@@ -72,13 +65,5 @@ describe('studyPrefs resolvers', () => {
     expect(resolveInterruptAudio({})).toBe(true);
     expect(resolveInterruptAudio({ interruptAudioWhenAnswering: false })).toBe(false);
     expect(resolveInterruptAudio({ interruptAudioWhenAnswering: true })).toBe(true);
-  });
-
-  it('computes monotonically rising combo pitch ratios capped at one octave', () => {
-    expect(comboPitchRatio(0)).toBe(1);
-    expect(comboPitchRatio(2)).toBeGreaterThan(comboPitchRatio(1));
-    expect(comboPitchRatio(5)).toBeGreaterThan(comboPitchRatio(2));
-    expect(comboPitchRatio(10)).toBe(2);
-    expect(comboPitchRatio(50)).toBe(2);
   });
 });

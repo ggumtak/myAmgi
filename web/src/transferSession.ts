@@ -27,7 +27,23 @@ export function consumeTransferPicker() {
 const replacement = typeof window !== 'undefined' && window.location?.hash === '#/decks?myAmgiTransfer';
 if (replacement) window.history.replaceState(null, '', '#/decks');
 export const transferReload = replacement ||
-  (typeof window !== 'undefined' && window.history.state?.myAmgiTransfer === true);
+  (typeof window !== 'undefined' && window.history?.state?.myAmgiTransfer === true);
+
+// Once a transfer may have installed a new collection, no work from this
+// document may reach it, including a sync already waiting for its turn.
+let retired = false;
+export function requireCurrentSession() {
+  if (retired) throw new Error('앱을 다시 열어 현재 데이터와 안전 백업을 확인해 주세요.');
+}
+
+export function retireSession(confirmed: boolean) {
+  retired = true;
+  if (!confirmed && typeof window !== 'undefined') {
+    // The reply was lost. Restart offline, without the success notice or a retry.
+    window.history.replaceState(null, '', '#/decks?myAmgiTransfer');
+    window.location.reload();
+  }
+}
 
 export function restartAfterTransfer() {
   window.history.replaceState({ myAmgiTransfer: true }, '', '#/decks');
