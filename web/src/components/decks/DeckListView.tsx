@@ -1,4 +1,5 @@
-import { useHomeData } from '../../home/useHomeData';
+import { afterPaint, useHomeData } from '../../home/useHomeData';
+import { prepareStudy } from '../../studyCode';
 import { JLPT_DECK, jlptMemory, restingToday } from '../../home/jlptLead';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
@@ -329,6 +330,9 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     () => topLevelNodes.reduce((sum, n) => sum + (n.totalIncludingChildren ?? 0), 0),
     [topLevelNodes]
   );
+  useEffect(() => {
+    if (settled && totalCardsAll > 0) return afterPaint(prepareStudy);
+  }, [settled, totalCardsAll]);
 
   const handleRowTap = useCallback((row: FlatDeckRow) => {
     if (isWide) setSelectedDeckId(row.deckId);

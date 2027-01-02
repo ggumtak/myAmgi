@@ -3,6 +3,7 @@ import * as anki from '../../anki';
 import ankiProto from '../../anki/generated';
 import { reviewerMode, studyPath } from './studyPath';
 import {
+  answerPreload,
   completionTitle,
   findDeckTotalCards,
   findNextDueDeck,
@@ -15,6 +16,29 @@ import {
   stripSoundTags,
   studyAudio,
 } from './studyHelpers';
+
+describe('answer preload for the bundled reviewer', () => {
+  const info = {
+    backendVersion: 'Anki 26.09.4 (anki-backend 0.1.77)',
+    engineSource: 'https://github.com/ggumtak/myAmgi/releases/tag/engine-v1-428375b53e9f',
+  };
+  it('keeps every image candidate, including HTML aliases and malformed markup', () => {
+    for (const s of ['<IMG src>', '<imG\nsrc>', '<ImAge src>', '<image/>', '<svg><image/></svg>',
+      '<<img', '<img/src>', '<!--<IMG', '<script>"<image"</script>', '<picture><img src></picture>'])
+      expect(answerPreload(s, info)).toBe(s);
+  });
+  it('keeps inline and multiline math, including uncertain and unmatched openers', () => {
+    for (const s of ['\\(x\\)', '\\[x\ny\\]', '\\(🙂\n\\)', '\\[', '\\(', '\\\\[', '<i>\\[</i>'])
+      expect(answerPreload(s, info)).toBe(s);
+  });
+  it('skips only the spare copy for a known engine without candidates', () => {
+    for (const s of ['<style>i{color:red}</style><i>字🙂</i>', '[[type:1]]', '<script></script>',
+      '<video></video><audio></audio>', '&lt;img&gt;', '<link rel="stylesheet">', 'x'.repeat(50000)])
+      expect(answerPreload(s, info)).toBe('');
+    for (const host of [null, undefined, { ...info, engineSource: null }, { ...info, backendVersion: '' },
+      { ...info, engineSource: info.engineSource + '-other' }]) expect(answerPreload('<i/>', host)).toBe('<i/>');
+  });
+});
 
 describe('JLPT recorded audio', () => {
   const speech = { tts: { fieldText: 'fixture', lang: 'ja_JP' } };

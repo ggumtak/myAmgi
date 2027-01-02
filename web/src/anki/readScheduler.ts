@@ -113,6 +113,17 @@ export function cancelGeneration(generation: number) {
   }
 }
 
+// The owner of a shared read can change before the engine has started it.
+export function promoteGeneration(generation: number) {
+  for (const entry of jobs.values()) {
+    if (entry.running) continue;
+    for (const sub of entry.subscribers) {
+      if (sub.generation === generation) sub.priority = 'study';
+    }
+  }
+  dispatch();
+}
+
 export function pendingReads() { return jobs.size; }
 
 // No collection proof yet, or a queue head that may change on every answer.

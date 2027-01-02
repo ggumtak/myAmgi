@@ -62,7 +62,8 @@ type ClockWriter = ReturnType<typeof goalClock>['writer'];
 async function load(version: number, day: string, tree: DeckTreeNode | undefined,
   source: NonNullable<Awaited<ReturnType<typeof identity>>>, first: boolean, today: boolean, signal: AbortSignal, priority?: Priority) {
   const quota = (root: DeckTreeNode, clock: PlanClock) => optionalRead(s => dailyKanji(root, day, clock, source.goal.level, s));
-  const snapshot = loadSnapshot(tree, signal, source.goal, source.timingToday, planKey(version, day) + '/' + source.id, first, source.id, priority);
+  const scope = planKey(version, day) + '/' + source.id;
+  const snapshot = loadSnapshot(tree, signal, source.goal, source.timingToday, scope, first, scope, priority);
   // The start waits for the kanji too, not for the page to be drawn and idle first.
   const early = today && tree && source.timingToday ? quota(tree, source.timingToday) : undefined;
   if (early) {
@@ -84,6 +85,7 @@ type Result = Awaited<ReturnType<typeof load>>;
 type State<T = Result> = { key: string; id?: string; data?: T | null; error?: string; at?: number; clock?: ClockWriter };
 let cache: State | undefined;
 const planKey = (version: number, day: string) => [version, planRevision, day].join('/');
+type HomeRead = { key: string; tree: DeckTreeNode; source: HomePlan; first: boolean; taken: boolean };
 
 type Ahead = { version: number; revision: number; controller: AbortController; timer: ReturnType<typeof setTimeout>;
   source: ReturnType<typeof identity>; data: Promise<Result | null> };
@@ -101,8 +103,28 @@ function dropAhead() {
  * The start button on Home reads the plan while the screens change, and the page takes that read over.
  * The owner is waiting for it, so its reads leave together and not one after another.
  */
-export function readAhead(version: number, prefs: HostPrefs, first: boolean) {
+export function readAhead(version: number, prefs: HostPrefs, first: boolean, home?: HomeRead) {
   dropAhead();
+  const clock = home?.source.timingToday;
+  const now = Date.now();
+  if (home && clock && home.first === first && home.key === planKey(version, home.source.day)
+      && now >= clock.start && now < clock.cutoff * 1000) {
+    if (cache?.key === home.key && cache.data) {
+      if (cache.id === home.source.id) {
+        cache.data.dailyKanji.handOff();
+        return;
+      }
+      cache = undefined;
+    }
+    // Home owns the current tree and identity. Subscribe to its exact queries
+    // now, with a separate deadline and cancellation for the destination.
+    home.taken = true;
+    const controller = new AbortController();
+    const data = optionalDeadline(s => load(version, home.source.day, home.tree, home.source, first, true, s, 'study'), controller.signal);
+    data.catch(() => {});
+    ahead = { version, revision: planRevision, controller, source: Promise.resolve(home.source), data, timer: setTimeout(dropAhead, AHEAD_MS) };
+    return;
+  }
   if (cache?.data && cache.key.startsWith([version, planRevision, ''].join('/'))) return;
   const controller = new AbortController();
   const source = optionalDeadline(s => identity(undefined, s, prefs, 'study'), controller.signal);
@@ -217,6 +239,8 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
   const first = info?.todayReviewsFirstV1 === true;
   const key = planKey(collectionVersion, day);
   const [request, retry] = useState(0);
+  const home = useMemo(() => tree && prepared && prepared.day === day && !request
+    ? { key, tree, source: prepared, first, taken: false } : undefined, [tree, prepared, day, key, first, request]);
   const [result, setResult] = useState<State>();
   const reading = useRef(false);
   const previous = useRef<State | undefined>(undefined);
@@ -244,7 +268,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
       }
       const own = () => source && optionalDeadline(s => load(collectionVersion, day, tree, source, first, !tree && latestSection.current === '오늘', s), signal);
       const data = await (early ? early.data.catch(error => { again(error); return own(); }) : own());
-      if (signal.aborted) return;
+      if (signal.aborted || home?.taken) return;
       cache = { key, data, id, clock, at: Date.now() };
       setResult(cache);
     }
@@ -257,7 +281,7 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
       controller.abort();
       reading.current = false;
     };
-  }, [key, day, tree, collectionVersion, request, prefsHydrated, patchPrefsFromLatest, prepared, first]);
+  }, [key, day, tree, collectionVersion, request, prefsHydrated, patchPrefsFromLatest, prepared, first, home]);
   useEffect(() => {
     if (tree || section === '문제' || !day || !prefsHydrated) return;
     const { handler: refresh, cancel } = returnRefresh(() => {
@@ -348,6 +372,8 @@ export function usePlan(day: string, tree?: DeckTreeNode, section = '오늘', pr
     retry(n => n + 1);
   };
   return {
+    ...(home && home.source.id === current?.id && { home }),
+    ...(tree && data && prepared?.id === current?.id && { homeKanji: data.dailyKanji }),
     ...(current?.id && { id: current.id }),
     plan: data && computed && {
       ...(data.failed.size ? { failedCourses: data.failed, retryCourses: reload } : {}),

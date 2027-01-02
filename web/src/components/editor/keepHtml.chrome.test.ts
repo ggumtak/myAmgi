@@ -35,7 +35,7 @@ const entry = `
 describe.runIf(import.meta.env.TODAY_CHROME)('stored field text in Chrome', () => {
   let browser: Browser, page: Page;
   beforeAll(async () => {
-    const [{ build }, { chromium }] = await Promise.all([import('esbuild'), import('playwright')]);
+    const [{ build }, { chromium }] = await Promise.all([import('../../__tests__/browserBuild'), import('playwright')]);
     const out = await build({ stdin: { contents: entry, loader: 'tsx', resolveDir: 'src/components/editor' }, bundle: true,
       write: false, jsx: 'automatic', format: 'esm', define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' }, loader: { '.css': 'empty', '.webp': 'empty', '.png': 'empty' } });
     browser = await chromium.launch({ channel: 'chrome' });

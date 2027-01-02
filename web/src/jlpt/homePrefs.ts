@@ -191,8 +191,8 @@ export function lastSummary(prefs: HostPrefs): Summary | undefined {
 }
 
 /** The last count stands in only while the read is on its way. After a failure the amount is unknown. */
-export function kanjiCount(read: ReadState<{ day: KanjiDay | null }> | undefined, last?: Summary): { day?: KanjiDay | null; last?: Summary } {
-  return !read || read.failed ? {} : read.pending ? { last } : { day: read.value?.day };
+export function kanjiCount(read: ReadState<KanjiDay | undefined> | undefined, last?: Summary): { day?: KanjiDay | null; last?: Summary } {
+  return !read || read.failed ? {} : read.pending ? { last } : { day: read.value ?? null };
 }
 
 /** The stored summary of the same day, goal and quotas. Only the collection may have changed since. */

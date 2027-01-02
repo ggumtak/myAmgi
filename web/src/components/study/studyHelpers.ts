@@ -1,4 +1,5 @@
 import * as anki from '../../anki';
+import type { HostInfo } from '../../host';
 
 export interface NextDueDeck {
   deckId: number;
@@ -37,6 +38,39 @@ export function studyAudio(side: anki.ExtractAvTagsResponse, recordedAudioOnly: 
 
 /** A rendered card side can hold sound or speech tags that need `extractAvTags`. */
 export const HAS_AV_TAG = /\[(?:sound:|anki:tts|anki:play)/i;
+
+/** This reviewer only scans the spare copy for img[src] and MathJax.
+ * HTML can turn <image> into <img>. Keep even unclosed math openers.
+ * An unknown engine keeps the entire copy, just like the actual answer. */
+export function answerPreload(html: string, info?: Pick<HostInfo, 'backendVersion' | 'engineSource'> | null) {
+  if (info?.backendVersion !== 'Anki 26.09.4 (anki-backend 0.1.77)' ||
+      info.engineSource !== 'https://github.com/ggumtak/myAmgi/releases/tag/engine-v1-428375b53e9f') return html;
+  return /<(?:img|image)|\\[[(]/i.test(html) ? html : '';
+}
+
+// contentReady follows the reviewer's queued DOM update. Give the browser
+// one paint before extra engine work, even when the frame won the race.
+export function afterFirstQuestion(start: () => void) {
+  let frame: number | undefined;
+  let done = false;
+  function cancel() {
+    done = true;
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    clearTimeout(fallback);
+  }
+  function run() {
+    if (done) return;
+    cancel();
+    start();
+  }
+  // A missing frame message or suspended animation must not starve the queue.
+  const fallback = setTimeout(run, 1000);
+  function shown() {
+    if (done || frame !== undefined) return;
+    frame = requestAnimationFrame(() => { frame = requestAnimationFrame(run); });
+  }
+  return { shown, cancel };
+}
 
 export function concatTemplateNodes(
   nodes: anki.RenderCardResponse['questionNodes'] | undefined

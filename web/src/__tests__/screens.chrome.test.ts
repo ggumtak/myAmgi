@@ -71,7 +71,7 @@ function fakeEngine() {
 describe.runIf(import.meta.env.TODAY_CHROME)('screens in Chrome', () => {
   let browser: Browser, page: Page, script: string;
   beforeAll(async () => {
-    const [{ build }, { chromium }] = await Promise.all([import('esbuild'), import('playwright')]);
+    const [{ build }, { chromium }] = await Promise.all([import('./browserBuild'), import('playwright')]);
     const out = await build({
       stdin: { contents: entry, loader: 'tsx', resolveDir: '.' }, bundle: true, write: false, jsx: 'automatic', format: 'esm',
       define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{"BASE_URL":"./"}' },

@@ -98,6 +98,8 @@ import {
   usePomodoro,
 } from './pomodoro';
 import {
+  afterFirstQuestion,
+  answerPreload,
   completionTitle,
   escapeHtml,
   findDeckTotalCards,
@@ -292,6 +294,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const recordedAudioOnly = reviewerMode !== 'regular';
   const loop = !!flow || initialMode === 'jlpt-review' || planned;
   const {
+    info,
     prefs,
     setPref,
     patchPrefsFromLatest,
@@ -348,6 +351,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const timerBadgeRef = useRef<HTMLSpanElement | null>(null);
   const timerSpanRef = useRef<HTMLSpanElement | null>(null);
   const frameReadyRef = useRef(false);
+  const emptyFrameReadyRef = useRef(false);
+  const firstPaintRef = useRef<ReturnType<typeof afterFirstQuestion>>(undefined);
   const questionReadyRef = useRef(false);
   // "카드 다시 표시": a new frame for the same showing of the same card (see redrawCard).
   const [frameAttempt, setFrameAttempt] = useState(0);
@@ -394,6 +399,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   // Visibility-aware active card timer (paused while hidden or on Pomodoro break)
   const [timer] = useState(() => new CardTimer());
   const speedFocusFiredRef = useRef<boolean>(false);
+
+  // The first question of a round draws before the following cards are read.
+  const hadActiveCardRef = useRef(false);
 
   const deckConfigCacheRef = useRef<Map<number, Promise<anki.DeckConfig['config'] | null>>>(
     new Map()
@@ -739,32 +747,24 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         // A filtered deck has no config. Keep the card's original timer and audio settings.
         const cardDeckId = anki.toNumber(qCard.card?.originalDeckId) || anki.toNumber(qCard.card?.deckId) || deckId;
 
-        const [rendered, note, deckConfig, intervalsRaw] = await Promise.all([
-          anki.renderExistingCard(cid, false, false),
-          anki.getNote(noteId),
+        const rendering = anki.renderExistingCard(cid, false, false).then(rendered => ({
+          rawFront: concatTemplateNodes(rendered.questionNodes),
+          rawBack: concatTemplateNodes(rendered.answerNodes),
+          css: rendered.css ?? '',
+        }));
+        const readingNote = anki.getNote(noteId);
+        const extract = (text: string, front: boolean) => HAS_AV_TAG.test(text)
+          ? anki.extractAvTags(text, front)
+          : { text, avTags: [] as anki.ExtractAvTagsResponse['avTags'] };
+        const [{ rawFront, css }, note, deckConfig, intervalsRaw, [question, answer], notetype] = await Promise.all([
+          rendering, readingNote,
           getDeckConfigCached(cardDeckId),
           qCard.states
             ? anki.describeNextStates(qCard.states).catch(() => [])
             : Promise.resolve([]),
-        ]);
-
-        const rawFront = concatTemplateNodes(rendered.questionNodes);
-        const rawBack = concatTemplateNodes(rendered.answerNodes);
-
-        const [question, answer, notetype] = await Promise.all([
-          HAS_AV_TAG.test(rawFront)
-            ? anki.extractAvTags(rawFront, true)
-            : Promise.resolve({
-                text: rawFront,
-                avTags: [] as anki.ExtractAvTagsResponse['avTags'],
-              }),
-          HAS_AV_TAG.test(rawBack)
-            ? anki.extractAvTags(rawBack, false)
-            : Promise.resolve({
-                text: rawBack,
-                avTags: [] as anki.ExtractAvTagsResponse['avTags'],
-              }),
-          HAS_TYPEANS_TAG.test(rawBack) ? getNotetypeCached(note.notetypeId) : null,
+          rendering.then(({ rawFront, rawBack }) => Promise.all([extract(rawFront, true), extract(rawBack, false)])),
+          Promise.all([rendering, readingNote]).then(([{ rawBack }, note]) =>
+            HAS_TYPEANS_TAG.test(rawBack) ? getNotetypeCached(note.notetypeId) : null),
         ]);
 
         const qAv = studyAudio(question, recordedAudioOnly);
@@ -779,7 +779,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           cardId: cid,
           cardDeckId,
           rawFront,
-          css: rendered.css ?? '',
+          css,
           qHtml,
           qAvTags: qAv.avTags ?? [],
           aHtmlTemplate,
@@ -810,13 +810,14 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     (data: PreparedCardData) => {
       const inspect = inspectStrokes(data.qHtml);
       const typed = typedBeforeRedrawRef.current;
+      const shown = firstPaintRef.current?.shown;
       questionReadyRef.current = false;
       lastAnswerPayloadRef.current = null;
       cardFrameRef.current?.render({
         side: 'question',
         bodyClass: 'card amgi-study-question',
         html: data.qHtml,
-        preloadAnswerHtml: data.aHtmlTemplate,
+        preloadAnswerHtml: answerPreload(data.aHtmlTemplate, info),
         css: data.css,
         theme: resolvedTheme,
         fontScale,
@@ -825,14 +826,16 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         hanjaEnabled,
         swipeEnabled: false,
         bottomInset: data.qAvTags.length > 0 ? 64 : 0,
-      }, typed ? qa => {
+      }, typed || shown ? qa => {
+        shown?.();
         inspect?.(qa);
+        if (!typed) return;
         typedBeforeRedrawRef.current = '';
         const box = qa.querySelector<HTMLInputElement>('#typeans');
         if (box && !box.value) box.value = typed;
       } : inspect);
     },
-    [inspectStrokes, resolvedTheme, fontScale, lineHeight, tapToFlip, hanjaEnabled]
+    [inspectStrokes, info, resolvedTheme, fontScale, lineHeight, tapToFlip, hanjaEnabled]
   );
 
   const sendAnswerToFrame = useCallback(
@@ -967,8 +970,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           if (kept || isStale()) return;
         }
 
+        const preferences = () => studyRead('getPreferences', anki.getPreferences).catch(() => null);
+        const earlyPrefs = flow && opts?.entering ? preferences() : undefined;
         const dailyQueue = flow && await flow.next(opts?.prefetchedQueued, isStale);
         if (isStale()) return;
+        // A quiet sync can clear the caches while Today is awaiting its queue.
         const useCachedMeta =
           preserveCurrentCache &&
           !opts?.forceMetaRefresh &&
@@ -984,7 +990,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           const [fetchedDeck, fetchedPrefs] = await Promise.all([
             flow ? flow.deck ?? studyRead('getCurrentDeck', anki.getCurrentDeck) :
             newCutoff.current !== null && !opts?.entering ? studyRead('getCurrentDeck', anki.getCurrentDeck) : anki.getStudyDeck(deckId),
-            studyRead('getPreferences', anki.getPreferences).catch(() => null),
+            earlyPrefs ?? preferences(),
           ]);
           if (isStale()) return;
           if (newCutoff.current !== null && anki.toNumber(fetchedDeck.id) !== deckId) throw Error(copy['loop.unknown']);
@@ -1068,6 +1074,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
             return loadQueueAndActiveCard(false, 'reset');
           }
           applyCommon();
+          hadActiveCardRef.current = false;
           currentCardIdRef.current = null;
           shownCardRef.current = null;
           lastAnswerPayloadRef.current = null;
@@ -1127,6 +1134,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         if (flow?.expired() || !allowed(cards).length) return stopAtHead();
 
         applyCommon();
+        const firstQuestion = !hadActiveCardRef.current;
+        hadActiveCardRef.current = true;
         currentCardIdRef.current = firstId;
         shownPreparedRef.current = firstPrepared;
         unseenRef.current = true;
@@ -1151,6 +1160,22 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         resetCardTimer();
         setLoading(false);
 
+        const prepareFollowing = () => {
+          const prefetch = allowed(cards);
+          for (let i = 1; i < prefetch.length; i++) {
+            void prepareQueuedCard(prefetch[i], hidePlayBtns).catch(() => undefined);
+          }
+        };
+        if (firstQuestion) {
+          firstPaintRef.current?.cancel();
+          firstPaintRef.current = afterFirstQuestion(() => {
+            firstPaintRef.current = undefined;
+            if (isStale() || currentCardIdRef.current !== firstId) return;
+            prepareFollowing();
+            if (!getHomeStreak()) void reloadDailyReviews();
+          });
+        }
+
         // Send question immediately if iframe ready
         if (frameReadyRef.current) {
           sendFrontToFrame(firstPrepared);
@@ -1163,11 +1188,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           void playAvTagList(firstPrepared.qAvTags);
         }
 
-        // Background pre-render next 1-2 cards
-        const prefetch = allowed(cards);
-        for (let i = 1; i < prefetch.length; i++) {
-          void prepareQueuedCard(prefetch[i], hidePlayBtns).catch(() => undefined);
-        }
+        if (!firstQuestion) prepareFollowing();
       } catch (err) {
         if (isStale()) return;
         const message =
@@ -1219,6 +1240,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       ankiPrefsCacheRef.current = null;
       loadedVersionRef.current = collectionVersion;
       loadedDeckIdRef.current = deckId;
+      hadActiveCardRef.current = false;
       const snap = session.snapshot();
       reviewBatch.current = loop && !flow && !planned ? new ReviewBatch() : null;
       if (!planned && !flow) session.stopNew();
@@ -1232,7 +1254,9 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       setLoading(true);
       // The streak reads a year of history. The first card must not wait behind it.
       void loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true, entering: true })
-        .finally(() => { if (loadedDeckIdRef.current === deckId && !getHomeStreak()) void reloadDailyReviews(); });
+        .finally(() => {
+          if (loadedDeckIdRef.current === deckId && !firstPaintRef.current && !getHomeStreak()) void reloadDailyReviews();
+        });
     } else if (loadedVersionRef.current !== collectionVersion && !answeringRef.current) {
       if (loop && !flow) {
         session.stopNew();
@@ -1254,6 +1278,8 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       // Invalidate in-flight loads and release shell state on leave.
       loadGenRef.current++;
       loadedDeckIdRef.current = null;
+      firstPaintRef.current?.cancel();
+      firstPaintRef.current = undefined;
       stopAudio();
       setCardInputFocused(false);
     };
@@ -1286,6 +1312,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const pomodoroPrefs = useMemo(() => pomodoroSettings(prefs), [prefs]);
   const pomodoro = usePomodoro(pomodoroPrefs, frameVisible && activeCard !== null, !showAnswer);
   const onBreak = pomodoro?.phase === 'break' || pomodoro?.phase === 'breakOver';
+  const emptyFrame = loading && !prepared && !error && !onBreak;
   const togglePomodoro = useCallback(() => {
     const next = !pomodoroPrefs.enabled;
     void setPref(POMODORO_ENABLED_PREF, next);
@@ -2550,6 +2577,11 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   canSwipeNowRef.current = canSwipeNow;
 
   const handleFrameReady = useCallback(() => {
+    if (emptyFrame) {
+      emptyFrameReadyRef.current = true;
+      return;
+    }
+    emptyFrameReadyRef.current = false;
     frameReadyRef.current = true;
     // Between a grade and the next card there is nothing to draw; that card is sent when
     // it arrives. `prepared` would still be the card before it for a moment.
@@ -2567,7 +2599,15 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       sendFrontToFrame(prepared);
       if (counting) questionReadyRef.current = true;
     }
-  }, [sendAnswerToFrame, sendFrontToFrame]);
+  }, [emptyFrame, sendAnswerToFrame, sendFrontToFrame]);
+
+  // A fast frame waits for the visible stage to commit before card scripts
+  // or typing focus can run. A slow one takes the normal ready path.
+  useLayoutEffect(() => {
+    if (emptyFrame || !emptyFrameReadyRef.current) return;
+    if (frameVisible && !onBreak) handleFrameReady();
+    else emptyFrameReadyRef.current = false;
+  }, [emptyFrame, frameVisible, onBreak, handleFrameReady]);
 
   const redrawCard = useCallback(() => {
     if (!prepared || currentCardIdRef.current !== prepared.cardId || answeringRef.current ||
@@ -3184,9 +3224,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
             </div>
           </div>
         </div>
-      ) : (
-        <>
-          <main className="amgi-study-stage">
+      ) : null}
+
+      {(emptyFrame || (frameVisible && !onBreak)) && (
+          <main className="amgi-study-stage" style={emptyFrame ? { display: 'none' } : undefined}>
             <div
               ref={cardStageRef}
               className={`amgi-card amgi-study-card ${activeFlag > 0 ? 'has-flag' : ''} ${
@@ -3379,7 +3420,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 </div>
               )}
 
-              <WhiteboardOverlay
+              {prepared && <WhiteboardOverlay
                 ref={whiteboardRef}
                 open={whiteboardOpen}
                 cardKey={prepared.cardId}
@@ -3389,11 +3430,13 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 showGrid={whiteboardGrid}
                 onShowGridChange={handleWhiteboardShowGridChange}
                 onClose={handleWhiteboardClose}
-              />
+              />}
             </div>
           </main>
+      )}
 
-          {/* Bottom answer bar */}
+      {/* Bottom answer bar */}
+      {frameVisible && !onBreak && (
           <footer className="amgi-answer-bar"
             onPointerUpCapture={(event) => { barLiftRef.current = { at: event.timeStamp, x: event.clientX, y: event.clientY }; }}
             onPointerDownCapture={(event) => {
@@ -3442,7 +3485,6 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               )}
             </div>
           </footer>
-        </>
       )}
 
       {/* In-Reviewer Quick Settings ("Aa") Sheet */}

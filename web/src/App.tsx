@@ -37,6 +37,8 @@ import { StreakDetails } from './components/study/StreakDetails';
 import { invalidatePlan, useTodayView } from './jlpt/availability';
 import { START_HASH } from './jlpt/startOnce';
 import { DeckListView } from './components/decks/DeckListView';
+import { afterPaint } from './home/useHomeData';
+import { loadStudyView, prefetchedStudy, prepareStudy } from './studyCode';
 import { DeckOverviewPane } from './components/decks/DeckOverviewPane';
 import { AddActionSheet } from './components/decks/AddActionSheet';
 import { parseSettingsSubPath, settingsPageTitle } from './components/settings/settingsPages';
@@ -56,12 +58,6 @@ import { AppErrorBoundary, GlobalErrorToaster, lazyRoute } from './ErrorBoundary
 // React.lazy still suspends on a first render when only import() was prefetched.
 // Use the resolved component on warm entries. Keep one type for the entire study
 // session, even when the idle fetch finishes during a cold entry.
-let prefetchedStudy: typeof import('./components/study/StudyView').StudyView | undefined;
-async function loadStudyView() {
-  const { StudyView } = await import('./components/study/StudyView');
-  prefetchedStudy = StudyView;
-  return { default: StudyView };
-}
 const LazyStudyView = lazy(loadStudyView);
 function JlptView(props: React.ComponentProps<typeof import('./jlpt/JlptView').default>) {
   const View = useTodayView();
@@ -597,24 +593,12 @@ function AppShell() {
 
   // The session opens as soon as the plan is read.
   useEffect(() => {
-    if (hash === START_HASH && !prefetchedStudy) void loadStudyView().catch(() => undefined);
+    if (hash === START_HASH) prepareStudy();
   }, [hash]);
 
-  // Don't compete with the initial deck tree and graph requests for the home screen.
-  const canPrefetchStudy = route.kind === 'deck' || (route.kind === 'decks' && homeStreak !== null);
   useEffect(() => {
-    if (!canPrefetchStudy || prefetchedStudy) return;
-    const w = window as unknown as {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(() => void loadStudyView(), { timeout: 2500 });
-      return () => w.cancelIdleCallback?.(id);
-    }
-    const timer = window.setTimeout(() => void loadStudyView(), 1500);
-    return () => window.clearTimeout(timer);
-  }, [canPrefetchStudy]);
+    if (route.kind === 'deck' && !prefetchedStudy) return afterPaint(prepareStudy);
+  }, [route.kind]);
 
   const handleGlobalUndo = useCallback(async () => {
     try {
