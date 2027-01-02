@@ -39,6 +39,7 @@ import { buildSet, loadQuestions } from '../jlpt/questions/catalog';
 import { grade } from '../jlpt/questions/logic';
 import { allAttempts, readLog, repairLog, storeAttempt } from '../jlpt/questions/storage';
 import type { HostPrefs } from '../host';
+import { createPrefsQueue } from '../context/prefsQueue';
 import { detectMaterial, questions, grammar } from '../jlpt/scope';
 import { loadSnapshot, nextReview, readReviews } from '../jlpt/data';
 import { dailyKanji, dailyQuestions } from '../jlpt/dailyExtras';
@@ -61,7 +62,7 @@ import * as notetypes from '../anki/notetypes';
 import * as search from '../anki/search';
 import * as stats from '../anki/stats';
 import * as tools from '../anki/tools';
-import { configureHostApi, host, HostApiError } from '../host';
+import { configureHostApi, host, HostApiError, sendHost, type BackupRestoreResponse } from '../host';
 
 async function loadToday(level: Level, tree: decks.DeckTreeNode) {
   return (await loadSnapshot(tree, undefined, { ...DEFAULT_GOAL, level })).today;
@@ -395,7 +396,7 @@ describe('Anki protobuf round-trip encoding/decoding', () => {
 });
 
 let proc: ChildProcessLike | null = null;
-function useDesktopHost() {
+function useDesktopHost(initialPrefs?: HostPrefs) {
   const token = 'rpctest';
   let tempDir = '';
   let desktopBin = '';
@@ -404,6 +405,7 @@ function useDesktopHost() {
     const fs = (await nodeImport('node:fs')) as {
       existsSync(p: string): boolean;
       mkdtempSync(prefix: string): string;
+      writeFileSync(path: string, data: string): void;
       rmSync(p: string, opts?: { recursive?: boolean; force?: boolean }): void;
     };
     const os = (await nodeImport('node:os')) as { tmpdir(): string };
@@ -422,6 +424,7 @@ function useDesktopHost() {
     }
 
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'myamgi-rpc-test-'));
+    if (initialPrefs) fs.writeFileSync(path.join(tempDir, 'prefs.json'), JSON.stringify(initialPrefs));
     const port = await getFreePort();
     const envObj =
       (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ??
@@ -511,6 +514,75 @@ async function answer(flow: TodayStudy, entry: scheduler.QueuedCards['cards'][nu
   await flow.answer(card.id!, entry.states!, rate, 300);
   return flow.record(card, await search.getCard(card.id!), await scheduler.undoStatus());
 }
+
+describe('Offline data from earlier releases', () => {
+  const saved: HostPrefs = {
+    'room.start': '2026-12-01', 'room.day': '2026-12-02',
+    'room.wallet': { coins: 3, earned: 5, work: 10, at: 0 },
+    'friends.hatched': 1, 'friends.album': { 가: ['2026-12-02'] },
+    'study.soundEffects': false, 'study.haptics': true,
+  };
+  useDesktopHost(saved);
+
+  it('keeps opaque prefs through writes, repeated replacements and a round trip including the safety copy', async ctx => {
+    if (!proc) return ctx.skip();
+    const queue = createPrefsQueue(() => {}, () => {});
+    queue.hydrate(await host.prefsGet());
+    expect(await queue.setPrefs({ theme: 'dark' })).toBe(true);
+    expect(await queue.patchPrefsFromLatest(() => ({ 'goal.targetCards': 25 }))).toBe(true);
+    const read = async () => {
+      const prefs = await host.prefsGet();
+      for (const key of Object.keys(saved)) expect(prefs[key]).toEqual(saved[key]);
+      expect(prefs['goal.targetCards']).toBe(25);
+      return prefs;
+    };
+    const roundTrip = async (file: { path: string; name: string }) => {
+      const response = await fetch(host.downloadUrl(file.path, file.name), { headers: getAnkiRpcConfig().headers });
+      expect(response.ok).toBe(true);
+      return host.upload(await response.blob(), file.name);
+    };
+    expect((await read())['room.history']).toBeUndefined();
+    const backup = await host.backupCreate();
+    const due = (await decks.deckTree()).children.find(child => (child.newCount ?? 0) > 0);
+    await decks.getStudyDeck(toNumber(due!.deckId));
+    const first = (await scheduler.getQueuedCards(1)).cards[0];
+    await scheduler.answerCard(first.card!.id!, first.states!, scheduler.Rating.EASY, 250);
+    // No page has committed a profile. The native guard still closes each
+    // replacement and carries the previous activity forward exactly once.
+    const boundary = async () => {
+      const h = (await read())['room.history'] as { base: string; credit: string };
+      expect(typeof h.base).toBe('string');
+      // The saved wallet started at zero and the restored copy lacks our one new grade.
+      expect(Number(h.credit)).toBe(Number(h.base) + 1);
+      return h;
+    };
+    await host.backupRestore(backup.name);
+    const before = await boundary();
+    const incoming = await roundTrip(await host.transferExport());
+    await host.backupRestore(backup.name);
+    expect((await boundary()).credit).toBe(before.credit);
+    const collection = await roundTrip(await host.exportCollection({ withMedia: false }));
+    expect((await host.importFile({ path: collection.path, replace: true })).imported).toBe(true);
+    const local = await boundary();
+    expect(local.credit).toBe(before.credit);
+    expect(JSON.stringify(local) === JSON.stringify(before)).toBe(false);
+    expect(await queue.setPrefs({ theme: 'light' })).toBe(true);
+
+    // Exercise the native swap directly. The document retirement and
+    // reload around transferApply are covered separately in transferSession.test.
+    const apply = async (source: { path: string } | { backup: string }) => {
+      const { id } = await host.transferPreview(source);
+      const args = { id, replace: true };
+      return sendHost<typeof args, BackupRestoreResponse>('transfer.apply', args);
+    };
+    const { safetyBackup } = await apply({ path: incoming.path });
+    expect((await read()).theme).toBe('dark');
+    expect(JSON.stringify(await boundary()) === JSON.stringify(before)).toBe(true);
+    await apply({ backup: safetyBackup });
+    expect((await read()).theme).toBe('light');
+    expect(JSON.stringify(await boundary()) === JSON.stringify(local)).toBe(true);
+  }, 30_000);
+});
 
 describe('Live desktop host RPC integration', () => {
   useDesktopHost();

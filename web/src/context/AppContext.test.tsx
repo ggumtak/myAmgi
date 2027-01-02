@@ -19,6 +19,37 @@ function callbacks() {
 
 afterEach(() => vi.restoreAllMocks());
 
+it('sends only edits and preserves opaque profile values through both settings paths', async () => {
+  const legacy = {
+    'room.ledger': { rev: '12' }, 'friends.album': { test: ['2026-01-01'] },
+    'room.future': [1, 2], 'friends.future': true, 'study.soundEffects': false, 'study.haptics': true,
+  };
+  let stored: HostPrefs = { ...legacy, theme: 'light' };
+  const reply = () => new Proxy(stored, {
+    get(target, key) {
+      if (Object.hasOwn(legacy, key)) throw Error('Unexpected profile read');
+      return Reflect.get(target, key);
+    },
+  });
+  const publish = vi.fn();
+  const queue = createPrefsQueue(publish, vi.fn());
+  queue.hydrate(reply());
+  const set = vi.spyOn(host, 'prefsSet').mockImplementation(async patch => {
+    stored = { ...stored, ...patch };
+    return reply();
+  });
+  const user = queue.setPrefs({ theme: 'dark' });
+  const derived = queue.patchPrefsFromLatest(latest => ({ 'goal.targetCards': latest.theme === 'dark' ? 25 : 10 }));
+  expect(await Promise.all([user, derived])).toEqual([true, true]);
+  for (const key of Object.keys(legacy)) {
+    expect(await queue.setPrefs({ [key]: null })).toBe(false);
+    expect(await queue.patchPrefsFromLatest(() => ({ [key]: null }))).toBe(false);
+  }
+  expect(set.mock.calls).toEqual([[{ theme: 'dark' }], [{ 'goal.targetCards': 25 }]]);
+  expect(stored).toEqual({ ...legacy, theme: 'dark', 'goal.targetCards': 25 });
+  expect(publish).toHaveBeenLastCalledWith({ theme: 'dark', 'goal.targetCards': 25 }, true);
+});
+
 it('shares a manual retry of failed prefs and prefers an edit that completed in the meantime', async () => {
   const publish = vi.fn();
   const queue = createPrefsQueue(publish, vi.fn());

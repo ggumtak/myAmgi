@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { predictNextCombo } from '../../game/feedback';
 import {
   SessionProgress,
   clearSessionProgressCache,
@@ -89,9 +88,6 @@ describe('session progress', () => {
     progress.record(3, true, 3, { rating: 'hard', msTaken: 5000 });
     expect(progress.stats().combo).toBe(2);
     expect(progress.stats().maxCombo).toBe(2);
-    expect(predictNextCombo(progress.stats().combo, 'good')).toBe(3);
-    expect(predictNextCombo(progress.stats().combo, 'hard')).toBe(2);
-    expect(predictNextCombo(progress.stats().combo, 'again')).toBe(0);
 
     // AGAIN resets combo and marks card 4 as missed + pending redemption
     progress.record(4, false, 4, { rating: 'again', msTaken: 6000 });
@@ -158,7 +154,6 @@ describe('session progress', () => {
     expect(afterMiss).not.toBe(initial);
     expect(progress.stats()).toBe(afterMiss);
     expect(progress.lastAnswerFailed(10)).toBe(true);
-    expect(predictNextCombo(progress.stats().combo, 'good')).toBe(1);
 
     progress.undo(1, 2);
     const afterUndo = progress.stats();

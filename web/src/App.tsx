@@ -4,7 +4,6 @@ import { AppProvider, useApp, useAppSync } from './context/AppContext';
 import { markTabEntry } from './context/backStep';
 import { copy } from './copy/remaining';
 import { SETTLE_MS } from './ui/useSteadyTaps';
-import { useReviewGame, useStudyGame } from './gameGate';
 import { host, signalUiReady } from './host';
 import {
   ActionMenu,
@@ -71,18 +70,12 @@ function JlptView(props: React.ComponentProps<typeof import('./jlpt/JlptView').d
 const studyWait = <div className="amgi-study-wait"><LoadingState fill /></div>;
 function StudyView(props: StudyViewProps) {
   useEffect(invalidatePlan, []);
+  // A direct link must still use the saved grading and audio settings on the first card.
+  const { prefsHydrated } = useApp();
   const [entry] = useState(() => prefetchedStudy ?? LazyStudyView);
-  const game = useReviewGame();
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    if (!game) return;
-    let live = true;
-    void game.beginReview().finally(() => { if (live) setReady(true); });
-    return () => { live = false; void game.endReview(); };
-  }, [game]);
   // Allow the existing loading indicator to paint before mounting the card frame.
   const Screen = useDeferredValue(entry, null);
-  return Screen && (game === null || ready) ? <Screen {...props} /> : studyWait;
+  return Screen && prefsHydrated !== undefined ? <Screen {...props} /> : studyWait;
 }
 const BrowserView = lazyRoute(() =>
   import('./components/browser/BrowserView').then((m) => ({ default: m.BrowserView }))
@@ -117,7 +110,7 @@ const CommandPalette = lazy(() =>
   import('./components/shared/CommandPalette').then((m) => ({ default: m.CommandPalette }))
 );
 
-type RootTab = 'decks' | 'browse' | 'stats' | 'extension' | 'settings';
+type RootTab = 'decks' | 'browse' | 'stats' | 'settings';
 
 type ParsedRoute =
   | { kind: 'decks' }
@@ -130,7 +123,6 @@ type ParsedRoute =
   | { kind: 'notetypes' }
   | { kind: 'notetypeEdit'; notetypeId: string }
   | { kind: 'stats' }
-  | { kind: 'extension' }
   | { kind: 'deckOptions'; deckId: number }
   | { kind: 'settings'; sub: string }
   | { kind: 'ankiIframe'; path: string; title: string };
@@ -524,10 +516,8 @@ function AppShell() {
     navigate,
     goBack,
   } = useApp();
-  const game = useStudyGame();
   const { showToast } = useToast();
 
-  const destination = game?.tab;
   const [hash, setHash] = useState(() =>
     typeof window !== 'undefined' ? window.location.hash || '#/decks' : '#/decks'
   );
@@ -555,14 +545,8 @@ function AppShell() {
   }, []);
 
   useEffect(() => {
-    const onHashChange = (event: HashChangeEvent) => {
-      const next = window.location.hash || '#/decks';
-      if (destination && next !== destination.hash && !destination.canLeave(next)) {
-        history.replaceState(history.state, '', event.oldURL);
-        event.stopImmediatePropagation();
-        return;
-      }
-      setHash(next);
+    const onHashChange = () => {
+      setHash(window.location.hash || '#/decks');
       closeAddSheet();
       closeSyncSheet();
       setOverflowOpen(false);
@@ -573,7 +557,7 @@ function AppShell() {
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [closeAddSheet, closeSyncSheet, destination]);
+  }, [closeAddSheet, closeSyncSheet]);
 
   useEffect(() => {
     if (!overflowOpen) return;
@@ -595,10 +579,14 @@ function AppShell() {
     };
   }, [overflowOpen, collectionVersion]);
 
-  const route = useMemo<ParsedRoute>(() =>
-    destination && hash.split('?')[0].replace(/\/$/, '') === destination.hash
-      ? { kind: 'extension' } : parseHashRoute(hash), [hash, destination]);
-  const extra = !!destination && route.kind === 'extension';
+  const route = useMemo(() => parseHashRoute(hash), [hash]);
+  // Restore old tab links as a real Home entry for Back, sync and updates.
+  useLayoutEffect(() => {
+    if (/^#\/?animals(?:[/?]|$)/.test(hash) && window.location.hash === hash) {
+      window.history.replaceState(window.history.state, '', '#/decks');
+      setHash('#/decks');
+    }
+  }, [hash]);
   const isStudy = route.kind === 'study';
   // Session progress and Today history can survive trips to other routes.
   // Until this document ends we cannot assume it is safe to discard them.
@@ -667,7 +655,7 @@ function AppShell() {
   // Global keyboard shortcuts: Ctrl+K Quick Switcher, Ctrl+Z / Ctrl+Shift+Z outside Study/inputs
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || isStudy || extra) return;
+      if (e.isComposing || isStudy) return;
       const hasMod = e.ctrlKey || e.metaKey;
       if (hasMod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -697,10 +685,10 @@ function AppShell() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isStudy, extra, handleGlobalUndo, handleGlobalRedo]);
+  }, [isStudy, handleGlobalUndo, handleGlobalRedo]);
 
   // Determine whether the outer AppShell topbar should render (avoid double topbar!)
-  const hasOwnTopbar = extra ||
+  const hasOwnTopbar =
     route.kind === 'jlpt' ||
     route.kind === 'noteNew' ||
     route.kind === 'noteEdit' ||
@@ -710,7 +698,6 @@ function AppShell() {
     route.kind === 'ankiIframe';
 
   const activeTab: RootTab | null = useMemo(() => {
-    if (extra) return destination.id;
     switch (route.kind) {
       case 'decks':
       case 'deck':
@@ -724,10 +711,10 @@ function AppShell() {
       default:
         return null;
     }
-  }, [route.kind, extra, destination]);
+  }, [route.kind]);
 
   // Study replaces the entire chrome. Keep the controller alive across that transition.
-  const updateActive = activeTab !== null && !extra && (route.kind !== 'settings' || !route.sub);
+  const updateActive = activeTab !== null && (route.kind !== 'settings' || !route.sub);
   // What a round, a question set or a search in Browse holds is only in this document too.
   const studied = useRef(false);
   if (!['decks', 'deck', 'settings'].includes(route.kind)) studied.current = true;
@@ -738,17 +725,6 @@ function AppShell() {
   const showNavChrome = activeTab !== null;
   const isDecksRoot =
     route.kind === 'decks' || (route.kind === 'deck' && isWideSplit);
-
-  // A sync, global undo or import changes collectionVersion. Individual ratings don't.
-  const lastCheck = useRef<{ home: boolean; studying: boolean; version: number } | null>(null);
-  useEffect(() => {
-    if (!game) return;
-    const last = lastCheck.current;
-    lastCheck.current = { home: isDecksRoot, studying: isStudy, version: collectionVersion };
-    if (!isStudy && !last?.studying && (!extra || (last && last.version !== collectionVersion)) && (!last || last.version !== collectionVersion || (isDecksRoot && !last.home))) {
-      void game.settle();
-    }
-  }, [game, isDecksRoot, isStudy, collectionVersion, extra]);
 
   // A deck question set keeps its buttons at the bottom like the reviewer.
   const toastLayout = isStudy || (route.kind === 'jlpt' && route.questions) ? 'study' : showNavChrome ? 'nav' : 'plain';
@@ -924,7 +900,6 @@ function AppShell() {
   );
 
   const renderRouteSwitch = () => {
-    if (extra) return <destination.View />;
     switch (route.kind) {
       case 'decks':
         return <DeckListView onShowStreak={() => setStreakHubOpen(true)} />;
@@ -982,9 +957,7 @@ function AppShell() {
     { id: 'settings', label: '설정', hash: '#/settings', icon: IconSettings },
   ];
 
-  if (destination) navTabs.splice(3, 0, destination);
-
-  const fullWidthContainer = extra ||
+  const fullWidthContainer =
     route.kind === 'jlpt' ||
     route.kind === 'browse' ||
     route.kind === 'noteNew' ||
@@ -1004,7 +977,6 @@ function AppShell() {
     <div
       className={[
         'amgi-shell',
-        destination?.shell,
         showTopBar ? 'has-topbar' : '',
         showNavChrome ? 'has-bottomnav' : '',
       ]
@@ -1040,17 +1012,16 @@ function AppShell() {
           </div>
 
           <div className="amgi-topbar-right">
-            {game && isDecksRoot && homeStreak && <game.Button key={homeStreak.dayKey} placement="home" streak={homeStreak} />}
             {isDecksRoot && homeStreak && (
               <button
                 type="button"
-                className={game ? `amgi-streak ${streakAtRisk ? 'is-at-risk' : ''}`.trim() : 'amgi-record-link'}
+                className="amgi-record-link"
                 data-compact="true"
                 aria-label={streakAriaLabel}
                 title="연속 학습 기록 보기"
                 onClick={() => setStreakHubOpen(true)}
               >
-                {game ? (homeStreak.studiedToday ? <game.FlameFilled size={22} /> : <game.Flame size={22} />) : '연속'}
+                연속
                 <span aria-hidden="true">
                   {streakLabel}
                 </span>

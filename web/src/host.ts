@@ -1,4 +1,5 @@
 import { inTurn } from './collectionTurn';
+import { requireCurrentSession, retireSession } from './transferSession';
 import { observeOperation } from './pendingOperations';
 import { withReadTimeout } from './anki/readDeadline';
 
@@ -111,7 +112,6 @@ export interface TransferPreview {
   media: number;
   fsrs: boolean;
   settings: number;
-  hasAlbum: boolean;
 }
 
 export interface UploadResult {
@@ -260,16 +260,7 @@ export function configureHostApi(options: {
   }
 }
 
-export type HistoryAction = 'replace' | 'sync' | 'snapshot' | 'transfer';
-type HistoryGuard = <T>(kind: HistoryAction, run: () => Promise<T>) => Promise<T>;
-let historyGuard: HistoryGuard | undefined;
-
-export function watchHistory(guard: HistoryGuard) {
-  historyGuard = guard;
-  return () => { if (historyGuard === guard) historyGuard = undefined; };
-}
-
-// Observe the entire guarded operation, including time waiting for the host.
+// Observe the entire operation, including time waiting for the host.
 // Offline transfers have no sync-state event. Keep the original promise intact.
 type TransferObserver = (operation: Promise<unknown>, replaces: boolean) => void;
 let transferObserver: TransferObserver | undefined;
@@ -278,30 +269,41 @@ export function watchCollectionTransfer(observer: TransferObserver) {
   return () => { if (transferObserver === observer) transferObserver = undefined; };
 }
 
-// These replace or merge the collection. They wait for a value that is being read and written back.
-const IN_TURN = new Set(['sync.run', 'backup.restore', 'transfer.apply', 'import.file']);
+// A normal sync can turn into a full download. Keep it in the same queue
+// as replacements, transfer snapshots and collection read-modify-writes.
+const IN_TURN = new Set([
+  'sync.run', 'backup.restore', 'import.file', 'transfer.apply', 'transfer.preview', 'transfer.export',
+]);
+
+async function applyTransfer<T>(send: () => Promise<T>): Promise<T> {
+  requireCurrentSession();
+  try {
+    const result = await send();
+    if ((result as BackupRestoreResponse | null)?.ok !== true) throw new TypeError();
+    retireSession(true);
+    return result;
+  } catch (error) {
+    // A definite rejection still leaves the old collection usable.
+    if (!(error instanceof HostApiError)) retireSession(false);
+    throw error;
+  }
+}
 
 function postHost<TReq extends object | undefined, TRes>(
   fn: string, args?: TReq, signal?: AbortSignal
 ): Promise<TRes> {
-  const start = (work: () => Promise<TRes>) => IN_TURN.has(fn) ? inTurn(work) : work();
-  if (historyGuard || transferObserver) {
-    const { mode, replace } = (args ?? {}) as { mode?: string; replace?: boolean };
-    const kind = fn === 'backup.restore' || (fn === 'import.file' && replace)
-      || (fn === 'sync.run' && mode === 'download') ? 'replace'
-      : fn === 'sync.run' && mode === 'normal' ? 'sync'
-      : fn === 'transfer.preview' || fn === 'transfer.export' ? 'snapshot'
-      : fn === 'transfer.apply' ? 'transfer' : null;
-    if (kind) {
-      const run = () => sendHost<TReq, TRes>(fn, args, signal);
-      const operation = start(() => historyGuard ? historyGuard(kind, run) : run());
-      if (kind !== 'sync') transferObserver?.(operation, kind !== 'snapshot');
-      return observeOperation(operation);
-    }
+  // Observe the whole turn, including time spent waiting, exactly once.
+  const send = () => fetchHost<TReq, TRes>(fn, args, signal);
+  const operation = IN_TURN.has(fn)
+    ? observeOperation(inTurn(fn === 'transfer.apply' ? () => applyTransfer(send) : send))
+    : sendHost<TReq, TRes>(fn, args, signal);
+  const { mode, replace } = (args ?? {}) as { mode?: string; replace?: boolean };
+  if (fn === 'transfer.apply' || fn === 'backup.restore' || (fn === 'import.file' && replace)
+      || (fn === 'sync.run' && mode === 'download')) {
+    transferObserver?.(operation, true);
+  } else if (fn === 'transfer.export' || fn === 'transfer.preview' || fn === 'transfer.cancel') {
+    transferObserver?.(operation, false);
   }
-  // Cancellation holds the collection lock but has no history checkpoint.
-  const operation = start(() => sendHost<TReq, TRes>(fn, args, signal));
-  if (fn === 'transfer.cancel') transferObserver?.(operation, false);
   return operation;
 }
 
@@ -324,6 +326,7 @@ async function fetchHost<TReq extends object | undefined, TRes>(
   args?: TReq,
   signal?: AbortSignal
 ): Promise<TRes> {
+  requireCurrentSession();
   const response = await fetch(`${hostBaseUrl}/api/host/${fn}`, {
     method: 'POST',
     credentials: 'same-origin',
@@ -376,6 +379,7 @@ async function upload(
   name: string,
   signal?: AbortSignal
 ): Promise<UploadResult> {
+  requireCurrentSession();
   const encodedName = encodeURIComponent(name);
   const response = await fetch(`${hostBaseUrl}/api/host/upload?name=${encodedName}`, {
     method: 'POST',

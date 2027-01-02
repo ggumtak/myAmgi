@@ -3392,7 +3392,6 @@ html.night_mode:not([data-theme="light"]):not([data-theme="eink"]) .amgi-toast {
   font-size: 17px;
 }
 
-.amgi-streak-record h3 span,
 .amgi-streak-record p {
   color: var(--text-2);
   font-size: 13px;

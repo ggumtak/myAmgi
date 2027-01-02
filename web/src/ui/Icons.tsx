@@ -362,14 +362,6 @@ export function IconTag({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   );
 }
 
-export function IconFlame({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
-  return (
-    <svg {...baseProps(size, strokeWidth, rest)}>
-      <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
-    </svg>
-  );
-}
-
 export function IconSidebar({ size = 20, strokeWidth = 2.2, ...rest }: IconProps) {
   return (
     <svg {...baseProps(size, strokeWidth, rest)}>
@@ -446,28 +438,6 @@ export function IconLayers({ size = 20, strokeWidth = 2.2, ...rest }: IconProps)
       <path d="m12 2 9 5-9 5-9-5 9-5Z" />
       <path d="m3 12 9 5 9-5" />
       <path d="m3 17 9 5 9-5" />
-    </svg>
-  );
-}
-
-
-/** Solid flame for the study streak chip (fill = currentColor). */
-export function IconFlameFilled({ size = 20, ...rest }: IconProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden={rest['aria-label'] ? undefined : true}
-      {...rest}
-    >
-      <path d="M12.6 1.8c.4 2.9 2 5.1 3.9 6.9 1.9 1.8 3.5 3.9 3.5 6.6A7.9 7.9 0 0 1 12 23a7.9 7.9 0 0 1-8-7.7c0-2.2.9-4 2.2-5.4.4 1.7 1.4 2.9 2.8 3.4-.6-3.6.6-8.2 3.6-11.5z" />
-      <path
-        d="M12 22c-2.2 0-3.9-1.6-3.9-3.7 0-1.8 1.2-3 2.3-4 .3 1.1 1 1.8 1.9 2 0-1.6.6-3 1.9-4.2.4 1.4 1.1 2.4 1.9 3.3.7.8 1.3 1.7 1.3 2.9C17.4 20.4 15 22 12 22z"
-        fill="#FFFFFF"
-        fillOpacity="0.35"
-      />
     </svg>
   );
 }

@@ -2,7 +2,6 @@ import { copy } from '../../copy/remaining';
 import type { ReactNode } from 'react';
 import type { DailyGoalPref } from '../../studyPrefs';
 import { IconChevronRight, IconEdit, IconTarget, type HomeStreak } from '../../ui';
-import { useStudyGame } from '../../gameGate';
 import { StreakWeek } from '../../ui/StreakWeek';
 import { computeDailyGoalProgress, formatEstimatedMinutesKo } from './deckListLogic';
 
@@ -26,11 +25,9 @@ interface DailyGoalProps {
 const blankWeek = [...'월화수목금토일'].map(label => ({ label, count: 0, isToday: false }));
 
 export function DailyGoal({ goal, streak, pending = false, held = false, due: known, pace, startAction, scope, onEdit, onStreak }: DailyGoalProps) {
-  const game = useStudyGame();
   const count = streak?.todayCount ?? 0;
   const due = known ?? 0;
   const progress = computeDailyGoalProgress(count, due, goal);
-  const allClear = known === 0 && count > 0;
   const estimate = formatEstimatedMinutesKo(Math.min(progress.remainingForGoal, due), pace);
   // The total includes all decks. A fixed goal and the deck on the start button can both be smaller.
   const title = known === undefined ? copy['home.scheduledWait'] : copy['home.scheduled'](due);
@@ -50,7 +47,6 @@ export function DailyGoal({ goal, streak, pending = false, held = false, due: kn
         onClick={onEdit}
         aria-label={[scope, title, !waiting && detail, '목표 설정'].filter(Boolean).join('. ')}
       >
-        {game && <game.GoalArt celebrate={known !== undefined && (progress.done || allClear)} />}
         <span className="amgi-goal-copy tabular">
           <span className="amgi-goal-top">
             <span className="amgi-goal-edit"><IconTarget size={17} />오늘의 목표<IconEdit size={14} /></span>
@@ -69,7 +65,7 @@ export function DailyGoal({ goal, streak, pending = false, held = false, due: kn
       {streak && (
         <button className="amgi-week-link" type="button" inert={held} onClick={onStreak}>
           <span className="amgi-week-heading">
-            {game ? <game.WeekHeading streak={streak} due={known ?? 1} /> : <strong>최근 7일 학습 기록</strong>}
+            <strong>최근 7일 학습 기록</strong>
             <span>기록 보기<IconChevronRight size={15} /></span>
           </span>
           <StreakWeek days={streak.weekDays} />

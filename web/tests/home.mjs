@@ -1,19 +1,55 @@
 // Run after the web build with Chrome installed. Requests never leave Playwright.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import root from '../src/anki/generated/anki-json.js';
+import { pro, watchStudyOnly } from './study-only.mjs';
 import { copy } from '../src/copy/remaining.ts';
 import { choiceNeeded, fullSyncText } from '../src/components/sync/fullSyncText.ts';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const origin = 'http://127.0.0.1:45678';
+
+// Also catch a static import folded into a shared chunk or a never-opened lazy route.
+for (const file of Object.keys(JSON.parse(readFileSync(dist + 'ui-checks.json', 'utf8')))) {
+  assert.doesNotMatch(file, /^friends\/(?!README\.txt$)|\.glb(?:\.pack)?$/i);
+  if (file.endsWith('.js')) {
+    const js = readFileSync(dist + file, 'utf8');
+    assert.equal(/profile\.(?:snapshot|commit)|동물키우기|\/friends\//.test(js), false, file);
+  }
+}
+
+async function checkNavigation(page, leftHanded) {
+  for (const width of [320, 360, 400, 839, 840, 1200]) {
+    await page.setViewportSize({ width, height: 900 });
+    const wide = width >= 840;
+    const nav = page.locator(wide ? '.amgi-rail' : '.amgi-bottomnav');
+    await nav.waitFor();
+    assert.equal(await page.locator('nav[aria-label]:visible').filter({ has: page.locator('.amgi-nav-item') }).count(), 1);
+    assert.deepEqual(await nav.locator('.amgi-nav-item').allTextContents(), ['학습', '찾아보기', '통계', '설정']);
+    assert.equal(await nav.locator('[aria-current=page]').textContent(), '학습');
+    const boxes = await nav.getByRole('button').evaluateAll(nodes => nodes.map(el => {
+      const { top, left, bottom, right } = el.getBoundingClientRect();
+      return { top, left, bottom, right, add: el.getAttribute('aria-label') === '추가' };
+    }));
+    assert.equal(boxes.length, 5);
+    boxes.sort((a, b) => wide ? a.top - b.top : a.left - b.left);
+    assert.equal(boxes.findIndex(box => box.add), wide || leftHanded ? 0 : 4);
+    for (const [i, box] of boxes.entries()) {
+      assert.ok(box.top >= 0 && box.left >= 0 && box.bottom <= 900 && box.right <= width);
+      if (i) assert.ok(wide ? box.top >= boxes[i - 1].bottom : box.left >= boxes[i - 1].right);
+    }
+  }
+}
+
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
   for (const showHome of [true, false]) {
     const page = await browser.newPage({ viewport: { width: 400, height: 900 }, serviceWorkers: 'block' });
     page.setDefaultTimeout(5000);
     const errors = [];
+    const assertStudyOnly = watchStudyOnly(page);
     let trees = 0, current = 0, graphs = 0;
     // Test's count is unique. Neither a stats failure nor a retry changes that row.
     await page.addInitScript(() => {
@@ -32,7 +68,10 @@ try {
       if (path === '/') return route.fulfill({ path: dist + 'index.html' });
       if (/^\/assets\/[\w.-]+$/.test(path)) return route.fulfill({ path: dist + path.slice(1) });
       if (path === '/api/host/events') return route.fulfill({ contentType: 'text/event-stream', body: '' });
-      if (path === '/api/host/prefs.get') return route.fulfill({ json: { 'jlpt.showHome': showHome } });
+      if (path === '/api/host/info') return route.fulfill({ json: { ...pro, platform: 'android' } });
+      if (path === '/api/host/prefs.get') return route.fulfill({ json: {
+        'jlpt.showHome': showHome, 'study.leftHanded': !showHome,
+      } });
       if (path.startsWith('/api/host/')) return route.fulfill({ json: {} });
       const respond = (type, data) =>
         route.fulfill({ body: Buffer.from(root.lookupType('anki.' + type).encode(data).finish()) });
@@ -59,7 +98,8 @@ try {
       }
       return route.abort();
     });
-    await page.goto(origin);
+    await page.goto(origin + (showHome ? '/#/animals?tab=album' : '/#/animals/'));
+    await page.waitForFunction(() => location.hash === '#/decks');
     const retry = page.locator('.amgi-home-statistics .jlpt-retry');
     await retry.waitFor();
     assert.equal(await retry.locator('[role=status]').textContent(), copy['home.statsFailed']);
@@ -69,6 +109,7 @@ try {
     await page.waitForTimeout(600);
     await retry.locator('button').click();
     await page.locator('button.amgi-week-link').waitFor();
+    assertStudyOnly('Home');
     assert.deepEqual({ trees, current, graphs }, { trees: 1, current: 1, graphs: 2 });
     assert.equal(await page.evaluate(() => window.rowFormats), 1);
     assert.equal(await page.locator('.amgi-goal-copy strong').textContent(), copy['home.scheduled'](319));
@@ -165,6 +206,8 @@ try {
       await selected.waitFor();
       assert.match(await selected.getAttribute('aria-label'), /^A,/);
     }
+    await checkNavigation(page, !showHome);
+    assertStudyOnly('navigation');
     assert.deepEqual(errors, []);
     await page.close();
   }
@@ -241,7 +284,8 @@ try {
   {
     const page = await browser.newPage({ viewport: { width: 400, height: 900 }, serviceWorkers: 'block' });
     page.setDefaultTimeout(5000);
-    let status = { loggedIn: true, needsFullSync: true }, exits = 0;
+    const assertStudyOnly = watchStudyOnly(page);
+    let status = { loggedIn: true, needsFullSync: true }, exits = 0, succeed = false;
     const runs = [];
     await page.addInitScript(() => {
       const Source = window.EventSource;
@@ -254,9 +298,14 @@ try {
       if (path === '/') return route.fulfill({ path: dist + 'index.html' });
       if (/^\/assets\/[\w.-]+$/.test(path)) return route.fulfill({ path: dist + path.slice(1) });
       if (path === '/api/host/events') return route.fulfill({ contentType: 'text/event-stream', body: '' });
+      if (path === '/api/host/info') return route.fulfill({ json: pro });
       if (path === '/api/host/sync.status') return route.fulfill({ json: status });
       if (path === '/api/host/sync.run') {
         runs.push(route.request().postDataJSON().mode);
+        if (succeed) {
+          status = { loggedIn: true, lastSync: Date.now() };
+          return route.fulfill({ json: { ok: true, needsFullSync: false, lastSync: status.lastSync } });
+        }
         return route.fulfill({ status: 502, json: { error: 'offline' } });
       }
       if (path === '/api/host/platform.exit') exits++;
@@ -284,6 +333,7 @@ try {
       await button(action).click();
       await dialog.waitFor({ state: 'detached' });
       assert.deepEqual(runs.splice(0), [mode]);
+      assertStudyOnly(mode);
       // The failure message would lie over the next sheet.
       const message = page.locator('.amgi-toast-action');
       await message.waitFor();
@@ -301,6 +351,7 @@ try {
     await page.getByRole('button', { name: '동기화 열기' }).first().click();
     await dialog.waitFor();
     assert.deepEqual(runs, ['normal']);
+    assertStudyOnly('normal sync');
     // Back: the open sheet first, then 학습 from any tab, then out. Another page keeps the real way back.
     const at = async hash => { await page.waitForFunction(hash => location.hash === hash, hash); };
     const back = () => page.evaluate(() => { window.events.dispatchEvent(new MessageEvent('back', { data: '{}' })); });
@@ -314,6 +365,21 @@ try {
     await back();
     await at('#/decks');
     assert.equal(exits, 0);
+    // An old tab restored from WebView history must also behave like Home on Back.
+    await page.evaluate(() => {
+      history.replaceState({ amgiTab: true }, '', '#/animals');
+      location.reload();
+    });
+    await page.waitForURL('**/#/decks');
+    await page.locator('.amgi-bottomnav [aria-current=page]').waitFor();
+    assertStudyOnly('saved tab');
+    succeed = true;
+    await page.locator('.amgi-sync-badge-error').waitFor();
+    await page.waitForTimeout(350); // The toolbar ignores taps just after the label moves.
+    await sync.click();
+    await page.getByText('동기화를 마쳤습니다.', { exact: true }).waitFor();
+    assert.deepEqual(runs, ['normal', 'normal']);
+    assertStudyOnly('completed sync');
     await back();
     await page.waitForTimeout(100);
     assert.equal(exits, 1);

@@ -4,7 +4,6 @@ import { copy } from '../../copy/remaining';
 import OfflineTransfer from './OfflineTransfer';
 
 vi.mock('../../context/AppContext', () => ({ useApp: () => ({ suppressNextHiddenSync: vi.fn() }) }));
-vi.mock('../../gameGate', () => ({ useStudyGame: () => undefined }));
 
 it('shows the receiver update warning before the export action', () => {
   const html = renderToStaticMarkup(<OfflineTransfer formatDate={String} formatSize={String} />);

@@ -170,7 +170,6 @@
   letter-spacing: -.02em;
 }
 
-.amgi-week-heading > svg { color: var(--orange); }
 .amgi-week-heading strong { font-weight: 800; }
 .amgi-week-heading > span {
   margin-left: auto;
@@ -225,7 +224,6 @@
     padding: 20px 26px;
   }
   .amgi-week-heading { font-size: 18px; }
-  .amgi-week-heading > svg { width: 24px; height: 24px; }
 }
 
 @media (hover: hover) {

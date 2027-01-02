@@ -1,5 +1,15 @@
-import { isGamePref } from '../gameGate';
 import { host, type HostPrefs } from '../host';
+
+// Old profile values travel with offline transfers. Never send them back in a settings patch.
+const reserved = (key: string) => /^(?:room|friends)\.|^study\.(?:soundEffects|haptics)$/.test(key);
+
+// prefs.get and prefs.set both return the whole file. Keep the native values
+// out of React state and derived patches without reading or mutating them.
+function screenPrefs(prefs: HostPrefs): HostPrefs {
+  const keys = Object.keys(prefs);
+  if (!keys.some(reserved)) return prefs;
+  return Object.fromEntries(keys.filter(key => !reserved(key)).map(key => [key, prefs[key]]));
+}
 
 const snapshot = (value: unknown): value is HostPrefs =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -30,7 +40,7 @@ export function createPrefsQueue(publish: (prefs: HostPrefs, ready?: boolean) =>
 
   function accept(prefs: HostPrefs) {
     revision++;
-    confirmed = prefs;
+    confirmed = screenPrefs(prefs);
     ready = true;
     show();
   }
@@ -57,7 +67,7 @@ export function createPrefsQueue(publish: (prefs: HostPrefs, ready?: boolean) =>
   }
 
   async function setPrefs(patch: HostPrefs) {
-    if (Object.keys(patch).some(isGamePref)) return false;
+    if (Object.keys(patch).some(reserved)) return false;
     pending.push(patch);
     show();
     return enqueue(async () => {
@@ -92,7 +102,7 @@ export function createPrefsQueue(publish: (prefs: HostPrefs, ready?: boolean) =>
       const patch = make(confirmed);
       const keys = Object.keys(patch);
       if (!keys.length) return true;
-      if (keys.some(isGamePref)) return false;
+      if (keys.some(reserved)) return false;
       // prefs.set also returns updates made by the host since our last read.
       const updated = await host.prefsSet(patch);
       if (!snapshot(updated)) return false;
