@@ -1,3 +1,4 @@
+import { timings } from '../../phoneTimings';
 import { StudyReminderSettings } from './StudyReminderSettings';
 import React from 'react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -902,18 +903,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ subPath }) => {
     if (copyingDiagnostics) return;
     setCopyingDiagnostics(true);
     try {
-      const lines = [
-        `myAmgi 진단 정보`,
-        `- 앱 버전: ${appVersionLabel}${info?.build ? ` (빌드 ${info.build})` : ''}`,
-        `- 버전 구분: ${flavorLabel}`,
-        `- 화면 버전: ${uiVersionLabel}`,
-        `- 학습 엔진: ${engineVersionLabel}`,
-        `- 기기: ${info?.device || '—'}`,
-        `- 테마: ${prefTheme} (적용: ${resolvedTheme})`,
-        `- 마지막 동기화: ${formatSyncTime(syncStatus?.lastSync)}`,
-        `- 보관 파일 크기: ${collectionStatus ? formatSize(collectionStatus.size) : '—'}`,
-      ];
-      await copyText(lines.join('\n'));
+      const text = timings.copy(info, resolvedTheme, collectionStatus?.size);
+      await copyText(text ?? 'myAmgi PERF1 -');
       showToast('진단 정보를 클립보드에 복사했습니다.', 'success');
     } catch (err) {
       showToast(

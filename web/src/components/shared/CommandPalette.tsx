@@ -1,4 +1,5 @@
 import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { timings } from '../../phoneTimings';
 import * as anki from '../../anki';
 import { useApp } from '../../context/AppContext';
 import { useMaterial } from '../../jlpt/availability';
@@ -226,6 +227,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       group: '덱 바로가기',
       icon: <IconPlay size={17} />,
       run: () => {
+        timings.first('deck');
         void anki.getStudyDeck(d.id).catch(() => undefined).finally(() => navigate(`#/study/${d.id}`));
       },
     }));

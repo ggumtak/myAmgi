@@ -1,3 +1,4 @@
+import { timings } from '../../phoneTimings';
 import { CustomStudySheet } from './CustomStudySheet';
 import React, { useEffect, useMemo, useState } from 'react';
 import * as anki from '../../anki';
@@ -392,11 +393,13 @@ export const DeckOverviewPane: React.FC<DeckOverviewPaneProps> = ({
   };
 
   const handleStartStudy = async () => {
+    timings.first('deck');
     setBusyAction('study');
     try {
       await anki.getStudyDeck(deckId);
       navigate(`#/study/${deckId}`);
     } catch (err) {
+      timings.cancel('F', true);
       showToast(
         err instanceof Error ? err.message : '학습 화면을 열지 못했습니다.',
         'error'

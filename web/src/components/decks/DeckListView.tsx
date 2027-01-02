@@ -1,3 +1,4 @@
+import { timings } from '../../phoneTimings';
 import { afterPaint, useHomeData } from '../../home/useHomeData';
 import { prepareStudy } from '../../studyCode';
 import { JLPT_DECK, jlptMemory, restingToday } from '../../home/jlptLead';
@@ -177,7 +178,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
   const [resting, setResting] = useState<number>();
   const { tree: treeRoot, day, displayOnly, currentDeckId, pending: loading, refreshing, error, reload: loadDecks,
     updateTree, streak, avgMsPerCard, prepared, planPending, streakPending, streakHeld, planTree, onDeadline, planFailed, retryPlan,
-    scheduled: totalDue, cachedRows, today, statsFailed, retryStats } = useHomeData(collectionVersion, prefs);
+    scheduled: totalDue, cachedRows, today, statsFailed, statsPending, retryStats, confirmedTree } = useHomeData(collectionVersion, prefs);
   const [deckFilterQuery, setDeckFilterQuery] = useState('');
   const [selectedDeckId, setSelectedDeckId] = useState<number | null>(
     initialSelectedDeckId ?? null
@@ -240,6 +241,13 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
     settled
   );
   useSteadyTaps(pageRef, settled && treeRoot ? 'on' : 'wait', true);
+  React.useLayoutEffect(() => {
+    if (settled && treeRoot && !displayOnly && !error && confirmedTree && !confirmedTree.aborted) timings.settled();
+  }, [settled, treeRoot, displayOnly, error, confirmedTree]);
+  React.useLayoutEffect(() => {
+    timings.homeBusy(planPending || statsPending || displayOnly);
+    return () => { timings.homeBusy(false); };
+  }, [planPending, statsPending, displayOnly]);
 
   // Pull-to-refresh state (discrete transitions to avoid 60Hz re-renders)
   const touchStartYRef = useRef<number | null>(null);
@@ -336,7 +344,10 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
 
   const handleRowTap = useCallback((row: FlatDeckRow) => {
     if (isWide) setSelectedDeckId(row.deckId);
-    else navigate(rowDueCount(row) > 0 ? `#/study/${row.deckId}` : `#/deck/${row.deckId}`);
+    else if (rowDueCount(row) > 0) {
+      timings.first('deck');
+      navigate(`#/study/${row.deckId}`);
+    } else navigate(`#/deck/${row.deckId}`);
   }, [isWide, navigate]);
 
   const handleToggleCollapse = useCallback(async (e: React.MouseEvent, row: FlatDeckRow) => {
@@ -499,7 +510,7 @@ export const DeckListView: React.FC<DeckListViewProps> = ({ initialSelectedDeckI
         type="button"
         inert={displayOnly}
         className={`amgi-btn ${quietStart ? 'amgi-btn-secondary' : 'amgi-btn-primary'} amgi-btn-lg amgi-btn-block amgi-home-start`}
-        onClick={() => navigate(`#/study/${heroTarget.deck.deckId}`)}
+        onClick={() => { timings.first('deck'); navigate(`#/study/${heroTarget.deck.deckId}`); }}
       >
         <IconPlay size={20} fill="currentColor" />
         <span className="amgi-home-start-verb">{heroTarget.isResume ? '이어서 학습' : '학습 시작'}</span>

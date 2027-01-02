@@ -1,3 +1,4 @@
+import { timings } from './phoneTimings';
 import { inTurn } from './collectionTurn';
 import { requireCurrentSession, retireSession } from './transferSession';
 import { observeOperation } from './pendingOperations';
@@ -327,47 +328,55 @@ async function fetchHost<TReq extends object | undefined, TRes>(
   signal?: AbortSignal
 ): Promise<TRes> {
   requireCurrentSession();
-  const response = await fetch(`${hostBaseUrl}/api/host/${fn}`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      ...hostHeaders,
-    },
-    body: JSON.stringify(args ?? {}),
-    signal,
-  });
+  const end = timings.rpc(fn);
+  let response: Response | undefined;
+  let ok = false;
+  try {
+    response = await fetch(`${hostBaseUrl}/api/host/${fn}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        ...hostHeaders,
+      },
+      body: JSON.stringify(args ?? {}),
+      signal,
+    });
 
-  const text = await response.text();
-  let parsed: unknown = null;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = null;
+    const text = await response.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
     }
-  }
 
-  if (!response.ok) {
-    const errObj = (parsed && typeof parsed === 'object' ? parsed : {}) as {
-      error?: string;
-      detail?: string;
-    };
-    throw new HostApiError(
-      fn,
-      response.status,
-      errObj.error || text || `호스트 호출에 실패했습니다 (${fn}, HTTP ${response.status}).`,
-      errObj.detail
-    );
-  }
+    if (!response.ok) {
+      const errObj = (parsed && typeof parsed === 'object' ? parsed : {}) as {
+        error?: string;
+        detail?: string;
+      };
+      throw new HostApiError(
+        fn,
+        response.status,
+        errObj.error || text || `호스트 호출에 실패했습니다 (${fn}, HTTP ${response.status}).`,
+        errObj.detail
+      );
+    }
 
-  if (fn.startsWith('update.')) {
-    const status = parsed as UpdateStatusResponse | null;
-    // Refused admission only returns inProgress. An idle updater reports availability.
-    if (!status?.inProgress && status?.supported !== false && !status?.error &&
-        typeof status?.available !== 'boolean') throw new TypeError();
+    if (fn.startsWith('update.')) {
+      const status = parsed as UpdateStatusResponse | null;
+      // Refused admission only returns inProgress. An idle updater reports availability.
+      if (!status?.inProgress && status?.supported !== false && !status?.error &&
+          typeof status?.available !== 'boolean') throw new TypeError();
+    }
+    ok = true;
+    return parsed as TRes;
+  } finally {
+    end?.(() => response?.headers.get('Server-Timing'), ok);
   }
-  return parsed as TRes;
 }
 
 export function uploadHostFile(file: File | Blob, name: string, signal?: AbortSignal) {
@@ -497,12 +506,16 @@ export const host = {
     mode: 'normal' | 'upload' | 'download' = 'normal',
     signal?: AbortSignal,
     opts?: { forceMedia?: boolean }
-  ) =>
-    postHost<{ mode: string; forceMedia?: boolean }, SyncRunResult>(
+  ) => {
+    const end = timings.sync();
+    const run = postHost<{ mode: string; forceMedia?: boolean }, SyncRunResult>(
       'sync.run',
       opts?.forceMedia !== undefined ? { mode, forceMedia: opts.forceMedia } : { mode },
       signal
-    ),
+    );
+    void run.then(result => end?.(result?.ok, result?.mediaSyncStarted), () => end?.(false));
+    return run;
+  },
 
   syncAbort: (signal?: AbortSignal) =>
     postHost<Record<string, never>, SyncStatus>('sync.abort', {}, signal),

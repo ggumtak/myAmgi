@@ -1,3 +1,4 @@
+import { timings } from '../../phoneTimings';
 import { CustomStudySheet } from './CustomStudySheet';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as anki from '../../anki';
@@ -295,6 +296,7 @@ export function useDeckActions(options: UseDeckActionsOptions): DeckActions {
           label: '학습 시작',
           icon: <IconPlay size={18} />,
           onSelect: () => {
+            timings.first('deck');
             void anki.getStudyDeck(deck.deckId).catch(() => undefined).finally(() => {
               navigate(`#/study/${deck.deckId}`);
             });

@@ -1,3 +1,4 @@
+import { timings } from '../phoneTimings';
 import { invalidateHome } from '../home/snapshot';
 import { setHomeStreak } from '../ui/homeStreak';
 import {
@@ -444,6 +445,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       autoSyncErrorShownRef.current = false;
       lastSyncSeenRef.current = cur;
       localActivityRef.current = false;
+      if (!window.location.hash || window.location.hash === '#/decks') timings.synced();
       collectionChanged();
     }
   }, []);
@@ -465,6 +467,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       syncStatusRef.current = st;
       setSyncStatus(st);
+      timings.syncState(!!st.running, !!st.mediaRunning);
       // A missed progress end event must not leak counters into the next run.
       if (!st.running) setSyncProgress(null);
       if (!st.mediaRunning) setMediaSyncProgress(null);
@@ -495,6 +498,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const next = normalizeHashTarget(hash);
     if (window.location.hash !== next) {
       if (next.startsWith('#/study/')) prepareStudy();
+      if (next === '#/decks' && window.location.hash?.startsWith('#/study/')) timings.leave();
       window.location.hash = next;
     }
   }, []);
@@ -744,6 +748,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, () => ++statusSeqRef.current);
     resumeReader.current = reader;
     const onResume = () => {
+      timings.visibility(document.visibilityState === 'hidden');
       if (document.visibilityState === 'hidden') return;
       const now = Date.now();
       const age = now - lastResumeAtRef.current;
@@ -1137,6 +1142,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
       if (loadedInfo) setInfo(loadedInfo);
       prefsQueue.hydrate(loadedPrefs);
+      timings.mark('L', 'prefs');
     });
     Promise.all([
       hydrated,

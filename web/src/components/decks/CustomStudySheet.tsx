@@ -1,3 +1,4 @@
+import { timings } from '../../phoneTimings';
 import { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { SheetOrDialog } from '../../ui';
@@ -65,6 +66,8 @@ export function CustomStudySheet({ deckId, onClose, onExpanded, reviewerMode, ne
       setError(`1~${max} 사이의 정수를 입력해 주세요.`);
       return;
     }
+    // Raising the limit on the plan page stays there. The other actions open cards.
+    if (!extend || !onExpanded || newCards === undefined) timings.first('custom');
     setError('');
     setBusy(true);
     try {
@@ -80,6 +83,7 @@ export function CustomStudySheet({ deckId, onClose, onExpanded, reviewerMode, ne
       bumpCollection();
       onClose();
     } catch (e) {
+      timings.cancel('F', true);
       const message = e instanceof Error ? e.message : '';
       setError(/기준에 맞는 카드가 없|no cards matched/i.test(message)
         ? '조건에 맞는 카드가 없어요. 기간을 늘리거나 일정 그대로 다시 풀기를 선택해 보세요.'
@@ -143,6 +147,7 @@ export function CustomStudySheet({ deckId, onClose, onExpanded, reviewerMode, ne
       {resume && (
         <button type="button" className="amgi-btn amgi-btn-primary amgi-btn-block"
           style={{ marginBottom: 12 }} disabled={busy} onClick={() => {
+            timings.first('custom');
             onClose();
             navigate(studyPath(resume.deckId, reviewerMode));
           }}>

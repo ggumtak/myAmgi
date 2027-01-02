@@ -9,8 +9,11 @@ const entry = `
   import { ToastProvider } from '../src/ui';
   import { startToday } from '../src/jlpt/TodayStudy';
   import { getQueuedCards } from '../src/anki';
+  import { timings } from '../src/phoneTimings';
   import proto from '../src/anki/generated';
   const calls = window.calls = [];
+  window.readTimings = () => timings.copy();
+  timings.first('deck');
   const today = location.search === '?today';
   if (today) {
     const cutoff = Math.floor(Date.now()/1000) + 3600;
@@ -68,6 +71,7 @@ const engine = `
     if (window.failed) throw Error();
     return { reviewCount: 2, cards: [1, 2].map(id => ({ card: { id, noteId: id, deckId: 1, queue: 2 }, queue: 2, states: {} })) };
   };
+  export const answerCard = async () => { window.calls.push('save'); };
   export const getNote = async () => ({ notetypeId: 1, tags: [] });
   export const getNotetype = async () => { window.calls.push('type'); return { fields: [] }; };
   export const describeNextStates = async () => [];
@@ -83,17 +87,24 @@ const engine = `
   export const graphs = async () => { window.calls.push('graphs'); return {}; };
 `;
 const reviewer = `
+  // Like the installed reviewer, hide #qa during the asynchronous update.
+  function replaceSide() {
+    const qa = document.querySelector('#qa');
+    qa.style.opacity = '0';
+    queueMicrotask(() => { qa.style.opacity = '1'; });
+  }
   window._showQuestion = (html, preload) => {
     parent.calls.push('question');
     parent.preload = preload;
     parent.dom.promise.then(() => {
+      replaceSide();
       document.querySelector('#qa').innerHTML = html;
       const script = document.createElement('script');
       script.text = "parent.calls.push('script')";
       document.body.append(script);
     });
   };
-  window._showAnswer = html => { parent.answer = html; parent.calls.push('answer'); };
+  window._showAnswer = html => { replaceSide(); parent.answer = html; parent.calls.push('answer'); };
   window._queueAction = callback => parent.dom.promise.then(callback);
 `;
 
@@ -193,6 +204,21 @@ describe.runIf(import.meta.env.TODAY_CHROME)('first question in Chrome', () => {
       const w = window as any;
       return w.preload === (keep ? w.back : '') && w.answer === w.back;
     }, image)).toBe(true);
+  });
+
+  it('measures both sides and a repeated question without requesting any extra content messages', async () => {
+    await open();
+    await release('data', 'config', 'dom');
+    const report = () => page.evaluate(() => (window as any).readTimings() as string);
+    await expect.poll(report).toMatch(/^F 1\/.*mount\d+ .*frame\d+ send\d+ dom\d+ paint\d+/m);
+    await page.keyboard.press('Space');
+    await expect.poll(report).toMatch(/^A 1\/.*op send\d+ dom\d+ paint\d+ buttons\d+/m);
+    await page.keyboard.press('3');
+    await expect.poll(report).toMatch(/^G 1\/.*op .*save\d+ .*data\d+ send\d+ dom\d+ paint\d+/m);
+    expect(await count('save')).toBe(1);
+    expect(await count('rendered')).toBe(3);
+    expect(await count('contentReady')).toBe(1);
+    expect(await count('question')).toBe(2);
   });
 
   it('reads preferences with Today and starts the timer only after the question', async () => {

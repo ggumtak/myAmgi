@@ -1,3 +1,4 @@
+import { timings } from '../../phoneTimings';
 import { CustomStudySheet } from '../decks/CustomStudySheet';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as anki from '../../anki';
@@ -376,6 +377,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   }, []);
   /** Replaces only the frame. Its ready handler sends the side on screen again. */
   const replaceFrame = useCallback(() => {
+    timings.cardCancelled();
     redrawnRef.current = true;
     frameReadyRef.current = false;
     endRedraw();
@@ -935,6 +937,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       opts?: {
         forceMetaRefresh?: boolean;
         entering?: boolean;
+        afterTap?: boolean;
         expandGoal?: boolean;
         /** The caller announces the change to new cards together with its own message. */
         holdNotice?: boolean;
@@ -956,6 +959,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         }
         return;
       }
+      if (!opts?.entering && !opts?.afterTap) timings.cardCancelled();
       flow?.prepareRefresh(version.current);
       const gen = ++loadGenRef.current;
       const isStale = () => gen !== loadGenRef.current;
@@ -1011,6 +1015,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         ]);
         if (isStale()) return;
 
+        timings.card('queue');
         let qRes = initialQRes;
         let undoRes = initialUndoRes;
         const expectedId = opts?.expectedTopCardId;
@@ -1049,6 +1054,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         prunePrepared(preparedCacheRef.current, liveIds);
         // Leave Anki's head in place at the cap or a future learning step.
         const stopAtHead = () => {
+          timings.cardCancelled();
           applyCommon();
           currentCardIdRef.current = null;
           shownCardRef.current = null;
@@ -1068,6 +1074,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         syncSessionState();
 
         if (cards.length === 0) {
+          timings.cardCancelled();
           const { cg, full } = await queueEndReads(loop, deckObj.name);
           if (isStale()) return;
           if (flow && !flow.expired() && flow.version !== version.current) {
@@ -1133,6 +1140,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         if (isStale()) return;
         if (flow?.expired() || !allowed(cards).length) return stopAtHead();
 
+        timings.card('data');
         applyCommon();
         const firstQuestion = !hadActiveCardRef.current;
         hadActiveCardRef.current = true;
@@ -1191,6 +1199,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         if (!firstQuestion) prepareFollowing();
       } catch (err) {
         if (isStale()) return;
+        timings.cardCancelled(true);
         const message =
           studyErrorText(err, copy['study.loadFailed']);
         if (mode === 'quiet' && currentCardIdRef.current !== null) {
@@ -1226,6 +1235,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   // Entry / deck change: full load with the loading screen. A later collection change
   // (sync finished, an official page saved) refreshes quietly: the card on screen stays.
+  useLayoutEffect(() => { timings.mounted(); }, []);
   const loadedDeckIdRef = useRef<number | null>(null);
   const loadedVersionRef = useRef(collectionVersion);
   useEffect(() => {
@@ -1329,6 +1339,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   useEffect(() => {
     if (onBreak) {
+      timings.cardCancelled();
       frameReadyRef.current = false;
       endRedraw();
       stopAudio();
@@ -1526,6 +1537,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
       // Capture the first reveal request before audio cleanup, IPC or typed-answer comparison.
       timer.freezeOnReveal();
+      timings.answer(auto);
       updateTimerDisplay(timer.elapsed());
 
       if (interruptAudio) {
@@ -1539,6 +1551,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         return;
       }
 
+      timings.typed();
       revealingRef.current = true;
       const cardId = prepared.cardId;
       const data = prepared;
@@ -1631,6 +1644,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   const handleRate = useCallback(
     async (rating: anki.Rating) => {
       if (answeringRef.current || !showAnswerRef.current) return;
+      const tap = timings.stamp();
       if (!activeCard || !activeCard.card || !activeCard.states) return;
       if (!allowed([activeCard]).length) {
         await loadQueueAndActiveCard(true, 'reset');
@@ -1639,6 +1653,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       const cid = activeCard.card.id!;
       const cidNum = anki.toNumber(cid);
       if (cidNum !== currentCardIdRef.current || !actions.begin()) return;
+      timings.grade(tap);
       resetSwipeVisual();
       // Anything loading in the background now describes a stale queue.
       loadGenRef.current++;
@@ -1662,6 +1677,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         }
         await (flow?.first ? flow.answer(cid, states, rating, msTaken)
           : anki.answerCard(cid, states, rating, msTaken));
+        timings.mark('G', 'save');
         invalidatePlan();
         addDailyReview();
         // A review to upload: the automatic sync on hide uses its short interval again.
@@ -1678,6 +1694,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               : studyRead('getQueuedCards', () => anki.getQueuedCards(QUEUE_FETCH_LIMIT, false))).catch(() => null),
           flow && learning ? studyRead('getCard', () => anki.getCard(cid)).catch(() => undefined) : undefined,
         ]);
+        timings.mark('G', 'next');
         const step = flow ? flow.record(activeCard.card, graded, status, learning?.scheduledSecs) : status?.lastStep;
         session.record(cidNum, passed, step, {
           newCardId: loop && activeCard.queue === 0 ? cid.toString() : undefined,
@@ -1686,9 +1703,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         });
         syncSessionState();
         await loadQueueAndActiveCard(true, 'reset', status, {
-          prefetchedQueued: prefetchedQueued ?? undefined,
+          afterTap: true, prefetchedQueued: prefetchedQueued ?? undefined,
         });
       } catch (err) {
+        timings.cancel('G', true);
         if (!flow && loop && activeCard.queue === 0) session.stopNew();
         if (!(err instanceof anki.AnkiError)) {
           // The grade may be stored. Close this display so no key can send it again.
@@ -2084,16 +2102,18 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   const rebuildPractice = async () => {
     if (busyModal) return;
+    timings.first('custom');
     setBusyModal(true);
     try {
       const result = await anki.rebuildFilteredDeck(deckId);
       markLocalActivity();
       session.reset();
       syncSessionState();
-      await loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true });
+      await loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true, afterTap: true });
       bumpCollection();
       if (!result.count) showToast('이 덱의 조건에 맞는 카드가 없어요. 원래 덱에서 다른 조건을 골라 보세요.', 'info');
     } catch (err) {
+      timings.cancel('F', true);
       showToast(studyErrorText(err, '맞춤 학습을 다시 시작하지 못했어요.'), 'error');
     } finally {
       setBusyModal(false);
@@ -2102,6 +2122,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
 
   const handleReviewMissedNow = useCallback(async () => {
     if (busyModal) return;
+    timings.first('custom');
     setBusyModal(true);
     try {
       await anki.customStudy({ deckId, forgotDays: 1 });
@@ -2114,9 +2135,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
       } else {
         session.reset();
         syncSessionState();
-        await loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true });
+        await loadQueueAndActiveCard(false, 'reset', undefined, { forceMetaRefresh: true, afterTap: true });
       }
     } catch (err) {
+      timings.cancel('F', true);
       showToast(
         studyErrorText(err, '틀린 카드 복습을 시작하지 못했습니다.'),
         'error'
@@ -2144,6 +2166,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   }, [selectedDeck, loop, patchPrefsFromLatest]);
 
   const leaveStudy = useCallback(() => {
+    timings.leave();
     stopAudio();
     if (flow) {
       // Back to the screen the session was started on, like the back key.
@@ -2173,6 +2196,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
         setWhiteboardOpen(false);
         return true;
       }
+      timings.leave();
       stopAudio();
       return false;
     });
@@ -2452,6 +2476,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           if (isEmptyDeck) {
             navigate(`#/note/new?deck=${deckId}`);
           } else if (nextDueDeck) {
+            timings.first('deck');
             resetSessionProgress(deckId);
             window.location.replace(studyPath(nextDueDeck.deckId, reviewerMode));
           } else {
@@ -2577,6 +2602,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
   canSwipeNowRef.current = canSwipeNow;
 
   const handleFrameReady = useCallback(() => {
+    timings.card('frame');
     if (emptyFrame) {
       emptyFrameReadyRef.current = true;
       return;
@@ -2766,6 +2792,10 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
     if (event.detail > 0 && !ownPress(press, event.currentTarget.parentElement)) return;
     void handleRate(rating);
   };
+
+  useLayoutEffect(() => {
+    if (frameVisible && !onBreak && showAnswer && !answering) timings.buttons();
+  }, [frameVisible, onBreak, showAnswer, answering]);
 
   const renderRateButton = (
     rating: anki.Rating,
@@ -2983,11 +3013,12 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
               title="학습 화면을 불러오지 못했습니다"
               message={error}
               onRetry={() => {
+                timings.first('more');
                 deckObjCacheRef.current = null;
                 ankiPrefsCacheRef.current = null;
                 setLoading(true);
                 void loadQueueAndActiveCard(false, 'reset', undefined, {
-                  forceMetaRefresh: true,
+                  forceMetaRefresh: true, afterTap: true,
                 });
               }}
             />
@@ -3010,7 +3041,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 session.startNew(work.cap, work.cutoff, collectionVersion);
                 setLoading(true);
               } else if (!session.capReached) session.stopNew();
-              const result = await loadQueueAndActiveCard(true, 'reset', undefined, { expandGoal: !!work });
+              const result = await loadQueueAndActiveCard(true, 'reset', undefined, { expandGoal: !!work, afterTap: true });
               return !work && result === 'stopped';
             }} />
         </React.Suspense>
@@ -3122,20 +3153,22 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                 type="button"
                 className="amgi-btn amgi-btn-ghost amgi-btn-sm amgi-study-unbury-btn"
                 onClick={() => {
+                  timings.first('more');
                   void anki
                     .unburyDeck(deckId, anki.UnburyDeckMode.ALL)
                     .then(() => {
                       markLocalActivity();
                       return loadQueueAndActiveCard(false, 'reset', undefined, {
-                        expandGoal: true,
+                        expandGoal: true, afterTap: true,
                       });
                     })
-                    .catch((err) =>
+                    .catch((err) => {
+                      timings.cancel('F', true);
                       showToast(
                         studyErrorText(err, '미룬 카드를 되돌리지 못했습니다.'),
                         'error'
-                      )
-                    );
+                      );
+                    });
                 }}
               >
                 {copy['study.unbury']}
@@ -3187,6 +3220,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                       type="button"
                       className="amgi-btn amgi-btn-primary amgi-btn-lg amgi-btn-block amgi-study-next-deck-btn"
                       onClick={() => {
+                        timings.first('deck');
                         resetSessionProgress(deckId);
                         window.location.replace(studyPath(nextDueDeck.deckId, reviewerMode));
                       }}
@@ -3370,6 +3404,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
                   hanjaEnabled={hanjaEnabled}
                   swipeEnabled={canSwipeNow}
                   bottomInset={frameBottomInset}
+                  measureStudy
                   onFrameReady={handleFrameReady}
                   onRendered={handleCardRendered}
                   onCardTap={handleCardTap}
@@ -4216,7 +4251,7 @@ export const StudyView: React.FC<StudyViewProps> = ({ deckId, reviewerMode: init
           onExpanded={async () => {
             deckObjCacheRef.current = null;
             await loadQueueAndActiveCard(false, 'reset', undefined, {
-              forceMetaRefresh: true, expandGoal: true,
+              forceMetaRefresh: true, expandGoal: true, afterTap: true,
             });
           }}
         />
